@@ -36,7 +36,6 @@ export {
     type SequenceChildInput,
     type SequenceDocumentDecision,
     type SequenceReviewDecision,
-    type SequenceReviewResult,
 } from "../../plan-store/sequence-review.ts";
 
 export { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";

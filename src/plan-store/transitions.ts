@@ -1,7 +1,6 @@
 import { plans } from "@runwield/plans";
 import type { PackageWorkflowInput } from "@runwield/plans/store";
-import { settleSequenceOperationResult } from "./operation-results.ts";
-import { planOperationReceiptDirectory } from "@runwield/plans/operation-receipts";
+import { planOperationReceiptDirectory, settleSequenceOperationResult } from "@runwield/plans/operation-receipts";
 import { loadPlan, loadPlanStrict, inspectPlanStrict } from "./queries.ts";
 import { inspectLocalHomeStore, withLocalProjectAction, withLocalPlanWorkflow } from "./access.ts";
 import {

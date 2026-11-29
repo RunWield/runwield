@@ -5,7 +5,12 @@ import { normalizePlanId, type PlanId } from "@runwield/plan-storage-format";
 import { toolRegistry } from "@runwield/tools";
 import type { WorkflowControllerState, WorkflowWorktreeContext } from "./controller-state.ts";
 import type { PlanFrontMatter } from "./document.ts";
-import type { PlanApprovalAction, PlanReviewApproval } from "./lifecycle.ts";
+import type {
+    PlanApprovalAction,
+    PlanReviewApproval,
+    ProjectPlanLifecycleResult,
+    ProjectPlanReviewEventResult,
+} from "./lifecycle.ts";
 import type { SharedPlanReviewEvidence } from "./live-review.ts";
 import { localPackageLayout } from "./package-files.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -531,15 +536,132 @@ function verifyLegacyLifecycleDocument(directory: string, receipt: Receipt): voi
         throw new Error("Committed lifecycle document does not match its receipt.");
 }
 
+/** The handoff recorded by a Sequence decision, including the fields retained by earlier writers. */
+interface SequenceWorkflowOutcome {
+    outcome: "approved_execute" | "saved" | "conversation" | "feedback";
+    planName?: string;
+    approval?: ProjectPlanLifecycleResult;
+    triageMeta?: Partial<PlanFrontMatter>;
+    feedback?: string;
+    images?: { base64: string; mimeType: string }[];
+}
+
+export interface SequenceReviewResult {
+    conversationTurn?: boolean;
+    approved: boolean;
+    feedback?: string;
+    revision?: string;
+    approvalAction?: PlanApprovalAction;
+    cancellationReason?: "stale_plan_review" | "sequence_handoff_failed";
+    recoveryRequired?: { message: string; entryIds: string[] };
+    workflowOutcome?: SequenceWorkflowOutcome;
+}
+
+interface SequenceOperationResult extends BatchOperationIntent {
+    result: SequenceReviewResult & { planAttrs?: PlanFrontMatter };
+}
+
+export function findSequenceReviewOperationResult(
+    directory: string,
+    operationId: string,
+    planId: string,
+): SequenceReviewResult | undefined {
+    if (inspectOperationReceipt(directory, operationId, planId).status !== "completed") return undefined;
+    if (!existsSync(operationReceiptResultPath(directory, operationId, "sequence-review-results"))) return undefined;
+    return readSequenceOperationResult(directory, operationId, planId);
+}
+
+export function retainSequenceOperationResult(result: SequenceReviewResult): void {
+    const operation = captureBatchOperation();
+    const path = currentOperationReceiptResultPath("sequence-review-results");
+    if (!operation || !path) return;
+    writeJsonAtomically(path, { ...operation, result } satisfies SequenceOperationResult);
+}
+
+function retainedSequenceOperationResult(directory: string, operationId: string): SequenceOperationResult {
+    const path = operationReceiptResultPath(directory, operationId, "sequence-review-results");
+    return JSON.parse(readFileSync(path, "utf8"));
+}
+
+export function readSequenceOperationResult(
+    directory: string,
+    operationId: string,
+    planId: string,
+): SequenceReviewResult {
+    if (inspectOperationReceipt(directory, operationId, planId).status !== "completed")
+        throw new Error("Sequence review has not committed.");
+    const { planAttrs: _legacyAttrs, ...result } = retainedSequenceOperationResult(directory, operationId).result;
+    return result;
+}
+
+/** Return the committed reviewer decision without dispatch metadata or image bytes. */
+export function readSequenceReviewOperationResult(
+    directory: string,
+    operationId: string,
+    planId: PlanId,
+): ProjectPlanReviewEventResult {
+    const receipt = inspectOperationReceipt(directory, operationId, planId);
+    if (receipt.status !== "completed" || !receipt.revision) throw new Error("Sequence review has not committed.");
+    const { approved, conversationTurn, feedback, approvalAction, cancellationReason, recoveryRequired } =
+        retainedSequenceOperationResult(directory, operationId).result;
+    return {
+        approved,
+        ...(!cancellationReason && !recoveryRequired && { planId, revision: receipt.revision }),
+        ...(conversationTurn && { conversationTurn }),
+        ...(feedback !== undefined && { feedback }),
+        ...(approvalAction && { approvalAction }),
+        ...(cancellationReason && { cancellationReason }),
+        ...(recoveryRequired && { recoveryRequired: { message: recoveryRequired.message } }),
+    };
+}
+
+interface LegacySequenceApprovalProof {
+    parentPlanId: string;
+    parentRevision: string;
+    childPlanName: string;
+    child: ProjectPlanLifecycleResult;
+}
+
+/** Settle after the native Sequence transition confirms the complete decision. */
+export function settleSequenceOperationResult(
+    directory: string,
+    operationId: string,
+    legacy?: LegacySequenceApprovalProof,
+): void {
+    if (!hasSequenceOperationReceipt(directory, operationId)) return;
+    const { result, ...retained } = retainedSequenceOperationResult(directory, operationId);
+    const { workflowOutcome } = result;
+    if (
+        legacy &&
+        legacy.parentPlanId === retained.planId &&
+        legacy.parentRevision === result.revision &&
+        result.approvalAction === "run" &&
+        workflowOutcome?.outcome === "approved_execute" &&
+        !workflowOutcome.approval &&
+        workflowOutcome.planName === legacy.childPlanName &&
+        workflowOutcome.triageMeta?.planId === legacy.child.planId
+    ) {
+        const receipt = inspectOperationReceipt(directory, operationId, retained.planId, retained.digest);
+        if (receipt.status === "pending" || (receipt.status === "completed" && receipt.revision === result.revision)) {
+            workflowOutcome.approval = legacy.child;
+            writeJsonAtomically(operationReceiptResultPath(directory, operationId, "sequence-review-results"), {
+                ...retained,
+                result,
+            } satisfies SequenceOperationResult);
+        }
+    }
+    completeSequenceOperationReceipt(directory, operationId, retained, result.revision);
+}
+
 /** A missing or invalid operation has no Sequence result to recover. */
-export function hasSequenceOperationReceipt(directory: string, operationId: string): boolean {
+function hasSequenceOperationReceipt(directory: string, operationId: string): boolean {
     if (!/^[a-f0-9-]{36}$/.test(operationId)) return false;
     const receipt = readReceipt(directory, operationId);
     return Boolean(receipt && !receipt.registrationPending);
 }
 
 /** Complete the canonical receipt after the Sequence owner verifies its retained result. */
-export function completeSequenceOperationReceipt(
+function completeSequenceOperationReceipt(
     directory: string,
     operationId: string,
     retained: BatchOperationIntent,

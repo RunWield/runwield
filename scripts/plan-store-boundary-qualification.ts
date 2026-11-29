@@ -35,7 +35,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         ],
     },
     "packages/plans/operation-receipts.test.ts": {
-        reason: "Verify receipt registration recovery and compact replay of current and legacy review results.",
+        reason: "Verify durable review result bytes, registration recovery, compact replay, and legacy Sequence approval.",
         modules: ["packages/plans/operation-receipts.ts"],
     },
     "packages/plans/publication-files.test.ts": {
@@ -110,14 +110,6 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Verify archived and restored retained checkout artifacts at the filesystem driver.",
         modules: ["packages/plans/artifact-files.ts"],
     },
-    "src/plan-store/operation-results.test.ts": {
-        reason: "Verify exact Sequence result bytes and prove retained review recovery preserves outside edits.",
-        modules: [
-            "packages/plans/operation-receipts.ts",
-            "src/plan-store/operation-results.ts",
-            "src/plan-store/review.ts",
-        ],
-    },
     "src/plan-store/operations.test.ts": {
         reason: "Verify live-owner review contention and inspect its real transition journal.",
         modules: ["packages/plans/package-storage.ts", "src/plan-store/transitions.ts", "src/plan-store/workflows.ts"],
@@ -134,6 +126,10 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/package-storage.ts",
             "src/plan-store/retention.ts",
         ],
+    },
+    "src/plan-store/retained-review-receipts.test.ts": {
+        reason: "Prove retained review recovery resumes committed writes and preserves outside edits.",
+        modules: ["packages/plans/operation-receipts.ts", "src/plan-store/review.ts"],
     },
     "src/plan-store/testing/review-contention.ts": {
         reason: "Exercise the native review transition from another process while the Plan owner holds the lock.",
