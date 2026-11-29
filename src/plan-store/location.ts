@@ -1,4 +1,5 @@
 import { projects } from "@runwield/projects";
+import { withPlanPackageCatalogRead } from "@runwield/plans/package-storage";
 import { managedPlanStoreActive, readManagedPlan, readManagedExecution } from "./managed.ts";
 import { inspectLocalHomeStore, selectLocalPlanWorkflow } from "./access.ts";
 import {
@@ -123,9 +124,12 @@ export async function resolveWorkflowPlanLocation(
         const store = inspectLocalHomeStore(cwd);
         if (store.kind === "empty") return { registryRoot: cwd, documentRoot: cwd, plan: null };
         if (store.kind === "local") {
-            const selection = await selectLocalPlanWorkflow(cwd, planName);
             return await withPackageProject(cwd, store.identity, async () => {
-                const plan = await loadPackageWorkflowPlan({ planId: selection!.planId });
+                const { selection, plan } = await withPlanPackageCatalogRead(store.identity, async () => {
+                    const selection = await selectLocalPlanWorkflow(cwd, planName);
+                    const plan = await loadPackageWorkflowPlan({ planId: selection!.planId });
+                    return { selection, plan };
+                });
                 const archived = typeof plan.attrs.archivedAt === "string";
                 return {
                     registryRoot: projects.home.requireCheckout(store.identity).checkoutRoot,
@@ -153,18 +157,25 @@ async function resolveWorkflowPlanLocationInScope(
     planName: string,
     options: ResolveWorkflowPlanLocationOptions,
 ) {
-    if (currentPackageSelection()) {
-        const plan = await loadPackageWorkflowPlan(planName);
+    const selection = currentPackageSelection();
+    if (selection) {
+        const { plan, hasAttempt } = await withPlanPackageCatalogRead(selection.identity, async () => {
+            const plan = await loadPackageWorkflowPlan(planName);
+            return {
+                plan,
+                hasAttempt: Boolean(
+                    plan.attrs.worktreeId || (await selectedPackage(planName)).metadata.workflow?.attempt,
+                ),
+            };
+        });
         const archived = typeof plan.attrs.archivedAt === "string";
         return {
-            registryRoot: projects.home.requireCheckout(currentPackageSelection()!.identity).checkoutRoot,
+            registryRoot: projects.home.requireCheckout(selection.identity).checkoutRoot,
             ...(await packagePlanningSource(cwd, planName, plan, options.loadFromTarget)),
             plan: archived ? null : plan,
             archived,
             packageSelection: currentPackageSelection(),
-            resumeInterruptedPreparation: Boolean(
-                plan.attrs.worktreeId || (await selectedPackage(planName)).metadata.workflow?.attempt,
-            ),
+            resumeInterruptedPreparation: hasAttempt,
         };
     }
     planName = canonicalizeStoredPlanName(planName).name;

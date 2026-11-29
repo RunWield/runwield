@@ -94,7 +94,7 @@ export function missingHomePlan(path: string) {
 
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { listPlanPackages, readPlanPackage } from "@runwield/plans/package-storage";
+import { listPlanPackages, readPlanPackage, withPlanPackageCatalogRead } from "@runwield/plans/package-storage";
 import { enter } from "@runwield/project-runtime";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { canonicalizeStoredPlanName } from "@runwield/plans/format";
@@ -155,7 +155,7 @@ export async function selectLocalPlanWorkflow(
     const store = inspectLocalHomeStore(cwd);
     if (store.kind === "managed-remote" || store.kind === "retained-checkout") return undefined;
     if (store.kind === "empty") throw new Error("No saved Plans. Use wld plans import <file-or-folder> first.");
-    const catalog = await listPlanPackages(store.identity, true);
+    const catalog = await withPlanPackageCatalogRead(store.identity, () => listPlanPackages(store.identity, true));
     if (catalog.issues.length) throw new Error(catalog.issues[0].message);
     const plan = catalog.packages.find(
         (entry) =>

@@ -38,6 +38,7 @@ import {
     readPlanPackageInput,
     readPlanPackagePublication,
     updatePlanPackageMetadata,
+    withPlanPackageCatalogRead,
     type LoadedPlanPackage,
     type PackageDefinition,
     type PackageWorkflowEvidence,
@@ -170,7 +171,11 @@ export async function withPackageWorkflow<T>(
         owner.identity.executionAccountHome !== selection.identity.executionAccountHome
     )
         throw new Error("Package selection does not belong to this launch owner and repository.");
-    const selected = await readPlanPackage(selection.identity, { planId: selection.planId });
+    const readSelected = () =>
+        withPlanPackageCatalogRead(selection.identity, () =>
+            readPlanPackage(selection.identity, { planId: selection.planId }),
+        );
+    const selected = await readSelected();
     if (selected.kind !== "loaded") throw new Error(selected.message);
     if (planName !== undefined && selected.metadata.name !== planName)
         throw new Error("Package selection does not match the requested Plan name.");
@@ -179,7 +184,7 @@ export async function withPackageWorkflow<T>(
     if (selected.metadata.archive && !selected.metadata.archive.restoredAt)
         throw new Error("This Plan package is archived.");
     const canonical = async (expectedRevision = selection.expectedRevision) => {
-        const current = await readPlanPackage(selection.identity, { planId: selection.planId });
+        const current = await readSelected();
         if (current.kind !== "loaded") throw new Error(current.message);
         if (
             current.metadata.name !== selected.metadata.name ||

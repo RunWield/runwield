@@ -5,7 +5,7 @@ import promises from "node:fs/promises";
 import { mock } from "bun:test";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { basename, join, sep } from "node:path";
 import type { DriverRequest } from "./plan-package-fixture.ts";
 
 interface ReservedImportMember {
@@ -14,6 +14,13 @@ interface ReservedImportMember {
 const request: DriverRequest = JSON.parse(process.argv[2]);
 const project = join(request.identity.executionAccountHome, ".wld", "projects", request.identity.projectId);
 const internal = join(project, "internal", "plan-packages");
+const plansDirectory = join(project, "plans");
+const batchPath = join(internal, "batch.json");
+const readsWorkflowLocation = ["workflow-location", "activated-workflow-location"].includes(request.command);
+let observeImportReader =
+    request.boundary === "observe-import-reader" && request.command !== "activated-workflow-location";
+let catalogReadAttempts = 0;
+let firstCatalogReadHeld = false;
 const originalRename = fs.renameSync;
 const originalMove = promises.rename;
 const exit = (boundary: string) => {
@@ -89,6 +96,17 @@ Object.defineProperty(promises, "rename", {
             );
         if (sequenceAccepted) exit("sequence-before-acceptance");
         await originalMove(...args);
+        const destination = String(args[1]);
+        if (
+            request.boundary === "pause-import-publication" &&
+            !pausedImport &&
+            destination.startsWith(plansDirectory + sep) &&
+            basename(destination) === "context.md"
+        ) {
+            pausedImport = true;
+            console.log("publication-pending");
+            await waitForBarrier();
+        }
         if (journal?.operation === "sequence_review_approved" && journal.state === "prepared")
             exit("sequence-prepared");
         if (
@@ -125,11 +143,30 @@ Object.defineProperty(promises, "rename", {
         }
     },
 });
+let pausedImport = false;
+async function waitForBarrier() {
+    if (request.barrier) while (!fs.existsSync(request.barrier)) await new Promise((resolve) => setTimeout(resolve, 5));
+}
 const originalReadFile = promises.readFile;
 let changedEvidence = false;
 Object.defineProperty(promises, "readFile", {
     value: async (...args: Parameters<typeof promises.readFile>) => {
         const result = await originalReadFile(...args);
+        const source = String(args[0]);
+        if (source.startsWith(plansDirectory + sep) && basename(source) === "context.md") {
+            if (observeImportReader && readsWorkflowLocation && !firstCatalogReadHeld)
+                throw new Error("Workflow location read Plan bytes outside its catalog snapshot.");
+            if (
+                request.command === "publish-plan-batch" &&
+                !pausedImport &&
+                fs.existsSync(batchPath) &&
+                JSON.parse(fs.readFileSync(batchPath, "utf8")).phase === "pending"
+            ) {
+                pausedImport = true;
+                console.log("publication-pending");
+                await waitForBarrier();
+            }
+        }
         if (!changedEvidence && request.mutateEvidencePath === String(args[0])) {
             changedEvidence = true;
             fs.writeFileSync(
@@ -141,6 +178,7 @@ Object.defineProperty(promises, "readFile", {
     },
 });
 const observeHistoryRecovery = request.boundary === "history-after-recovery";
+const observesCatalogReader = request.boundary?.startsWith("observe-import-reader");
 const catalogPath = join(internal, "locks", "catalog.lock");
 const intentPath = join(internal, "intent.json");
 let recoveredIntent = false;
@@ -219,15 +257,32 @@ Object.defineProperty(Bun, "spawn", {
 if (request.command !== "import") mock.module("node:fs/promises", () => ({ ...promises, default: promises }));
 const resourceFiles = await import("@runwield/resources/fs");
 const { openNativeFileLock } = resourceFiles;
-if (observeHistoryRecovery) {
+if (observeHistoryRecovery || observesCatalogReader || request.command === "inspect-pending-import") {
     mock.module("@runwield/resources/fs", () => ({
         ...resourceFiles,
         openNativeFileLock(path: string, create?: boolean | "exclusive") {
+            if (path === catalogPath && request.command === "inspect-pending-import")
+                throw new Error("A raw package read opened the catalog lock.");
             const lock = openNativeFileLock(path, create);
             if (path !== catalogPath) return lock;
+            let firstCatalogRead = false;
             return {
                 ...lock,
+                async lock(exclusive = false) {
+                    if (observeImportReader || request.boundary === "observe-import-reader-recheck") {
+                        if (exclusive) throw new Error("A passive reader requested the writer lock.");
+                        firstCatalogRead = ++catalogReadAttempts === 1;
+                        if (request.boundary === "observe-import-reader-recheck" && catalogReadAttempts === 2) {
+                            console.log("admission-recheck");
+                            await waitForBarrier();
+                        }
+                        if (!lock.tryLockSync()) console.log("import-reader-blocked");
+                    }
+                    await lock.lock(exclusive);
+                    if (firstCatalogRead) firstCatalogReadHeld = true;
+                },
                 close() {
+                    if (firstCatalogRead) firstCatalogReadHeld = false;
                     if (recoveredIntent) releasedRecoveryCatalog = true;
                     lock.close();
                 },
@@ -251,15 +306,29 @@ try {
         setInterval(() => {}, 1000);
         await new Promise(() => {});
     } else {
-        const current = ["create", "list", "import", "history"].includes(request.command)
+        const current = [
+            "create",
+            "list",
+            "workflow-location",
+            "activated-workflow-location",
+            "workflow-admission",
+            "saved-workflow-admission",
+            "inspect-pending-import",
+            "import",
+            "history",
+        ].includes(request.command)
             ? null
             : await store.readPlanPackage(
                   request.identity,
                   request.command === "read" && request.name ? { name: request.name } : { planId },
               );
         console.log("ready");
-        if (request.barrier)
-            while (!fs.existsSync(request.barrier)) await new Promise((resolve) => setTimeout(resolve, 5));
+        if (
+            request.boundary !== "pause-import-publication" &&
+            request.boundary !== "observe-import-reader-recheck" &&
+            !["publish-plan-batch", "activated-workflow-location"].includes(request.command)
+        )
+            await waitForBarrier();
         let result;
         switch (request.command) {
             case "review":
@@ -401,6 +470,76 @@ try {
             case "list":
                 result = await store.listPlanPackages(request.identity, true);
                 break;
+            case "workflow-location": {
+                const { resolveWorkflowPlanLocation } = await import("../../plan-store/index.ts");
+                const location = await resolveWorkflowPlanLocation(request.identity.checkoutRoot, request.name!, {
+                    readOnly: true,
+                });
+                result = location.plan;
+                break;
+            }
+            case "activated-workflow-location": {
+                const { resolveWorkflowPlanLocation, withLocalPlanWorkflow } =
+                    await import("../../plan-store/index.ts");
+                const name = request.name!;
+                result = await withLocalPlanWorkflow(request.identity.checkoutRoot, name, async () => {
+                    console.log("scope-admitted");
+                    await waitForBarrier();
+                    observeImportReader = true;
+                    const location = await resolveWorkflowPlanLocation(request.identity.checkoutRoot, name, {
+                        readOnly: true,
+                    });
+                    return location.plan;
+                });
+                break;
+            }
+            case "workflow-admission": {
+                const { withLocalPlanWorkflow } = await import("../../plan-store/index.ts");
+                const { loadPackageWorkflowPlan } = await import("../../plan-store/workflows.ts");
+                const name = request.name!;
+                result = await withLocalPlanWorkflow(request.identity.checkoutRoot, name, () =>
+                    loadPackageWorkflowPlan(name),
+                );
+                break;
+            }
+            case "saved-workflow-admission": {
+                const { withPackageWorkflow } = await import("../../plan-store/workflows.ts");
+                result = await withPackageWorkflow(
+                    request.identity.checkoutRoot,
+                    {
+                        identity: request.identity,
+                        planId,
+                        expectedRevision: request.expectedRevision!,
+                    },
+                    async () => "accepted",
+                    request.name,
+                );
+                break;
+            }
+            case "publish-plan-batch": {
+                if (current?.kind !== "loaded") throw new Error("Missing package to publish.");
+                const documents = {
+                    "context.md": store.packageDocumentContent(current, "context.md")!.body,
+                    "validation.md": store.packageDocumentContent(current, "validation.md")!.body,
+                };
+                await store.commitPlanPackageBatch(request.identity, [
+                    {
+                        metadata: { ...current.metadata, revision: current.metadata.revision + 1 },
+                        documents: { ...documents, "context.md": "# Revised\n" },
+                        before: { metadata: current.metadata, documents },
+                    },
+                ]);
+                break;
+            }
+            case "inspect-pending-import": {
+                const [catalog, headers, selected] = await Promise.all([
+                    store.listPlanPackages(request.identity),
+                    store.listPlanPackageHeaders(request.identity),
+                    store.readPlanPackage(request.identity, { name: request.name! }),
+                ]);
+                result = { catalog, headers, selected };
+                break;
+            }
             case "create":
                 result = await store.createPlanPackage(request.identity, {
                     planId,

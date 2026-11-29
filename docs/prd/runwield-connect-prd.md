@@ -475,6 +475,8 @@ authority over the decision and workflow state.
 
 **Acceptance scenarios: Bounded host handoffs.**
 
+- Given MCP status waits while the browser commits a Plan decision, status reads the settled Plan and returns the
+  decision through the normal workflow handoff.
 - Given a large Plan, diff, or execution report, repeated MCP status omits its content. A current action can fetch the
   complete instructions or bounded artifact pages, and an old action cannot retrieve a newer action's content.
 - Given no configured validation command, Core returns a durable text question and runs no CI before a valid answer.
