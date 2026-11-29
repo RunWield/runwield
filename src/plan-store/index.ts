@@ -33,9 +33,8 @@ export type {
     PlanTextLoaded,
     PlanWriteOptions,
     PlanDocumentDiagnostic,
-    SavedChildFeaturePlan,
 } from "../plan-store.ts";
-export { authorPackageChildren, saveChildFeaturePlans } from "./children.ts";
+export { authorPackageChildren, saveChildFeaturePlans, type SavedChildFeaturePlan } from "./children.ts";
 export { readLocalHomeStore, withLocalPlanWorkflow, withLocalProjectAction } from "./access.ts";
 export { continueMissingPlanExecution } from "./access.ts";
 export { planDocumentReference } from "./access.ts";

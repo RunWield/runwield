@@ -50,6 +50,7 @@ import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import {
     operationHash,
     projectPlanReviewApproval,
+    type SavedChildFeaturePlan,
     type SequenceReviewResult,
     type SharedPlanReviewActionResult,
 } from "@runwield/plans/operation-receipts";
@@ -1256,7 +1257,7 @@ export async function authorManagedChildren(
     children: import("../plan-store.ts").ChildFeaturePlanDescriptor[],
     options: import("../plan-store.ts").PlanWriteOptions,
     finalize: boolean,
-): Promise<import("../plan-store.ts").SavedChildFeaturePlan[]> {
+): Promise<SavedChildFeaturePlan[]> {
     return await withManagedProjectConnection(async () => {
         const selected = await selectManagedPlan(cwd, parentName);
         const { onChildPlanWritten, collaborationLockBypass, ...preconditions } = options;

@@ -22,7 +22,9 @@ The runtime selects the owner and the `@runwield/plans/file-snapshots` driver st
 Managed SSH supplies an authenticated Plan store request function at bootstrap. `@runwield/plans` checks the
 Project and checkout, selects passive inspection or deliberate admission, and persists mutation identities for
 retry. The host owns credentials and revokes the connection. Open handles keep their original connection, so a
-consumer opens the Project store again after reconnect.
+consumer opens the Project store again after reconnect. Plans retains the original child authoring results before
+publishing the family and replays them from the completed receipt. The execution host translates the saved Plan
+paths for its callers.
 
 ### Work Records
 

@@ -1,3 +1,4 @@
+import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import { managedPlanStoreActive } from "./managed.ts";
 import { loadPlan, findPlansByParent } from "./queries.ts";
 import { saveChildFeaturePlans } from "./children.ts";
@@ -6,7 +7,6 @@ import {
     resolveChildPlanNames,
     withPlanCatalogLock,
     writePlanMarkdownWithRevision,
-    type SavedChildFeaturePlan,
     type ChildFeaturePlanDescriptor,
     type PlanWriteOptions,
 } from "../plan-store.ts";

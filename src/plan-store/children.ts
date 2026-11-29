@@ -1,7 +1,10 @@
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
 import { managedPlanStoreActive, authorManagedChildren } from "./managed.ts";
-import { retainChildAuthoringResult } from "./operation-results.ts";
+import {
+    retainChildAuthoringResult,
+    type SavedChildFeaturePlan as SavedChildPlan,
+} from "@runwield/plans/operation-receipts";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import {
@@ -16,7 +19,6 @@ import {
     resolveChildPlanNames,
     type ChildFeaturePlanDescriptor,
     type PlanWriteOptions,
-    type SavedChildFeaturePlan,
 } from "../plan-store.ts";
 import { authoredPackageDefinition } from "@runwield/plans/project-plan-authoring";
 import { withLocalProjectAction } from "./access.ts";
@@ -39,7 +41,7 @@ export async function authorPackageChildren(
     children: ChildFeaturePlanDescriptor[],
     options: PlanWriteOptions = {},
     finalize = false,
-): Promise<SavedChildFeaturePlan[]> {
+): Promise<SavedChildPlan[]> {
     if (managedPlanStoreActive()) return await authorManagedChildren(cwd, parentName, children, options, finalize);
     if (!currentPackageProject())
         return await withLocalProjectAction(cwd, () =>
@@ -70,7 +72,7 @@ export async function authorPackageChildren(
         return found.planId;
     };
     const writes: PlanPackageBatchWrite[] = [];
-    const results: SavedChildFeaturePlan[] = [];
+    const results: SavedChildPlan[] = [];
     for (const [index, child] of children.entries()) {
         const { name, planId } = allocated[index];
         if (/^---\s*(?:\r?\n|$)/.test(child.content))
@@ -91,7 +93,7 @@ export async function authorPackageChildren(
             frontend: child.frontend,
         });
         if (!policy.ok) throw new Error(policy.error);
-        const metadata: SavedChildFeaturePlan["metadata"] = {
+        const metadata: SavedChildPlan["metadata"] = {
             classification: "PLANNED_CHANGE",
             status: "draft",
             parentPlan: parentName,
@@ -197,8 +199,11 @@ export async function saveChildFeaturePlans(
     parentName: string,
     children: ChildFeaturePlanDescriptor[],
     options: PlanWriteOptions = {},
-): Promise<SavedChildFeaturePlan[]> {
+): Promise<SavedChildPlan[]> {
     return managedPlanStoreActive()
         ? await authorManagedChildren(cwd, parentName, children, options, false)
         : await (await import("../plan-store.ts")).saveChildFeaturePlans(cwd, parentName, children, options);
 }
+
+/** The result of writing one draft child through the supported Plan authoring operation. */
+export type SavedChildFeaturePlan = Awaited<ReturnType<typeof saveChildFeaturePlans>>[number];
