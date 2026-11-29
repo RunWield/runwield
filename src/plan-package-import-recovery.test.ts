@@ -1,10 +1,18 @@
 import { importPlanPackages } from "./plan-store/import-packages.ts";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
-import { deepEqual, equal, ok } from "node:assert/strict";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
-import { packageFixture, tree, driver, read, create, startDriver } from "./shared/testing/plan-package-fixture.ts";
+import {
+    packageFixture,
+    tree,
+    driver,
+    read,
+    create,
+    documents,
+    startDriver,
+} from "./shared/testing/plan-package-fixture.ts";
 import {
     listPlanPackages,
     readPlanPackage,
@@ -13,6 +21,7 @@ import {
     readPlanImportEvidence,
 } from "@runwield/plans/package-storage";
 import { git } from "./shared/git-test-fixture.ts";
+import { resolveWorkflowPlanLocation, withLocalPlanWorkflow } from "./plan-store/index.ts";
 
 async function family(root: string) {
     const selection = join(root, "docs/plans");
@@ -95,6 +104,137 @@ test("a batch committing entirely during a catalog scan causes a complete reread
         const response = JSON.parse(line);
         equal(response.result.packages.length, 3, line);
         equal(response.result.issues.length, 0, line);
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("workflow reads wait for publication while passive reads report the pending import", async () => {
+    const f = await packageFixture();
+    const processes: ReturnType<typeof startDriver>[] = [];
+    try {
+        await create(f.identity);
+        const selection = await family(f.root);
+        const barrier = join(f.root, "finish-import");
+        const scopeBarrier = join(f.root, "read-in-admitted-scope");
+        const activated = startDriver({
+            identity: f.identity,
+            command: "activated-workflow-location",
+            name: "one",
+            boundary: "observe-import-reader",
+            barrier: scopeBarrier,
+        });
+        processes.push(activated);
+        await activated.ready("scope-admitted");
+        const writer = startDriver({
+            identity: f.identity,
+            command: "import",
+            selection,
+            barrier,
+            boundary: "pause-import-publication",
+        });
+        processes.push(writer);
+        await writer.ready("publication-pending");
+
+        const raw = await driver({ identity: f.identity, command: "inspect-pending-import", name: "a" });
+        equal(raw.code, 0, raw.output);
+        const { result: pending } = JSON.parse(raw.output.trim().split("\n").at(-1)!);
+        for (const inspection of [pending.catalog, pending.headers]) {
+            equal(inspection.packages.length, 1);
+            equal(inspection.packages[0].metadata.name, "one");
+            equal(inspection.issues.length, 1);
+            equal(inspection.issues[0].kind, "pending_recovery");
+        }
+        equal(pending.selected.kind, "pending_recovery");
+
+        const readers = (["workflow-location", "workflow-admission"] as const).map((command) => {
+            const reader = startDriver({ identity: f.identity, command, name: "a", boundary: "observe-import-reader" });
+            processes.push(reader);
+            return reader;
+        });
+        await fs.writeFile(scopeBarrier, "read");
+        await Promise.all([activated, ...readers].map((reader) => reader.ready("import-reader-blocked")));
+        await fs.writeFile(barrier, "commit");
+        equal((await writer.done).code, 0);
+        for (const [reader, markdown] of [
+            [activated, documents["context.md"]],
+            ...readers.map((reader) => [reader, "# Draft A\n"] as const),
+        ] as const) {
+            const { code, output } = await reader.done;
+            equal(code, 0, output);
+            const { result } = JSON.parse(output.trim().split("\n").at(-1)!);
+            equal(result.markdown, markdown);
+        }
+    } finally {
+        await stopProcesses(processes);
+        await f.cleanup();
+    }
+});
+
+async function stopProcesses(processes: ReturnType<typeof startDriver>[]) {
+    for (const { child } of processes) if (child.exitCode === null) child.kill();
+    await Promise.allSettled(processes.map(({ done }) => done));
+}
+
+for (const phase of ["selection", "recheck"] as const)
+    test(`saved workflow admission waits for a same-Plan write during ${phase}`, async () => {
+        const f = await packageFixture();
+        const processes: ReturnType<typeof startDriver>[] = [];
+        try {
+            const original = await create(f.identity);
+            const writerBarrier = join(f.root, "finish-plan-write");
+            const readerBarrier = join(f.root, "recheck-admission");
+            const startReader = () => {
+                const reader = startDriver({
+                    identity: f.identity,
+                    command: "saved-workflow-admission",
+                    expectedRevision: original.metadata.revision,
+                    name: original.metadata.name,
+                    boundary: phase === "recheck" ? "observe-import-reader-recheck" : "observe-import-reader",
+                    ...(phase === "recheck" ? { barrier: readerBarrier } : {}),
+                });
+                processes.push(reader);
+                return reader;
+            };
+            const recheckingReader = phase === "recheck" ? startReader() : undefined;
+            if (recheckingReader) await recheckingReader.ready("admission-recheck");
+            const writer = startDriver({ identity: f.identity, command: "publish-plan-batch", barrier: writerBarrier });
+            processes.push(writer);
+            await writer.ready("publication-pending");
+            const reader = recheckingReader ?? startReader();
+            if (recheckingReader) await fs.writeFile(readerBarrier, "read");
+            await reader.ready("import-reader-blocked");
+            await fs.writeFile(writerBarrier, "commit");
+            equal((await writer.done).code, 0);
+            const result = await reader.done;
+            equal(result.code, 2, result.output);
+            ok(result.output.includes("Package selection changed; reload its current metadata."), result.output);
+            equal((await read(f.identity)).metadata.revision, original.metadata.revision + 1);
+        } finally {
+            await stopProcesses(processes);
+            await f.cleanup();
+        }
+    });
+
+test("workflow location and admission leave an interrupted import pending", async () => {
+    const f = await packageFixture();
+    try {
+        const selection = await family(f.root);
+        const interrupted = await driver({
+            identity: f.identity,
+            command: "import",
+            selection,
+            boundary: "import-intent",
+        });
+        equal(interrupted.code, 86, JSON.stringify(interrupted));
+        const home = projects.home.storeLocation(f.identity);
+        const before = await tree(home);
+        await rejects(resolveWorkflowPlanLocation(f.root, "a", { readOnly: true }), /import batch is pending recovery/);
+        await rejects(
+            withLocalPlanWorkflow(f.root, "a", async () => {}),
+            /import batch is pending recovery/,
+        );
+        deepEqual(await tree(home), before);
     } finally {
         await f.cleanup();
     }

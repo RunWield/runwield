@@ -67,12 +67,19 @@ export interface DriverRequest {
         | "input"
         | "hold"
         | "history"
+        | "workflow-location"
+        | "activated-workflow-location"
+        | "workflow-admission"
+        | "saved-workflow-admission"
+        | "publish-plan-batch"
+        | "inspect-pending-import"
         | "import"
         | "list"
         | "evidence";
     executionContextPath?: string;
     operationId?: string;
     barrier?: string;
+    expectedRevision?: number;
     boundary?: string;
     planId?: string;
     name?: string;
