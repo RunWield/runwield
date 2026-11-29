@@ -269,8 +269,9 @@ export async function admitPlanStoreForCheckout(cwd: string) {
 }
 
 /** Picker reads are passive. Retained executions expose only their own checkout documents. */
-export async function listSelectablePlanDocuments(cwd: string) {
+export async function listSelectablePlanDocuments(cwd: string, scope: "all" | "canonical" = "all") {
     const retained = currentManagedRetainedExecution() || hasRetainedCheckoutSource(cwd);
+    if (retained && scope === "canonical") return [];
     const projectId = retained ? undefined : checkoutPlanIdentity(cwd)?.projectId;
     if (!retained && !projectId) return [];
     return (await listPlanDocuments(cwd)).map(({ name, path, attrs }) => ({

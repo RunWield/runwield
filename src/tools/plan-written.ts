@@ -899,6 +899,8 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                     type: approvedDecision.type,
                     action: reviewResult.approvalAction,
                 });
+                // A retained checkout can acquire its durable ID after submission is bound.
+                const reviewedPlanId = boundPlanId ?? (reviewContainerPlanId || undefined);
                 let approvedDefinition: TriageMeta | undefined;
                 if (action === PLAN_APPROVAL_ACTIONS.RUN && reviewResult.revision) {
                     // Execution needs the approved affected paths to confirm local changes before starting.
@@ -908,7 +910,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                     if (
                         !savedApproval ||
                         savedApproval.revision !== reviewResult.revision ||
-                        savedApproval.attrs.planId !== boundPlanId
+                        savedApproval.attrs.planId !== reviewedPlanId
                     ) {
                         return textResult(
                             `Plan "${planName}" was approved, but the approved revision is unavailable for execution. Open the saved Plan to continue.`,
@@ -921,13 +923,13 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 const approvedMeta: TriageMeta = {
                     ...approvedBase,
                     classification: approvedBase.classification ?? "PLANNED_CHANGE",
-                    workKind: triageReport.normalizeWorkKind(approvedBase.workKind),
+                    workKind: triageReport.normalizeWorkKind(approvedBase.workKind ?? approvedDecision.workKind),
                 };
 
                 const applyReadiness = async (event: "readiness_passed" | "epic_readiness_passed") => {
                     const observed = await observeCheckoutPlan(reviewCwd, {
                         planName,
-                        attrs: { status: "approved", planId: boundPlanId },
+                        attrs: { status: "approved", planId: reviewedPlanId },
                         revision: reviewResult.revision,
                     });
                     return await applyObservedPlanEventCommit(reviewCwd, observed, event);
