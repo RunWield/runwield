@@ -28,7 +28,7 @@ import { retainPlanReviewOperationResult, type SharedPlanReviewActionResult } fr
 /** Explicit internal package authority. A scope propagates an admitted source through existing workflow owners. */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { packageDocumentText, type PackageInputReference } from "@runwield/plans/file-snapshots";
+import { packageDocumentText, PlanPackageError, type PackageInputReference } from "@runwield/plans/file-snapshots";
 import {
     packageDocumentContent,
     packageWorkflowRevision,
@@ -286,6 +286,22 @@ export async function releaseSettledPackageAttempt(planName: string): Promise<vo
 
 export async function packageController(plan: LoadedPlanPackage): Promise<WorkflowControllerState> {
     return await projectPlanFiles.forOwner(currentPackageProject()!).readController(plan);
+}
+
+/** Healthy workflow observations must remain available while a writer runs delivery or cleanup. */
+export async function readSettledWorkflowCatalog<T>(identity: ProjectIdentity, read: () => Promise<T>): Promise<T> {
+    try {
+        return await read();
+    } catch (error) {
+        if (!(error instanceof PlanPackageError) || error.kind !== "pending_recovery") throw error;
+        return await withPlanPackageCatalogRead(identity, read);
+    }
+}
+
+export async function readPackageWorkflowGeneration(planName: PackagePlanTarget) {
+    return await projectPlanFiles
+        .forOwner(currentPackageProject()!)
+        .readWorkflowGeneration(planName, currentPackageSelection());
 }
 
 export async function loadPackageWorkflowPlan(
