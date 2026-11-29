@@ -511,7 +511,7 @@ try {
                         planId,
                         expectedRevision: request.expectedRevision!,
                     },
-                    async () => "accepted",
+                    () => Promise.resolve("accepted"),
                     request.name,
                 );
                 break;
