@@ -6,8 +6,11 @@ import {
     snapshotManagedSequence,
     applyManagedSequenceDecision,
 } from "./managed.ts";
-import { retainSequenceOperationResult } from "./operation-results.ts";
-import { captureBatchOperation } from "@runwield/plans/operation-receipts";
+import {
+    captureBatchOperation,
+    retainSequenceOperationResult,
+    type SequenceReviewResult,
+} from "@runwield/plans/operation-receipts";
 import { requiresPlanWorkflow } from "./index.ts";
 
 import { withLocalPlanWorkflow } from "./index.ts";
@@ -48,7 +51,6 @@ import { reviewSourceStillMatches } from "@runwield/plans/review-markdown";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import type { PlanApprovalAction, PlanSequenceDocumentDecision } from "@runwield/plans/lifecycle";
-import type { PlanWrittenEventPayload } from "@runwield/workflow/events";
 
 export interface SequenceChildInput {
     planName: string;
@@ -64,17 +66,6 @@ export interface SequenceReviewDecision {
     approvalAction?: PlanApprovalAction;
     feedback?: string;
     documents?: SequenceDocumentDecision[];
-}
-
-export interface SequenceReviewResult {
-    conversationTurn?: boolean;
-    approved: boolean;
-    feedback?: string;
-    revision?: string;
-    approvalAction?: PlanApprovalAction;
-    cancellationReason?: "stale_plan_review" | "sequence_handoff_failed";
-    recoveryRequired?: { message: string; entryIds: string[] };
-    workflowOutcome?: PlanWrittenEventPayload;
 }
 
 type StoredPlan = NonNullable<Awaited<ReturnType<typeof loadPlan>>> & { name: string };
@@ -341,7 +332,7 @@ export async function applySequenceReviewDecision({
             cancellationReason: "stale_plan_review",
         };
     }
-    let outcome: PlanWrittenEventPayload | undefined;
+    let outcome: SequenceReviewResult["workflowOutcome"];
     let result: SequenceReviewResult = { approved: false };
     const transition = await runSequenceReviewTransition({
         projectRoot: cwd,

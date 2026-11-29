@@ -109,8 +109,12 @@ import {
     operationHash,
     planOperationReceiptDirectory,
     readPlanReviewOperationResult,
+    readSequenceOperationResult,
+    readSequenceReviewOperationResult,
+    retainSequenceOperationResult,
     runReceiptedOperation,
     type OperationOutcome,
+    type SequenceReviewResult,
     type SharedPlanReviewActionResult,
 } from "@runwield/plans/operation-receipts";
 
@@ -398,7 +402,7 @@ export interface ProjectStoreSequenceDocuments {
     sequenceDocuments: import("@runwield/plans/live-review").SequenceReviewDocument[];
 }
 export interface ProjectStoreSequenceResult {
-    sequenceResult: import("./sequence-review.ts").SequenceReviewResult;
+    sequenceResult: SequenceReviewResult;
 }
 export interface ProjectStoreSequenceReviewResult {
     sequenceReview: import("@runwield/plans/lifecycle").ProjectPlanReviewEventResult;
@@ -1071,24 +1075,22 @@ export class PreparedProjectStore {
                         ? await authoring.createPlan(command)
                         : await authoring.revisePlan(command);
                 }
-                if (command.kind === "read-sequence-result") {
-                    const results = await import("./operation-results.ts");
+                if (command.kind === "read-sequence-result")
                     return command.projection === "review"
                         ? {
-                              sequenceReview: results.readSequenceReviewOperationResult(
+                              sequenceReview: readSequenceReviewOperationResult(
                                   directory,
                                   command.operationId,
                                   requirePlanId(command.planId),
                               ),
                           }
                         : {
-                              sequenceResult: results.readSequenceOperationResult(
+                              sequenceResult: readSequenceOperationResult(
                                   directory,
                                   command.operationId,
                                   command.planId,
                               ),
                           };
-                }
                 if (command.kind === "read-children-result")
                     return {
                         children: (await import("./operation-results.ts")).readChildAuthoringResult(
@@ -1502,7 +1504,7 @@ export class PreparedProjectStore {
                                                 toolCallId: command.operationId,
                                             }),
                                         );
-                                        (await import("./operation-results.ts")).retainSequenceOperationResult(result);
+                                        retainSequenceOperationResult(result);
                                         return {
                                             revision:
                                                 result.revision ?? (await readPlanDocuments(command.planId)).revision,

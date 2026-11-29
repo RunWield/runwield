@@ -1,19 +1,11 @@
-import type { PlanId } from "@runwield/plans";
 import { existsSync, readFileSync } from "node:fs";
 import { writeJsonAtomically } from "@runwield/resources/fs";
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { ProjectPlanLifecycleResult, ProjectPlanReviewEventResult } from "@runwield/plans/lifecycle";
 import {
     currentOperationReceiptResultPath,
-    captureBatchOperation,
-    completeSequenceOperationReceipt,
-    hasSequenceOperationReceipt,
-    type BatchOperationIntent,
     inspectOperationReceipt,
     operationReceiptResultPath,
 } from "@runwield/plans/operation-receipts";
 import type { SavedChildFeaturePlan } from "../plan-store.ts";
-import type { SequenceReviewResult } from "./sequence-review.ts";
 import type { CollaborationMutation } from "./collaboration/operation-state.ts";
 import type { CollaborationResult } from "./collaboration/operations.ts";
 
@@ -32,102 +24,6 @@ export function readChildAuthoringResult(
     if (receipt.status !== "completed") throw new Error("Child authoring has not committed.");
     const path = operationReceiptResultPath(directory, operationId, "child-authoring-results");
     return JSON.parse(readFileSync(path, "utf8"));
-}
-
-interface SequenceOperationResult extends BatchOperationIntent {
-    result: SequenceReviewResult & { planAttrs?: PlanFrontMatter };
-}
-
-export function findSequenceReviewOperationResult(
-    directory: string,
-    operationId: string,
-    planId: string,
-): SequenceReviewResult | undefined {
-    if (inspectOperationReceipt(directory, operationId, planId).status !== "completed") return undefined;
-    if (!existsSync(operationReceiptResultPath(directory, operationId, "sequence-review-results"))) return undefined;
-    return readSequenceOperationResult(directory, operationId, planId);
-}
-
-export function retainSequenceOperationResult(result: SequenceReviewResult): void {
-    const operation = captureBatchOperation();
-    const path = currentOperationReceiptResultPath("sequence-review-results");
-    if (!operation || !path) return;
-    writeJsonAtomically(path, { ...operation, result } satisfies SequenceOperationResult);
-}
-
-function retainedSequenceOperationResult(directory: string, operationId: string): SequenceOperationResult {
-    const path = operationReceiptResultPath(directory, operationId, "sequence-review-results");
-    return JSON.parse(readFileSync(path, "utf8"));
-}
-
-export function readSequenceOperationResult(
-    directory: string,
-    operationId: string,
-    planId: string,
-): SequenceReviewResult {
-    if (inspectOperationReceipt(directory, operationId, planId).status !== "completed")
-        throw new Error("Sequence review has not committed.");
-    const { planAttrs: _legacyAttrs, ...result } = retainedSequenceOperationResult(directory, operationId).result;
-    return result;
-}
-
-/** Return the committed reviewer decision without dispatch metadata or image bytes. */
-export function readSequenceReviewOperationResult(
-    directory: string,
-    operationId: string,
-    planId: PlanId,
-): ProjectPlanReviewEventResult {
-    const receipt = inspectOperationReceipt(directory, operationId, planId);
-    if (receipt.status !== "completed" || !receipt.revision) throw new Error("Sequence review has not committed.");
-    const { approved, conversationTurn, feedback, approvalAction, cancellationReason, recoveryRequired } =
-        retainedSequenceOperationResult(directory, operationId).result;
-    return {
-        approved,
-        ...(!cancellationReason && !recoveryRequired && { planId, revision: receipt.revision }),
-        ...(conversationTurn && { conversationTurn }),
-        ...(feedback !== undefined && { feedback }),
-        ...(approvalAction && { approvalAction }),
-        ...(cancellationReason && { cancellationReason }),
-        ...(recoveryRequired && { recoveryRequired: { message: recoveryRequired.message } }),
-    };
-}
-
-export interface LegacySequenceApprovalProof {
-    parentPlanId: string;
-    parentRevision: string;
-    childPlanName: string;
-    child: ProjectPlanLifecycleResult;
-}
-
-/** Settle after the native Sequence transition confirms the complete decision. */
-export function settleSequenceOperationResult(
-    directory: string,
-    operationId: string,
-    legacy?: LegacySequenceApprovalProof,
-): void {
-    if (!hasSequenceOperationReceipt(directory, operationId)) return;
-    const { result, ...retained } = retainedSequenceOperationResult(directory, operationId);
-    const { workflowOutcome } = result;
-    if (
-        legacy &&
-        legacy.parentPlanId === retained.planId &&
-        legacy.parentRevision === result.revision &&
-        result.approvalAction === "run" &&
-        workflowOutcome?.outcome === "approved_execute" &&
-        !workflowOutcome.approval &&
-        workflowOutcome.planName === legacy.childPlanName &&
-        workflowOutcome.triageMeta?.planId === legacy.child.planId
-    ) {
-        const receipt = inspectOperationReceipt(directory, operationId, retained.planId, retained.digest);
-        if (receipt.status === "pending" || (receipt.status === "completed" && receipt.revision === result.revision)) {
-            workflowOutcome.approval = legacy.child;
-            writeJsonAtomically(operationReceiptResultPath(directory, operationId, "sequence-review-results"), {
-                ...retained,
-                result,
-            } satisfies SequenceOperationResult);
-        }
-    }
-    completeSequenceOperationReceipt(directory, operationId, retained, result.revision);
 }
 
 /** A share receipt settled by the Plan Server's durable deletion or expiry record. */

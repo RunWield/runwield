@@ -50,6 +50,7 @@ import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import {
     operationHash,
     projectPlanReviewApproval,
+    type SequenceReviewResult,
     type SharedPlanReviewActionResult,
 } from "@runwield/plans/operation-receipts";
 import type { ProjectStoreCommand, ProjectStoreReply } from "./project-service.ts";
@@ -1354,9 +1355,7 @@ export async function readManagedSequenceHandoff(cwd: string, planId: string, op
     return result.sequenceResult;
 }
 
-export async function applyManagedSequenceDecision(
-    options: SequenceReviewOptions,
-): Promise<import("./sequence-review.ts").SequenceReviewResult> {
+export async function applyManagedSequenceDecision(options: SequenceReviewOptions): Promise<SequenceReviewResult> {
     return await withManagedProjectConnection(async () => {
         const { planId, operationId } = await commitManagedSequenceDecision(options);
         const result = await readManagedSequenceHandoff(options.cwd, planId, operationId);
