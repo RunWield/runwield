@@ -100,7 +100,7 @@ import {
     type PlanDocumentView,
     type PreparedPlanDocumentEdit,
 } from "@runwield/plans/project-plan-documents";
-import { readPlanDocuments, savePlanDocument, savePlanProse } from "./documents.ts";
+import { readPlanDocuments, savePlanProse } from "./documents.ts";
 import { savePlanDefinition, type PlanDefinitionChanges } from "./definition.ts";
 import { recordProjectPlanEvent, recordManagedExecutionCheckpoint, type ManagedExecutionCheckpoint } from "./events.ts";
 import {
@@ -2068,12 +2068,15 @@ export class PreparedProjectStore {
                             } else if (command.kind === "edit-documents") {
                                 await projectPlanDocuments.forOwner(owner).savePlanDocumentBatch(command.edits);
                             } else if (command.kind === "save-document") {
-                                await savePlanDocument(
-                                    command.planId,
-                                    command.resource,
-                                    command.expectedRevision,
-                                    command.body,
-                                );
+                                const saved = await projectPlanDocuments
+                                    .forOwner(owner)
+                                    .savePlanDocument(
+                                        command.planId,
+                                        command.resource,
+                                        command.expectedRevision,
+                                        command.body,
+                                    );
+                                return { revision: saved.revision };
                             } else if (command.kind === "save-prose") {
                                 await savePlanProse(
                                     this.cwd,
