@@ -1,6 +1,12 @@
 /** Owner-private receipt recovery. The package catalog lock protects both intent and effect. */
 import type { ManualQaSectionAppend, ProjectPlanDocument } from "./store.ts";
 import type { ProjectStoreIdentity } from "@runwield/projects";
+import { normalizePlanId, type PlanId } from "@runwield/plan-storage-format";
+import { toolRegistry } from "@runwield/tools";
+import type { WorkflowControllerState, WorkflowWorktreeContext } from "./controller-state.ts";
+import type { PlanFrontMatter } from "./document.ts";
+import type { PlanApprovalAction, PlanReviewApproval } from "./lifecycle.ts";
+import type { SharedPlanReviewEvidence } from "./live-review.ts";
 import { localPackageLayout } from "./package-files.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
@@ -397,6 +403,122 @@ export function currentOperationReceiptResultPath(kind: OperationReceiptResult):
     const scope = operations.getStore();
     if (!scope) return undefined;
     return operationReceiptResultPath(scope.directory, scope.receipt.operationId, kind);
+}
+
+/** The owner result for an individual review, including details needed for local recovery. */
+export interface SharedPlanReviewActionResult {
+    approved: boolean;
+    conversationTurn?: boolean;
+    feedback?: string;
+    approvalAction?: PlanApprovalAction;
+    planId?: PlanId;
+    planAttrs?: PlanReviewApproval;
+    revision?: string;
+    recoveryRequired?: { message: string; entryIds: string[] };
+    cancellationReason?: "stale_plan_review";
+}
+
+/** Proof of the document and controller generations a retained checkout review may finish writing. */
+export interface RetainedReviewCommit {
+    path: string;
+    planId: string;
+    planName: string;
+    beforeRevision: string;
+    afterRevision: string;
+    markdown: string;
+    controllerRevision: number;
+    controllerState: WorkflowControllerState;
+    controllerRecovery?: WorkflowWorktreeContext;
+    worktreeId?: string;
+    reviewEvidence?: SharedPlanReviewEvidence;
+}
+
+/** Keep the saved approval fields needed to choose the next workflow action. */
+export function projectPlanReviewApproval(
+    attrs: Pick<PlanFrontMatter, keyof PlanReviewApproval>,
+): PlanReviewApproval | undefined {
+    const { status, classification, type, workKind, executionAgent, collaborationRecommendation, frontend } = attrs;
+    if (status !== "approved" || (classification !== "PROJECT" && classification !== "PLANNED_CHANGE"))
+        return undefined;
+    const normalizedWorkKind =
+        typeof workKind === "string" && toolRegistry.get("triage_report").normalizeWorkKind(workKind);
+    return {
+        status,
+        classification,
+        ...((type === "epic" || type === "sequence") && { type }),
+        ...(normalizedWorkKind && { workKind: normalizedWorkKind }),
+        ...((executionAgent === "engineer" || executionAgent === "frontend-engineer") && { executionAgent }),
+        ...((collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair") && {
+            collaborationRecommendation,
+        }),
+        ...(typeof frontend === "boolean" && { frontend }),
+    };
+}
+
+interface PlanReviewOperationResult {
+    result: SharedPlanReviewActionResult;
+    retained?: RetainedReviewCommit;
+}
+
+/** Stage the compact result and any checkout proof beside the active operation receipt. */
+export function retainPlanReviewOperationResult(
+    result: SharedPlanReviewActionResult,
+    retained?: RetainedReviewCommit,
+): void {
+    const path = currentOperationReceiptResultPath("plan-review-results");
+    if (path)
+        writeJsonAtomically(path, {
+            result: projectStoredPlanReviewResult(result),
+            ...(retained && { retained }),
+        } satisfies PlanReviewOperationResult);
+}
+
+/** Read checkout proof for the active operation so a retry can finish the same write. */
+export function readPendingRetainedReview(): PlanReviewOperationResult | undefined {
+    const path = currentOperationReceiptResultPath("plan-review-results");
+    return path ? readRetainedReviewCommit(path) : undefined;
+}
+
+/** Check whether an operation staged proof of a retained checkout write. */
+export function hasRetainedReviewCommit(directory: string, operationId: string): boolean {
+    return Boolean(readRetainedReviewCommit(operationReceiptResultPath(directory, operationId, "plan-review-results")));
+}
+
+function readRetainedReviewCommit(path: string): PlanReviewOperationResult | undefined {
+    if (!existsSync(path)) return undefined;
+    const operation: PlanReviewOperationResult = JSON.parse(readFileSync(path, "utf8"));
+    return operation.retained ? { ...operation, result: projectStoredPlanReviewResult(operation.result) } : undefined;
+}
+
+/** Replay a completed decision using the revision from its original receipt. */
+export function readPlanReviewOperationResult(
+    directory: string,
+    operationId: string,
+    planId: string,
+): SharedPlanReviewActionResult | undefined {
+    const receipt = inspectOperationReceipt(directory, operationId, planId);
+    if (receipt.status !== "completed") return undefined;
+    const path = operationReceiptResultPath(directory, operationId, "plan-review-results");
+    if (!existsSync(path)) return undefined;
+    const { result }: PlanReviewOperationResult = JSON.parse(readFileSync(path, "utf8"));
+    return {
+        ...projectStoredPlanReviewResult(result),
+        planId: normalizePlanId(planId),
+        revision: receipt.revision,
+    };
+}
+
+function projectStoredPlanReviewResult(result: SharedPlanReviewActionResult): SharedPlanReviewActionResult {
+    const { approved, conversationTurn, feedback, approvalAction, planAttrs, revision } = result;
+    const approval = approved && planAttrs && projectPlanReviewApproval(planAttrs);
+    return {
+        approved,
+        ...(conversationTurn !== undefined && { conversationTurn }),
+        ...(feedback !== undefined && { feedback }),
+        ...(approvalAction !== undefined && { approvalAction }),
+        ...(revision !== undefined && { revision }),
+        ...(approval && { planAttrs: approval }),
+    };
 }
 
 function verifyLegacyLifecycleDocument(directory: string, receipt: Receipt): void {

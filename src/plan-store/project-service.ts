@@ -108,8 +108,10 @@ import {
     operationDigest,
     operationHash,
     planOperationReceiptDirectory,
+    readPlanReviewOperationResult,
     runReceiptedOperation,
     type OperationOutcome,
+    type SharedPlanReviewActionResult,
 } from "@runwield/plans/operation-receipts";
 
 export interface ProjectStorePublicationSettlement extends PlanMutation {
@@ -722,7 +724,7 @@ export interface ProjectStoreReply {
         | ProjectStoreDocumentView
         | ProjectStoreDocument
         | (OperationOutcome & {
-              reviewResult?: import("./review.ts").SharedPlanReviewActionResult;
+              reviewResult?: SharedPlanReviewActionResult;
           })
         | ProjectStoreRecordingContext
         | ProjectStoreDeliverySources
@@ -1369,7 +1371,7 @@ export class PreparedProjectStore {
                                 return { revision: reviewed.revision };
                             },
                         );
-                        const reviewResult = (await import("./operation-results.ts")).readPlanReviewOperationResult(
+                        const reviewResult = readPlanReviewOperationResult(
                             directory,
                             command.operationId,
                             command.planId,

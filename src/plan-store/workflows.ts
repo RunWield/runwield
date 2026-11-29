@@ -24,8 +24,7 @@ import { continueImportedPackage } from "./legacy.ts";
 import { currentRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { withWorkRecordOwner, withoutWorkRecordOwner } from "../shared/work-records/owner.ts";
 import { journalPackageMetadataWrite } from "./transitions.ts";
-import { retainPlanReviewOperationResult } from "./operation-results.ts";
-import type { SharedPlanReviewActionResult } from "./review.ts";
+import { retainPlanReviewOperationResult, type SharedPlanReviewActionResult } from "@runwield/plans/operation-receipts";
 /** Explicit internal package authority. A scope propagates an admitted source through existing workflow owners. */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";

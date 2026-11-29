@@ -298,10 +298,12 @@ its original payload. A completed retry returns the saved result even after a la
 The public store and `plan_written` keep their create and revise methods. Local authoring and the legacy local
 save path use the same canonical write. [Authoring filesystem driver](../../packages/plans/project-plan-authoring.ts)
 
-Plans owns the canonical operation receipt files and validates the retained operation identity before completion. Today
-host code under `src/plan-store` writes typed command results, including `sequence-review-results/<operationId>.json`,
-and coordinates milestone capture and receipt settlement. The extraction moves these Plan transition steps behind the
-project-bound lifecycle. [Current operation results](../../src/plan-store/operation-results.ts)
+Plans owns the canonical operation receipt files and validates the retained operation identity before completion.
+The Plans filesystem driver stores individual review outcomes and the evidence used to resume interrupted writes in a
+retained checkout. It returns the original committed revision and the approval fields needed by the caller, including
+when reading older result files. The host still coordinates milestone capture and receipt settlement and writes Sequence
+results. [Individual review receipts](../../packages/plans/operation-receipts.ts) ·
+[Sequence results](../../src/plan-store/operation-results.ts)
 
 Plans also decides whether a change to reviewed text, definition, or family references reopens approval. Authoring,
 document edits, and history restore use the same comparison and commit the review update with the changed data.

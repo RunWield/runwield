@@ -24,7 +24,6 @@ export {
     applyPlanReviewForExecution,
     applySharedPlanReviewDecision,
     type SharedPlanReviewActionOptions,
-    type SharedPlanReviewActionResult,
     type SharedPlanReviewDecision,
 } from "../../plan-store/review.ts";
 export { capturePlanReviewInput, preparePlanReviewDocument } from "../../plan-store/review-snapshots.ts";

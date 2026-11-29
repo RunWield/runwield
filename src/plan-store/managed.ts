@@ -47,7 +47,11 @@ import {
     validateProjectStoreRequest,
 } from "../shared/remote/project-store-protocol.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { operationHash } from "@runwield/plans/operation-receipts";
+import {
+    operationHash,
+    projectPlanReviewApproval,
+    type SharedPlanReviewActionResult,
+} from "@runwield/plans/operation-receipts";
 import type { ProjectStoreCommand, ProjectStoreReply } from "./project-service.ts";
 import type { ManagedExecutionRecreationContext } from "./recovery.ts";
 import type { PlanExecutionReservation } from "./workflows.ts";
@@ -765,7 +769,7 @@ export async function captureManagedReview(
 }
 export async function applyManagedReview(
     options: import("./review.ts").SharedPlanReviewActionOptions,
-): Promise<import("./review.ts").SharedPlanReviewActionResult> {
+): Promise<SharedPlanReviewActionResult> {
     return await withManagedProjectConnection(async () => {
         if (!options.packageInput) throw new Error("Review requires its retained input.");
         if (!options.trustedClassification) throw new Error("Review classification is required.");
@@ -798,7 +802,6 @@ export async function applyManagedReview(
                 feedback: "Plan review evidence changed. Reopen the review.",
                 cancellationReason: "stale_plan_review",
             };
-        const { projectPlanReviewApproval } = await import("./operation-results.ts");
         const id = plans.identity.parse(planId) ?? undefined;
         if (committed.reviewResult) {
             const { approved, conversationTurn, feedback, approvalAction, planAttrs } = committed.reviewResult;
