@@ -29,6 +29,7 @@
     "packages/pi-ai/remote-model-composition.test.ts",
     "packages/plans/artifact-files.test.ts",
     "packages/plans/collaboration-lock.test.ts",
+    "packages/plans/collaboration-operation-receipts.test.ts",
     "packages/plans/execution-recovery.test.ts",
     "packages/plans/index.test.ts",
     "packages/plans/operation-receipts.test.ts",

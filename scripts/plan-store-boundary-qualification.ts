@@ -26,6 +26,10 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Check denial when collaboration metadata is incomplete and verify error redaction.",
         modules: ["packages/plans/collaboration-lock.ts"],
     },
+    "packages/plans/collaboration-operation-receipts.test.ts": {
+        reason: "Verifies private collaboration receipt compatibility and current owner writes.",
+        modules: ["packages/plans/collaboration-operation-receipts.ts", "packages/plans/operation-receipts.ts"],
+    },
     "packages/plans/execution-recovery.test.ts": {
         reason: "Verify scoped host recovery and replacement adoption against persisted attempt and checklist evidence.",
         modules: [

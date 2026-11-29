@@ -14,7 +14,10 @@ const collaborationLock = "packages/plans/collaboration-lock.ts";
 const projectPlanAuthoring = "packages/plans/project-plan-authoring.ts";
 const projectPlanDocuments = "packages/plans/project-plan-documents.ts";
 const packageStorage = "packages/plans/package-storage.ts";
-const operationReceipts = "packages/plans/operation-receipts.ts";
+const receiptDrivers = new Set([
+    "packages/plans/operation-receipts.ts",
+    "packages/plans/collaboration-operation-receipts.ts",
+]);
 const publicStoreErrors = new Set(["PlanNotFoundError", "StalePlanWriteError"]);
 const privateMembers = new Set([
     projectStoreSurface,
@@ -29,7 +32,7 @@ const privateMembers = new Set([
     "packages/plans/publication-files.ts",
     "packages/plans/package-files.ts",
     packageStorage,
-    operationReceipts,
+    ...receiptDrivers,
     collaborationLock,
     "packages/plans/share-attempt-journal.ts",
     "packages/plans/project-store-binding.ts",
@@ -500,7 +503,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                 message: `The Plans package cannot depend on an application module (${specifier}).`,
             });
-        if (file === publicSurface && target === operationReceipts && ts.isExportDeclaration(node.parent))
+        if (file === publicSurface && receiptDrivers.has(target) && ts.isExportDeclaration(node.parent))
             violations.push({
                 file,
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,

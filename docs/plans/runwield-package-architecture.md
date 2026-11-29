@@ -326,8 +326,11 @@ The existing share, pull, push, and unshare handlers keep their lock bypasses.
 
 Plans owns the filesystem journal for pending shares. The personal host binds it to an admitted Project, then uses
 `withAttempt(planId, run)` to retain or replay a share under one lock across both credential locations. Managed SSH
-recovery uses `settle(planId, receipt)` to clear only the matching attempt. The host still chooses where to store
-credentials and retains the share result. [Host journal contract](../../packages/plans/share-attempt-journal.ts)
+recovery uses `settle(planId, receipt)` to clear only the matching attempt. Plans stores managed collaboration results and
+network-effect evidence beside the existing operation receipts. The personal host chooses the credential location,
+executes the collaboration command, and applies any retained Plan mutation during recovery. It returns the saved result
+after the operation completes. A deleted or expired share returns its Plan ID and keeps the original request ID in
+owner storage for settlement. [Share attempt journal](../../packages/plans/share-attempt-journal.ts) · [Collaboration receipts](../../packages/plans/collaboration-operation-receipts.ts)
 
 ### Work Records
 

@@ -334,9 +334,9 @@ export interface ProjectStoreCollaborationResultRead {
     operationId: string;
 }
 export interface ProjectStoreCollaborationResult {
-    collaborationResult:
-        | import("./collaboration/operations.ts").CollaborationResult
-        | import("./operation-results.ts").GoneShareOperationResult;
+    collaborationResult: ReturnType<
+        typeof import("@runwield/plans/collaboration-operation-receipts").readCollaborationOperationResult
+    >;
 }
 export interface ProjectStoreShareIdentityRead {
     kind: "inspect-share-identity";
@@ -977,14 +977,12 @@ export class PreparedProjectStore {
                     };
                 if (command.kind === "read-collaboration-result")
                     return {
-                        collaborationResult: (await import("./operation-results.ts")).readCollaborationOperationResult(
-                            directory,
-                            command.operationId,
-                            owner.projectId,
-                        ),
+                        collaborationResult: (
+                            await import("@runwield/plans/collaboration-operation-receipts")
+                        ).readCollaborationOperationResult(directory, command.operationId, owner.projectId),
                     };
                 if (command.kind === "inspect-share-identity") {
-                    const receipts = await import("./operation-results.ts");
+                    const receipts = await import("@runwield/plans/collaboration-operation-receipts");
                     const result = receipts.inspectCollaborationOperationResult(directory, command.operationId);
                     const mutation = receipts.inspectCollaborationMutation(directory, command.operationId);
                     const planId =
@@ -1006,7 +1004,7 @@ export class PreparedProjectStore {
                             operationDigest(JSON.stringify({ binding: this.binding, command })),
                             owner.projectId,
                             async (recovering) => {
-                                const receipts = await import("./operation-results.ts");
+                                const receipts = await import("@runwield/plans/collaboration-operation-receipts");
                                 if (recovering) {
                                     const retained = receipts.inspectCollaborationOperationResult(
                                         directory,

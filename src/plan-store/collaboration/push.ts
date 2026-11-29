@@ -1,5 +1,9 @@
 import { projects } from "@runwield/projects";
-import { markCollaborationNetworkEffect, retainCollaborationMutation } from "../operation-results.ts";
+import {
+    type PushedPlanRevision as PlanPushResult,
+    markCollaborationNetworkEffect,
+    retainCollaborationMutation,
+} from "@runwield/plans/collaboration-operation-receipts";
 import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
 import { pushManagedPlan } from "../managed.ts";
 import { prepareCollaborationPlan as preparePlanWorkflow } from "./operations.ts";
@@ -33,6 +37,8 @@ import {
 } from "../../shared/collaboration/secrets.ts";
 import { collaborationPlanLocation as resolveWorkflowPlanLocation } from "./operations.ts";
 
+export type PushedPlanRevision = Awaited<ReturnType<typeof pushPlanRevision>>;
+
 interface PlansPushArgs {
     target?: string;
     planServer?: string;
@@ -45,16 +51,6 @@ export interface PushPlanRevisionOptions {
     cwd?: string;
     planServer?: string;
     projectSecrets?: boolean;
-}
-
-export interface PushedPlanRevision {
-    planName: string;
-    planId: string;
-    serverUrl: string;
-    spaceId: string;
-    previousRevision: number;
-    revision: number;
-    reviewerUrl: string;
 }
 
 interface WireRecord {
@@ -141,7 +137,7 @@ function redactedError(error: Error, secrets: string[]): string {
     return redactSecrets(error, secrets);
 }
 
-export async function pushPlanRevision(pushOptions: PushPlanRevisionOptions): Promise<PushedPlanRevision> {
+export async function pushPlanRevision(pushOptions: PushPlanRevisionOptions): Promise<PlanPushResult> {
     if (managedPersonalStoreActive()) return await pushManagedPlan(pushOptions);
     const cwd = pushOptions.cwd || getCwd();
     if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
@@ -274,7 +270,7 @@ export async function pushPlanRevision(pushOptions: PushPlanRevisionOptions): Pr
           })
         : "";
 
-    const acceptedResult: PushedPlanRevision = {
+    const acceptedResult: PlanPushResult = {
         planName,
         planId,
         serverUrl,
