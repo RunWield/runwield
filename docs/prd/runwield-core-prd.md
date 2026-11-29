@@ -1502,8 +1502,8 @@ after publication is an explicit user choice.
   remote `main`.
 - Given a completed Plan without workflow records, loading it recognizes delivery when Git shows its validated commit
   on its target branch.
-- Given a reviewed Epic that the user merged, reload verifies its checked commit on the final target before marking it
-  verified.
+- Given a reviewed Epic that the user merged, loading it by name verifies its checked commit on the final target
+  before marking it verified and generating its Work Record. Browsing the Plan picker leaves publication state alone.
 - Given publication succeeded and leftover files have lost their Git registration, cleanup saves the whole directory to
   a named folder and reports it.
 - Given a delivered Plan whose worktree is gone, restarting its Session continues follow-ups in the primary checkout.

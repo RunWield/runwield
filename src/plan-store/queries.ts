@@ -75,6 +75,15 @@ export async function listPlanDocuments(cwd: string): ReturnType<typeof import("
         ? await listManagedPlans(cwd, true)
         : await (await import("../plan-store.ts")).listPlanDocuments(cwd);
 }
+/** Read saved menu entries when the checkout has an admitted Plan store. */
+export async function listSavedPlanMenuDocuments(
+    cwd: string,
+    catalog?: Awaited<ReturnType<typeof listPlanDocuments>>,
+): Promise<Awaited<ReturnType<typeof listPlanDocuments>> | undefined> {
+    if (!managedPlanStoreActive() && inspectLocalHomeStore(cwd).kind !== "local") return undefined;
+    return catalog ?? (await listPlanDocuments(cwd));
+}
+
 /** Read the body for one menu entry without entering a workflow or resolving its execution checkout. */
 export async function readPlanMenuDocument(cwd: string, entry: Pick<PlanListEntry, "name" | "attrs">) {
     if (managedPlanStoreActive()) {

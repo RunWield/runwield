@@ -12,6 +12,7 @@ import {
     readPlanImportEvidence,
 } from "./plan-store/packages.ts";
 import { git } from "./shared/git-test-fixture.ts";
+import type { PlanImportCommitted } from "./plan-store/import-source.ts";
 import { admitProjectIdentity } from "./shared/project-identity.ts";
 
 async function family(root: string) {
@@ -201,7 +202,17 @@ test("explicitly linked clones share publication uniqueness without merging dist
             driver({ identity: linked.identity, command: "import", selection: join(two, "docs/plans") }),
         ]);
         equal(results.filter((result) => result.output.includes('"kind":"committed"')).length, 1);
-        equal(results.filter((result) => result.output.includes('"kind":"conflict"')).length, 1);
+        const skipped = results.find((result) => result.output.includes('"kind":"existing"'));
+        ok(skipped, JSON.stringify(results));
+        const { result: reported }: { result: PlanImportCommitted } = JSON.parse(
+            skipped.output.trim().split("\n").at(-1)!,
+        );
+        ok(reported.skipped, skipped.output);
+        deepEqual(reported.skipped.map(({ path }) => path.split("/").at(-1)).sort(), ["a.md", "b.md"]);
+        ok(
+            reported.skipped.every(({ reason }) => /already|conflict|collid/i.test(reason)),
+            skipped.output,
+        );
         equal((await listPlanPackages(first.identity)).packages.length, 2);
     } finally {
         await f.cleanup();

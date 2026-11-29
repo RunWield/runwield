@@ -25,15 +25,13 @@ import {
     archivePlan,
     ensurePlanIdentity,
     listPlanDocuments,
+    listSavedPlanMenuDocuments,
     readPlanMenuDocument,
     loadPlan,
     onboardExternalPlan,
     resolvePlan,
     resolveSiblingChildPlanDependencies,
 } from "../../plan-store/index.ts";
-import { inspectLocalHomeStore } from "../../plan-store/access.ts";
-import { managedPlanStoreActive } from "../../plan-store/managed.ts";
-import type { PlanListEntry } from "../../plan-store.ts";
 import { isPlanArchivePending, startBackgroundArchive } from "./archive-background.ts";
 import { decidePostPlanning } from "../../shared/workflow/decisions.ts";
 import { buildPlanningReReviewRequest, buildResumeRequest } from "./plan-presentation.ts";
@@ -136,8 +134,9 @@ export async function runLoadPlanCommand(
         return;
     }
 
-    let planCatalog: PlanListEntry[] | undefined;
+    let planCatalog: Awaited<ReturnType<typeof listPlanDocuments>> | undefined;
     let [planArg] = parsedArgs._.map(String);
+    const explicitlyLoaded = Boolean(planArg);
     if (!planArg) {
         if (options.uiAPI) {
             const clearEditor = () => {
@@ -300,8 +299,8 @@ export async function runLoadPlanCommand(
     let unresolvedLifecycleRecords: TransitionRecoveryRecord[] = [];
 
     try {
-        if (!epicReview && (managedPlanStoreActive() || inspectLocalHomeStore(projectRoot).kind === "local")) {
-            const catalog = planCatalog ?? (await listPlanDocuments(projectRoot));
+        const catalog = epicReview ? undefined : await listSavedPlanMenuDocuments(projectRoot, planCatalog);
+        if (catalog) {
             const entry = catalog.find(
                 (candidate) =>
                     (candidate.name === planArg || candidate.attrs.planId === planArg || candidate.path === planArg) &&
@@ -336,6 +335,7 @@ export async function runLoadPlanCommand(
                     runSlicerAgent,
                     loadChildPlan,
                     session,
+                    reconcilePublication: explicitlyLoaded,
                     savedChildren: catalog.filter((candidate) => candidate.attrs.parentPlan === plan.planName),
                     runAction,
                 });
@@ -674,6 +674,7 @@ export async function runLoadPlanCommand(
                 uiAPI,
                 runSlicerAgent,
                 loadChildPlan: loadAnotherPlan,
+                reconcilePublication: explicitlyLoaded,
                 session,
             }));
         if (epicResult === "architect_re_review") {

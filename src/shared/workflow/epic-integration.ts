@@ -113,7 +113,7 @@ export interface EpicDeliveryState {
 export interface EpicReconcileResult {
     state: EpicDeliveryState | null;
     /** The Epic status after reconciliation. */
-    status?: string;
+    status?: PlanFrontMatter["status"];
     /** The Epic is `implemented` with every child settled: the integration gate should run. */
     gateReady: boolean;
     /** Only unstarted integration repair drafts prevent strict readiness. */

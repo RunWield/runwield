@@ -22,7 +22,7 @@ import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../shared/work-records/mne
 import { defaultEpicBranchName, readLegacyEpicBranch } from "../../shared/workflow/epic-branch.ts";
 import { findTargetBranchPlansByParent } from "../../shared/workflow/planning-worktree.ts";
 import { TargetBranchSnapshotUnavailableError } from "../../shared/workflow/planning-target.ts";
-import { isIntegrationRepairChild } from "../../shared/workflow/epic-integration.ts";
+import { isIntegrationRepairChild, reconcileEpicDelivery } from "../../shared/workflow/epic-integration.ts";
 import { archiveEpicWithChildren } from "./plan-epic-archive.ts";
 import { readPlanMenuDocument, resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
@@ -61,6 +61,7 @@ export interface HandleEpicPlanOptions {
     runSlicerAgent: PlanSessionSurface["runSlicerAgent"];
     loadChildPlan: (childPlanName: string) => Promise<void>;
     session: PlanSessionSurface;
+    reconcilePublication?: boolean;
     savedChildren?: EpicChildPlan[];
     runAction?<T>(action: () => Promise<T>): Promise<T>;
 }
@@ -83,6 +84,7 @@ export async function handleEpicPlan({
     loadChildPlan,
     session,
     savedChildren,
+    reconcilePublication,
     runAction = (action) => action(),
 }: HandleEpicPlanOptions): Promise<
     "handled" | "archiving" | "continue" | "review" | "direct_review" | "architect_re_review"
@@ -90,6 +92,33 @@ export async function handleEpicPlan({
     if (!isProjectPlan(plan.attrs)) return "continue";
     projectPlanType(plan.attrs);
     const sequence = isSequencePlan(plan.attrs);
+
+    if (
+        reconcilePublication &&
+        !sequence &&
+        (plan.attrs.status === "reviewed" || plan.attrs.status === "validated") &&
+        plan.attrs.epicCompletionMode !== "done_enough" &&
+        plan.attrs.epicDeliveryTargetBranch &&
+        plan.attrs.validatedCommit
+    ) {
+        try {
+            await runAction(async () => {
+                const { status } = await reconcileEpicDelivery(projectRoot, plan.planName);
+                if (status) plan.attrs.status = status;
+                if (status === "verified") {
+                    const record = await autoGenerateWorkRecordForCompletedPlan({
+                        cwd: projectRoot,
+                        planName: plan.planName,
+                        mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                    });
+                    if (record.status === "failed") uiAPI.appendSystemMessage(record.message, true, "RunWield");
+                }
+            });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            uiAPI.appendSystemMessage(`Could not reconcile Epic publication: ${message}`, true, "RunWield");
+        }
+    }
 
     const canonical = savedChildren !== undefined || hasCanonicalPlanAccess();
     const legacyBranch = canonical ? "" : await readLegacyEpicBranch(projectRoot, plan.planName, plan.attrs);
