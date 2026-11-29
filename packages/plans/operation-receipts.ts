@@ -44,8 +44,7 @@ interface OperationScope {
     directory: string;
     receipt: Receipt;
     settlementRequired: boolean;
-    lifecycleDocumentRequired: boolean;
-    lifecycleDocument?: ProjectPlanDocument;
+    lifecycleCommitRequired: boolean;
 }
 const operations = new AsyncLocalStorage<OperationScope>();
 interface JsonFields {
@@ -142,7 +141,8 @@ export function recoverOperationEffect(directory: string, plans: string): void {
     }
     if (observed !== effect.beforeHash && observed !== effect.afterHash)
         throw new Error("Operation effect conflicts with the owner document; recovery remains pending.");
-    if (effect.receipt.lifecycleDocumentDigest) readLifecycleDocumentForReceipt(directory, effect.receipt);
+    // Older effects retain the original document hash. Verify that evidence before recovering them.
+    if (effect.receipt.lifecycleDocumentDigest) verifyLegacyLifecycleDocument(directory, effect.receipt);
     if (observed === effect.beforeHash) writeTextAtomically(effect.path, effect.after);
     writeJsonAtomically(receiptPath(directory, retained.operationId), effect.receipt);
     unlinkSync(path);
@@ -169,25 +169,23 @@ export function commitOperationEffect(
         (receipt.outcome.status !== "unstarted" && !(scope.settlementRequired && receipt.outcome.status === "pending"))
     )
         throw new Error("Operation cannot commit another effect.");
-    const document = scope.lifecycleDocument;
-    if (scope.lifecycleDocumentRequired && (!document || document.revision !== revision))
-        throw new Error("Lifecycle effect requires its committed document.");
-    const documentText = document && JSON.stringify(document);
+    const identity: { planId: string } = JSON.parse(identityPath === path ? after : readFileSync(identityPath, "utf8"));
+    if (!identity.planId) throw new Error("Operation effect has no Plan identity.");
+    if (scope.lifecycleCommitRequired && identity.planId !== receipt.planId)
+        throw new Error("Lifecycle effect belongs to a different Plan.");
     const completed: Receipt = {
         ...receipt,
-        ...(documentText && { lifecycleDocumentDigest: operationHash(documentText) }),
         outcome: {
             operationId: receipt.operationId,
             status: scope.settlementRequired ? "pending" : "completed",
             revision,
+            ...(scope.lifecycleCommitRequired ? { planId: receipt.planId } : {}),
             ...(recordId ? { recordId } : {}),
             ...(snapshot
                 ? { snapshotId: snapshot.inputId, snapshotDigest: snapshot.digest, attemptId: snapshot.attemptId }
                 : {}),
         },
     };
-    const identity: { planId: string } = JSON.parse(identityPath === path ? after : readFileSync(identityPath, "utf8"));
-    if (!identity.planId) throw new Error("Operation effect has no Plan identity.");
     const effect: Effect = {
         version: 1,
         identityPath,
@@ -200,11 +198,6 @@ export function commitOperationEffect(
     };
     if (new TextEncoder().encode(JSON.stringify(effect)).length > 16 * 1024 * 1024)
         throw new Error("Operation evidence exceeds its bound.");
-    if (documentText)
-        writeTextAtomically(
-            operationReceiptResultPath(scope.directory, receipt.operationId, "plan-lifecycle-documents"),
-            documentText,
-        );
     writeJsonAtomically(effectPath(scope.directory), effect);
     writeTextAtomically(path, after);
     writeJsonAtomically(receiptPath(scope.directory, receipt.operationId), completed);
@@ -246,7 +239,7 @@ export async function runReceiptedOperation(
     planId: string,
     action: (recovering: boolean) => Promise<OperationResult>,
     settlementRequired = false,
-    result?: "lifecycle-document",
+    result?: "lifecycle-commit",
 ): Promise<OperationOutcome> {
     return await runOperation(directory, operationId, digest, planId, action, settlementRequired, result);
 }
@@ -277,7 +270,7 @@ async function runOperation(
     target: string | AuthoringIdentity,
     action: (recovering: boolean, planId: string) => Promise<OperationResult>,
     settlementRequired = false,
-    result?: "lifecycle-document",
+    result?: "lifecycle-commit",
 ): Promise<OperationOutcome> {
     const authoring = typeof target !== "string";
     const planId = authoring ? target.existingPlanId : target;
@@ -294,7 +287,14 @@ async function runOperation(
         if (!prior) throw new Error("Reserved operation evidence is unavailable.");
     } else if (prior && !prior.registrationPending && (!authoring || prior.outcome.status !== "unstarted"))
         throw new Error("Operation reservation evidence is unavailable.");
-    if (prior?.outcome.status === "completed") return prior.outcome;
+    if (prior?.outcome.status === "completed") {
+        if (result === "lifecycle-commit") {
+            if (prior.outcome.planId !== undefined && prior.outcome.planId !== prior.planId)
+                throw new Error("Lifecycle receipt belongs to a different Plan.");
+            return { operationId, status: "completed", planId: prior.planId, revision: prior.outcome.revision };
+        }
+        return prior.outcome;
+    }
     if (prior && prior.outcome.status !== "unstarted" && !settlementRequired) return prior.outcome;
     const recovering = Boolean(prior && !prior.registrationPending);
     const receipt: Receipt =
@@ -317,13 +317,13 @@ async function runOperation(
         } satisfies Receipt);
     if (!reserved) writeJsonAtomically(reservation, { digest });
     if (!recovering) writeJsonAtomically(path, receipt);
-    const lifecycleDocumentRequired = result === "lifecycle-document";
-    const observed = await operations.run({ directory, receipt, settlementRequired, lifecycleDocumentRequired }, () =>
+    const lifecycleCommitRequired = result === "lifecycle-commit";
+    const observed = await operations.run({ directory, receipt, settlementRequired, lifecycleCommitRequired }, () =>
         action(recovering, receipt.planId),
     );
     const outcome = inspectOperationReceipt(directory, operationId);
     if (outcome.status === "unstarted" || (settlementRequired && outcome.status === "pending")) {
-        if (lifecycleDocumentRequired) throw new Error("Lifecycle operation did not commit its document.");
+        if (lifecycleCommitRequired) throw new Error("Lifecycle operation did not commit its Plan revision.");
         writeJsonAtomically(receiptPath(directory, operationId), {
             ...receipt,
             outcome: {
@@ -399,40 +399,14 @@ export function currentOperationReceiptResultPath(kind: OperationReceiptResult):
     return operationReceiptResultPath(scope.directory, scope.receipt.operationId, kind);
 }
 
-/** Snapshot the next generation only for the Plan named by a lifecycle command. */
-export function requiresLifecycleOperationDocument(planId: string): boolean {
-    const scope = operations.getStore();
-    return Boolean(scope?.lifecycleDocumentRequired && scope.receipt.planId === planId);
-}
-
-export function stageLifecycleOperationDocument(document: ProjectPlanDocument): void {
-    const scope = operations.getStore();
-    if (!scope?.lifecycleDocumentRequired || scope.receipt.planId !== document.planId)
-        throw new Error("Lifecycle document belongs to a different operation.");
-    scope.lifecycleDocument = document;
-}
-
-function readLifecycleDocumentForReceipt(directory: string, receipt: Receipt): ProjectPlanDocument | undefined {
+function verifyLegacyLifecycleDocument(directory: string, receipt: Receipt): void {
     const path = operationReceiptResultPath(directory, receipt.operationId, "plan-lifecycle-documents");
-    if (!receipt.lifecycleDocumentDigest && !existsSync(path)) return undefined;
     const serialized = readFileSync(path, "utf8");
-    if (receipt.lifecycleDocumentDigest && operationHash(serialized) !== receipt.lifecycleDocumentDigest)
+    if (operationHash(serialized) !== receipt.lifecycleDocumentDigest)
         throw new Error("Committed lifecycle document evidence changed.");
-    const document: ProjectPlanDocument = JSON.parse(serialized);
+    const document: Pick<ProjectPlanDocument, "planId" | "revision"> = JSON.parse(serialized);
     if (document.planId !== receipt.planId || document.revision !== receipt.outcome.revision)
         throw new Error("Committed lifecycle document does not match its receipt.");
-    return document;
-}
-
-export function readLifecycleOperationDocument(
-    directory: string,
-    operationId: string,
-    planId: string,
-): ProjectPlanDocument | undefined {
-    const receipt = readReceipt(directory, operationId);
-    if (!receipt || receipt.planId !== planId || receipt.outcome.status !== "completed")
-        throw new Error("Lifecycle operation has not committed.");
-    return readLifecycleDocumentForReceipt(directory, receipt);
 }
 
 /** A missing or invalid operation has no Sequence result to recover. */

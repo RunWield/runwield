@@ -1,15 +1,13 @@
-import type { ProjectStoreIdentity } from "@runwield/projects";
+import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { isRecoverableWorktreeStatus, isTerminalArchivableStatus, type PlanId } from "./format.ts";
-import type { ArchiveProjectPlan } from "./lifecycle.ts";
+import type { ArchiveProjectPlan, ProjectPlanLifecycleResult } from "./lifecycle.ts";
 import {
-    archivedPlanPackageMetadata,
     archivePlanPackage,
-    restoredPlanPackageMetadata,
+    packageWorkflowRevision,
     restorePlanPackage,
     withPlanPackageLocks,
 } from "./package-storage.ts";
-import { requiresLifecycleOperationDocument, stageLifecycleOperationDocument } from "./operation-receipts.ts";
-import { projectPlanDocumentFields, projectPlanFiles } from "./project-plan-files.ts";
+import { projectPlanFiles } from "./project-plan-files.ts";
 import { PlanNotFoundError, StalePlanWriteError } from "./store-errors.ts";
 
 interface ArchiveCatalogPlan extends Omit<ArchiveProjectPlan, "expectedRevision"> {
@@ -28,46 +26,57 @@ function requireObservedRevision(expected: string | undefined, actual: string): 
 
 /** Canonical catalog transitions keep source checks, history, and commit under the same Plan locks. */
 export const catalogPlanLifecycle = {
-    async archive(owner: ProjectStoreIdentity, planId: PlanId, options: ArchiveCatalogPlan) {
+    async archive(
+        owner: ProjectStoreIdentity,
+        planId: PlanId,
+        options: ArchiveCatalogPlan,
+    ): Promise<ProjectPlanLifecycleResult> {
         const files = projectPlanFiles.forOwner(owner);
         return await withPlanPackageLocks(owner, [planId], async () => {
-            const target = { planId };
-            const source = await files.readResource(target, undefined, true);
-            requireObservedRevision(options.expectedRevision, source.revision);
-            const worktreeStatus = options.abandonedWorktree ? "abandoned" : source.attrs.worktreeStatus;
-            if (isRecoverableWorktreeStatus(worktreeStatus))
-                throw new Error(`Cannot archive ${source.name}: worktreeStatus ${worktreeStatus} is recoverable.`);
-            if (!options.force && !isTerminalArchivableStatus(source.attrs.status))
-                throw new Error(`Cannot archive ${source.name} with status ${source.attrs.status} without --force.`);
-            const selected = await files.select(target);
-            const reason = options.reason || "";
-            const now = options.now ?? new Date().toISOString();
-            if (requiresLifecycleOperationDocument(planId)) {
-                const metadata = archivedPlanPackageMetadata(selected, reason, now);
-                stageLifecycleOperationDocument(
-                    await files.projectLifecycleGeneration({ ...selected, metadata }, planId),
-                );
+            const source = await files.select({ planId }, undefined, true);
+            if (source.metadata.archive && !source.metadata.archive.restoredAt) throw new PlanNotFoundError(planId);
+            const sourceRevision = packageWorkflowRevision(source);
+            requireObservedRevision(options.expectedRevision, sourceRevision);
+            const { name, definition, references, workflow } = source.metadata;
+            if (!projects.home.isOwner(owner) && references.legacyImport && !workflow?.legacySettlement) {
+                const { retained } = await files.selectLifecycleSource(planId);
+                if (retained) throw new Error(`Cannot archive ${name} before its original execution is settled.`);
             }
-            await archivePlanPackage(owner, planId, selected.metadata.revision, reason, now);
-            return { source, document: await files.readArchived(planId) };
+            const worktreeStatus = options.abandonedWorktree ? "abandoned" : await files.archiveWorktreeStatus(source);
+            if (isRecoverableWorktreeStatus(worktreeStatus))
+                throw new Error(`Cannot archive ${name}: worktreeStatus ${worktreeStatus} is recoverable.`);
+            if (!options.force && !isTerminalArchivableStatus(definition.status))
+                throw new Error(`Cannot archive ${name} with status ${definition.status} without --force.`);
+            const metadata = await archivePlanPackage(
+                owner,
+                planId,
+                source.metadata.revision,
+                options.reason || "",
+                options.now,
+                sourceRevision,
+            );
+            return { planId, revision: packageWorkflowRevision({ ...source, metadata }) };
         });
     },
-    async restore(owner: ProjectStoreIdentity, planId: PlanId, options: RestoreCatalogPlan) {
+    async restore(
+        owner: ProjectStoreIdentity,
+        planId: PlanId,
+        options: RestoreCatalogPlan,
+    ): Promise<ProjectPlanLifecycleResult> {
         const files = projectPlanFiles.forOwner(owner);
         return await withPlanPackageLocks(owner, [planId], async () => {
-            const target = { planId };
-            const source = await files.readArchivedResource(target);
-            if (!source) throw new PlanNotFoundError(planId);
-            requireObservedRevision(options.expectedRevision, source.revision);
-            const selected = await files.select(target);
-            const now = new Date().toISOString();
-            if (requiresLifecycleOperationDocument(planId)) {
-                const generation = { ...selected, metadata: restoredPlanPackageMetadata(selected.metadata, now) };
-                stageLifecycleOperationDocument(await files.projectLifecycleGeneration(generation, planId));
-            }
-            await restorePlanPackage(owner, planId, selected.metadata.revision, now);
-            const restored = await files.readResource(target, undefined, true);
-            return { source, restored, document: { ...projectPlanDocumentFields(restored), planId } };
+            const source = await files.select({ planId }, undefined, true);
+            if (!source.metadata.archive || source.metadata.archive.restoredAt) throw new PlanNotFoundError(planId);
+            const sourceRevision = packageWorkflowRevision(source);
+            requireObservedRevision(options.expectedRevision, sourceRevision);
+            const metadata = await restorePlanPackage(
+                owner,
+                planId,
+                source.metadata.revision,
+                undefined,
+                sourceRevision,
+            );
+            return { planId, revision: packageWorkflowRevision({ ...source, metadata }) };
         });
     },
 };

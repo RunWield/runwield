@@ -1,13 +1,24 @@
 import { test } from "node:test";
 import { deepEqual, equal, notEqual, ok, rejects } from "node:assert/strict";
 import { plans } from "@runwield/plans";
+import { projects } from "@runwield/projects";
+import { LaptopProjectStoreService } from "../remote/project-store-service.ts";
+import { ProjectStoreClient } from "../remote/project-store-client.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { packageFixture, read, tree } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
-import { capturePlanAccess, importPlans, openProjectPlanStore, withLocalPlanWorkflow } from "../../plan-store/index.ts";
-import { addEntry, updateEntry, getWorktreeRegistryPath } from "../worktree-registry.ts";
+import {
+    capturePlanAccess,
+    importPlans,
+    openProjectPlanLifecycle,
+    openProjectPlanStore,
+    withLocalPlanWorkflow,
+} from "../../plan-store/index.ts";
+import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
+import { addEntry, findById, updateEntry, getWorktreeRegistryPath } from "../worktree-registry.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { seedPlanController } from "../testing/plan-state-fixture.ts";
 
@@ -89,6 +100,141 @@ test("Project Plan reads see current retained execution bytes without updating t
     }
 });
 
+test("Project lifecycle uses the original live Plan revision and refuses to archive active work", async () => {
+    const fixture = await retainedFixture();
+    try {
+        const lifecycle = openProjectPlanLifecycle(fixture.identity.projectId, { admitted: fixture.identity });
+        const initial = await fixture.store.read(fixture.planId);
+        const original = await fs.readFile(fixture.checkoutPath, "utf8");
+        await fs.writeFile(fixture.checkoutPath, original.replace("# Original attempt", "# Live execution"));
+        const observed = await fixture.store.read(fixture.planId);
+        const canonical = await read(fixture.identity, fixture.planId);
+        const primary = await fs.readFile(fixture.source, "utf8");
+        await rejects(
+            lifecycle.applyEvent(fixture.planId, { event: "plan_held", expectedRevision: initial.revision }),
+            StalePlanWriteError,
+        );
+        const held = await lifecycle.applyEvent(fixture.planId, {
+            event: "plan_held",
+            expectedRevision: observed.revision,
+            details: { holdReason: "Wait for the dependency." },
+        });
+        const live = await fixture.store.read(fixture.planId);
+        equal(live.attrs.status, "on_hold");
+        equal(live.attrs.worktreeId, "original-attempt");
+        equal(live.body, "# Live execution\n");
+        deepEqual(held, { planId: fixture.planId, revision: live.revision });
+        await rejects(
+            lifecycle.archive(fixture.planId, { expectedRevision: held.revision, force: true }),
+            /recoverable/,
+        );
+        await rejects(fixture.store.readArchived(fixture.planId));
+        deepEqual((await read(fixture.identity, fixture.planId)).metadata, canonical.metadata);
+        equal(await fs.readFile(fixture.source, "utf8"), primary);
+        equal((await fixture.store.read(fixture.planId)).revision, held.revision);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("the local laptop owner and its managed endpoint enforce the original execution archive guard", async () => {
+    const fixture = await retainedFixture();
+    try {
+        const { projectId, repositoryId } = fixture.identity;
+        const owner = projects.home.inspect(projectId, repositoryId);
+        const store = openProjectPlanStore(projectId, { admitted: owner });
+        const lifecycle = openProjectPlanLifecycle(projectId, { admitted: owner });
+        const current = await store.read(fixture.planId);
+        await rejects(
+            lifecycle.archive(fixture.planId, { expectedRevision: current.revision, force: true }),
+            /original execution is settled/,
+        );
+        const service = new LaptopProjectStoreService(owner);
+        const client = new ProjectStoreClient(
+            ({ body }) =>
+                service.handle(new Request("http://localhost/project-store", { method: "POST", body }), () => true),
+            service.binding,
+        );
+        const command = {
+            kind: "archive-plan" as const,
+            operationId: crypto.randomUUID(),
+            planId: fixture.planId,
+            expectedRevision: current.revision,
+            reason: "",
+            force: true,
+            now: "",
+        };
+        await rejects(client.execute(command), /refused \(409\)/);
+        await rejects(
+            client.execute({ ...command, planId: "missing-plan", operationId: crypto.randomUUID() }),
+            PlanNotFoundError,
+        );
+        deepEqual(await store.read(fixture.planId), current);
+
+        // Retain the managed owner's abandonment proof independently of the canonical package.
+        await updateEntry(fixture.root, "original-attempt", { status: "abandoned" });
+        const attempt = await findById(fixture.root, "original-attempt");
+        ok(attempt);
+        const key = createHash("sha256").update(`${fixture.identity.checkoutId}/${attempt.id}`).digest("hex");
+        const directory = join(
+            owner.executionAccountHome,
+            ".wld",
+            "projects",
+            projectId,
+            "internal",
+            "retained-executions",
+            repositoryId,
+            key,
+        );
+        await fs.mkdir(directory, { recursive: true });
+        const binding = {
+            projectId,
+            repositoryId,
+            planId: fixture.planId,
+            planName: attempt.planName,
+            personalOwner: owner.personalOwner.identity,
+        };
+        await fs.writeFile(
+            join(directory, "binding.json"),
+            JSON.stringify({
+                ...binding,
+                version: 1,
+                transferId: crypto.randomUUID(),
+                checkoutId: fixture.identity.checkoutId,
+                attempt,
+            }),
+        );
+        await fs.writeFile(
+            join(directory, "controller.json"),
+            JSON.stringify({
+                version: 1,
+                revision: 1,
+                planId: fixture.planId,
+                planName: attempt.planName,
+                state: {},
+            }),
+        );
+        await fs.writeFile(
+            join(directory, "abandonment.json"),
+            JSON.stringify({
+                planId: fixture.planId,
+                proof: { request: { ...binding, attemptId: attempt.id, purpose: "abandoned" }, entry: attempt },
+            }),
+        );
+        const archived = await client.execute(command);
+        ok("revision" in archived.result && archived.result.revision);
+        equal((await store.readArchived(fixture.planId)).revision, archived.result.revision);
+        const restored = await lifecycle.restore(fixture.planId, archived.result.revision);
+        const directArchive = await lifecycle.archive(fixture.planId, {
+            expectedRevision: restored.revision,
+            force: true,
+        });
+        equal((await store.readArchived(fixture.planId)).revision, directArchive.revision);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 test("Project Plan reads can use the verified original branch without recreating a missing checkout", async () => {
     const fixture = await retainedFixture();
     try {
@@ -133,6 +279,12 @@ test("imported active attempt continues its recorded owner and abandoned settlem
             ok(capturePlanAccess());
             equal((await loadPlan(fixture.root, "active"))?.body, "# Original attempt\n");
         });
+        const lifecycle = openProjectPlanLifecycle(fixture.identity.projectId, { admitted: fixture.identity });
+        const current = await fixture.store.read(fixture.planId);
+        const archived = await lifecycle.archive(fixture.planId, { expectedRevision: current.revision, force: true });
+        const archivedPlan = await fixture.store.readArchived(fixture.planId);
+        deepEqual(archived, { planId: fixture.planId, revision: archivedPlan.revision });
+        equal(archivedPlan.body, current.body);
     } finally {
         await fixture.cleanup();
     }

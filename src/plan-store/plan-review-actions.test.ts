@@ -693,7 +693,7 @@ for (const reviewText of [
                     },
                 });
                 assertEquals(result.approved, true);
-                assertEquals(result.planAttrs?.planId, "review-plan-id");
+                assertEquals(result.planAttrs?.status, "approved");
                 assertEquals((await loadPlan(fixture.dir, "plan"))?.attrs.planId, "review-plan-id");
             } finally {
                 await fsRm(fixture.dir, { recursive: true });

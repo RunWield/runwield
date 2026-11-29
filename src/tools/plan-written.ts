@@ -12,7 +12,7 @@ import {
     canonicalizeStoredPlanName,
 } from "@runwield/plans/format";
 import {
-    applyObservedPlanEvent,
+    applyObservedPlanEventCommit,
     observeCheckoutPlan,
     prepareSequenceReviewPresentation,
     snapshotSequenceReviewPresentation,
@@ -41,7 +41,11 @@ import { type AgentToolResult, defineTool } from "@earendil-works/pi-coding-agen
 import { toolRegistry, type PlanWrittenExecutionPolicy } from "@runwield/tools";
 import { CLI_BIN } from "../constants.ts";
 import { ensurePlanIdentity, planDocumentsForCheckout } from "../plan-store/index.ts";
-import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
+import {
+    loadPlanActionEvidence,
+    readApprovedExecutionEvidence,
+    SAVED_APPROVAL_CHANGED,
+} from "../shared/workflow/plan-actions.ts";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "../shared/workflow/plan-approval.ts";
 import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
 import {
@@ -352,7 +356,11 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 saveDefinition,
                 reopenReview,
             }: PlanSubmissionDocument) => {
-                const publishAcceptedPlanOutcome = (details: ToolResultDetails, images: ReviewImage[] = []) => {
+                const publishAcceptedPlanOutcome = (
+                    details: ToolResultDetails,
+                    images: ReviewImage[] = [],
+                    approval?: PlanWrittenEventPayload["approval"],
+                ) => {
                     if (!details.outcome) return;
                     if (details.outcome === "repair_required") return;
                     const eventPlanName = planWritten.normalizeName(details.planName);
@@ -370,6 +378,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                                 | "repair_required"
                                 | "no_call",
                             planName: eventPlanName,
+                            ...(approval && { approval }),
                             triageMeta: details.triageMeta,
                             feedback: details.feedback,
                             images,
@@ -695,8 +704,24 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                         });
                     }
                     const { sequence } = accepted;
-                    if (!sequence?.planAttrs) throw new Error("The lifecycle did not return the reviewed Sequence.");
                     const execute = accepted.approved && accepted.approvalAction === PLAN_APPROVAL_ACTIONS.RUN;
+                    const saved = accepted.approved && !execute;
+                    if (!saved && !sequence?.planAttrs)
+                        throw new Error("The lifecycle did not return the reviewed Sequence.");
+                    const approval = sequence?.approval;
+                    const handoffPlanName = saved ? planName : (sequence?.planName ?? planName);
+                    if (
+                        execute &&
+                        (!approval ||
+                            approval.planId !== sequence?.planId ||
+                            !(await readApprovedExecutionEvidence(reviewCwd, handoffPlanName, approval)))
+                    ) {
+                        return textResult(SAVED_APPROVAL_CHANGED, {
+                            outcome: "repair_required",
+                            planName,
+                            reason: "approved_plan_unavailable",
+                        });
+                    }
                     const outcome: PlanWrittenEventPayload = {
                         outcome: execute
                             ? "approved_execute"
@@ -705,12 +730,16 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                               : accepted.conversationTurn
                                 ? "conversation"
                                 : "feedback",
-                        planName: sequence.planName,
-                        triageMeta: sequence.planAttrs,
+                        planName: handoffPlanName,
+                        ...(approval && { approval }),
                         feedback: accepted.feedback,
-                        ...(sequence.images && { images: sequence.images }),
+                        ...(!saved &&
+                            sequence && {
+                                triageMeta: sequence.planAttrs,
+                                ...(sequence.images && { images: sequence.images }),
+                            }),
                     };
-                    if (execute) hostedSession.setWorkflowPlanName(sequence.planName);
+                    if (execute) hostedSession.setWorkflowPlanName(handoffPlanName);
                     try {
                         workflowEvents(hostedSession).publish({ toolCallId, kind: "plan_written", payload: outcome });
                     } catch (error) {
@@ -721,6 +750,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                             { outcome: "repair_required", planName, reason: "sequence_handoff_failed" },
                         );
                     }
+                    const { approval: _approval, ...result } = outcome;
                     return textResult(
                         accepted.approved
                             ? accepted.approvalAction === "run"
@@ -731,7 +761,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                                   planName,
                                   feedback: accepted.feedback,
                               }),
-                        { ...outcome, approvalAction: accepted.approvalAction },
+                        { ...result, approvalAction: accepted.approvalAction },
                         accepted.approved,
                     );
                 }
@@ -863,17 +893,36 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 if (reviewPlanAttrs.workKind === undefined || reviewPlanAttrs.workKind === null) {
                     delete reviewPlanAttrs.workKind;
                 }
-                const approvedBase: TriageMeta = { ...effectiveMeta, ...reviewPlanAttrs };
+                const approvedDecision = { ...effectiveMeta, ...reviewPlanAttrs };
+                const action = normalizePlanApprovalAction({
+                    classification: approvedDecision.classification,
+                    type: approvedDecision.type,
+                    action: reviewResult.approvalAction,
+                });
+                let approvedDefinition: TriageMeta | undefined;
+                if (action === PLAN_APPROVAL_ACTIONS.RUN && reviewResult.revision) {
+                    // Execution needs the approved affected paths to confirm local changes before starting.
+                    const savedApproval = await planDocumentsForCheckout(reviewCwd)
+                        .load(planName)
+                        .catch(() => null);
+                    if (
+                        !savedApproval ||
+                        savedApproval.revision !== reviewResult.revision ||
+                        savedApproval.attrs.planId !== boundPlanId
+                    ) {
+                        return textResult(
+                            `Plan "${planName}" was approved, but the approved revision is unavailable for execution. Open the saved Plan to continue.`,
+                            { outcome: "repair_required", planName, reason: "approved_plan_unavailable" },
+                        );
+                    }
+                    approvedDefinition = savedApproval.attrs;
+                }
+                const approvedBase = { ...approvedDecision, ...approvedDefinition, ...reviewPlanAttrs };
                 const approvedMeta: TriageMeta = {
                     ...approvedBase,
                     classification: approvedBase.classification ?? "PLANNED_CHANGE",
                     workKind: triageReport.normalizeWorkKind(approvedBase.workKind),
                 };
-                const action = normalizePlanApprovalAction({
-                    classification: approvedMeta.classification,
-                    type: approvedMeta.type,
-                    action: reviewResult.approvalAction,
-                });
 
                 const applyReadiness = async (event: "readiness_passed" | "epic_readiness_passed") => {
                     const observed = await observeCheckoutPlan(reviewCwd, {
@@ -881,7 +930,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                         attrs: { status: "approved", planId: boundPlanId },
                         revision: reviewResult.revision,
                     });
-                    await applyObservedPlanEvent(reviewCwd, observed, event);
+                    return await applyObservedPlanEventCommit(reviewCwd, observed, event);
                 };
 
                 if (approvedMeta.classification === "PROJECT") {
@@ -974,7 +1023,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                     );
                 }
 
-                await applyReadiness("readiness_passed");
+                const approval = await applyReadiness("readiness_passed");
                 await recordWorkflowMetricFn({
                     category: "planning",
                     event: "readiness_outcome",
@@ -1048,7 +1097,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                     triageMeta: approvedMeta,
                     ...reviewContextDetails(reviewResult),
                 };
-                publishAcceptedPlanOutcome(details, reviewResult.images);
+                publishAcceptedPlanOutcome(details, reviewResult.images, approval);
                 return textResult(
                     appendPlanAssociationFailure(`Plan "${planName}" approved for execution.${execFeedbackSuffix}`),
                     details,

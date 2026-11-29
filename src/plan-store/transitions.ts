@@ -1,3 +1,4 @@
+import { plans } from "@runwield/plans";
 import type { PackageWorkflowInput } from "@runwield/plans/store";
 import { settleSequenceOperationResult } from "./operation-results.ts";
 import { planOperationReceiptDirectory } from "@runwield/plans/operation-receipts";
@@ -1713,10 +1714,36 @@ export interface JournaledEffect {
 }
 
 function settleAcceptedSequenceReceipt(effects: JournaledEffect[]): void {
-    const operationId = effects.find((effect) => effect.effect === "sequence_review_accepted")?.proof?.toolCallId;
+    const accepted = effects.find((effect) => effect.effect === "sequence_review_accepted")?.proof;
+    const operationId = accepted?.toolCallId;
     const owner = currentPackageProject();
-    if (owner && typeof operationId === "string")
-        settleSequenceOperationResult(planOperationReceiptDirectory(owner), operationId);
+    if (!owner || typeof operationId !== "string") return;
+
+    const prepared = effects.findLast((effect) => effect.effect === "sequence_review_prepared")?.proof?.plans;
+    const members = accepted?.planIds;
+    const parent = Array.isArray(prepared) ? prepared[0] : undefined;
+    const child = Array.isArray(prepared) ? prepared[1] : undefined;
+    const childId = Array.isArray(members) && typeof members[1] === "string" && plans.identity.parse(members[1]);
+    const legacy =
+        parent &&
+        child &&
+        Array.isArray(members) &&
+        Array.isArray(prepared) &&
+        prepared.length === members.length &&
+        typeof members[0] === "string" &&
+        childId &&
+        typeof child.planName === "string" &&
+        typeof parent.afterRevision === "string" &&
+        typeof child.afterRevision === "string" &&
+        /^[0-9a-f]{64}$/.test(child.afterRevision)
+            ? {
+                  parentPlanId: members[0],
+                  parentRevision: parent.afterRevision,
+                  childPlanName: child.planName,
+                  child: { planId: childId, revision: child.afterRevision },
+              }
+            : undefined;
+    settleSequenceOperationResult(planOperationReceiptDirectory(owner), operationId, legacy);
 }
 
 /**
@@ -1896,6 +1923,15 @@ export async function reconcileTransitionRecoveryRecords(
                     resolvable: current.metadata.revision === source.expectedRevision,
                     reason: "the decision recorded no metadata write; current editor documents are preserved",
                 });
+                continue;
+            }
+            if (
+                operation?.startsWith("sequence_review_") &&
+                state === "committed" &&
+                Array.isArray(record.completedEffects)
+            ) {
+                if (apply) settleAcceptedSequenceReceipt(record.completedEffects);
+                reconciliations.push({ ...base, resolvable: true, reason: "Sequence decision committed" });
                 continue;
             }
             if (operation?.startsWith("sequence_review_") && writes?.length && state !== "committed") {

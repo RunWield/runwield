@@ -59,7 +59,9 @@ try {
         event: "readiness_passed",
         expectedRevision: approved.revision,
     });
-    equal(ready.attrs.status, "ready_for_work");
+    const readyPlan = await store.read(ready.planId);
+    equal(readyPlan.attrs.status, "ready_for_work");
+    equal(readyPlan.revision, ready.revision);
     equal((await store.read(alias.planId)).attrs.status, "draft");
     const archived = await lifecycle.archive(created.planId, { expectedRevision: ready.revision, force: true });
     await rejects(() => store.read(created.planId));
@@ -67,8 +69,13 @@ try {
     equal((await store.readArchived(created.planId)).body, edited.body);
     equal((await store.readArchived(alias.planId)).body, created.body);
     const restored = await lifecycle.restore(created.planId, archived.revision);
-    equal(restored.body, edited.body);
-    equal((await restoreSavedPlan(input.cwd, alias.name)).attrs.planId, alias.planId);
+    const restoredPlan = await store.read(restored.planId);
+    equal(restoredPlan.body, edited.body);
+    equal(restoredPlan.revision, restored.revision);
+    const restoredAlias = await restoreSavedPlan(input.cwd, alias.name);
+    equal(restoredAlias.attrs.planId, alias.planId);
+    ok(restoredAlias.attrs.restoredAt);
+    ok(restoredAlias.attrs.restoredFromPath);
     equal((await store.read(alias.planId)).body, created.body);
     await recordPlanEvent({
         cwd: input.cwd,

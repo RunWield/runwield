@@ -179,6 +179,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "src/plan-store/review.ts",
             "src/plan-store/review-snapshots.ts",
             "src/plan-store/sequence-review.ts",
+            "src/plan-store/project-lifecycle.ts",
         ],
     },
     "src/shared/testing/plan-state-fixture.ts": {

@@ -4,6 +4,7 @@ import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture
 
 import {
     openPlanLifecycleForCheckout,
+    openPlanStoreForCheckout,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
     renamePlan,
@@ -31,6 +32,7 @@ import {
     primaryPlanApprovalActionForClassification,
 } from "../shared/workflow/plan-approval.ts";
 import { isEpicPlan, isProjectPlan, isSequencePlan, projectPlanType } from "@runwield/plans/format";
+import { plans } from "@runwield/plans";
 import { createPlanWrittenTool } from "../tools/plan-written.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 
@@ -252,41 +254,82 @@ test("Sibling Plan ID dependency survives a child rename", async () => {
     }
 });
 
-test("plan_written reviews all Sequence tabs and dispatches the first child without Slicer", async () => {
-    const { cwd, hostedSession } = await setup();
-    try {
-        hostedSession.setInteractionAdapter({
-            requestInteraction: (request) => {
-                const documents = request._meta?.sequenceDocuments as Awaited<ReturnType<typeof prepareSequenceReview>>;
-                assertEquals(documents.length, 3);
-                return Promise.resolve({
-                    outcome: "accepted",
-                    _meta: {
+for (const reapprove of [false, true]) {
+    test(`plan_written ${reapprove ? "skips a later child approval" : "dispatches a Sequence child by committed revision"}`, async () => {
+        const { cwd, hostedSession } = await setup();
+        try {
+            hostedSession.setInteractionAdapter({
+                requestInteraction: async (request) => {
+                    const documents = request._meta?.sequenceDocuments;
+                    const displayedVersion = request._meta?.displayedVersion;
+                    assertExists(documents);
+                    assertExists(displayedVersion);
+                    assertEquals(documents.length, 3);
+                    const sequenceDecision = {
                         approved: true,
-                        sequenceDecision: {
-                            approved: true,
-                            approvalAction: "run",
-                            documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
-                        },
-                    },
-                });
-            },
-        });
-        const tool = createPlanWrittenTool({ hostedSession });
-        const result = await tool.execute(
-            "tool-review",
-            { planName: "sequence", plans: [{ planName: "sequence/index" }, { planName: "sequence/search" }] },
-            undefined,
-            undefined,
-            {} as ExtensionToolContext,
-        );
-        assertEquals((result.details as ToolOutcome).outcome, "approved_execute");
-        assertEquals((result.details as ToolOutcome).planName, "sequence/index");
-        assertEquals(workflowEvents(hostedSession).pending().length, 1);
-    } finally {
-        await fsRm(cwd, { recursive: true });
-    }
-});
+                        approvalAction: "run" as const,
+                        documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
+                    };
+                    if (reapprove) {
+                        const lifecycle = openPlanLifecycleForCheckout(cwd)!;
+                        const store = openPlanStoreForCheckout(cwd)!;
+                        const childId = plans.identity.parse(documents[1].planId)!;
+                        const original = await lifecycle.applyEvent(displayedVersion.planId, {
+                            ...sequenceDecision,
+                            event: "review_approved",
+                            displayedVersion,
+                        });
+                        assertEquals(original.approved, true);
+                        const ready = await store.read(childId);
+                        await store.editBody(childId, {
+                            body: "# Revised first child\n",
+                            expectedRevision: ready.revision,
+                        });
+                        const revised = await prepareSequenceReviewPresentation(cwd, "sequence");
+                        const version = await prepareSequenceReviewVersion(cwd, "sequence", revised);
+                        const latest = await lifecycle.applyEvent(version.planId, {
+                            ...sequenceDecision,
+                            event: "review_approved",
+                            displayedVersion: version,
+                            documents: revised.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
+                        });
+                        assertEquals(latest.approved, true);
+                        const reapproved = await store.read(childId);
+                        assertEquals(reapproved.revision === ready.revision, false);
+                        assertEquals(reapproved.attrs.status, "ready_for_work");
+                    }
+                    return { outcome: "accepted", _meta: { approved: true, sequenceDecision } };
+                },
+            });
+            const tool = createPlanWrittenTool({ hostedSession });
+            const result = await tool.execute(
+                "tool-review",
+                { planName: "sequence", plans: [{ planName: "sequence/index" }, { planName: "sequence/search" }] },
+                undefined,
+                undefined,
+                {} as ExtensionToolContext,
+            );
+            const events = workflowEvents(hostedSession).pending();
+            if (reapprove) {
+                assertEquals((result.details as ToolOutcome).outcome, "repair_required");
+                const [text] = result.content;
+                if (text.type !== "text") throw new Error("Missing approval acknowledgement.");
+                assertStringIncludes(text.text, "Plan approval was saved.");
+                assertEquals(events.length, 0);
+                return;
+            }
+            assertEquals((result.details as ToolOutcome).outcome, "approved_execute");
+            assertEquals((result.details as ToolOutcome).planName, "sequence/index");
+            assertEquals(events.length, 1);
+            const child = await loadPlan(cwd, "sequence/index");
+            assertExists(child);
+            const payload = events[0].payload as PlanWrittenEventPayload;
+            assertEquals(payload.approval, { planId: child.attrs.planId, revision: child.revision });
+        } finally {
+            await fsRm(cwd, { recursive: true });
+        }
+    });
+}
 
 interface ToolOutcome {
     outcome?: string;

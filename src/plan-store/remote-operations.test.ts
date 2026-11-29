@@ -1,5 +1,6 @@
 import { authenticatedProjectStoreRequest } from "../shared/remote/project-store-request.ts";
 import { workRecords } from "@runwield/plans/work-records";
+import { plans } from "@runwield/plans";
 import { openNativeFileLock } from "@runwield/resources/fs";
 import { planOperationReceiptDirectory } from "@runwield/plans/operation-receipts";
 import { workRecordFiles } from "@runwield/plans/work-record-files";
@@ -17,9 +18,11 @@ import { randomUUID, createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { readFile, writeFile, unlink, mkdir, mkdtemp, rm, rename, symlink, stat, utimes } from "node:fs/promises";
 import { PreparedProjectStore, authorLocalPlan, savePlanProse, type ProjectStoreReply } from "./index.ts";
-import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
+import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
+import { PROJECT_STORE_MAX_BYTES, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
+import { LaptopProjectStoreService } from "../shared/remote/project-store-service.ts";
 import type { SharedPlan } from "@runwield/plans/sharing";
-import { PlanNotFoundError, type ProjectPlanDocument } from "@runwield/plans/store";
+import { PlanNotFoundError, StalePlanWriteError, type ProjectPlanDocument } from "@runwield/plans/store";
 import type { ProjectStoreRequest } from "../shared/remote/project-store-protocol.ts";
 import { ProjectStoreClient } from "../shared/remote/project-store-client.ts";
 import type { composedRemoteFixture } from "../shared/remote/composed-store-fixture.ts";
@@ -81,14 +84,28 @@ test("a lost receipt is reconciled before a later local edit and original retrie
     }
 });
 
-for (const wire of ["current", "legacy"] as const) {
+function connectPreparedStore(owner: LaptopProjectStoreService): ProjectStoreClient {
+    return new ProjectStoreClient(
+        ({ body }) => owner.handle(new Request("http://localhost/project-store", { method: "POST", body }), () => true),
+        owner.binding,
+    );
+}
+
+for (const wire of ["current", "legacy", "no worktree"] as const) {
     test(`a managed live review with ${wire} evidence replays its receipt after a newer Plan generation`, async () => {
         const fixture = await packageFixture();
         try {
-            await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
+            const summary = wire === "current" ? "Detailed Plan requirements. ".repeat(40_000) : undefined;
+            await authorLocalPlan(fixture.root, {
+                planName: "proposal",
+                contextMarkdown: "# Before\n",
+                ...(summary && { definition: { summary } }),
+            });
             const before = await loadPlan(fixture.root, "proposal");
             ok(before?.attrs.planId);
             const owner = new PreparedProjectStore(fixture.root);
+            const client = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
+            if (summary) await rejects(client.execute({ kind: "plan-resource", planId: before.attrs.planId }), /413/);
             const capture = await owner.execute({
                 kind: "capture-review",
                 planId: before.attrs.planId,
@@ -103,7 +120,7 @@ for (const wire of ["current", "legacy"] as const) {
                 sourceStatus: before.attrs.status,
                 sourceMarkdown: before.markdown,
                 controllerRevision: wire === "current" ? before.controllerRevision : null,
-                sourceWorktree: { kind: "none" as const },
+                ...(wire !== "no worktree" && { sourceWorktree: { kind: "none" as const } }),
                 input: capture.result.reviewInput,
                 decision: { approved: true, approvalAction: "later" as const, plan: "# Reviewed\n" },
                 classification: "PLANNED_CHANGE" as const,
@@ -111,11 +128,36 @@ for (const wire of ["current", "legacy"] as const) {
             };
             const request = { binding: owner.binding, command };
             validateProjectStoreRequest(request);
-            const first = await owner.execute(command);
+            if (wire === "current") {
+                const sourceWorktree = {
+                    kind: "attempt",
+                    id: randomUUID(),
+                    planId: command.planId,
+                    status: "active",
+                    branch: "worktree/proposal",
+                    baseBranch: "main",
+                    baseRef: "refs/heads/main",
+                    baseCommit: "a".repeat(40),
+                } satisfies PlanWorktreeExpectation;
+                validateProjectStoreRequest({ ...request, command: { ...command, sourceWorktree } });
+                throws(
+                    () =>
+                        validateProjectStoreRequest({
+                            ...request,
+                            command: { ...command, sourceWorktree: { ...sourceWorktree, planId: randomUUID() } },
+                        }),
+                    /Invalid reviewed worktree evidence/,
+                );
+            }
+            const first = await client.execute(command);
             validateProjectStoreReply(first, request);
-            ok("reviewResult" in first.result && first.result.reviewResult?.approved && first.result.revision);
+            ok("status" in first.result && first.result.status === "completed" && first.result.revision);
+            ok("reviewResult" in first.result && first.result.reviewResult?.approved);
+            equal(first.result.reviewResult.planId, command.planId);
+            deepEqual(first.result.reviewResult.planAttrs, { status: "approved", classification: "PLANNED_CHANGE" });
+            equal((await loadPlan(fixture.root, "proposal"))?.body, "# Reviewed\n");
             await savePlanProse(fixture.root, "proposal", "# External later edit\n", first.result.revision);
-            deepEqual(await new PreparedProjectStore(fixture.root).execute(command), first);
+            deepEqual(await connectPreparedStore(new LaptopProjectStoreService(fixture.root)).execute(command), first);
             await rejects(owner.execute({ ...command, operationId: randomUUID() }), /changed|review/i);
             equal((await loadPlan(fixture.root, "proposal"))?.body, "# External later edit\n");
         } finally {
@@ -134,6 +176,63 @@ test("an ordinary managed review approves its unchanged displayed source", async
             deepEqual(JSON.parse(await fixture.run("managed-live-review")), { approved: true });
             equal((await loadPlan(fixture.root, "repeatable"))?.attrs.status, "approved");
         } finally {
+            await fixture.cleanup();
+        }
+    });
+});
+
+test("public managed review replays a legacy revision-only reply with the original approved policy", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    await withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        const requests: ProjectStoreRequest[] = [];
+        let committedRevision: string | undefined;
+        const proxy = Bun.serve({
+            port: 0,
+            hostname: "127.0.0.1",
+            async fetch(request) {
+                const path = new URL(request.url).pathname;
+                const upstream = new Request(new URL(path, fixture.endpoint), request);
+                if (path !== "/project-store") return await fetch(upstream);
+                const payload: ProjectStoreRequest = await upstream.clone().json();
+                if (payload.command.kind !== "review-decision") return await fetch(upstream);
+                const response = await fetch(upstream);
+                if (!response.ok) return response;
+                requests.push(payload);
+                const reply: ProjectStoreReply = await response.json();
+                ok("status" in reply.result && reply.result.status === "completed" && reply.result.revision);
+                if (requests.length === 1) {
+                    committedRevision = reply.result.revision;
+                    const { client } = await connectAuthoringOwner(fixture);
+                    await client.execute({
+                        kind: "save-definition",
+                        operationId: randomUUID(),
+                        planId: payload.command.planId,
+                        expectedRevision: committedRevision,
+                        changes: { executionAgent: "engineer", collaborationRecommendation: "autonomous" },
+                    });
+                    return new Response(null, { status: 503 });
+                }
+                const { reviewResult: _reviewResult, planId: _planId, ...legacyResult } = reply.result;
+                return Response.json({ binding: reply.binding, result: legacyResult });
+            },
+        });
+        try {
+            const planId = await fixture.run("managed-author");
+            const reviewed = JSON.parse(await fixture.run("managed-live-review-retry", proxy.port));
+            const latest = await loadPlan(fixture.root, "repeatable");
+            ok(committedRevision && latest && latest.revision !== committedRevision);
+            equal(latest.attrs.executionAgent, "engineer");
+            equal(latest.attrs.collaborationRecommendation, "autonomous");
+            equal(reviewed.approved, true);
+            equal(reviewed.planId, planId);
+            equal(reviewed.revision, committedRevision);
+            equal(reviewed.planAttrs.executionAgent, "frontend-engineer");
+            equal(reviewed.planAttrs.collaborationRecommendation, "pair");
+            deepEqual(requests, [requests[0], requests[0]]);
+        } finally {
+            proxy.stop(true);
             await fixture.cleanup();
         }
     });
@@ -323,7 +422,109 @@ test("definition and lifecycle commands preserve owner policy and reject protect
     }
 });
 
-test("a failed lifecycle snapshot write leaves the Plan unchanged and the same command retryable", async () => {
+test("large Plans archive, restore, and replay over the unchanged managed reply limit", async () => {
+    const fixture = await packageFixture();
+    try {
+        const service = new LaptopProjectStoreService(fixture.root);
+        const client = connectPreparedStore(service);
+        const body = `# Original Plan\n\n${"Plan history and requirements. ".repeat(38_000)}\n`;
+        ok(Buffer.byteLength(body) > PROJECT_STORE_MAX_BYTES);
+        const { planId, revision } = await new PreparedProjectStore(fixture.root).author({
+            planName: "proposal",
+            contextMarkdown: body,
+        });
+        await rejects(client.execute({ kind: "plan-resource", planId }), /refused \(413\)/);
+        const event = {
+            kind: "record-event" as const,
+            operationId: randomUUID(),
+            planId,
+            expectedRevision: revision,
+            event: "review_approved" as const,
+        };
+        const committedEvent = await client.execute(event);
+        ok("status" in committedEvent.result && committedEvent.result.revision);
+        deepEqual(Object.keys(committedEvent.result).sort(), ["operationId", "planId", "revision", "status"]);
+        const approved = (await loadPlan(fixture.root, "proposal"))!;
+        equal(approved.attrs.status, "approved");
+        equal(approved.revision, committedEvent.result.revision);
+        const archive = {
+            kind: "archive-plan" as const,
+            operationId: randomUUID(),
+            planId,
+            expectedRevision: committedEvent.result.revision,
+            reason: "Owner decision",
+            force: true,
+            now: "2026-11-01T00:00:00.000Z",
+        };
+        await rejects(
+            client.execute({ ...archive, operationId: randomUUID(), expectedRevision: revision }),
+            (error) =>
+                error instanceof StalePlanWriteError &&
+                "revision" in committedEvent.result &&
+                error.currentRevision === committedEvent.result.revision,
+        );
+        const directory = planOperationReceiptDirectory(fixture.identity);
+        const obsoleteSnapshot = join(directory, "plan-lifecycle-documents", `${archive.operationId}.json`);
+        await mkdir(obsoleteSnapshot, { recursive: true });
+        const committedArchive = await client.execute(archive);
+        ok("status" in committedArchive.result && committedArchive.result.revision);
+        deepEqual(Object.keys(committedArchive.result).sort(), ["operationId", "planId", "revision", "status"]);
+        await rejects(
+            client.execute({ ...event, operationId: randomUUID(), expectedRevision: committedArchive.result.revision }),
+            PlanNotFoundError,
+        );
+        await rejects(client.execute({ ...event, operationId: randomUUID(), planId: randomUUID() }), PlanNotFoundError);
+        deepEqual(await client.execute(event), committedEvent);
+        const history = await client.execute({ kind: "list-history", planId, offset: 0, snapshot: "" });
+        ok("historyPage" in history.result);
+        ok(
+            parseHistoryList(history.result.historyPage.text, planId).milestones.some(
+                ({ milestone }) => milestone === "archived",
+            ),
+        );
+        // Older clients used a separate archived rename command before requesting restore.
+        const rename = {
+            kind: "rename-plan" as const,
+            operationId: randomUUID(),
+            planId,
+            expectedRevision: committedArchive.result.revision,
+            name: "renamed-proposal",
+        };
+        const committedRename = await client.execute(rename);
+        ok("status" in committedRename.result && committedRename.result.revision);
+        const restore = {
+            kind: "restore-plan" as const,
+            operationId: randomUUID(),
+            planId,
+            expectedRevision: committedRename.result.revision,
+        };
+        const restoreWithName = { ...restore, name: "unexpected" };
+        throws(
+            () => validateProjectStoreRequest({ binding: service.binding, command: restoreWithName }),
+            /Unsupported store operation or fields/,
+        );
+        const committedRestore = await client.execute(restore);
+        ok("status" in committedRestore.result && committedRestore.result.revision);
+        deepEqual(Object.keys(committedRestore.result).sort(), ["operationId", "planId", "revision", "status"]);
+        const restored = (await loadPlan(fixture.root, rename.name))!;
+        equal(restored.body, body);
+        equal(restored.revision, committedRestore.result.revision);
+        ok(restored.attrs.restoredAt);
+
+        await savePlanProse(fixture.root, rename.name, "# Later Plan\n", restored.revision);
+        const reopened = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
+        deepEqual(await reopened.execute(event), committedEvent);
+        deepEqual(await reopened.execute(archive), committedArchive);
+        await rejects(reopened.execute({ ...archive, reason: "Different intent" }), /refused \(409\)/);
+        deepEqual(await reopened.execute(rename), committedRename);
+        deepEqual(await reopened.execute(restore), committedRestore);
+        equal((await loadPlan(fixture.root, rename.name))!.body, "# Later Plan\n");
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("a legacy lifecycle effect verifies its retained document before recovery and replays compactly", async () => {
     const fixture = await packageFixture();
     try {
         const service = new PreparedProjectStore(fixture.root);
@@ -331,49 +532,7 @@ test("a failed lifecycle snapshot write leaves the Plan unchanged and the same c
             planName: "proposal",
             contextMarkdown: "# Original Plan\n",
         });
-        const read = { kind: "plan-resource" as const, planId };
-        const before = await service.execute(read);
         const command = {
-            kind: "archive-plan" as const,
-            operationId: randomUUID(),
-            planId,
-            expectedRevision: revision,
-            reason: "Archive after retaining the snapshot",
-            force: true,
-            now: "2026-11-01T00:00:00.000Z",
-        };
-        const directory = planOperationReceiptDirectory(fixture.identity);
-        const snapshotPath = join(directory, "plan-lifecycle-documents", `${command.operationId}.json`);
-        await mkdir(snapshotPath, { recursive: true });
-
-        await rejects(service.execute(command));
-        deepEqual(await service.execute(read), before);
-        const probe = { kind: "reconcile" as const, planId, operationId: command.operationId };
-        const receipt = await service.execute(probe);
-        equal("status" in receipt.result && receipt.result.status, "unstarted");
-
-        await rm(snapshotPath, { recursive: true });
-        const retried = await service.execute(command);
-        ok("document" in retried.result && retried.result.document);
-        equal(retried.result.document.revision, retried.result.revision);
-        equal(retried.result.document.attrs.archivedAt, command.now);
-        equal(retried.result.document.body, "# Original Plan\n");
-        ok(retried.result.document.revision !== revision);
-        const committed = await service.execute(read);
-        deepEqual(await service.execute(command), retried);
-        deepEqual(await service.execute(read), committed);
-    } finally {
-        await fixture.cleanup();
-    }
-});
-
-test("lifecycle mutation retries return their committed documents after subsequent writes", async () => {
-    const fixture = await packageFixture();
-    try {
-        const service = new PreparedProjectStore(fixture.root);
-        const body = "# Original Plan\n";
-        const { planId, revision } = await service.author({ planName: "proposal", contextMarkdown: body });
-        const event = {
             kind: "record-event" as const,
             operationId: randomUUID(),
             planId,
@@ -382,97 +541,44 @@ test("lifecycle mutation retries return their committed documents after subseque
         };
         const metadataPath = join(dirname((await loadPlan(fixture.root, "proposal"))!.path), "plan.wld.json");
         const before = await readFile(metadataPath, "utf8");
-        const committedEvent = await service.execute(event);
-        validateProjectStoreReply(JSON.parse(JSON.stringify(committedEvent)), {
-            binding: committedEvent.binding,
-            command: event,
-        });
-        ok("document" in committedEvent.result && committedEvent.result.document);
-        equal(committedEvent.result.document.attrs.status, "approved");
-        equal(committedEvent.result.document.body, body);
-
-        // Interrupt the owner after recording its effect and before replacing the package or receipt.
-        const directory = planOperationReceiptDirectory(fixture.identity);
-        const receiptPath = join(directory, "operations", `${event.operationId}.json`);
-        const snapshotPath = join(directory, "plan-lifecycle-documents", `${event.operationId}.json`);
-        const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
-        equal(receipt.lifecycleDocumentDigest, hash(await readFile(snapshotPath, "utf8")));
+        const reply = await service.execute(command);
+        ok("status" in reply.result && reply.result.revision);
         const after = await readFile(metadataPath, "utf8");
+        const directory = planOperationReceiptDirectory(fixture.identity);
+        const receiptPath = join(directory, "operations", `${command.operationId}.json`);
+        const snapshotPath = join(directory, "plan-lifecycle-documents", `${command.operationId}.json`);
+        const doc = JSON.stringify({ planId, revision: reply.result.revision, body: "# Original Plan\n" });
+        const { outcome, ...receipt } = JSON.parse(await readFile(receiptPath, "utf8"));
+        delete outcome.planId;
+        await mkdir(dirname(snapshotPath), { recursive: true });
+        await writeFile(snapshotPath, `${doc} `);
         await writeFile(metadataPath, before);
         await writeFile(
             receiptPath,
-            JSON.stringify({
-                version: receipt.version,
-                operationId: event.operationId,
-                digest: receipt.digest,
-                planId,
-                outcome: { operationId: event.operationId, status: "unstarted" },
-            }),
+            JSON.stringify({ ...receipt, outcome: { operationId: command.operationId, status: "unstarted" } }),
         );
         await writeFile(
             join(directory, "operation-effect.json"),
             JSON.stringify({
                 version: 1,
-                receipt,
+                receipt: { ...receipt, lifecycleDocumentDigest: hash(doc), outcome },
                 path: metadataPath,
                 beforeHash: hash(before),
                 after,
                 afterHash: hash(after),
             }),
         );
-
-        const archive = {
-            kind: "archive-plan" as const,
-            operationId: randomUUID(),
-            planId,
-            expectedRevision: committedEvent.result.document.revision,
-            reason: "Owner decision",
-            force: true,
-            now: "2026-11-01T00:00:00.000Z",
-        };
-        const committedArchive = await service.execute(archive);
-        ok("document" in committedArchive.result && committedArchive.result.document);
-        equal(committedArchive.result.document.attrs.archivedAt, archive.now);
-        equal(committedArchive.result.document.attrs.archiveReason, archive.reason);
-        equal(committedArchive.result.document.body, body);
-        // Older clients used a separate archived rename command before requesting restore.
-        const rename = {
-            kind: "rename-plan" as const,
-            operationId: randomUUID(),
-            planId,
-            expectedRevision: committedArchive.result.document.revision,
-            name: "renamed-proposal",
-        };
-        validateProjectStoreRequest({ binding: committedArchive.binding, command: rename });
-        const committedRename = await service.execute(rename);
-        ok("revision" in committedRename.result && committedRename.result.revision);
-        const restore = {
-            kind: "restore-plan" as const,
-            operationId: randomUUID(),
-            planId,
-            expectedRevision: committedRename.result.revision,
-        };
-        const renameOnRestore = { ...restore, name: "unexpected" };
-        throws(
-            () => validateProjectStoreRequest({ binding: committedArchive.binding, command: renameOnRestore }),
-            /Unsupported store operation or fields/,
-        );
-        const committedRestore = await service.execute(restore);
-        ok("document" in committedRestore.result && committedRestore.result.document);
-        ok(committedRestore.result.document.attrs.restoredAt);
-        equal(committedRestore.result.document.name, rename.name);
-        equal(committedRestore.result.document.planId, planId);
-        equal(committedRestore.result.document.body, body);
-
-        await savePlanProse(fixture.root, rename.name, "# Later Plan\n", committedRestore.result.document.revision);
-        const reopened = new PreparedProjectStore(fixture.root);
-        deepEqual(await reopened.execute(event), committedEvent);
-        deepEqual(await reopened.execute(archive), committedArchive);
-        deepEqual(await reopened.execute(rename), committedRename);
-        deepEqual(await reopened.execute(restore), committedRestore);
+        await rejects(service.execute(command), /Committed lifecycle document evidence changed/);
+        equal(await readFile(metadataPath, "utf8"), before);
+        await writeFile(snapshotPath, doc);
+        deepEqual(await service.execute(command), reply);
+        equal(await readFile(metadataPath, "utf8"), after);
         await unlink(snapshotPath);
-        await rejects(reopened.execute(event), /ENOENT|lifecycle document evidence/);
-        equal((await loadPlan(fixture.root, rename.name))!.body, "# Later Plan\n");
+        deepEqual(await service.execute(command), reply);
+        validateProjectStoreReply(
+            JSON.parse(JSON.stringify({ ...reply, result: { ...outcome, document: JSON.parse(doc) } })),
+            { binding: reply.binding, command },
+        );
     } finally {
         await fixture.cleanup();
     }
@@ -1387,6 +1493,239 @@ async function connectAuthoringOwner(fixture: Awaited<ReturnType<typeof composed
     return { binding, client, send };
 }
 
+for (const approvalAction of ["run", "later"] as const) {
+    test(`managed Sequence ${approvalAction} review and replay keep large private attachments on the owner`, async () => {
+        const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+        const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+        const { operationReceiptResultPath } = await import("@runwield/plans/operation-receipts");
+        await withProcessGlobalTestLock(async () => {
+            const f = await composedRemoteFixture();
+            const decisionReads: ProjectStoreRequest[] = [];
+            const replies: string[] = [];
+            const laterBody = "# Independently revised Sequence\n";
+            let originalRevision: string | undefined;
+            let laterRevision: string | undefined;
+            const proxy = observeOwnerResponse(f.endpoint, async (kind, response, _operationId, request) => {
+                if (kind === "read-sequence-result") {
+                    decisionReads.push(request);
+                    replies.push(await response.clone().text());
+                    if (response.ok && replies.length === 1) {
+                        const reply: ProjectStoreReply = JSON.parse(replies[0]);
+                        ok("sequenceReview" in reply.result);
+                        const { planId, revision } = reply.result.sequenceReview;
+                        ok(planId && revision);
+                        originalRevision = revision;
+                        const { client } = await connectAuthoringOwner(f);
+                        laterRevision = completedAuthoring(
+                            await client.execute({
+                                kind: "revise-plan",
+                                planId,
+                                operationId: randomUUID(),
+                                expectedRevision: revision,
+                                input: { contextMarkdown: laterBody },
+                            }),
+                        ).revision;
+                        return new Response(null, { status: 503 });
+                    }
+                }
+                return response;
+            });
+            try {
+                const { binding, client, send } = await connectAuthoringOwner(f);
+                const parentId = completedAuthoring(
+                    await client.execute({
+                        kind: "create-plan",
+                        operationId: randomUUID(),
+                        input: {
+                            planName: "compact-sequence",
+                            contextMarkdown: "# Compact Sequence\n",
+                            definition: { classification: "PROJECT", type: "sequence" },
+                        },
+                    }),
+                ).planId;
+                await client.execute({
+                    kind: "create-plan",
+                    operationId: randomUUID(),
+                    input: {
+                        planName: "compact-sequence/child",
+                        contextMarkdown: "# Reviewed child\n",
+                        parentPlan: "compact-sequence",
+                        definition: {
+                            classification: "PLANNED_CHANGE",
+                            order: 1,
+                            executionAgent: "engineer",
+                            collaborationRecommendation: "autonomous",
+                        },
+                    },
+                });
+                const image = join(f.root, "review.png");
+                // The attachment transport recognizes the extension and retains the bytes without re-encoding the file.
+                await writeFile(image, Buffer.alloc(900 * 1024, 1));
+                const finished = await f.runRaw(
+                    approvalAction === "later"
+                        ? "managed-compact-sequence-save-later"
+                        : "managed-compact-sequence-review",
+                    proxy.port,
+                    image,
+                );
+                equal(finished.code, 0, new TextDecoder().decode(finished.stderr));
+                const replayed = JSON.parse(new TextDecoder().decode(finished.stdout));
+                const current = (await client.execute({ kind: "read", planId: parentId, resource: "context.md" }))
+                    .result;
+                ok("body" in current && "revision" in current);
+                ok(originalRevision && laterRevision && originalRevision !== laterRevision);
+                equal(current.revision, laterRevision);
+                equal(current.body, laterBody);
+                const feedback = "Reviewed sequence notes. ".repeat(3_000).trimEnd();
+                ok(Buffer.byteLength(feedback) > 64 * 1024);
+                deepEqual(replayed, {
+                    approved: true,
+                    planId: parentId,
+                    revision: originalRevision,
+                    approvalAction,
+                    feedback,
+                });
+                equal(decisionReads.length, 2);
+                deepEqual(decisionReads[0], decisionReads[1]);
+                deepEqual(replies, [replies[0], replies[0]]);
+                const reply: ProjectStoreReply = JSON.parse(replies[0]);
+                ok("sequenceReview" in reply.result);
+                deepEqual(reply.result.sequenceReview, replayed);
+                ok(Buffer.byteLength(replies[0]) < Buffer.byteLength(feedback) + 1024);
+                const { command } = decisionReads[0];
+                ok(command.kind === "read-sequence-result" && command.projection === "review");
+                const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                ok(owner);
+                const file = operationReceiptResultPath(
+                    planOperationReceiptDirectory(owner),
+                    command.operationId,
+                    "sequence-review-results",
+                );
+                const saved = await readFile(file, "utf8");
+                ok(Buffer.byteLength(saved) > PROJECT_STORE_MAX_BYTES);
+                ok(JSON.parse(saved).result.workflowOutcome.images[0].base64.length > PROJECT_STORE_MAX_BYTES);
+                const { projection: _projection, ...privateRead } = command;
+                equal((await send(privateRead)).status, 413);
+            } finally {
+                proxy.stop(true);
+                await f.cleanup();
+            }
+        });
+    });
+}
+
+test("an implicit managed checkpoint replays its original attempt after replacement", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    const { packageWorkflowRevision, readPlanPackage, updatePlanPackageMetadata } =
+        await import("@runwield/plans/package-storage");
+    await withProcessGlobalTestLock(async () => {
+        const f = await composedRemoteFixture();
+        const requests: ProjectStoreRequest[] = [];
+        let lost: ProjectStoreReply | undefined;
+        const proxy = observeOwnerResponse(f.endpoint, async (kind, response, _operationId, request) => {
+            if (kind === "execution-checkpoint") {
+                requests.push(request);
+                if (response.ok && !lost) {
+                    lost = await response.json();
+                    return new Response(null, { status: 503 });
+                }
+            }
+            return response;
+        });
+        try {
+            const planId = plans.identity.parse(await f.run("managed-author"));
+            ok(planId);
+            const { binding, client } = await connectAuthoringOwner(f);
+            const read = async () => {
+                const { result } = await client.execute({ kind: "read", planId, resource: "context.md" });
+                ok("revision" in result && result.revision);
+                return result.revision;
+            };
+            for (const event of ["review_approved", "readiness_passed"] as const)
+                await client.execute({
+                    kind: "record-event",
+                    operationId: randomUUID(),
+                    planId,
+                    expectedRevision: await read(),
+                    event,
+                });
+            const { result: reservation } = await client.execute({
+                kind: "reserve-execution",
+                operationId: randomUUID(),
+                planId,
+                expectedRevision: await read(),
+                reservation: { targetBranch: "main" },
+            });
+            ok("attemptId" in reservation && reservation.attemptId);
+            const revision = await read();
+            const retry = (expectedRevision = revision) =>
+                f.runRaw("managed-lifecycle-implicit-checkpoint", proxy.port, { planId, revision: expectedRevision });
+            const first = await retry();
+            equal(first.code, 1, new TextDecoder().decode(first.stderr));
+            ok(lost && "status" in lost.result && lost.result.status === "completed" && lost.result.revision);
+            const committed = { planId, revision: lost.result.revision };
+            const [original] = requests;
+            ok(original.command.kind === "execution-checkpoint");
+            equal(original.command.attemptId, reservation.attemptId);
+
+            const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+            ok(owner);
+            const replacementId = randomUUID();
+            const currentRevision = await projects.home.withOwner(owner, async () => {
+                const saved = await readPlanPackage(owner, { planId });
+                ok(saved.kind === "loaded" && saved.metadata.workflow?.attempt);
+                const metadata = await updatePlanPackageMetadata(owner, planId, saved.metadata.revision, {
+                    workflow: {
+                        ...saved.metadata.workflow,
+                        attempt: { ...saved.metadata.workflow.attempt, attemptId: replacementId },
+                    },
+                });
+                return packageWorkflowRevision({ ...saved, metadata });
+            });
+            const replay = await retry();
+            equal(replay.code, 0, new TextDecoder().decode(replay.stderr));
+            deepEqual(JSON.parse(new TextDecoder().decode(replay.stdout)), committed);
+            deepEqual(requests, [original, original]);
+            equal(await read(), currentRevision);
+
+            const stale = await retry("a".repeat(64));
+            equal(stale.code, 1);
+            const unrelated = requests.at(-1)?.command;
+            ok(unrelated?.kind === "execution-checkpoint");
+            equal(unrelated.attemptId, replacementId);
+            ok(unrelated.operationId !== original.command.operationId);
+            equal(await read(), currentRevision);
+
+            const journalDirectory = await f.run("managed-author-legacy-directory");
+            const journals = new Bun.Glob("managed-operation-*.json");
+            let wrongOwnerJournalWritten = false;
+            for (const filename of journals.scanSync(journalDirectory)) {
+                const path = join(journalDirectory, filename);
+                const record: ProjectStoreRequest = JSON.parse(await readFile(path, "utf8"));
+                if (!("operationId" in record.command) || record.command.operationId !== original.command.operationId)
+                    continue;
+                await writeFile(
+                    path,
+                    JSON.stringify({ ...record, binding: { ...record.binding, ownerId: "another-owner" } }),
+                );
+                wrongOwnerJournalWritten = true;
+            }
+            ok(wrongOwnerJournalWritten);
+            const unbound = await retry();
+            equal(unbound.code, 1);
+            const wrongOwner = requests.at(-1)?.command;
+            ok(wrongOwner?.kind === "execution-checkpoint");
+            equal(wrongOwner.attemptId, replacementId);
+            ok(wrongOwner.operationId !== original.command.operationId);
+            equal(await read(), currentRevision);
+        } finally {
+            proxy.stop(true);
+            await f.cleanup();
+        }
+    });
+});
+
 test("Desktop resumes a managed CLI share from a linked checkout after losing the owner receipt and links", async () => {
     const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
     const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
@@ -1874,8 +2213,11 @@ test("managed Plan revision requires an exact ID and revision and replays after 
                 now: "",
             });
             ok("status" in archived.result && archived.result.status === "completed");
-            equal(archived.result.document?.body, laterBody);
-            equal(archived.result.document?.attrs.archiveReason, "Test retained receipts");
+            const archivedPlan = await client.execute({ kind: "read-archive", reference: planId });
+            ok("archived" in archivedPlan.result && archivedPlan.result.archived);
+            equal(archivedPlan.result.archived.body, laterBody);
+            equal(archivedPlan.result.archived.attrs.archiveReason, "Test retained receipts");
+            equal(archivedPlan.result.archived.revision, archived.result.revision);
             const fresh = {
                 ...command,
                 operationId: randomUUID(),

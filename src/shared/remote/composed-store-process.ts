@@ -12,6 +12,7 @@ interface ComposedRemoteInput extends Pick<RemoteInteractiveConfig, "cwd" | "res
     attemptId?: string;
     planServer?: string;
     planId?: string;
+    revision?: string;
 }
 const input: ComposedRemoteInput = JSON.parse(json);
 const managed = command.startsWith("managed");
@@ -702,19 +703,70 @@ try {
         ok(checkout.kind === "existing" && planId && input.planServer);
         const sharing = openPlanSharing({ projectId: checkout.identity.projectId, serverUrl: input.planServer });
         console.log(JSON.stringify(await sharing.share(planId)));
-    } else if (command === "managed-live-review") {
+    } else if (command === "managed-lifecycle-implicit-checkpoint") {
+        const { plans } = await import("@runwield/plans");
+        const { openPlanLifecycleForCheckout } = await import("../../plan-store/index.ts");
+        const lifecycle = openPlanLifecycleForCheckout(input.cwd);
+        const planId = plans.identity.parse(input.planId);
+        ok(lifecycle && planId && input.revision);
+        console.log(
+            JSON.stringify(
+                await lifecycle.applyEvent(planId, { event: "execution_started", expectedRevision: input.revision }),
+            ),
+        );
+    } else if (command === "managed-compact-sequence-review" || command === "managed-compact-sequence-save-later") {
+        const { openPlanLifecycleForCheckout, prepareSequenceReviewPresentation, prepareSequenceReviewVersion } =
+            await import("../../plan-store/index.ts");
+        const lifecycle = openPlanLifecycleForCheckout(input.cwd);
+        const image = input.attemptId;
+        ok(lifecycle && image);
+        const documents = await prepareSequenceReviewPresentation(input.cwd, "compact-sequence");
+        const sessionId = "compact-sequence-session";
+        const displayedVersion = await prepareSequenceReviewVersion(
+            input.cwd,
+            "compact-sequence",
+            documents,
+            sessionId,
+        );
+        const approvalAction: "later" | "run" = command === "managed-compact-sequence-save-later" ? "later" : "run";
+        const decision = {
+            approvalAction,
+            feedback: "Reviewed sequence notes. ".repeat(3_000).trimEnd(),
+            documents: documents.map(({ plan, planId }, index) => ({
+                plan,
+                planId,
+                ...(index === 1 && { images: [{ path: image }] }),
+            })),
+        };
+        const { applySequencePlanReviewForWorkflow } = await import("../testing/plan-query-fixture.ts");
+        const submit = () =>
+            approvalAction === "later"
+                ? applySequencePlanReviewForWorkflow(input.cwd, displayedVersion, { ...decision, approved: true })
+                : lifecycle.applyEvent(displayedVersion.planId, {
+                      ...decision,
+                      event: "review_approved",
+                      displayedVersion,
+                  });
+        await rejects(submit, /refused \(503\)/);
+        console.log(JSON.stringify(await submit()));
+    } else if (command === "managed-live-review" || command === "managed-live-review-retry") {
         const { openPlanLifecycleForCheckout, preparePlanReviewVersion } = await import("../../plan-store/index.ts");
         const plan = await loadPlan(input.cwd, "repeatable");
         const lifecycle = openPlanLifecycleForCheckout(input.cwd);
         ok(plan && lifecycle);
         const { displayedVersion } = await preparePlanReviewVersion(input.cwd, "repeatable", plan.path);
-        const reviewed = await lifecycle.applyEvent(displayedVersion.planId, {
-            event: "review_approved",
-            displayedVersion,
-            approvalAction: "later",
-        });
+        const retry = command === "managed-live-review-retry";
+        const apply = () =>
+            lifecycle.applyEvent(displayedVersion.planId, {
+                event: "review_approved",
+                displayedVersion,
+                approvalAction: "later",
+                ...(retry && { executionAgent: "frontend-engineer", collaborationRecommendation: "pair" }),
+            });
+        if (retry) await rejects(apply, /refused \(503\)/);
+        const reviewed = await apply();
         const { approved, cancellationReason } = reviewed;
-        console.log(JSON.stringify({ approved, cancellationReason }));
+        console.log(JSON.stringify(retry ? reviewed : { approved, cancellationReason }));
     } else if (command.startsWith("managed-author")) {
         const { openPlanStoreForCheckout, renamePlan, withPlanSubmission } = await import("../../plan-store/index.ts");
         if (command === "managed-author") {
@@ -963,6 +1015,34 @@ try {
             console.log(
                 JSON.stringify((await workRecordsForCheckout(input.cwd).list()).map((record) => record.attrs.recordId)),
             );
+    } else if (
+        command === "managed-close-plan" ||
+        command === "managed-archive-plan" ||
+        command === "managed-restore-plan"
+    ) {
+        const { openPlanLifecycleForCheckout } = await import("../../plan-store/index.ts");
+        const { plans } = await import("@runwield/plans");
+        const lifecycle = openPlanLifecycleForCheckout(input.cwd);
+        const planId = plans.identity.parse(input.planId);
+        ok(lifecycle && planId && input.revision);
+        const expectedRevision = input.revision;
+        if (command === "managed-close-plan") {
+            console.log(
+                JSON.stringify(
+                    await lifecycle.applyEvent(planId, {
+                        event: "manual_closed_without_verification",
+                        expectedRevision,
+                        details: { closedWithoutVerificationReason: "R".repeat(600000) },
+                    }),
+                ),
+            );
+        } else if (command === "managed-archive-plan") {
+            console.log(
+                JSON.stringify(await lifecycle.archive(planId, { expectedRevision, reason: "R".repeat(600000) })),
+            );
+        } else {
+            console.log(JSON.stringify(await lifecycle.restore(planId, expectedRevision)));
+        }
     } else if (command.startsWith("managed-history-")) {
         const { runPlansCommand } = await import("../../cmd/plans/index.ts");
         const { authorLocalPlan, openPlanStoreForCheckout } = await import("../../plan-store/index.ts");

@@ -1,6 +1,5 @@
 import type { PlanId } from "@runwield/plan-storage-format";
 import type { ProjectId } from "@runwield/projects";
-import type { ProjectPlanDocument } from "./store.ts";
 import type { DeliveryEvidence, ExecutionMode, PlanFrontMatter, PlanFrontMatterInput } from "./document.ts";
 
 import { isPlannedChangeClassification } from "./classification.ts";
@@ -90,24 +89,28 @@ export interface ApplyProjectPlanReviewEvent extends PlanReviewDecisionInput {
     displayedVersion: PlanReviewVersion;
 }
 
-/** The selected child Plan and images needed by the next Workflow step. */
-interface SequenceReviewContinuation {
-    planName: string;
-    planId: string;
-    images?: { base64: string; mimeType: string }[];
+/** Saved approval fields used to choose and prepare the next Workflow step. */
+export interface PlanReviewApproval {
+    status: "approved";
+    classification: "PROJECT" | "PLANNED_CHANGE";
+    type?: "epic" | "sequence";
+    workKind?: PlanFrontMatter["workKind"];
+    executionAgent?: PlanReviewContent["executionAgent"];
+    collaborationRecommendation?: PlanReviewContent["collaborationRecommendation"];
+    frontend?: boolean;
 }
 
-/** The committed revision and outcome, or the information needed to refresh or recover the review. */
+/** The committed revision and decision, or the information needed to refresh or recover the review. */
 export interface ProjectPlanReviewEventResult {
     approved: boolean;
     conversationTurn?: boolean;
     feedback?: string;
+    planId?: PlanId;
     revision?: string;
-    planAttrs?: PlanFrontMatter;
+    planAttrs?: PlanReviewApproval;
     approvalAction?: PlanApprovalAction;
     cancellationReason?: "stale_plan_review" | "sequence_handoff_failed";
     recoveryRequired?: { message: string };
-    sequence?: SequenceReviewContinuation;
 }
 
 /** The observed revision and options for archiving a Plan. */
@@ -126,17 +129,23 @@ export interface ApplyBasicProjectPlanEvent {
     details?: Omit<PlanEventDetails, "triageMeta" | "now">;
 }
 
+/** The Plan generation committed by a lifecycle action. */
+export interface ProjectPlanLifecycleResult {
+    readonly planId: PlanId;
+    readonly revision: string;
+}
+
 /** Transitions for the Plans of one admitted Project. */
 export interface ProjectPlanLifecycle {
     readonly projectId: ProjectId;
     /** Apply a named transition against the observed saved revision. */
-    applyEvent(planId: PlanId, request: ApplyBasicProjectPlanEvent): Promise<ProjectPlanDocument>;
+    applyEvent(planId: PlanId, request: ApplyBasicProjectPlanEvent): Promise<ProjectPlanLifecycleResult>;
     /** Commit a decision about the displayed Plan or complete Sequence. */
     applyEvent(planId: PlanId, request: ApplyProjectPlanReviewEvent): Promise<ProjectPlanReviewEventResult>;
     /** Move a saved Plan to the archived catalog. */
-    archive(planId: PlanId, options: ArchiveProjectPlan): Promise<ProjectPlanDocument>;
+    archive(planId: PlanId, options: ArchiveProjectPlan): Promise<ProjectPlanLifecycleResult>;
     /** Return the archived Plan to the active catalog under the same Plan ID. */
-    restore(planId: PlanId, expectedRevision: string): Promise<ProjectPlanDocument>;
+    restore(planId: PlanId, expectedRevision: string): Promise<ProjectPlanLifecycleResult>;
 }
 
 export type PlanWorktreeExpectation =

@@ -1,9 +1,14 @@
 import { plans } from "@runwield/plans";
-import { recordPlanEvent, seedPlanState, seedPlanController, inspectPlanFixtureController } from "../testing/plan-state-fixture.ts";
+import {
+    recordPlanEvent,
+    seedPlanState,
+    seedPlanController,
+    inspectPlanFixtureController,
+} from "../testing/plan-state-fixture.ts";
 
 import { listFixturePlanHistory, readFixtureMilestone, loadPlan } from "../testing/plan-query-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { planPackageJournalDirectory } from "@runwield/plans/package-storage";
+import { packageWorkflowRevision, planPackageJournalDirectory } from "@runwield/plans/package-storage";
 import { importPlanPackages } from "../../plan-store/import-packages.ts";
 import { addEntry } from "../worktree-registry.ts";
 
@@ -569,6 +574,7 @@ for (const [boundary, candidates] of [
     ["sequence-first-milestone", 1],
     ["sequence-before-acceptance", 3],
     ["sequence-accepted", 3],
+    ["sequence-committed", 3],
 ] as const) {
     test(`project history settles Sequence approval interrupted at ${boundary}`, async () => {
         const f = await packageFixture();
@@ -596,7 +602,8 @@ for (const [boundary, candidates] of [
             );
             const members = [parent, ...children];
             const unrelated = await create(f.identity, { planId: "unrelated", name: "unrelated" });
-            const accepted = boundary === "sequence-accepted";
+            const legacyRun = boundary === "sequence-committed";
+            const accepted = boundary === "sequence-accepted" || legacyRun;
             const operationId = accepted ? crypto.randomUUID() : undefined;
             const interrupted = await driver({
                 identity: f.identity,
@@ -625,6 +632,22 @@ for (const [boundary, candidates] of [
                 const receipt = { kind: "reconcile" as const, planId: parent.metadata.planId, operationId };
                 const before = (await service.execute(receipt)).result;
                 equal("status" in before && before.status, "pending");
+                const firstReady = {
+                    planId: children[0].metadata.planId,
+                    revision: packageWorkflowRevision(partial[1]),
+                };
+                const childContext = join(children[0].path, "context.md");
+                const newerBody = "# New first-child draft after the committed review\n";
+                if (legacyRun) {
+                    equal(record.state, "committed");
+                    const resultPath = join(journal, "..", "sequence-review-results", `${operationId}.json`);
+                    const legacy = JSON.parse(await fs.readFile(resultPath, "utf8"));
+                    deepEqual(legacy.result.workflowOutcome.approval, firstReady);
+                    delete legacy.result.workflowOutcome.approval;
+                    await fs.writeFile(resultPath, JSON.stringify(legacy));
+                    await fs.writeFile(childContext, newerBody);
+                    ok(packageWorkflowRevision(await read(f.identity, firstReady.planId)) !== firstReady.revision);
+                }
                 const [approved] = provisional;
                 const approvedId = plans.identity.parse(approved.metadata.planId)!;
                 deepEqual(await history.read(approvedId, approved.metadata.history![0].version), documents);
@@ -632,6 +655,11 @@ for (const [boundary, candidates] of [
                 equal("status" in after && after.status, "completed");
                 const retained = (await service.execute({ ...receipt, kind: "read-sequence-result" })).result;
                 equal("sequenceResult" in retained && retained.sequenceResult.approved, true);
+                if (legacyRun) {
+                    ok("sequenceResult" in retained);
+                    deepEqual(retained.sequenceResult.workflowOutcome?.approval, firstReady);
+                    equal(await fs.readFile(childContext, "utf8"), newerBody);
+                }
             } else {
                 const edited = join(parent.path, "context.md");
                 await fs.writeFile(edited, "# An editor kept working\n");

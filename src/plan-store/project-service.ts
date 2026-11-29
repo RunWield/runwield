@@ -9,16 +9,18 @@ import { ProjectStorePreconditionError } from "@runwield/plans/project-store-wir
 import { adoptManagedExecutionReplacement, withManagedExecutionRecovery } from "@runwield/plans/managed-store-host";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 import { openShareAttemptJournal } from "@runwield/plans/share-attempt-journal";
-import { StalePlanWriteError } from "@runwield/plans/store";
+import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import type { ExecutionPublicationPolicy, PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects, type HomeProjectOwner } from "@runwield/projects";
 import { plans, type PlanId } from "@runwield/plans";
 import { isEpicArtifactName } from "@runwield/plans/format";
 import { openPlanStoreForCheckout, requirePlanId } from "./project-plans.ts";
-import { HISTORY_PAGE_CHARS } from "../shared/remote/project-store-protocol.ts";
+import { HISTORY_PAGE_CHARS, isProjectStoreLifecycleMutation } from "../shared/remote/project-store-protocol.ts";
 import { listPlanPackages } from "@runwield/plans/package-storage";
 import { projectPlanAuthoring } from "@runwield/plans/project-plan-authoring";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
+import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
+import { archiveProjectCatalogPlan } from "./archiving.ts";
 import type { PlanImportOptions } from "@runwield/plans/package-storage";
 import type { RetainedFamilyRequest, RetainedFamilyCheckpoint } from "./retained-family.ts";
 import { readPlanRecordingContext, type PlanRecordingContext } from "./recording.ts";
@@ -28,7 +30,6 @@ import type {
     PackageWorkflowInput,
     PlanAuthoringInput,
     ProjectWorkRecord,
-    ProjectPlanDocument,
 } from "@runwield/plans/store";
 import type { GeneratedWorkRecordSections } from "@runwield/plans/work-records";
 import type { PublishedDeliverySources } from "./published-source.ts";
@@ -100,7 +101,6 @@ import { savePlanDefinition, type PlanDefinitionChanges } from "./definition.ts"
 import { recordProjectPlanEvent, recordManagedExecutionCheckpoint, type ManagedExecutionCheckpoint } from "./events.ts";
 import {
     inspectOperationReceipt,
-    readLifecycleOperationDocument,
     operationDigest,
     operationHash,
     planOperationReceiptDirectory,
@@ -386,12 +386,16 @@ export interface ProjectStoreSequenceResultRead {
     kind: "read-sequence-result";
     planId: string;
     operationId: string;
+    projection?: "review";
 }
 export interface ProjectStoreSequenceDocuments {
     sequenceDocuments: import("@runwield/plans/live-review").SequenceReviewDocument[];
 }
 export interface ProjectStoreSequenceResult {
     sequenceResult: import("./sequence-review.ts").SequenceReviewResult;
+}
+export interface ProjectStoreSequenceReviewResult {
+    sequenceReview: import("@runwield/plans/lifecycle").ProjectPlanReviewEventResult;
 }
 export interface ProjectStoreAuthorChildren {
     kind: "author-children";
@@ -715,7 +719,6 @@ export interface ProjectStoreReply {
         | ProjectStoreDocument
         | (OperationOutcome & {
               reviewResult?: import("./review.ts").SharedPlanReviewActionResult;
-              document?: ProjectPlanDocument;
           })
         | ProjectStoreRecordingContext
         | ProjectStoreDeliverySources
@@ -726,6 +729,7 @@ export interface ProjectStoreReply {
         | ProjectStoreShareIdentity
         | ProjectStoreSequenceDocuments
         | ProjectStoreSequenceResult
+        | ProjectStoreSequenceReviewResult
         | ProjectStoreChildrenResult
         | ProjectStoreRetainedRecordingResult
         | ProjectStoreArchiveCatalog
@@ -1061,14 +1065,24 @@ export class PreparedProjectStore {
                         ? await authoring.createPlan(command)
                         : await authoring.revisePlan(command);
                 }
-                if (command.kind === "read-sequence-result")
-                    return {
-                        sequenceResult: (await import("./operation-results.ts")).readSequenceOperationResult(
-                            directory,
-                            command.operationId,
-                            command.planId,
-                        ),
-                    };
+                if (command.kind === "read-sequence-result") {
+                    const results = await import("./operation-results.ts");
+                    return command.projection === "review"
+                        ? {
+                              sequenceReview: results.readSequenceReviewOperationResult(
+                                  directory,
+                                  command.operationId,
+                                  requirePlanId(command.planId),
+                              ),
+                          }
+                        : {
+                              sequenceResult: results.readSequenceOperationResult(
+                                  directory,
+                                  command.operationId,
+                                  command.planId,
+                              ),
+                          };
+                }
                 if (command.kind === "read-children-result")
                     return {
                         children: (await import("./operation-results.ts")).readChildAuthoringResult(
@@ -1351,15 +1365,148 @@ export class PreparedProjectStore {
                                 return { revision: reviewed.revision };
                             },
                         );
-                        const reviewResult =
-                            command.sourceWorktree &&
-                            (await import("./operation-results.ts")).readPlanReviewOperationResult(
-                                directory,
-                                command.operationId,
-                                command.planId,
-                            );
+                        const reviewResult = (await import("./operation-results.ts")).readPlanReviewOperationResult(
+                            directory,
+                            command.operationId,
+                            command.planId,
+                        );
                         return { ...receipt, ...(reviewResult && { reviewResult }) };
                     });
+                if (isProjectStoreLifecycleMutation(command)) {
+                    const planId = requirePlanId(command.planId);
+                    return await withPlanPackageCatalogDiscovery(owner, async () => {
+                        this.owner();
+                        return await runReceiptedOperation(
+                            directory,
+                            command.operationId,
+                            operationDigest(JSON.stringify({ binding: this.binding, command })),
+                            planId,
+                            async () => {
+                                if (command.kind === "archive-plan")
+                                    return await archiveProjectCatalogPlan(owner, planId, {
+                                        expectedRevision: command.expectedRevision,
+                                        reason: command.reason,
+                                        force: command.force,
+                                        now: command.now || undefined,
+                                    });
+                                if (command.kind === "restore-plan")
+                                    return await catalogPlanLifecycle.restore(owner, planId, {
+                                        expectedRevision: command.expectedRevision,
+                                    });
+                                const plan = await projectPlanFiles.forOwner(owner).select({ planId }, undefined, true);
+                                if (plan.metadata.archive && !plan.metadata.archive.restoredAt)
+                                    throw new PlanNotFoundError(planId);
+                                return await packageWorkflowLocks([{ planId }], async () => {
+                                    const planName = plan.metadata.name;
+                                    if (command.kind === "execution-checkpoint") {
+                                        if (command.checkpoint.event === "validation_passed") {
+                                            if (!this.launch)
+                                                throw new Error("Non-Git validation requires its execution launcher.");
+                                            await (
+                                                await import("../shared/remote/project-store-launch.ts")
+                                            ).proveManagedNonGitExecution(
+                                                this.launch,
+                                                {
+                                                    projectId: owner.projectId,
+                                                    repositoryId: owner.repositoryId,
+                                                    personalOwner: owner.personalOwner.identity,
+                                                },
+                                                this.signal,
+                                            );
+                                        }
+                                        return await withLocalPlanWorkflow(this.cwd, planName, () =>
+                                            recordManagedExecutionCheckpoint(
+                                                this.cwd,
+                                                planName,
+                                                command.attemptId,
+                                                command.expectedRevision,
+                                                command.checkpoint,
+                                            ),
+                                        );
+                                    }
+                                    const request = {
+                                        cwd: this.cwd,
+                                        planName,
+                                        expectedPlanId: planId,
+                                        expectedRevision: command.expectedRevision,
+                                    };
+                                    if (command.kind === "record-event")
+                                        return await recordProjectPlanEvent({ ...request, event: command.event });
+                                    const { isManagedLifecycleDecision, managedLifecycleDetails } =
+                                        await import("./events.ts");
+                                    if (!isManagedLifecycleDecision(command.decision.event))
+                                        throw new Error("Unsupported managed lifecycle decision.");
+                                    return await recordProjectPlanEvent({
+                                        ...request,
+                                        event: command.decision.event,
+                                        details: managedLifecycleDetails(command.decision.details),
+                                    });
+                                });
+                            },
+                            false,
+                            "lifecycle-commit",
+                        );
+                    });
+                }
+                if (command.kind === "prepare-sequence" || command.kind === "sequence-decision")
+                    return await withPlanPackageCatalogDiscovery(owner, () =>
+                        runReceiptedOperation(
+                            directory,
+                            command.operationId,
+                            operationDigest(JSON.stringify({ binding: this.binding, command })),
+                            command.planId,
+                            async () => {
+                                const plan = await selectedPackage({ planId: command.planId });
+                                const planName = plan.metadata.name;
+                                const members = await (
+                                    await import("../plan-store.ts")
+                                ).findPlansByParent(this.cwd, planName);
+                                return await packageWorkflowLocks(
+                                    [planName, ...members.map((member) => member.name)],
+                                    async () => {
+                                        const sequence = await import("./sequence-review.ts");
+                                        if (command.kind === "prepare-sequence") {
+                                            if (
+                                                (await readPlanDocuments(command.planId)).revision !==
+                                                command.expectedRevision
+                                            )
+                                                throw new Error("Sequence changed before preparation.");
+                                            await withLocalPlanWorkflow(this.cwd, planName, () =>
+                                                sequence.prepareSequenceReview(
+                                                    this.cwd,
+                                                    planName,
+                                                    command.inputs ?? undefined,
+                                                ),
+                                            );
+                                            return { revision: (await readPlanDocuments(command.planId)).revision };
+                                        }
+                                        const documents = await Promise.all(
+                                            command.documents.map(async (document) => {
+                                                const current = await loadPlan(this.cwd, document.planName);
+                                                if (!current || current.attrs.planId !== document.planId)
+                                                    throw new Error("Sequence member identity changed.");
+                                                return { ...document, planPath: current.path };
+                                            }),
+                                        );
+                                        const result = await withLocalPlanWorkflow(this.cwd, planName, () =>
+                                            sequence.applySequenceReviewDecision({
+                                                cwd: this.cwd,
+                                                documents,
+                                                decision: command.decision,
+                                                toolCallId: command.operationId,
+                                            }),
+                                        );
+                                        (await import("./operation-results.ts")).retainSequenceOperationResult(result);
+                                        return {
+                                            revision:
+                                                result.revision ?? (await readPlanDocuments(command.planId)).revision,
+                                        };
+                                    },
+                                );
+                            },
+                            true,
+                        ),
+                    );
                 const plan = await selectedPackage({ planId: command.planId });
                 if (command.kind === "plan-resource") {
                     const { findPlanEvidenceById } = await import("../plan-store.ts");
@@ -1630,64 +1777,6 @@ export class PreparedProjectStore {
                             ),
                         ),
                     };
-                if (command.kind === "prepare-sequence" || command.kind === "sequence-decision")
-                    return await withPlanPackageCatalogDiscovery(owner, async () => {
-                        const members = await (
-                            await import("../plan-store.ts")
-                        ).findPlansByParent(this.cwd, plan.metadata.name);
-                        return await packageWorkflowLocks(
-                            [plan.metadata.name, ...members.map((member) => member.name)],
-                            () =>
-                                runReceiptedOperation(
-                                    directory,
-                                    command.operationId,
-                                    operationDigest(JSON.stringify({ binding: this.binding, command })),
-                                    command.planId,
-                                    async () => {
-                                        const sequence = await import("./sequence-review.ts");
-                                        if (command.kind === "prepare-sequence") {
-                                            if (
-                                                (await readPlanDocuments(command.planId)).revision !==
-                                                command.expectedRevision
-                                            )
-                                                throw new Error("Sequence changed before preparation.");
-                                            await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                                                sequence.prepareSequenceReview(
-                                                    this.cwd,
-                                                    plan.metadata.name,
-                                                    command.inputs ?? undefined,
-                                                ),
-                                            );
-                                        } else {
-                                            const documents = await Promise.all(
-                                                command.documents.map(async (document) => {
-                                                    const current = await loadPlan(this.cwd, document.planName);
-                                                    if (!current || current.attrs.planId !== document.planId)
-                                                        throw new Error("Sequence member identity changed.");
-                                                    return { ...document, planPath: current.path };
-                                                }),
-                                            );
-                                            const result = await withLocalPlanWorkflow(
-                                                this.cwd,
-                                                plan.metadata.name,
-                                                () =>
-                                                    sequence.applySequenceReviewDecision({
-                                                        cwd: this.cwd,
-                                                        documents,
-                                                        decision: command.decision,
-                                                        toolCallId: command.operationId,
-                                                    }),
-                                            );
-                                            (await import("./operation-results.ts")).retainSequenceOperationResult(
-                                                result,
-                                            );
-                                        }
-                                        return { revision: (await readPlanDocuments(command.planId)).revision };
-                                    },
-                                    true,
-                                ),
-                        );
-                    });
                 if (command.kind === "author-children")
                     return await withPlanPackageCatalogDiscovery(owner, () =>
                         runReceiptedOperation(
@@ -1778,13 +1867,7 @@ export class PreparedProjectStore {
                             planId,
                         );
                     }
-                    const lifecycleDocument =
-                        command.kind === "archive-plan" ||
-                        command.kind === "restore-plan" ||
-                        command.kind === "lifecycle-decision" ||
-                        command.kind === "record-event" ||
-                        command.kind === "execution-checkpoint";
-                    const outcome = await runReceiptedOperation(
+                    return await runReceiptedOperation(
                         directory,
                         command.operationId,
                         digest,
@@ -1801,36 +1884,10 @@ export class PreparedProjectStore {
                                         ),
                                     ),
                                 );
-                            } else if (
-                                command.kind === "archive-plan" ||
-                                command.kind === "restore-plan" ||
-                                command.kind === "rename-plan"
-                            ) {
+                            } else if (command.kind === "rename-plan") {
                                 if ((await readPlanDocuments(command.planId)).revision !== command.expectedRevision)
                                     throw new Error("Plan revision changed.");
-                                const { archivePlan, restoreArchivedPlan, findPlanEvidenceById } =
-                                    await import("../plan-store.ts");
-                                if (command.kind === "restore-plan") {
-                                    const { document } = await restoreArchivedPlan(this.cwd, command.planId, {
-                                        byId: true,
-                                        expectedRevision: command.expectedRevision,
-                                    });
-                                    if (!document)
-                                        throw new Error("Restore did not return its committed Project Plan.");
-                                    return { revision: document.revision };
-                                }
-                                if (command.kind === "archive-plan") {
-                                    const { document } = await archivePlan(this.cwd, plan.metadata.name, {
-                                        expectedPlanId: command.planId,
-                                        expectedRevision: command.expectedRevision,
-                                        reason: command.reason,
-                                        force: command.force,
-                                        now: command.now || undefined,
-                                    });
-                                    if (!document)
-                                        throw new Error("Archive did not return its committed Project Plan.");
-                                    return { revision: document.revision };
-                                }
+                                const { findPlanEvidenceById } = await import("../plan-store.ts");
                                 if (plan.metadata.archive && !plan.metadata.archive.restoredAt) {
                                     const { renamePlanPackage } = await import("@runwield/plans/package-storage");
                                     assertSharedPlanWriteAllowed(
@@ -1857,20 +1914,6 @@ export class PreparedProjectStore {
                                             ),
                                         command.planId,
                                     );
-                            } else if (command.kind === "lifecycle-decision") {
-                                const { isManagedLifecycleDecision, managedLifecycleDetails } =
-                                    await import("./events.ts");
-                                if (!isManagedLifecycleDecision(command.decision.event))
-                                    throw new Error("Unsupported managed lifecycle decision.");
-                                const document = await recordProjectPlanEvent({
-                                    cwd: this.cwd,
-                                    planName: plan.metadata.name,
-                                    expectedPlanId: requirePlanId(command.planId),
-                                    event: command.decision.event,
-                                    expectedRevision: command.expectedRevision,
-                                    details: managedLifecycleDetails(command.decision.details),
-                                });
-                                return { revision: document.revision };
                             } else if (command.kind === "recover-execution") {
                                 const homeOwner = this.homeOwner;
                                 const launch = this.launch;
@@ -2253,32 +2296,6 @@ export class PreparedProjectStore {
                                         if (warning) throw new Error(warning);
                                     }),
                                 );
-                            } else if (command.kind === "execution-checkpoint") {
-                                if (command.checkpoint.event === "validation_passed") {
-                                    if (!this.launch)
-                                        throw new Error("Non-Git validation requires its execution launcher.");
-                                    await (
-                                        await import("../shared/remote/project-store-launch.ts")
-                                    ).proveManagedNonGitExecution(
-                                        this.launch,
-                                        {
-                                            projectId: owner.projectId,
-                                            repositoryId: owner.repositoryId,
-                                            personalOwner: owner.personalOwner.identity,
-                                        },
-                                        this.signal,
-                                    );
-                                }
-                                const document = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                                    recordManagedExecutionCheckpoint(
-                                        this.cwd,
-                                        plan.metadata.name,
-                                        command.attemptId,
-                                        command.expectedRevision,
-                                        command.checkpoint,
-                                    ),
-                                );
-                                return { revision: document.revision };
                             } else if (command.kind === "reserve-execution") {
                                 if (this.homeOwner) {
                                     const retained = await (
@@ -2292,7 +2309,10 @@ export class PreparedProjectStore {
                                 if ((await readPlanDocuments(command.planId)).revision !== command.expectedRevision)
                                     throw new Error("Plan revision changed.");
                                 const attemptId = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                                    reservePlanExecution(plan.metadata.name, command.reservation),
+                                    reservePlanExecution(plan.metadata.name, {
+                                        ...command.reservation,
+                                        expectedRevision: command.expectedRevision,
+                                    }),
                                 );
                                 return { revision: (await readPlanDocuments(command.planId)).revision, attemptId };
                             } else if (command.kind === "freeze-publication-policy") {
@@ -2329,15 +2349,6 @@ export class PreparedProjectStore {
                                     snapshotDigest: snapshot.digest,
                                     attemptId: snapshot.attemptId,
                                 };
-                            } else {
-                                const document = await recordProjectPlanEvent({
-                                    cwd: this.cwd,
-                                    planName: plan.metadata.name,
-                                    expectedPlanId: requirePlanId(command.planId),
-                                    event: command.event,
-                                    expectedRevision: command.expectedRevision,
-                                });
-                                return { revision: document.revision };
                             }
                             return { revision: (await readPlanDocuments(command.planId)).revision };
                         },
@@ -2346,13 +2357,7 @@ export class PreparedProjectStore {
                             command.kind === "reserve-execution" ||
                             command.kind === "settle-in-place" ||
                             command.kind === "settle-publication",
-                        lifecycleDocument ? "lifecycle-document" : undefined,
                     );
-                    if (outcome.status === "completed" && lifecycleDocument) {
-                        const document = readLifecycleOperationDocument(directory, command.operationId, command.planId);
-                        if (document) return { ...outcome, document };
-                    }
-                    return outcome;
                 });
             },
             () => {

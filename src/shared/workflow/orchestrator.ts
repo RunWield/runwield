@@ -60,7 +60,7 @@ import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-por
 import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "../session/task-completion-session.ts";
 import { workflowEvents, WorkflowStepCompleted } from "@runwield/workflow/events";
 import type { DeferredPlanExecution } from "@runwield/session-runtime/services";
-import { loadPlanActionEvidence } from "./plan-actions.ts";
+import { loadPlanActionEvidence, readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";
 
 export { runLocalCI, runMechanicalValidation } from "./validation.ts";
 
@@ -559,8 +559,26 @@ export async function dispatchPostTriage({
 
         const planName = String(decision.payload.planName);
         const decisionTriageMeta = normalizeTriageOutcome(decision.payload.triageMeta) || normalizedTriage;
+        const approval = decision.payload.approval;
+        const approvalEvidence = approval && (await readApprovedExecutionEvidence(projectRoot, planName, approval));
         checkCanceled();
+        if (approval && !approvalEvidence) {
+            emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+            await activateAgent(agentName);
+            return;
+        }
         if (hostedSession.getManagedMetadata?.()) {
+            if (approvalEvidence) {
+                return {
+                    kind: "approved_execution",
+                    executionToStart: {
+                        planName,
+                        triageMeta: decisionTriageMeta,
+                        routerMessage: userRequest,
+                        approvalEvidence,
+                    },
+                };
+            }
             const approvedPlan = await planDocumentsForCheckout(projectRoot).load(planName);
             const evidence = await loadPlanActionEvidence(projectRoot, approvedPlan?.attrs.planId || "");
             checkCanceled();
@@ -580,6 +598,7 @@ export async function dispatchPostTriage({
             executionResult = await executePlan({
                 planName,
                 triageMeta: decisionTriageMeta,
+                approvalEvidence,
                 routerMessage: userRequest,
                 sessionManager,
                 hostedSession,

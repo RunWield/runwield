@@ -11,7 +11,8 @@ import { CLI_BIN } from "../../constants.ts";
 import { emitSystemStatus, requestHostedSessionInteraction, type HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { isExecutablePlanStatus } from "@runwield/plans/lifecycle";
-import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
+import { applyObservedPlanEventCommit } from "../../plan-store/index.ts";
+import { plans } from "@runwield/plans";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "./plan-approval.ts";
 import {
     appendSessionCompleteGuidance,
@@ -24,7 +25,12 @@ import { recordWorkflowMetric } from "./metrics.ts";
 import { CollaborationStyles, selectRuntimeCollaborationStyle } from "./execution-collaboration.ts";
 import { runPlanningAgent } from "./planning-agent.ts";
 import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
-import { loadPlanActionEvidence, type PlanActionEvidence } from "./plan-actions.ts";
+import {
+    loadPlanActionEvidence,
+    readApprovedExecutionEvidence,
+    SAVED_APPROVAL_CHANGED,
+    type PlanActionEvidence,
+} from "./plan-actions.ts";
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { runEngineerWithPlan, runEngineerWithSegmentHandoff } from "./engineer-runner.ts";
 import { resolvePlanExecutionRuntimeAgent } from "./execution-agent.ts";
@@ -119,6 +125,7 @@ async function executePlanInScope({
     const projectRoot = hostedSession.cwd;
     let effectiveReviewFeedback = reviewFeedback;
     let effectiveReviewImages = reviewImages;
+    let effectiveApprovalEvidence = approvalEvidence;
 
     async function tryLoadPlanForExecution() {
         try {
@@ -248,9 +255,18 @@ async function executePlanInScope({
                     hostedSession,
                 });
                 if (revisionOutcome.outcome === "approved_execute") {
+                    const approvedPlanName = revisionOutcome.planName || planName;
+                    const approval = revisionOutcome.approval;
+                    const approvalEvidence =
+                        approval && (await readApprovedExecutionEvidence(projectRoot, approvedPlanName, approval));
+                    if (approval && !approvalEvidence) {
+                        emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+                        return { repairRequired: false, executionComplete: false, message: SAVED_APPROVAL_CHANGED };
+                    }
                     return await executePlan({
-                        planName: revisionOutcome.planName || planName,
+                        planName: approvedPlanName,
                         triageMeta: revisionOutcome.triageMeta || _triageMeta,
+                        approvalEvidence,
                         sessionManager,
                         hostedSession,
                         routerMessage,
@@ -285,7 +301,9 @@ async function executePlanInScope({
                 continue;
             }
 
-            const approvedPlanId = reviewMeta.planAttrs?.planId ?? reviewedPlanId;
+            const approvedPlanId = plans.identity.parse(
+                reviewMeta.planId ?? reviewMeta.planAttrs?.planId ?? reviewedPlanId,
+            );
             const approvedRevision = reviewMeta.revision;
             const currentStatus = recoveredPlan.attrs.status;
             const epic = isProjectPlan(recoveredPlan.attrs);
@@ -306,20 +324,14 @@ async function executePlanInScope({
                 continue;
             }
 
-            let readyAttrs = recoveredPlan.attrs;
+            let ready = { planId: approvedPlanId, revision: approvedRevision };
             if (currentStatus === "approved") {
                 try {
-                    readyAttrs = await applyWorkflowPlanEvent({
-                        cwd: projectRoot,
-                        planName,
-                        event: epic ? "epic_readiness_passed" : "readiness_passed",
-                        currentStatus,
-                        expectedPlanId: approvedPlanId,
-                        expectedRevision: approvedRevision,
-                    });
-                    if (readyAttrs.planId !== approvedPlanId || readyAttrs.status !== readyStatus) {
-                        throw new Error("The approved Plan is no longer ready.");
-                    }
+                    ready = await applyObservedPlanEventCommit(
+                        projectRoot,
+                        { planName, planId: approvedPlanId, revision: approvedRevision, status: currentStatus },
+                        epic ? "epic_readiness_passed" : "readiness_passed",
+                    );
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
                     emitSystemStatus(hostedSession, `Plan readiness could not be recorded: ${message}`, {
@@ -330,16 +342,9 @@ async function executePlanInScope({
                     continue;
                 }
             }
-            plan = { ...recoveredPlan, attrs: readyAttrs };
 
-            if (typeof reviewMeta.feedback === "string" && reviewMeta.feedback.trim()) {
-                effectiveReviewFeedback = reviewMeta.feedback;
-            }
-            if (Array.isArray(reviewMeta.images) && reviewMeta.images.length > 0) {
-                effectiveReviewImages = reviewMeta.images;
-            }
             const approvalAction = normalizePlanApprovalAction({
-                classification: readyAttrs.classification,
+                classification: recoveredPlan.attrs.classification,
                 action: reviewMeta.approvalAction,
             });
             if (approvalAction !== PLAN_APPROVAL_ACTIONS.RUN) {
@@ -355,6 +360,25 @@ async function executePlanInScope({
                     intentionalCompleteReason: "saved_for_later",
                     message: SESSION_COMPLETE_GUIDANCE,
                 };
+            }
+            effectiveApprovalEvidence = await readApprovedExecutionEvidence(projectRoot, planName, ready);
+            if (!effectiveApprovalEvidence) {
+                emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+                recoveryReason = "stale_plan_review";
+                recoveryResponse = reviewResponse;
+                continue;
+            }
+
+            plan = {
+                ...recoveredPlan,
+                attrs: { ...recoveredPlan.attrs, status: readyStatus },
+                revision: ready.revision,
+            };
+            if (typeof reviewMeta.feedback === "string" && reviewMeta.feedback.trim()) {
+                effectiveReviewFeedback = reviewMeta.feedback;
+            }
+            if (Array.isArray(reviewMeta.images) && reviewMeta.images.length > 0) {
+                effectiveReviewImages = reviewMeta.images;
             }
         }
     }
@@ -452,7 +476,7 @@ async function executePlanInScope({
         planBody: projectEngineerPlanBody(plan.markdown),
         approvedMarkdown: plan.markdown,
         approvalTriageMeta: _triageMeta,
-        approvalEvidence,
+        approvalEvidence: effectiveApprovalEvidence,
         triageMeta: effectiveMeta,
         sessionManager,
         currentStatus: plan.attrs.status,
@@ -582,6 +606,7 @@ export async function executeSingleEngineerPlan({
                 planId: approvalSnapshot?.planId || triageMeta?.planId,
             }).startOrResume({
                 hostedSession,
+                expectedRevision: approvalEvidence?.status === "ready_for_work" ? approvalEvidence.revision : undefined,
                 collaborationStyle,
                 collaborationRecommendation,
             })

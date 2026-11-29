@@ -1,7 +1,7 @@
 import { resetPlanExecutionMetadata, restoreRecreatedPlanExecution } from "../../plan-store/index.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 
-import { applyObservedPlanEvent, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
 import { buildPlanRecoveryUserMessage, planRecoveryMessage } from "../../shared/workflow/validation-user-messages.ts";
 import {
@@ -162,7 +162,7 @@ export async function resetRecoveryPlan(
             worktreeId: context.worktreeContext?.id,
             expectedRevision: observed.revision,
             action: "reset",
-            recover: () => applyObservedPlanEvent(projectRoot, observed, "recovery_reset"),
+            recover: () => applyObservedPlanEventAndRead(projectRoot, observed, "recovery_reset"),
         });
         if (resetTransition.status !== "committed") {
             throw transitionFailureError(resetTransition, `Recovery reset transaction failed for ${plan.planName}.`);

@@ -20,6 +20,7 @@ import { collectProcessOutput } from "../../testing/subprocess-output.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { serveHttp } from "../http-server.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { startRemoteControlService } from "./control.ts";
 import { RemoteSessionControl } from "./session-control-client.ts";
@@ -619,12 +620,13 @@ async function main(): Promise<void> {
                         reviewOrigin: remoteReview.origin,
                         browserRequested: true,
                     });
-                    const page = await fetch(remoteReview);
-                    equal(page.status, 200, await page.text());
+                    const { documentRevision, reviewRevision } = await readReviewPagePayload(remoteReview);
                     const response = await fetch(new URL(`/api/review/decision?token=${token}`, remoteReview.origin), {
                         method: "POST",
                         headers: { "content-type": "application/json", "x-runwield-review-token": token },
                         body: JSON.stringify({
+                            documentRevision,
+                            reviewRevision,
                             approved: true,
                             approvalAction: "later",
                             executionAgent: "engineer",

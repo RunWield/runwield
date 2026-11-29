@@ -20,6 +20,7 @@ import {
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
 import { conversation, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 import type {
     AttachedJsonObject,
@@ -151,14 +152,16 @@ plugin({ name: "count-core-model-sessions", setup(build) {
         });
         assert(planResult.ok);
         assertStringIncludes((await conversation(planPage)).events[0].delta, privateHostConversation);
+        const { documentRevision, reviewRevision } = await readReviewPagePayload(planPage);
+        assert(documentRevision);
         const planApproved = await fetch(reviewApi(planPage, "decision"), {
             method: "POST",
             body: JSON.stringify({
                 approvalAction: "run",
                 executionAgent: "engineer",
                 collaborationRecommendation: "autonomous",
-                reviewRevision: 0,
-                documentRevision: (await loadPlan(fixture.root, "chat-plan"))!.revision,
+                reviewRevision,
+                documentRevision,
             }),
         });
         assertEquals(planApproved.status, 200, await planApproved.text());

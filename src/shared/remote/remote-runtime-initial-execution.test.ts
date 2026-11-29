@@ -22,7 +22,7 @@ import {
     prepareDeliveryProject,
 } from "./remote-runtime-workflows-fixture.ts";
 import { ProjectStoreClient } from "./project-store-client.ts";
-import type { ReviewPayload } from "../../ui/workspace/routes/api/review-handlers.ts";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 
 for (const planSource of ["managed-owner", "retained-checkout"] as const) {
@@ -171,20 +171,14 @@ async function approveAndRun(f: RuntimeFixture, ready: RuntimeClientReport) {
     const page = new URL(ready.reviewUrl);
     const token = page.searchParams.get("token");
     assert(token);
-    const reviewPage = await fetch(page, { unix: f.review.socketPath });
-    assertEquals(reviewPage.status, 200);
-    const embedded = (await reviewPage.text()).match(
-        /<script[^>]*data-(?:code-)?review-payload[^>]*>([\s\S]*?)<\/script>/,
-    )?.[1];
-    assert(embedded, "Review page should contain the offered document revision");
-    const revisions: Pick<ReviewPayload, "documentRevision" | "reviewRevision"> = JSON.parse(embedded);
+    const { documentRevision, reviewRevision } = await readReviewPagePayload(page, f.review.socketPath);
     const response = await fetch(new URL("/api/review/decision", page.origin), {
         unix: f.review.socketPath,
         method: "POST",
         headers: { "content-type": "application/json", "x-runwield-review-token": token },
         body: JSON.stringify({
-            documentRevision: revisions.documentRevision,
-            reviewRevision: revisions.reviewRevision,
+            documentRevision,
+            reviewRevision,
             approved: true,
             approvalAction: "run",
             executionAgent: "engineer",

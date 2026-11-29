@@ -1,3 +1,4 @@
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED, type PlanActionEvidence } from "./plan-actions.ts";
 import { projects } from "@runwield/projects";
 import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
 import { epicChildOrderProblem } from "./epic-child-order.ts";
@@ -297,6 +298,7 @@ export async function runEpicChildContinuation({
     const plan = await presentEpicChildPlan(hostedSession, planName, planRoot);
     if (!plan) return null;
 
+    let approvalEvidence: PlanActionEvidence | undefined;
     if (resolution.kind === "plan") {
         const outcome = await runPlanningAgent({
             agentName: AGENTS.PLANNER,
@@ -312,6 +314,13 @@ export async function runEpicChildContinuation({
             fallbackTriageMeta: plan.attrs,
         });
         if (decision.kind !== "execute_plan") return null;
+        if (decision.payload.approval) {
+            approvalEvidence = await readApprovedExecutionEvidence(planRoot, planName, decision.payload.approval);
+            if (!approvalEvidence) {
+                emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+                return null;
+            }
+        }
     }
 
     if (resolution.kind === "readiness_execute") {
@@ -325,7 +334,13 @@ export async function runEpicChildContinuation({
         plan.attrs.status = "ready_for_work";
     }
 
-    const executionResult = await executePlan({ planName, triageMeta: plan.attrs, sessionManager, hostedSession });
+    const executionResult = await executePlan({
+        planName,
+        triageMeta: plan.attrs,
+        approvalEvidence,
+        sessionManager,
+        hostedSession,
+    });
     const executionDecision = decidePostExecution(executionResult, {
         planName,
         triageMeta: plan.attrs,

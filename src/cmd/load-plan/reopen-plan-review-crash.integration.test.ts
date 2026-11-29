@@ -371,6 +371,17 @@ test("Workspace opens and approves a saved Plan review after its owner is SIGKIL
                     assertEquals(review.type, "plan_review");
                     assertStringIncludes(review.reviewUrl, `/projects/${projectId}/plans/${plan.attrs.planId}?`);
                     assertEquals(review.planReview.expectedRevision, updated.revision);
+                    phase = "read reopened review page";
+                    const page = await app.handler()(
+                        new Request(new URL(review.reviewUrl, base), { headers: { cookie } }),
+                    );
+                    assertEquals(page.status, 200);
+                    const html = await page.text();
+                    assertStringIncludes(html, "Updated after crash.");
+                    const documentRevision = html
+                        .replaceAll("&quot;", '"')
+                        .match(/"documentRevision"\s*:\s*(?:\[0,\s*)?"([^"]+)"/)?.[1];
+                    assert(documentRevision, "The reopened review page must display a document revision.");
                     phase = "POST review answer";
                     const answer = await app.handler()(
                         new Request(`${base}/session-operations/${operationId}/interactions/${review.id}/answer`, {
@@ -384,6 +395,7 @@ test("Workspace opens and approves a saved Plan review after its owner is SIGKIL
                                     approvalAction: "later",
                                     executionAgent: "engineer",
                                     collaborationRecommendation: "autonomous",
+                                    documentRevision,
                                 },
                             }),
                         }),

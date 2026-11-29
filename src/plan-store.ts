@@ -54,7 +54,6 @@ type ArchivePlanResult = {
     relativePath: string;
     attrs: PlanFrontMatter;
     artifacts?: Pick<MoveEpicArtifactResult, "fileName" | "relativePath">[];
-    document?: import("@runwield/plans/store").ProjectPlanDocument;
 };
 
 type RestoreArchivedPlanOptions = {
@@ -1669,6 +1668,17 @@ export async function updatePlanFrontMatter(
         );
     if (currentPackageProject())
         return await updatePackageWorkflowMetadata(planName, updates, options.expectedRevision);
+    return (await updateRetainedPlanFrontMatter(cwd, planName, updates, recoveryAttrs, options)).attrs;
+}
+
+/** The retained checkout event needs the revision written under its Plan lock. */
+export async function updateRetainedPlanFrontMatter(
+    cwd: string,
+    planName: string,
+    updates: Partial<PlanFrontMatter>,
+    recoveryAttrs: Partial<PlanFrontMatter>,
+    options: PlanWriteOptions,
+) {
     return await withPlanLock(cwd, planName, async () => {
         const result = await preparePlanFileStrict(getStoredPlanPath(cwd, planName));
         if (result.kind === "not_found") throw new Error(`Plan not found: ${planName}`);
@@ -1725,8 +1735,15 @@ export async function updatePlanFrontMatter(
         const withFm = planDocumentMarkdown(
             changesDocument ? mergeFrontMatterText(result.markdown, normalizedOverrides) : result.markdown,
         );
-        if (withFm !== result.markdown) await writePlanMarkdownWithRevision(result.path, withFm, result.revision);
-        return (await prepareControllerMetadata(result.path, parsePlanFrontMatter(withFm).attrs)).attrs;
+        const revision =
+            withFm === result.markdown
+                ? result.revision
+                : await writePlanMarkdownWithRevision(result.path, withFm, result.revision);
+        const { attrs: committedAttrs } = await prepareControllerMetadata(
+            result.path,
+            parsePlanFrontMatter(withFm).attrs,
+        );
+        return { attrs: committedAttrs, revision };
     });
 }
 
@@ -2372,7 +2389,13 @@ export async function archivePlan(
         if (options.expectedPlanId !== undefined && selected.metadata.name !== planNameOrId && planId !== planNameOrId)
             throw new Error("Archive source changed Plan ID.");
         if (!isPlanId(planId)) throw new Error("Archive requires a durable Plan ID.");
-        const { source, document } = await catalogPlanLifecycle.archive(owner, planId, options);
+        const source = await projectPlanFiles.forOwner(owner).readResource({ planId }, undefined, true);
+        await (
+            await import("./plan-store/archiving.ts")
+        ).archiveProjectCatalogPlan(owner, planId, {
+            ...options,
+            expectedRevision: options.expectedRevision ?? source.revision,
+        });
         return {
             name: source.name,
             fromPath: source.path,
@@ -2380,7 +2403,6 @@ export async function archivePlan(
             relativePath: projectRelativePath(cwd, source.path),
             attrs: source.attrs,
             artifacts: [],
-            document,
         };
     }
     const source = await resolveActivePlanNameOrId(cwd, planNameOrId);
@@ -2799,17 +2821,21 @@ export async function restoreArchivedPlan(
         if (!archived) throw new Error(`Archived Plan not found: ${archivedPlanNameOrId}`);
         const planId = archived.attrs.planId;
         if (!isPlanId(planId)) throw new Error("Restore requires a durable Plan ID.");
-        const { source, restored, document } = await catalogPlanLifecycle.restore(owner, planId, {
-            expectedRevision: options.expectedRevision,
+        if (options.expectedPlanId !== undefined && options.expectedPlanId !== planId)
+            throw new Error("Restore source changed Plan ID.");
+        const committed = await catalogPlanLifecycle.restore(owner, planId, {
+            expectedRevision: options.expectedRevision ?? archived.revision,
         });
+        const restored = await projectPlanFiles.forOwner(owner).readResource({ planId }, undefined, true);
+        if (restored.revision !== committed.revision)
+            throw new StalePlanWriteError(committed.revision, restored.revision);
         return {
             name: restored.name,
-            fromPath: source.path,
+            fromPath: archived.path,
             toPath: restored.path,
             relativePath: projectRelativePath(cwd, restored.path),
             attrs: restored.attrs,
             artifacts: [],
-            document,
         };
     }
     await prepareWorktreeRegistry(cwd);

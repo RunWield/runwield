@@ -13,6 +13,7 @@ import {
     getPlanLifecycleActionMetadata,
     type BasicPlanEvent,
     type PlanEventDetails,
+    type ProjectPlanLifecycleResult,
     type PlanStatus,
     type PlanWorktreeExpectation,
 } from "@runwield/plans/lifecycle";
@@ -211,6 +212,26 @@ export async function loadPlanActionEvidence(projectRoot: string, planId: string
             worktree: registry.live ? toAttemptExpectation(registry.live) : { kind: "none" },
         },
     };
+}
+
+export const SAVED_APPROVAL_CHANGED =
+    "Plan approval was saved. Its reviewed revision is unavailable. Open the saved Plan to continue.";
+
+export async function readApprovedExecutionEvidence(
+    cwd: string,
+    planName: string,
+    approved: ProjectPlanLifecycleResult,
+): Promise<PlanActionEvidence | undefined> {
+    const result = await loadPlanActionEvidence(cwd, approved.planId).catch(() => null);
+    if (!result || result.kind !== "success") return undefined;
+    const { evidence } = result;
+    if (
+        evidence.planId === approved.planId &&
+        evidence.planName === planName &&
+        evidence.revision === approved.revision &&
+        evidence.status === "ready_for_work"
+    )
+        return evidence;
 }
 
 function validateRequest(request: PlanActionRequest): string | null {

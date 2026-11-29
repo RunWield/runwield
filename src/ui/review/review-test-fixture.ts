@@ -52,8 +52,8 @@ interface ReviewPagePayload {
     linkedFiles?: Record<string, string>;
 }
 
-export async function readReviewPagePayload(url: string | URL): Promise<ReviewPagePayload> {
-    const page = await fetch(url);
+export async function readReviewPagePayload(url: string | URL, socketPath?: string): Promise<ReviewPagePayload> {
+    const page = await fetch(url, { unix: socketPath });
     if (!page.ok) throw new Error(`Review page failed: ${page.status}`);
     const html = await page.text();
     const embedded = html.match(/<script[^>]*data-(?:code-)?review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1];

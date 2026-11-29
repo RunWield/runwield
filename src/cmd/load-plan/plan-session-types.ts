@@ -7,7 +7,7 @@ import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/pl
  * not have to choose one owner for a type several parts need.
  */
 
-import type { PlanFrontMatter } from "@runwield/plans";
+import type { PlanFrontMatter, PlanId } from "@runwield/plans";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { PlanActionRequest, PlanActionResult } from "../../shared/workflow/plan-actions.ts";
@@ -29,7 +29,8 @@ export interface PlanReviewOutcome {
     approved: boolean;
     feedback?: string;
     approvalAction?: PlanApprovalAction;
-    planAttrs?: PlanFrontMatter;
+    planId?: PlanId;
+    planAttrs?: Partial<PlanFrontMatter>;
     images?: ReviewImage[];
     remoteReview?: boolean;
     reviewerUrl?: string;

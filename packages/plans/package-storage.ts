@@ -1625,7 +1625,7 @@ export async function renamePlanPackage(
         return metadata;
     });
 }
-export function archivedPlanPackageMetadata(
+function archivedPlanPackageMetadata(
     current: LoadedPlanPackage,
     reason: string,
     archivedAt: string,
@@ -1642,7 +1642,7 @@ export function archivedPlanPackageMetadata(
     };
 }
 
-export function restoredPlanPackageMetadata(current: PlanPackageMetadata, restoredAt: string): PlanPackageMetadata {
+function restoredPlanPackageMetadata(current: PlanPackageMetadata, restoredAt: string): PlanPackageMetadata {
     if (!current.archive || current.archive.restoredAt) return current;
     return {
         ...current,
@@ -1661,10 +1661,14 @@ export async function archivePlanPackage(
     revision: number,
     reason: string,
     archivedAt: string = new Date().toISOString(),
+    expectedWorkflowRevision?: string,
 ): Promise<PlanPackageMetadata> {
     return await mutate(identity, planId, async (paths) => {
         const current = await loaded(paths, planId);
         expectedRevision(current.metadata, revision);
+        const sourceRevision = packageWorkflowRevision(current);
+        if (expectedWorkflowRevision !== undefined && sourceRevision !== expectedWorkflowRevision)
+            throw new StalePlanWriteError(expectedWorkflowRevision, sourceRevision);
         if (current.metadata.archive && !current.metadata.archive.restoredAt) return current.metadata;
         const metadata = archivedPlanPackageMetadata(current, reason, archivedAt);
         metadata.history = await planHistoryFiles
@@ -1689,10 +1693,14 @@ export async function restorePlanPackage(
     planId: string,
     revision: number,
     restoredAt: string = new Date().toISOString(),
+    expectedWorkflowRevision?: string,
 ): Promise<PlanPackageMetadata> {
     return await mutate(identity, planId, async (paths) => {
         const current = await loaded(paths, planId);
         expectedRevision(current.metadata, revision);
+        const sourceRevision = packageWorkflowRevision(current);
+        if (expectedWorkflowRevision !== undefined && sourceRevision !== expectedWorkflowRevision)
+            throw new StalePlanWriteError(expectedWorkflowRevision, sourceRevision);
         const metadata = restoredPlanPackageMetadata(current.metadata, restoredAt);
         if (metadata === current.metadata) return metadata;
         metadataFrom(metadata);

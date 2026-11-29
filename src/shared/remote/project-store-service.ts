@@ -11,6 +11,7 @@ import type { ManagedProjectStoreLaunch } from "./project-store-launch.ts";
 import { PreparedProjectStore, type PlanExecutionHost } from "../../plan-store/index.ts";
 import {
     PROJECT_STORE_PLAN_REVISION_HEADER,
+    isProjectStoreLifecycleMutation,
     validateProjectStoreRequest,
     type ProjectStoreRequest,
 } from "./project-store-protocol.ts";
@@ -61,7 +62,7 @@ export class LaptopProjectStoreService {
             }
             if (input.command.kind === "review-decision" && error instanceof ProjectStorePreconditionError)
                 return new Response(null, { status: 412 });
-            if (input.command.kind === "revise-plan") {
+            if (input.command.kind === "revise-plan" || isProjectStoreLifecycleMutation(input.command)) {
                 if (error instanceof PlanNotFoundError)
                     return new Response(null, {
                         status: 404,

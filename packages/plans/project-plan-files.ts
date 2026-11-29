@@ -349,8 +349,8 @@ function resourceFields(loaded: PackagePlanText, { name, planId }: LoadedPlanPac
 }
 
 function forOwner(identity: ProjectStoreIdentity) {
-    const select = (target: PackagePlanTarget, selection?: PackageReadSelection) =>
-        selectPackage(identity, target, selection);
+    const select = (target: PackagePlanTarget, selection?: PackageReadSelection, activeOnly = false) =>
+        selectPackage(identity, target, selection, activeOnly);
 
     async function requiredReviewPackages(plan: LoadedPlanPackage): Promise<LoadedPlanPackage[]> {
         if (!plan.metadata.parentPlanId) return [plan];
@@ -574,14 +574,13 @@ function forOwner(identity: ProjectStoreIdentity) {
         async readWorkflow(target: PackagePlanTarget, selection?: PackageReadSelection): Promise<PackagePlanText> {
             return (await readGeneration(target, selection)).loaded;
         },
-        async projectLifecycleGeneration(plan: LoadedPlanPackage, planId: PlanId): Promise<ProjectPlanDocument> {
-            const loaded = await projectPackage(identity, plan);
-            return { ...projectPlanDocumentFields(resourceFields(loaded, plan.metadata)), planId };
-        },
-        async projectWorkflowGeneration(plan: LoadedPlanPackage): Promise<PlanFrontMatter> {
-            return (await projectPackage(identity, plan)).attrs;
-        },
         select,
+        selectLifecycleSource(planId: PlanId) {
+            return selectWorkflowRead(identity, { planId }, undefined, true);
+        },
+        async archiveWorktreeStatus(plan: LoadedPlanPackage) {
+            return (await observeAttempt(identity, plan, plan.metadata.workflow?.attempt))?.status;
+        },
         async withFamilyLocks<T>(
             targets: PackagePlanTarget[],
             run: () => Promise<T>,

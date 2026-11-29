@@ -37,7 +37,11 @@ import {
 import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { resolvePlanExecutionRuntimeAgent } from "../workflow/execution-agent.ts";
-import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
+import {
+    loadPlanActionEvidence,
+    readApprovedExecutionEvidence,
+    SAVED_APPROVAL_CHANGED,
+} from "../workflow/plan-actions.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
 import { validationCheckpointCanResume } from "../workflow/validation-checkpoint.ts";
@@ -434,9 +438,19 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 completeWorkflowTransition();
                 signal.throwIfAborted();
             }
+            const approval = planningDecision.payload.approval;
+            const approvalEvidence = approval && (await readApprovedExecutionEvidence(projectRoot, planName, approval));
+            if (approval && !approvalEvidence) {
+                emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+                completeWorkflowTransition();
+                requestAgentStoppedAttention();
+                return { kind: "complete" };
+            }
             if (hostedSession.getManagedMetadata?.()) {
                 return await runDuringWorkflowTransition(async (): Promise<AgentHandlerTurnResult> => {
-                    const evidence = await loadPlanActionEvidence(projectRoot, triageMeta.planId || "");
+                    const evidence = approvalEvidence
+                        ? { kind: "success" as const, evidence: approvalEvidence }
+                        : await loadPlanActionEvidence(projectRoot, triageMeta.planId || "");
                     signal?.throwIfAborted();
                     if (evidence.kind !== "success") throw new Error(evidence.message);
                     completeWorkflowTransition();
@@ -457,6 +471,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 executionResult = await executePlan({
                     planName,
                     triageMeta,
+                    approvalEvidence,
                     sessionManager,
                     hostedSession,
                     reviewFeedback,

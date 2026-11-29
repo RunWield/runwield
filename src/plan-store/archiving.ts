@@ -1,6 +1,19 @@
 import { isCanonicalPlanStatus } from "@runwield/plans/store-format";
-import { isChildFeaturePlan, compareChildPlansByOrder } from "@runwield/plans/format";
-import { managedPlanStoreActive, archiveManagedPlan, restoreManagedPlan, readManagedArchive } from "./managed.ts";
+import { isChildFeaturePlan, compareChildPlansByOrder, planArtifactReference } from "@runwield/plans/format";
+import { plans, type PlanId } from "@runwield/plans";
+import { projects, type ProjectStoreIdentity } from "@runwield/projects";
+import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
+import { packageWorkflowRevision, readPlanImportEvidence, withPlanPackageLocks } from "@runwield/plans/package-storage";
+import { projectPlanFiles } from "@runwield/plans/project-plan-files";
+import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
+import {
+    managedPlanStoreActive,
+    archiveManagedPlan,
+    archiveManagedProjectPlan,
+    restoreManagedPlan,
+    restoreManagedProjectPlan,
+    readManagedArchive,
+} from "./managed.ts";
 import { rmdir } from "node:fs/promises";
 import { relative } from "node:path";
 import { archivePlan, restoreArchivedPlan, loadArchivedPlan, getPlanDocumentRoot } from "../plan-store.ts";
@@ -21,7 +34,7 @@ export interface ArchivePlanOptions {
 interface ArchiveTransitionValue<T> {
     value: T;
 }
-function committedArchive<T>(result: TransitionResult): T {
+export function committedArchive<T>(result: TransitionResult): T {
     if (result.status === "committed") return (result.value as ArchiveTransitionValue<T>).value;
     const recovery = (result.recoveryActions || [])
         .map((action) => (action.command ? `${action.label}: ${action.command}` : action.label))
@@ -29,6 +42,36 @@ function committedArchive<T>(result: TransitionResult): T {
     throw new Error(
         `${result.operation} for Plan needs recovery: ${result.message || result.status}${recovery ? `. Recovery: ${recovery}` : ""}`,
     );
+}
+
+/** Keep the home owner's package move gated by the exact original execution's durable settlement. */
+export async function archiveProjectCatalogPlan(
+    owner: ProjectStoreIdentity,
+    planId: PlanId,
+    options: Parameters<typeof catalogPlanLifecycle.archive>[2],
+) {
+    if (!projects.home.isOwner(owner)) return await catalogPlanLifecycle.archive(owner, planId, options);
+    return await withPlanPackageLocks(owner, [planId], async () => {
+        const { selected } = await projectPlanFiles.forOwner(owner).selectLifecycleSource(planId);
+        const { name, archive, references, workflow } = selected.metadata;
+        if (archive && !archive.restoredAt) throw new PlanNotFoundError(planId);
+        if (options.expectedRevision !== undefined) {
+            const revision = packageWorkflowRevision(selected);
+            if (options.expectedRevision !== revision)
+                throw new StalePlanWriteError(options.expectedRevision, revision);
+        }
+        if (references.legacyImport && !workflow?.legacySettlement) {
+            const evidence = await readPlanImportEvidence(owner, references.legacyImport, planId);
+            const { readRetainedManagedExecution } = await import("./retained-managed-execution.ts");
+            for (const attempt of evidence.attempts) {
+                if (attempt.status === "validated" || attempt.status === "abandoned") continue;
+                const retained = await readRetainedManagedExecution(owner, planId, attempt.id);
+                if (!retained?.cleanupComplete && !retained?.abandonmentComplete)
+                    throw new Error(`Cannot archive ${name} before its original execution is settled.`);
+            }
+        }
+        return await catalogPlanLifecycle.archive(owner, planId, options);
+    });
 }
 
 /** Journal, source resolution, revision preconditions and moves are one owner operation. */
@@ -56,6 +99,15 @@ export async function archiveObservedPlan(
     options: ObservedArchiveOptions = {},
 ) {
     if (!plan.revision) throw new Error("Archive requires an observed Plan revision.");
+    if (managedPlanStoreActive() && plans.identity.isValid(plan.planId)) {
+        const lifecycle = await archiveManagedProjectPlan(
+            cwd,
+            plan.planId,
+            { ...options, expectedRevision: plan.revision },
+            options.now,
+        );
+        return { name: plan.planName, relativePath: planArtifactReference(lifecycle.planId), artifacts: [] };
+    }
     return await archiveSavedPlan(cwd, plan.planName, {
         ...options,
         expectedRevision: plan.revision,
@@ -69,10 +121,13 @@ export async function restoreObservedPlan(
     source: Pick<ObservedCheckoutPlan, "planName" | "planId" | "revision">,
 ) {
     if (!source.revision) throw new Error("Restore requires an observed Plan revision.");
-    const managedId = managedPlanStoreActive() ? source.planId : undefined;
-    return await restoreSavedPlan(cwd, managedId ?? source.planName, {
+    if (managedPlanStoreActive() && plans.identity.isValid(source.planId)) {
+        const lifecycle = await restoreManagedProjectPlan(cwd, source.planId, source.revision);
+        return { name: source.planName, relativePath: planArtifactReference(lifecycle.planId) };
+    }
+    return await restoreSavedPlan(cwd, source.planName, {
         expectedRevision: source.revision,
-        byId: managedId !== undefined,
+        byId: false,
         expectedPlanId: source.planId,
     });
 }
@@ -133,7 +188,7 @@ export async function archiveEpicPlanFamily(
                   ? epic.path.slice(0, -3)
                   : `${epic.path}.children`;
         const now = new Date().toISOString();
-        const archived: Awaited<ReturnType<typeof archiveSavedPlan>>[] = [];
+        const archived: Awaited<ReturnType<typeof archiveObservedPlan>>[] = [];
         for (const child of children) archived.push(await archiveObservedPlan(cwd, child, { now, force: true }));
         archived.push(await archiveObservedPlan(cwd, observedEpic, { now }));
         let cleanupMessage: string | undefined;

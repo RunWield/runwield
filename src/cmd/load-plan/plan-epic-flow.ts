@@ -20,7 +20,7 @@ import {
     planDocumentsForCheckout,
     hasCanonicalPlanAccess,
     listSelectablePlanDocuments,
-    applyObservedPlanEvent,
+    applyObservedPlanEventAndRead,
     observeCheckoutPlan,
 } from "../../plan-store/index.ts";
 import { isInValidation } from "@runwield/plans/lifecycle";
@@ -180,7 +180,7 @@ export async function handleEpicPlan({
     async function ensureEpicReadinessPassed() {
         if (plan.attrs.status !== "approved" || epicReadinessRecorded) return true;
         if (!validatePlanExecutionPolicyForReadiness(plan, uiAPI)) return false;
-        const updatedAttrs = await applyObservedPlanEvent(
+        const updatedAttrs = await applyObservedPlanEventAndRead(
             projectRoot,
             await observeCheckoutPlan(projectRoot, plan),
             "epic_readiness_passed",
@@ -399,7 +399,9 @@ export async function handleEpicPlan({
                 continue;
             }
             const updatedAttrs = await runAction(() =>
-                applyObservedPlanEvent(projectRoot, observed, "epic_done_enough", { epicDoneEnoughSummary: summary }),
+                applyObservedPlanEventAndRead(projectRoot, observed, "epic_done_enough", {
+                    epicDoneEnoughSummary: summary,
+                }),
             );
             plan.attrs = { ...plan.attrs, ...updatedAttrs };
             uiAPI.appendSystemMessage(

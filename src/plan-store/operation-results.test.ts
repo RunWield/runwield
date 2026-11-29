@@ -4,7 +4,13 @@ import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { inspectOperationReceipt, operationDigest, runReceiptedOperation } from "@runwield/plans/operation-receipts";
+import {
+    inspectOperationReceipt,
+    operationDigest,
+    operationReceiptResultPath,
+    runReceiptedOperation,
+} from "@runwield/plans/operation-receipts";
+import { plans } from "@runwield/plans";
 import { getPlanRevisionForText, injectFrontMatter, planDocumentMarkdown } from "@runwield/plans/format";
 import { packageFixture } from "../shared/testing/plan-package-fixture.ts";
 import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
@@ -12,6 +18,7 @@ import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { resumeRetainedReviewWrite } from "./review.ts";
 import {
+    readPlanReviewOperationResult,
     readSequenceOperationResult,
     retainPlanReviewOperationResult,
     retainSequenceOperationResult,
@@ -81,11 +88,17 @@ test("the Sequence result driver retains legacy JSON and replays the same decisi
     const operationId = randomUUID();
     const digest = operationDigest(JSON.stringify({ operation: "approve-sequence" }));
     const planId = "sequence-one";
+    const childPlanId = plans.identity.parse("sequence-child")!;
     const result = {
         approved: true,
         revision: "1".repeat(64),
+        approvalAction: "run" as const,
         feedback: "Plan valid — résumé",
-        workflowOutcome: { outcome: "approved_execute" as const, planName: "sequence" },
+        workflowOutcome: {
+            outcome: "approved_execute" as const,
+            planName: "sequence/child",
+            triageMeta: { planId: childPlanId },
+        },
     };
     try {
         settleSequenceOperationResult(directory, "invalid");
@@ -104,10 +117,20 @@ test("the Sequence result driver retains legacy JSON and replays the same decisi
             ),
             /Interrupted after retaining/,
         );
-        const saved = await readFile(join(directory, "sequence-review-results", operationId + ".json"), "utf8");
+        const resultPath = operationReceiptResultPath(directory, operationId, "sequence-review-results");
+        const saved = await readFile(resultPath, "utf8");
         equal(saved, JSON.stringify({ operationId, digest, planId, result }, null, 2) + "\n");
         throws(() => readSequenceOperationResult(directory, operationId, planId), /has not committed/);
 
+        await writeFile(
+            resultPath,
+            JSON.stringify({
+                operationId,
+                digest,
+                planId,
+                result: { ...result, planAttrs: { summary: "The former duplicate Sequence attributes" } },
+            }),
+        );
         settleSequenceOperationResult(directory, operationId);
         const replay = await runReceiptedOperation(
             directory,
@@ -120,6 +143,16 @@ test("the Sequence result driver retains legacy JSON and replays the same decisi
         equal(replay.status, "completed");
         equal(replay.revision, result.revision);
         deepEqual(readSequenceOperationResult(directory, operationId, planId), result);
+
+        const child = { planId: childPlanId, revision: "2".repeat(64) };
+        const proof = { parentPlanId: planId, parentRevision: result.revision, childPlanName: "sequence/child", child };
+        settleSequenceOperationResult(directory, operationId, { ...proof, parentRevision: "3".repeat(64) });
+        deepEqual(readSequenceOperationResult(directory, operationId, planId), result);
+        settleSequenceOperationResult(directory, operationId, proof);
+        deepEqual(readSequenceOperationResult(directory, operationId, planId), {
+            ...result,
+            workflowOutcome: { ...result.workflowOutcome, approval: child },
+        });
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
@@ -188,3 +221,36 @@ for (const change of ["proven review write", "foreign edit"] as const) {
         }
     });
 }
+
+test("legacy and current review receipts return only the committed decision fields", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "review-result-"));
+    try {
+        const operationId = randomUUID();
+        const planId = randomUUID();
+        const revision = "1".repeat(64);
+        const planAttrs = {
+            status: "approved" as const,
+            classification: "PLANNED_CHANGE" as const,
+            executionAgent: "frontend-engineer" as const,
+            collaborationRecommendation: "pair" as const,
+        };
+        const result = { approved: true, revision, feedback: "Preserve this annotation.", planAttrs };
+        const legacyResult = {
+            ...result,
+            planAttrs: { ...planAttrs, summary: "Definition prose", affectedPaths: ["src/private.ts"] },
+        };
+        const resultPath = operationReceiptResultPath(directory, operationId, "plan-review-results");
+        await runReceiptedOperation(directory, operationId, operationDigest(JSON.stringify({ planId })), planId, () => {
+            retainPlanReviewOperationResult(legacyResult);
+            return Promise.resolve({ revision });
+        });
+
+        deepEqual(JSON.parse(await readFile(resultPath, "utf8")), { result });
+        const compact = { ...result, planId };
+        deepEqual(readPlanReviewOperationResult(directory, operationId, planId), compact);
+        await writeFile(resultPath, JSON.stringify({ result: legacyResult }));
+        deepEqual(readPlanReviewOperationResult(directory, operationId, planId), compact);
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});

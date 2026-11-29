@@ -340,7 +340,8 @@ export class RuntimeWorkflows {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("Session not found.");
         const { planDocumentsForCheckout } = await import("../../../src/plan-store/index.ts");
-        const { loadPlanActionEvidence } = await import("../../../src/shared/workflow/plan-actions.ts");
+        const { loadPlanActionEvidence, readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } =
+            await import("../../../src/shared/workflow/plan-actions.ts");
         const { createPlanWrittenTool } = await import("../../../src/tools/plan-written.ts");
         const { workflowEvents } = await import("@runwield/workflow/events");
         const plan = await planDocumentsForCheckout(session.cwd).evidenceById(planId);
@@ -367,6 +368,10 @@ export class RuntimeWorkflows {
                 );
                 const event = workflowEvents(activeSession).claim({ kinds: ["plan_written"], owningSession: null });
                 if (event?.kind !== "plan_written") {
+                    if (result.details?.reason === "approved_plan_unavailable") {
+                        emitSystemStatus(activeSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+                        return { outcome: "repair_required" as const };
+                    }
                     throw new Error(result.content.map((item) => (item.type === "text" ? item.text : "")).join("\n"));
                 }
                 workflowEvents(activeSession).settle(event);
@@ -416,13 +421,28 @@ ${outcome.feedback || ""}`,
             });
         }
         if (outcome.outcome !== "approved_execute") return { kind: outcome.outcome };
-        const approved = await planDocumentsForCheckout(session.cwd).evidenceById(outcome.triageMeta?.planId || planId);
-        const evidence = await loadPlanActionEvidence(session.cwd, approved.planId);
-        if (evidence.kind !== "success") throw new Error(evidence.message);
+        const approval = outcome.approval;
+        const approvedPlanId = approval?.planId || outcome.triageMeta?.planId || planId;
+        const approved = await planDocumentsForCheckout(session.cwd)
+            .evidenceById(approvedPlanId)
+            .catch((error) => {
+                if (approval) return null;
+                throw error;
+            });
+        const evidence = approval
+            ? await readApprovedExecutionEvidence(session.cwd, outcome.planName || plan.planName, approval)
+            : await loadPlanActionEvidence(session.cwd, approvedPlanId).then((result) => {
+                  if (result.kind !== "success") throw new Error(result.message);
+                  return result.evidence;
+              });
+        if (!approved || !evidence || (approval && approved.revision !== approval.revision)) {
+            emitSystemStatus(session, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+            return { kind: "repair_required" as const };
+        }
         const result = await this.executeApprovedPlan(sessionId, {
             planName: approved.planName,
             triageMeta: approved.attrs,
-            approvalEvidence: evidence.evidence,
+            approvalEvidence: evidence,
             reviewFeedback: outcome.feedback,
             reviewImages: outcome.images,
         });

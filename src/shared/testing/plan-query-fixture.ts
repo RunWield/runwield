@@ -40,6 +40,8 @@ export {
     type SequenceReviewResult,
 } from "../../plan-store/sequence-review.ts";
 
+export { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";
+
 async function fixturePlanStore(cwd: string) {
     const { openPlanStoreForCheckout } = await import("../../plan-store/index.ts");
     const store = openPlanStoreForCheckout(cwd);

@@ -21,7 +21,7 @@ import {
     executeReadyPlanWithRepair,
     validateCompletedExecution,
 } from "./plan-execution.ts";
-import { applyObservedPlanEvent, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { discardWorktreeGitArtifacts, validateWorktreeDiscard } from "../../shared/worktree.ts";
 import {
     findById as findWorktreeRegistryEntry,
@@ -434,7 +434,7 @@ export async function continueRecoveryPlan(context: RecoveryActionContext): Prom
             context.plan.attrs.executionMode === "worktree" && context.worktreeContext?.path
                 ? context.worktreeContext.path
                 : context.projectRoot;
-        context.plan.attrs = await applyObservedPlanEvent(authorityRoot, observed, "recovery_continue");
+        context.plan.attrs = await applyObservedPlanEventAndRead(authorityRoot, observed, "recovery_continue");
     }
     await executeReadyPlanWithRepair({
         projectRoot: context.projectRoot,

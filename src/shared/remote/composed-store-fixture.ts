@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { equal, notEqual, ok } from "node:assert/strict";
 import { projects } from "@runwield/projects";
+import type { ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
 import { getHomeDir } from "../../constants.ts";
@@ -11,6 +12,8 @@ import type { RemoteInteractiveConfig } from "./entry.ts";
 import { writeManagedStoreSshFixture } from "./managed-store-ssh-fixture.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Composed remote owner\n" });
+
+type ComposedCommandOptions = string | ManagedShareFixtureOptions | ProjectPlanLifecycleResult;
 
 interface ManagedShareFixtureOptions {
     planServer: string;
@@ -91,7 +94,7 @@ export async function composedRemoteFixture(allowRecoveryFaults = false) {
         clearInterval(health);
         await control.close();
     }
-    async function runRaw(command: string, port = control.port, argument?: string | ManagedShareFixtureOptions) {
+    async function runRaw(command: string, port = control.port, argument?: ComposedCommandOptions) {
         const options = typeof argument === "string" ? { attemptId: argument } : argument;
         return await captureForegroundProcess(process.execPath, {
             cwd: options && "cwd" in options ? (options.cwd ?? root) : root,
@@ -176,7 +179,7 @@ sys.exit(result.returncode)
                 await rm(disabledSshLogPath);
             }
         },
-        async run(command: string, port?: number, argument?: string | ManagedShareFixtureOptions) {
+        async run(command: string, port?: number, argument?: ComposedCommandOptions) {
             const result = await runRaw(command, port, argument);
             equal(result.code, 0, new TextDecoder().decode(result.stderr));
             return new TextDecoder().decode(result.stdout).trim();

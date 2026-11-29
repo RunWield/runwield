@@ -95,7 +95,7 @@ test("a project-bound store preserves Plan identity and guards each write across
         await rejects(lifecycle().archive(id, { expectedRevision: edited.revision, force: true }), StalePlanWriteError);
         const archived = await lifecycle().archive(id, { expectedRevision: approved.revision, force: true });
         const savedArchive = await open().readArchived(id);
-        deepEqual(savedArchive, archived);
+        deepEqual(archived, { planId: savedArchive.planId, revision: savedArchive.revision });
         equal(savedArchive.planId, id);
         await rejects(first.read(id));
         equal((await first.history.read(id, version))["context.md"], edited.body);
@@ -105,7 +105,8 @@ test("a project-bound store preserves Plan identity and guards each write across
         equal(restored.planId, id);
         await rejects(first.readArchived(id));
         equal((await planDocumentsForCheckout(fixture.root).load("proposal"))?.body, edited.body);
-        deepEqual(await open().read(id), restored);
+        const current = await open().read(id);
+        deepEqual(restored, { planId: current.planId, revision: current.revision });
     } finally {
         await Promise.all([fixture.cleanup(), other.cleanup()]);
     }
@@ -202,8 +203,9 @@ test("local Plan ID operations stay exact when another Plan has that name", asyn
             event: "readiness_passed",
             expectedRevision: (await store.read(created.planId)).revision,
         });
-        equal(approved.attrs.status, "ready_for_work");
-        deepEqual(approved, await store.read(created.planId));
+        const ready = await store.read(created.planId);
+        equal(ready.attrs.status, "ready_for_work");
+        deepEqual(approved, { planId: ready.planId, revision: ready.revision });
         equal((await store.read(alias.planId)).attrs.status, "draft");
         const byReference = openPlanStoreForCheckout(fixture.root)!;
         equal(await byReference.resolveHistoryPlan(alias.name), created.planId);
@@ -213,10 +215,14 @@ test("local Plan ID operations stay exact when another Plan has that name", asyn
         const archived = await lifecycle.archive(created.planId, { expectedRevision: approved.revision, force: true });
         equal(await byReference.resolveHistoryPlan(alias.name), created.planId);
         await archiveSavedPlan(fixture.root, alias.name, { force: true });
-        equal((await store.readArchived(created.planId)).body, edited.body);
+        const archivedPlan = await store.readArchived(created.planId);
+        equal(archivedPlan.body, edited.body);
+        deepEqual(archived, { planId: archivedPlan.planId, revision: archivedPlan.revision });
         equal((await store.readArchived(alias.planId)).body, created.body);
         const restored = await lifecycle.restore(created.planId, archived.revision);
-        equal(restored.planId, created.planId);
+        const restoredPlan = await store.read(created.planId);
+        equal(restoredPlan.body, edited.body);
+        deepEqual(restored, { planId: restoredPlan.planId, revision: restoredPlan.revision });
         equal((await restoreSavedPlan(fixture.root, alias.name)).attrs.planId, alias.planId);
         equal((await store.read(alias.planId)).body, created.body);
         await recordPlanEvent({

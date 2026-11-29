@@ -38,9 +38,9 @@ import {
 } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./index.ts";
 import { findPlansByParent, loadPlan } from "./queries.ts";
-import type { PlanFrontMatter } from "@runwield/plans";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 import { stripRuntimeFields } from "@runwield/plans/controller-state";
+import { plans } from "@runwield/plans";
 import { buildPlanEventUpdates, reopensReviewOnEdit } from "@runwield/plans/lifecycle";
 import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
 import { runSequenceReviewTransition } from "./transitions.ts";
@@ -71,7 +71,6 @@ export interface SequenceReviewResult {
     approved: boolean;
     feedback?: string;
     revision?: string;
-    planAttrs?: PlanFrontMatter;
     approvalAction?: PlanApprovalAction;
     cancellationReason?: "stale_plan_review" | "sequence_handoff_failed";
     recoveryRequired?: { message: string; entryIds: string[] };
@@ -558,6 +557,8 @@ export async function applySequenceReviewDecision({
             ).flat();
             const first = writes[1];
             const execute = decision.approved && decision.approvalAction === "run";
+            const childPlanId = plans.identity.parse(first.doc.planId);
+            if (execute && !childPlanId) throw new Error("First Sequence child has no saved Plan ID.");
             outcome = {
                 outcome: execute
                     ? "approved_execute"
@@ -568,6 +569,7 @@ export async function applySequenceReviewDecision({
                         : "feedback",
                 planName: execute ? first.doc.planName : parent.planName,
                 triageMeta: execute ? first.attrs : writes[0].attrs,
+                ...(execute && childPlanId && { approval: { planId: childPlanId, revision: first.revision } }),
                 feedback,
                 ...(images.length ? { images } : {}),
             };
@@ -589,7 +591,6 @@ export async function applySequenceReviewDecision({
                 feedback,
                 approvalAction: decision.approvalAction,
                 revision: writes[0].revision,
-                planAttrs: writes[0].attrs,
                 workflowOutcome: outcome,
             };
             retainSequenceOperationResult(result);

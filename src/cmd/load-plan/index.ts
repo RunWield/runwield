@@ -273,6 +273,7 @@ export async function runLoadPlanCommand(
     const makeSessionSurface = () =>
         createPlanSessionSurface(runtime, activeSessionId, {
             executePlan: async (options) => {
+                if (options.approvalEvidence) return await runtime.executePlan(activeSessionId, options);
                 const planId = typeof options.triageMeta?.planId === "string" ? options.triageMeta.planId : "";
                 const evidence = planId ? await loadPlanActionEvidence(projectRoot, planId) : null;
                 if (evidence?.kind !== "success") {

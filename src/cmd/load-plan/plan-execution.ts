@@ -12,8 +12,9 @@ import { isPlannedChangeClassification, resolvePlanExecutionPolicy, isProjectPla
 import { AGENTS } from "../../shared/session/agent-registry.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { isGitRepositoryRequiredError } from "../../shared/git.ts";
-import { applyObservedPlanEvent, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { applyObservedPlanEvent, applyObservedPlanEventCommit, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { decidePostExecution } from "@runwield/workflow/decisions";
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "../../shared/workflow/plan-actions.ts";
 import { listCommitsTouchingPathsSince } from "../../shared/workflow/git-snapshot.ts";
 import {
     type ExecutionContextCandidate,
@@ -423,9 +424,16 @@ export async function executePostPlanningDecision({
     });
     if (!confirmed) return true;
 
+    const approval = decision.payload.approval;
+    const approvalEvidence = approval && (await readApprovedExecutionEvidence(projectRoot, planName, approval));
+    if (approval && !approvalEvidence) {
+        uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
+        return true;
+    }
     const execRes = await executePlan({
         planName,
         triageMeta,
+        approvalEvidence,
         reviewFeedback: decision.payload.reviewFeedback as string | undefined,
         reviewImages: decision.payload.reviewImages as ReviewImage[] | undefined,
     });
@@ -496,8 +504,10 @@ export async function prepareApprovedPlanForWork(
         return false;
     }
 
-    await applyObservedPlanEvent(projectRoot, observed, "readiness_passed");
+    const readiness = await applyObservedPlanEventCommit(projectRoot, observed, "readiness_passed");
+    plan.revision = readiness.revision;
     plan.attrs.status = "ready_for_work";
+    plan.attrs.planId = readiness.planId;
     return true;
 }
 

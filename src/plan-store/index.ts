@@ -343,6 +343,8 @@ export {
 export {
     openProjectPlanLifecycle,
     applyObservedPlanEvent,
+    applyObservedPlanEventCommit,
+    applyObservedPlanEventAndRead,
     observeCheckoutPlan,
     type ObservedCheckoutPlan,
     openPlanLifecycleForCheckout,

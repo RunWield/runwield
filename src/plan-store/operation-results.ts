@@ -1,5 +1,13 @@
+import type { PlanId } from "@runwield/plans";
 import { existsSync, readFileSync } from "node:fs";
 import { writeJsonAtomically } from "@runwield/resources/fs";
+import { plans, type PlanFrontMatter } from "@runwield/plans";
+import type {
+    PlanReviewApproval,
+    ProjectPlanLifecycleResult,
+    ProjectPlanReviewEventResult,
+} from "@runwield/plans/lifecycle";
+import { toolRegistry } from "@runwield/tools";
 import {
     currentOperationReceiptResultPath,
     captureBatchOperation,
@@ -35,7 +43,7 @@ export function readChildAuthoringResult(
 }
 
 interface SequenceOperationResult extends BatchOperationIntent {
-    result: SequenceReviewResult;
+    result: SequenceReviewResult & { planAttrs?: PlanFrontMatter };
 }
 
 export interface RetainedReviewCommit {
@@ -52,6 +60,27 @@ export interface RetainedReviewCommit {
     reviewEvidence?: SharedPlanReviewEvidence;
 }
 
+export function projectPlanReviewApproval(
+    attrs: Pick<PlanFrontMatter, keyof PlanReviewApproval>,
+): PlanReviewApproval | undefined {
+    const { status, classification, type, workKind, executionAgent, collaborationRecommendation, frontend } = attrs;
+    if (status !== "approved" || (classification !== "PROJECT" && classification !== "PLANNED_CHANGE"))
+        return undefined;
+    const normalizedWorkKind =
+        typeof workKind === "string" && toolRegistry.get("triage_report").normalizeWorkKind(workKind);
+    return {
+        status,
+        classification,
+        ...((type === "epic" || type === "sequence") && { type }),
+        ...(normalizedWorkKind && { workKind: normalizedWorkKind }),
+        ...((executionAgent === "engineer" || executionAgent === "frontend-engineer") && { executionAgent }),
+        ...((collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair") && {
+            collaborationRecommendation,
+        }),
+        ...(typeof frontend === "boolean" && { frontend }),
+    };
+}
+
 interface PlanReviewOperationResult {
     result: SharedPlanReviewActionResult;
     retained?: RetainedReviewCommit;
@@ -62,7 +91,11 @@ export function retainPlanReviewOperationResult(
     retained?: RetainedReviewCommit,
 ): void {
     const path = currentOperationReceiptResultPath("plan-review-results");
-    if (path) writeJsonAtomically(path, { result, ...(retained && { retained }) } satisfies PlanReviewOperationResult);
+    if (path)
+        writeJsonAtomically(path, {
+            result: projectStoredPlanReviewResult(result),
+            ...(retained && { retained }),
+        } satisfies PlanReviewOperationResult);
 }
 
 export function readPendingRetainedReview(): PlanReviewOperationResult | undefined {
@@ -77,7 +110,7 @@ export function hasRetainedReviewCommit(directory: string, operationId: string):
 function readRetainedReviewCommit(path: string): PlanReviewOperationResult | undefined {
     if (!existsSync(path)) return undefined;
     const operation: PlanReviewOperationResult = JSON.parse(readFileSync(path, "utf8"));
-    return operation.retained ? operation : undefined;
+    return operation.retained ? { ...operation, result: projectStoredPlanReviewResult(operation.result) } : undefined;
 }
 
 export function readPlanReviewOperationResult(
@@ -90,7 +123,24 @@ export function readPlanReviewOperationResult(
     const path = operationReceiptResultPath(directory, operationId, "plan-review-results");
     if (!existsSync(path)) return undefined;
     const { result }: PlanReviewOperationResult = JSON.parse(readFileSync(path, "utf8"));
-    return { ...result, revision: receipt.revision };
+    return {
+        ...projectStoredPlanReviewResult(result),
+        planId: plans.identity.parse(planId) ?? undefined,
+        revision: receipt.revision,
+    };
+}
+
+function projectStoredPlanReviewResult(result: SharedPlanReviewActionResult): SharedPlanReviewActionResult {
+    const { approved, conversationTurn, feedback, approvalAction, planAttrs, revision } = result;
+    const approval = approved && planAttrs && projectPlanReviewApproval(planAttrs);
+    return {
+        approved,
+        ...(conversationTurn !== undefined && { conversationTurn }),
+        ...(feedback !== undefined && { feedback }),
+        ...(approvalAction !== undefined && { approvalAction }),
+        ...(revision !== undefined && { revision }),
+        ...(approval && { planAttrs: approval }),
+    };
 }
 
 export function findSequenceReviewOperationResult(
@@ -122,13 +172,66 @@ export function readSequenceOperationResult(
 ): SequenceReviewResult {
     if (inspectOperationReceipt(directory, operationId, planId).status !== "completed")
         throw new Error("Sequence review has not committed.");
-    return retainedSequenceOperationResult(directory, operationId).result;
+    const { planAttrs: _legacyAttrs, ...result } = retainedSequenceOperationResult(directory, operationId).result;
+    return result;
+}
+
+/** Return the committed reviewer decision without dispatch metadata or image bytes. */
+export function readSequenceReviewOperationResult(
+    directory: string,
+    operationId: string,
+    planId: PlanId,
+): ProjectPlanReviewEventResult {
+    const receipt = inspectOperationReceipt(directory, operationId, planId);
+    if (receipt.status !== "completed" || !receipt.revision) throw new Error("Sequence review has not committed.");
+    const { approved, conversationTurn, feedback, approvalAction, cancellationReason, recoveryRequired } =
+        retainedSequenceOperationResult(directory, operationId).result;
+    return {
+        approved,
+        ...(!cancellationReason && !recoveryRequired && { planId, revision: receipt.revision }),
+        ...(conversationTurn && { conversationTurn }),
+        ...(feedback !== undefined && { feedback }),
+        ...(approvalAction && { approvalAction }),
+        ...(cancellationReason && { cancellationReason }),
+        ...(recoveryRequired && { recoveryRequired: { message: recoveryRequired.message } }),
+    };
+}
+
+export interface LegacySequenceApprovalProof {
+    parentPlanId: string;
+    parentRevision: string;
+    childPlanName: string;
+    child: ProjectPlanLifecycleResult;
 }
 
 /** Settle after the native Sequence transition confirms the complete decision. */
-export function settleSequenceOperationResult(directory: string, operationId: string): void {
+export function settleSequenceOperationResult(
+    directory: string,
+    operationId: string,
+    legacy?: LegacySequenceApprovalProof,
+): void {
     if (!hasSequenceOperationReceipt(directory, operationId)) return;
     const { result, ...retained } = retainedSequenceOperationResult(directory, operationId);
+    const { workflowOutcome } = result;
+    if (
+        legacy &&
+        legacy.parentPlanId === retained.planId &&
+        legacy.parentRevision === result.revision &&
+        result.approvalAction === "run" &&
+        workflowOutcome?.outcome === "approved_execute" &&
+        !workflowOutcome.approval &&
+        workflowOutcome.planName === legacy.childPlanName &&
+        workflowOutcome.triageMeta?.planId === legacy.child.planId
+    ) {
+        const receipt = inspectOperationReceipt(directory, operationId, retained.planId, retained.digest);
+        if (receipt.status === "pending" || (receipt.status === "completed" && receipt.revision === result.revision)) {
+            workflowOutcome.approval = legacy.child;
+            writeJsonAtomically(operationReceiptResultPath(directory, operationId, "sequence-review-results"), {
+                ...retained,
+                result,
+            } satisfies SequenceOperationResult);
+        }
+    }
     completeSequenceOperationReceipt(directory, operationId, retained, result.revision);
 }
 

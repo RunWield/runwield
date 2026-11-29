@@ -9,7 +9,7 @@ import {
     validatePlanReviewSequence,
     withLocalPlanWorkflow,
 } from "../../plan-store/index.ts";
-import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
+import type { PlanReviewApproval, PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { type LoadedReviewImage, loadReviewFeedbackImages } from "../../shared/workflow/review-feedback-images.ts";
 import type { ReviewAnnotationInput, ReviewImageInput } from "@runwield/plans/lifecycle";
 import type { SequenceReviewDecision } from "../../plan-store/index.ts";
@@ -56,7 +56,7 @@ export interface PlanReviewResult {
         | string
         | boolean
         | PlanApprovalAction
-        | PlanFrontMatter
+        | PlanReviewApproval
         | SequenceReviewDecision
         | LoadedReviewImage[]
         | PlanReviewRecoveryRequired
@@ -68,7 +68,7 @@ export interface PlanReviewResult {
     cancellationReason?: string;
     feedback?: string;
     approvalAction?: PlanApprovalAction;
-    planAttrs?: PlanFrontMatter;
+    planAttrs?: PlanReviewApproval;
     revision?: string;
     documentRevision?: string;
     savedPath?: string;
@@ -233,10 +233,9 @@ async function submitPlanForReviewInScope({
                   displayedVersion: version,
               });
 
-        const { sequence: _sequence, ...result } = actionResult;
         const images = await loadReviewFeedbackImages(decision, cwd);
         return {
-            ...result,
+            ...actionResult,
             ...(decision.conversationTurn === true && { conversationTurn: true }),
             ...(decision.savedPath && { savedPath: decision.savedPath }),
             ...(images.length > 0 && { images }),

@@ -12,6 +12,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { git } from "../workflow/validation-test-helpers.ts";
 import { type RuntimeFixture, type RuntimeProcess } from "./remote-runtime-test-fixture.ts";
 import type { RuntimeClientReport } from "./remote-runtime-test-client.ts";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 export const deliveryContextMarkdown = `# Remote delivery
 
@@ -87,11 +88,15 @@ export async function planDelivery(f: RuntimeFixture, client: RuntimeProcess) {
     const page = new URL(ready.reviewUrl);
     const token = page.searchParams.get("token");
     assert(token);
+    const { documentRevision, reviewRevision } = await readReviewPagePayload(page, f.review.socketPath);
+    assert(documentRevision, "The forwarded Plan review must identify the displayed document");
     const response = await fetch(new URL(`/api/review/decision?token=${token}`, page.origin), {
         unix: f.review.socketPath,
         method: "POST",
         headers: { "content-type": "application/json", "x-runwield-review-token": token },
         body: JSON.stringify({
+            documentRevision,
+            reviewRevision,
             approved: true,
             approvalAction: "later",
             executionAgent: "engineer",

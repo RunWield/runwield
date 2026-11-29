@@ -111,7 +111,10 @@ Object.defineProperty(promises, "rename", {
         }
         if (journal) {
             if (journal.packageWrites?.length) exit("lifecycle-intent");
-            if (sequenceAccepted) exit("sequence-accepted");
+            if (sequenceAccepted) {
+                if (journal.state === "committed") exit("sequence-committed");
+                exit("sequence-accepted");
+            }
             if (
                 journal.operation === "implementation_checkpoint" &&
                 journal.completedEffects?.some(
@@ -283,7 +286,7 @@ try {
                         documents,
                         decision: {
                             approved: true,
-                            approvalAction: "later",
+                            approvalAction: request.boundary === "sequence-committed" ? "run" : "later",
                             documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
                         },
                     });

@@ -215,7 +215,13 @@ for (const wire of ["current", "legacy"] as const) {
             const plan = await store.create({
                 planName: "transport-review",
                 contextMarkdown: "# Prepared review\n\nOriginal immutable prose.\n",
-                definition: { classification: "PLANNED_CHANGE" },
+                definition: {
+                    classification: "PLANNED_CHANGE",
+                    summary: "Definition prose kept with the Plan.",
+                    workKind: "FEATURE",
+                    executionAgent: "engineer",
+                    collaborationRecommendation: "autonomous",
+                },
             });
             const document = await planDocumentsForCheckout(fixture.root).load(plan.name);
             ok(document);
@@ -273,16 +279,43 @@ for (const wire of ["current", "legacy"] as const) {
             };
             const original = await restore();
             ok(original);
-            const intent = { event: "review_approved" as const, approvalAction: "later" as const };
+            const intent = {
+                event: "review_approved" as const,
+                approvalAction: "run" as const,
+                executionAgent: "frontend-engineer" as const,
+                collaborationRecommendation: "pair" as const,
+                feedback: "Keep the annotation with this decision.",
+            };
             const committed = await lifecycle.applyEvent(plan.planId, { ...intent, displayedVersion: original });
-            equal(committed.approved, true, committed.feedback || "Approval failed");
+            deepEqual(committed, {
+                planId: plan.planId,
+                revision: (await store.read(plan.planId)).revision,
+                approved: true,
+                approvalAction: "run",
+                feedback: intent.feedback,
+                planAttrs: {
+                    status: "approved",
+                    classification: "PLANNED_CHANGE",
+                    workKind: "FEATURE",
+                    executionAgent: "frontend-engineer",
+                    collaborationRecommendation: "pair",
+                },
+            });
             const history = await store.history.list(plan.planId);
             equal(history.milestones.length, 1);
             equal((await store.history.read(plan.planId, history.milestones[0].version))["context.md"], plan.body);
-            const edited = await store.editBody(plan.planId, {
+            const edited = await store.revise(plan.planId, {
                 expectedRevision: committed.revision!,
-                body: "# Persisted edit\n",
+                contextMarkdown: "# Persisted edit\n",
+                definition: {
+                    classification: "PLANNED_CHANGE",
+                    workKind: "REFACTOR",
+                    executionAgent: "engineer",
+                    collaborationRecommendation: "autonomous",
+                },
             });
+            equal(edited.attrs.executionAgent, "engineer");
+            equal(edited.attrs.workKind, "REFACTOR");
             const restored = await restore();
             ok(restored);
             deepEqual(await lifecycle.applyEvent(plan.planId, { ...intent, displayedVersion: restored }), committed);
@@ -382,6 +415,7 @@ test("a replayed Sequence handoff uses the child attributes from the committed d
         equal(committed.sequence?.planAttrs?.collaborationRecommendation, "autonomous");
 
         const ready = await store.read(child.planId);
+        deepEqual(committed.sequence?.approval, { planId: child.planId, revision: ready.revision });
         const newer = await store.revise(child.planId, {
             expectedRevision: ready.revision,
             contextMarkdown: ready.body,
@@ -406,8 +440,10 @@ test("a replayed Sequence handoff uses the child attributes from the committed d
             event: "review_approved",
             displayedVersion,
         });
-        ok(projected.sequence);
-        equal(Object.hasOwn(projected.sequence, "planAttrs"), false);
+        equal(projected.planId, parent.planId);
+        equal(projected.revision, committed.revision);
+        equal(Object.hasOwn(projected, "sequence"), false);
+        equal(Object.hasOwn(projected, "planAttrs"), false);
         equal((await store.read(child.planId)).revision, newer.revision);
     } finally {
         await fixture.cleanup();

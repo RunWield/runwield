@@ -18,7 +18,7 @@ import { isMissingExecutableError, captureForegroundProcess } from "@runwield/re
 import { stat as fsStat } from "node:fs/promises";
 import { prepareEditedSiblingPlans } from "../../plan-store/index.ts";
 import { CLI_BIN } from "../../constants.ts";
-import { getPlanFrontMatterRevisionForText } from "@runwield/plans/format";
+import { getPlanFrontMatterRevisionForText, getPlanRevisionForText } from "@runwield/plans/format";
 import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
 import {
@@ -296,6 +296,7 @@ export interface ExecutionStartOptions {
     packageSelection?: PlanAccess;
     planName: string;
     expectedPlanId?: string;
+    expectedRevision?: string;
     triageMeta?: Partial<import("@runwield/plans").PlanFrontMatter>;
     currentStatus?: import("@runwield/plans/lifecycle").PlanStatus;
     cwd?: string;
@@ -332,6 +333,7 @@ export async function startActiveExecutionWorkflow(
 async function startActiveExecutionWorkflowInScope({
     planName,
     expectedPlanId,
+    expectedRevision: reviewedRevision,
     triageMeta = {},
     currentStatus,
     hostedSession,
@@ -344,9 +346,11 @@ async function startActiveExecutionWorkflowInScope({
     hostedSession?.getManagedOperationCapability?.()?.assertLive();
     if (!cwd) throw new Error("startActiveExecutionWorkflow: cwd is required");
     const projectRoot = projects.checkout.primaryRoot(cwd);
+    let expectedRevision = reviewedRevision;
     let sourceLocation = await reconcileExecutionPreparationLocation(cwd, planName, { readOnly: true });
     if (!sourceLocation.resumeInterruptedPreparation && !hasCanonicalPlanAccess()) {
-        await prepareSessionPlanningWorktree(cwd, planName);
+        const prepared = await prepareSessionPlanningWorktree(cwd, planName, expectedRevision);
+        if (expectedRevision && prepared.plan) expectedRevision = prepared.plan.revision;
         sourceLocation = await reconcileExecutionPreparationLocation(cwd, planName);
     }
     if (sourceLocation.archived) {
@@ -354,6 +358,9 @@ async function startActiveExecutionWorkflowInScope({
     }
     if (expectedPlanId && (sourceLocation.plan?.attrs.planId || triageMeta.planId) !== expectedPlanId) {
         throw new Error("Workflow belongs to a different Plan.");
+    }
+    if (expectedRevision && sourceLocation.plan?.revision !== expectedRevision) {
+        throw new Error("Plan revision changed after approval. Open the saved Plan before starting execution.");
     }
     if (sourceLocation.plan) {
         triageMeta = sourceLocation.plan.attrs;
@@ -422,6 +429,7 @@ async function startActiveExecutionWorkflowInScope({
         const attemptId = await reservePlanExecution(planName, {
             suggestedAttemptId: triageMeta.worktreeId,
             executionMode: "non_git_in_place",
+            expectedRevision,
         });
         const canonicalPlan = await planDocumentsForCheckout(projectRoot).load(planName);
         if (!canonicalPlan) throw new Error(`Plan not found: ${planName}`);
@@ -434,7 +442,15 @@ async function startActiveExecutionWorkflowInScope({
             worktreeId: attemptId,
             expectedRevision: canonicalPlan?.revision,
             expectedPlanEvent: needsExecutionStartedEvent,
-            prepare: async ({ markEffect }) => {
+            prepare: async ({ beforePlan, markEffect }) => {
+                if (
+                    expectedRevision &&
+                    !hasCanonicalPlanAccess() &&
+                    (beforePlan?.revision !== expectedRevision || beforePlan.attrs.planId !== expectedPlanId)
+                )
+                    throw new Error(
+                        "Plan revision changed after approval. Open the saved Plan before starting execution.",
+                    );
                 const workflow = {
                     planName,
                     triageMeta: effectiveTriageMeta,
@@ -596,6 +612,7 @@ async function startActiveExecutionWorkflowInScope({
     const attemptId = await reservePlanExecution(planName, {
         targetBranch: resolvedTargetBranch,
         suggestedAttemptId: reusable?.id || triageMeta.worktreeId,
+        expectedRevision,
     });
     const authorityStatus = canonicalPlanForRevision?.attrs.status || currentStatus;
     const reusableBaseRef = reusable && (reusable.baseCommit || reusable.baseTree);
@@ -662,6 +679,15 @@ async function startActiveExecutionWorkflowInScope({
             // ownership-scoped comparison the transition layer uses for its
             // preconditions — one primitive, not a second list of fields to keep in
             // sync with the first.
+            if (
+                expectedRevision &&
+                !hasCanonicalPlanAccess() &&
+                (beforePlan?.revision !== expectedRevision ||
+                    beforePlan.attrs.planId !== expectedPlanId ||
+                    canonicalPlanSource.attrs.planId !== expectedPlanId ||
+                    (await getPlanRevisionForText(canonicalPlanSource.markdown)) !== expectedRevision)
+            )
+                throw new Error("Plan revision changed after approval. Open the saved Plan before starting execution.");
             const canonicalFrontMatterRevision = await getPlanFrontMatterRevisionForText(canonicalPlanSource.markdown);
             if (
                 beforePlan &&

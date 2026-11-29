@@ -40,7 +40,7 @@ import {
     hasRetainedReviewCommit,
     readPlanReviewOperationResult,
 } from "./operation-results.ts";
-import { managedPlanStoreActive } from "./managed.ts";
+import { applyManagedSequenceReview, managedPlanStoreActive, readManagedSequenceHandoff } from "./managed.ts";
 import {
     applyPlanReviewForExecution,
     applySharedPlanReviewDecision,
@@ -69,7 +69,12 @@ interface PlanReviewPreparation {
 
 export interface InternalProjectPlanReviewEventResult extends ProjectPlanReviewEventResult {
     approvalControllerRevision?: number;
-    sequence?: NonNullable<ProjectPlanReviewEventResult["sequence"]> & {
+    managedSequenceOperationId?: string;
+    sequence?: {
+        planId: string;
+        planName: string;
+        approval?: NonNullable<SequenceReviewResult["workflowOutcome"]>["approval"];
+        images?: NonNullable<SequenceReviewResult["workflowOutcome"]>["images"];
         planAttrs?: NonNullable<SequenceReviewResult["workflowOutcome"]>["triageMeta"];
     };
 }
@@ -371,26 +376,47 @@ export function getPlanReviewOperationReference(
 }
 
 export function presentPlanReviewResult(result: InternalProjectPlanReviewEventResult): ProjectPlanReviewEventResult {
-    const { sequence, approvalControllerRevision: _controller, ...publicResult } = result;
-    return {
-        ...publicResult,
-        ...(sequence && {
-            sequence: { planId: sequence.planId, planName: sequence.planName, images: sequence.images },
-        }),
-    };
+    const {
+        sequence: _sequence,
+        approvalControllerRevision: _controller,
+        managedSequenceOperationId: _operationId,
+        ...publicResult
+    } = result;
+    return publicResult;
 }
 
-function projectSequenceResult({
-    workflowOutcome,
-    ...result
-}: SequenceReviewResult): InternalProjectPlanReviewEventResult {
+function projectSequenceResult(
+    {
+        workflowOutcome,
+        approved,
+        conversationTurn,
+        approvalAction,
+        feedback,
+        revision,
+        cancellationReason,
+        recoveryRequired,
+    }: SequenceReviewResult,
+    reviewedPlanId: PlanId,
+): InternalProjectPlanReviewEventResult {
     const planName = workflowOutcome?.planName;
     const planId = workflowOutcome?.triageMeta?.planId;
     return {
-        ...result,
+        approved,
+        ...(conversationTurn && { conversationTurn }),
+        ...(approvalAction && { approvalAction }),
+        ...(feedback !== undefined && { feedback }),
+        ...(revision && { revision, planId: reviewedPlanId }),
+        ...(cancellationReason && { cancellationReason }),
+        ...(recoveryRequired && { recoveryRequired: { message: recoveryRequired.message } }),
         ...(planId &&
             planName && {
-                sequence: { planId, planName, planAttrs: workflowOutcome.triageMeta, images: workflowOutcome.images },
+                sequence: {
+                    planId,
+                    planName,
+                    approval: workflowOutcome.approval,
+                    planAttrs: workflowOutcome.triageMeta,
+                    images: workflowOutcome.images,
+                },
             }),
     };
 }
@@ -401,7 +427,9 @@ function readCommittedReview(
 ): InternalProjectPlanReviewEventResult | undefined {
     const { operationId, planId } = reference;
     const sequence = findSequenceReviewOperationResult(directory, operationId, planId);
-    return sequence ? projectSequenceResult(sequence) : readPlanReviewOperationResult(directory, operationId, planId);
+    return sequence
+        ? projectSequenceResult(sequence, planId)
+        : readPlanReviewOperationResult(directory, operationId, planId);
 }
 
 export async function recoverPlanReviewResult(
@@ -508,14 +536,9 @@ async function applyRetainedReview(
     const { source, cwd } = version;
     const result = await inReviewCheckout<InternalProjectPlanReviewEventResult>(version, async () => {
         if (source.kind === "sequence") {
-            return projectSequenceResult(
-                await applySequenceReviewDecision({
-                    cwd,
-                    documents: source.documents,
-                    decision,
-                    operationId: version.operationId,
-                }),
-            );
+            const options = { cwd, documents: source.documents, decision, operationId: version.operationId };
+            if (managedPlanStoreActive()) return await applyManagedSequenceReview(options);
+            return projectSequenceResult(await applySequenceReviewDecision(options), version.planId);
         }
         if (decision.documents) return staleReview();
         const apply = disposition === "prepare_execution" ? applyPlanReviewForExecution : applySharedPlanReviewDecision;
@@ -529,6 +552,7 @@ async function applyRetainedReview(
     });
     return {
         ...result,
+        ...(result.revision && !result.cancellationReason && !result.recoveryRequired && { planId: version.planId }),
         ...(result.recoveryRequired && { recoveryRequired: { message: result.recoveryRequired.message } }),
     };
 }
@@ -654,6 +678,20 @@ async function settleReviewVersion(
         delete retained.application;
         throw error;
     }
+}
+
+/** Read private dispatch data only when the Sequence review continues into an Agent turn. */
+export async function completeSequenceReviewForWorkflow(cwd: string, decision: InternalProjectPlanReviewEventResult) {
+    if (decision.approved && decision.approvalAction !== "run") return presentPlanReviewResult(decision);
+    const { managedSequenceOperationId, planId, revision } = decision;
+    if (!managedSequenceOperationId || !planId || decision.cancellationReason || decision.recoveryRequired)
+        return decision;
+    const handoff = projectSequenceResult(
+        await readManagedSequenceHandoff(cwd, planId, managedSequenceOperationId),
+        planId,
+    );
+    if (handoff.revision !== revision) throw new Error("Sequence handoff belongs to a different committed review.");
+    return handoff;
 }
 
 /** A conversation turn uses the existing edit rules with the review source as its precondition. */

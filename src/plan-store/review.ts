@@ -34,6 +34,7 @@ import { runPlanReviewDecisionTransition, withOrderedTransitionResources } from 
 import {
     readPendingRetainedReview,
     retainPlanReviewOperationResult,
+    projectPlanReviewApproval,
     type RetainedReviewCommit,
 } from "./operation-results.ts";
 import { captureBatchOperation } from "@runwield/plans/operation-receipts";
@@ -42,8 +43,8 @@ import { pickControllerState, stripRuntimeFields } from "@runwield/plans/control
 import { controllerStatesEqual, readControllerRecord, writeControllerState } from "./controllers.ts";
 import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
 import { resolveWorkflowPlanLocation } from "./index.ts";
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { PlanApprovalAction, PlanReviewContent } from "@runwield/plans/lifecycle";
+import type { PlanFrontMatter, PlanId } from "@runwield/plans";
+import type { PlanApprovalAction, PlanReviewApproval, PlanReviewContent } from "@runwield/plans/lifecycle";
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 
 export interface SharedPlanReviewDecision extends PlanReviewContent {
@@ -65,7 +66,8 @@ export interface SharedPlanReviewActionResult {
     conversationTurn?: boolean;
     feedback?: string;
     approvalAction?: PlanApprovalAction;
-    planAttrs?: PlanFrontMatter;
+    planId?: PlanId;
+    planAttrs?: PlanReviewApproval;
     revision?: string;
     recoveryRequired?: { message: string; entryIds: string[] };
     cancellationReason?: "stale_plan_review";
@@ -394,7 +396,11 @@ async function applySharedPlanReviewDecisionInScope({
                     beforePlan.revision,
                     { review: approved ? retained : undefined, readiness: undefined },
                     approved ? "approved" : undefined,
-                    { text, input: retained, result },
+                    {
+                        text,
+                        input: retained,
+                        result: { ...result, ...(approved && { planAttrs: projectPlanReviewApproval(nextAttrs) }) },
+                    },
                 );
                 return await loadPackageWorkflowPlan(planName);
             },
@@ -404,7 +410,7 @@ async function applySharedPlanReviewDecisionInScope({
         return {
             ...result,
             revision: current.revision,
-            ...(approved ? { planAttrs: current.attrs } : {}),
+            ...(approved && { planAttrs: projectPlanReviewApproval(current.attrs) }),
         };
     }
 
@@ -531,7 +537,7 @@ async function applySharedPlanReviewDecisionInScope({
             const result = {
                 ...decisionResult,
                 revision,
-                ...(approved && { planAttrs: nextAttrs }),
+                ...(approved && { planAttrs: projectPlanReviewApproval(nextAttrs) }),
             };
             retainPlanReviewOperationResult(result, proof);
             await finishRetainedReviewWrite(cwd, proof, reviewEvidence);
@@ -545,7 +551,7 @@ async function applySharedPlanReviewDecisionInScope({
         return {
             ...decisionResult,
             revision,
-            ...(approved && { planAttrs: (await loadPlan(cwd, planName))?.attrs || nextAttrs }),
+            ...(approved && { planAttrs: projectPlanReviewApproval(nextAttrs) }),
         };
     };
     if (captureBatchOperation()) {

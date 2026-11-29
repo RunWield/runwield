@@ -15,7 +15,7 @@ import { resetTuiState as resetTuiStateFn } from "../command-helpers.ts";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { UiAPI } from "../../ui/tui/api.ts";
-import type { PlanFrontMatter } from "@runwield/plans";
+import { plans, type PlanFrontMatter } from "@runwield/plans";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { SequenceReviewDecision } from "../../plan-store/index.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
@@ -31,6 +31,7 @@ interface RawReviewPayload {
     feedback?: unknown;
     cancellationReason?: unknown;
     approvalAction?: PlanApprovalAction;
+    planId?: string;
     planAttrs?: unknown;
     images?: unknown;
     remoteReview?: unknown;
@@ -142,9 +143,10 @@ export function createPlanSessionSurface(
                           ? review.sequenceDecision.feedback
                           : undefined,
                 approvalAction: review.approvalAction,
+                planId: plans.identity.parse(review.planId) ?? undefined,
                 planAttrs:
                     review.planAttrs && typeof review.planAttrs === "object"
-                        ? (review.planAttrs as PlanFrontMatter)
+                        ? (review.planAttrs as Partial<PlanFrontMatter>)
                         : undefined,
                 images: Array.isArray(review.images) ? review.images : undefined,
                 remoteReview: review.remoteReview === true,
