@@ -1,13 +1,8 @@
 import type { PlanId } from "@runwield/plans";
 import { existsSync, readFileSync } from "node:fs";
 import { writeJsonAtomically } from "@runwield/resources/fs";
-import { plans, type PlanFrontMatter } from "@runwield/plans";
-import type {
-    PlanReviewApproval,
-    ProjectPlanLifecycleResult,
-    ProjectPlanReviewEventResult,
-} from "@runwield/plans/lifecycle";
-import { toolRegistry } from "@runwield/tools";
+import type { PlanFrontMatter } from "@runwield/plans";
+import type { ProjectPlanLifecycleResult, ProjectPlanReviewEventResult } from "@runwield/plans/lifecycle";
 import {
     currentOperationReceiptResultPath,
     captureBatchOperation,
@@ -19,11 +14,8 @@ import {
 } from "@runwield/plans/operation-receipts";
 import type { SavedChildFeaturePlan } from "../plan-store.ts";
 import type { SequenceReviewResult } from "./sequence-review.ts";
-import type { SharedPlanReviewActionResult } from "./review.ts";
-import type { WorkflowControllerState, WorkflowWorktreeContext } from "@runwield/plans/controller-state";
 import type { CollaborationMutation } from "./collaboration/operation-state.ts";
 import type { CollaborationResult } from "./collaboration/operations.ts";
-import type { SharedPlanReviewEvidence } from "@runwield/plans/live-review";
 
 /** Keep the authoring result beside its receipt before the batch can publish any child. */
 export function retainChildAuthoringResult(children: SavedChildFeaturePlan[]): void {
@@ -44,103 +36,6 @@ export function readChildAuthoringResult(
 
 interface SequenceOperationResult extends BatchOperationIntent {
     result: SequenceReviewResult & { planAttrs?: PlanFrontMatter };
-}
-
-export interface RetainedReviewCommit {
-    path: string;
-    planId: string;
-    planName: string;
-    beforeRevision: string;
-    afterRevision: string;
-    markdown: string;
-    controllerRevision: number;
-    controllerState: WorkflowControllerState;
-    controllerRecovery?: WorkflowWorktreeContext;
-    worktreeId?: string;
-    reviewEvidence?: SharedPlanReviewEvidence;
-}
-
-export function projectPlanReviewApproval(
-    attrs: Pick<PlanFrontMatter, keyof PlanReviewApproval>,
-): PlanReviewApproval | undefined {
-    const { status, classification, type, workKind, executionAgent, collaborationRecommendation, frontend } = attrs;
-    if (status !== "approved" || (classification !== "PROJECT" && classification !== "PLANNED_CHANGE"))
-        return undefined;
-    const normalizedWorkKind =
-        typeof workKind === "string" && toolRegistry.get("triage_report").normalizeWorkKind(workKind);
-    return {
-        status,
-        classification,
-        ...((type === "epic" || type === "sequence") && { type }),
-        ...(normalizedWorkKind && { workKind: normalizedWorkKind }),
-        ...((executionAgent === "engineer" || executionAgent === "frontend-engineer") && { executionAgent }),
-        ...((collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair") && {
-            collaborationRecommendation,
-        }),
-        ...(typeof frontend === "boolean" && { frontend }),
-    };
-}
-
-interface PlanReviewOperationResult {
-    result: SharedPlanReviewActionResult;
-    retained?: RetainedReviewCommit;
-}
-
-export function retainPlanReviewOperationResult(
-    result: SharedPlanReviewActionResult,
-    retained?: RetainedReviewCommit,
-): void {
-    const path = currentOperationReceiptResultPath("plan-review-results");
-    if (path)
-        writeJsonAtomically(path, {
-            result: projectStoredPlanReviewResult(result),
-            ...(retained && { retained }),
-        } satisfies PlanReviewOperationResult);
-}
-
-export function readPendingRetainedReview(): PlanReviewOperationResult | undefined {
-    const path = currentOperationReceiptResultPath("plan-review-results");
-    return path ? readRetainedReviewCommit(path) : undefined;
-}
-
-export function hasRetainedReviewCommit(directory: string, operationId: string): boolean {
-    return Boolean(readRetainedReviewCommit(operationReceiptResultPath(directory, operationId, "plan-review-results")));
-}
-
-function readRetainedReviewCommit(path: string): PlanReviewOperationResult | undefined {
-    if (!existsSync(path)) return undefined;
-    const operation: PlanReviewOperationResult = JSON.parse(readFileSync(path, "utf8"));
-    return operation.retained ? { ...operation, result: projectStoredPlanReviewResult(operation.result) } : undefined;
-}
-
-export function readPlanReviewOperationResult(
-    directory: string,
-    operationId: string,
-    planId: string,
-): SharedPlanReviewActionResult | undefined {
-    const receipt = inspectOperationReceipt(directory, operationId, planId);
-    if (receipt.status !== "completed") return undefined;
-    const path = operationReceiptResultPath(directory, operationId, "plan-review-results");
-    if (!existsSync(path)) return undefined;
-    const { result }: PlanReviewOperationResult = JSON.parse(readFileSync(path, "utf8"));
-    return {
-        ...projectStoredPlanReviewResult(result),
-        planId: plans.identity.parse(planId) ?? undefined,
-        revision: receipt.revision,
-    };
-}
-
-function projectStoredPlanReviewResult(result: SharedPlanReviewActionResult): SharedPlanReviewActionResult {
-    const { approved, conversationTurn, feedback, approvalAction, planAttrs, revision } = result;
-    const approval = approved && planAttrs && projectPlanReviewApproval(planAttrs);
-    return {
-        approved,
-        ...(conversationTurn !== undefined && { conversationTurn }),
-        ...(feedback !== undefined && { feedback }),
-        ...(approvalAction !== undefined && { approvalAction }),
-        ...(revision !== undefined && { revision }),
-        ...(approval && { planAttrs: approval }),
-    };
 }
 
 export function findSequenceReviewOperationResult(

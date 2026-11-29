@@ -34,6 +34,10 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/package-storage.ts",
         ],
     },
+    "packages/plans/operation-receipts.test.ts": {
+        reason: "Verify receipt registration recovery and compact replay of current and legacy review results.",
+        modules: ["packages/plans/operation-receipts.ts"],
+    },
     "packages/plans/publication-files.test.ts": {
         reason: "Verify delivery copy materialization rejects checkout escapes and preserves files outside the checkout.",
         modules: ["packages/plans/publication-files.ts"],

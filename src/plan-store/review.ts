@@ -32,20 +32,20 @@ import { recordPlanEvent } from "./events.ts";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 import { runPlanReviewDecisionTransition, withOrderedTransitionResources } from "./transitions.ts";
 import {
+    captureBatchOperation,
     readPendingRetainedReview,
     retainPlanReviewOperationResult,
     projectPlanReviewApproval,
     type RetainedReviewCommit,
-} from "./operation-results.ts";
-import { captureBatchOperation } from "@runwield/plans/operation-receipts";
+    type SharedPlanReviewActionResult,
+} from "@runwield/plans/operation-receipts";
 import { PLAN_APPROVAL_ACTIONS } from "../shared/workflow/plan-approval.ts";
 import { pickControllerState, stripRuntimeFields } from "@runwield/plans/controller-state";
 import { controllerStatesEqual, readControllerRecord, writeControllerState } from "./controllers.ts";
 import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
 import { resolveWorkflowPlanLocation } from "./index.ts";
-import type { PlanFrontMatter, PlanId } from "@runwield/plans";
-import type { PlanApprovalAction, PlanReviewApproval, PlanReviewContent } from "@runwield/plans/lifecycle";
-import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
+import type { PlanFrontMatter } from "@runwield/plans";
+import type { PlanApprovalAction, PlanReviewContent, PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 
 export interface SharedPlanReviewDecision extends PlanReviewContent {
     approved?: boolean;
@@ -59,18 +59,6 @@ export interface SharedPlanReviewActionOptions extends IndividualReviewSource {
     allowPackageTimestampChanges?: boolean;
     requireExactPlanRevision?: boolean;
     decision: SharedPlanReviewDecision;
-}
-
-export interface SharedPlanReviewActionResult {
-    approved: boolean;
-    conversationTurn?: boolean;
-    feedback?: string;
-    approvalAction?: PlanApprovalAction;
-    planId?: PlanId;
-    planAttrs?: PlanReviewApproval;
-    revision?: string;
-    recoveryRequired?: { message: string; entryIds: string[] };
-    cancellationReason?: "stale_plan_review";
 }
 
 function readApprovedExecutionPolicy(

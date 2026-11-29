@@ -22,10 +22,12 @@ import { currentRetainedCheckoutSource, withRetainedCheckoutSource } from "@runw
 import { StalePlanWriteError } from "@runwield/plans/store";
 import type { ProjectId } from "@runwield/projects";
 import {
+    hasRetainedReviewCommit,
     inspectOperationReceipt,
     OperationRequestConflictError,
     operationDigest,
     planOperationReceiptDirectory,
+    readPlanReviewOperationResult,
     runReceiptedOperation,
 } from "@runwield/plans/operation-receipts";
 import { withPlanPackageCatalogDiscovery } from "@runwield/plans/package-storage";
@@ -35,11 +37,7 @@ import { withLocalPlanWorkflow } from "./access.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { checkoutPlanIdentity } from "./project-binding.ts";
 import { renderPlanReviewMarkdown } from "./resources.ts";
-import {
-    findSequenceReviewOperationResult,
-    hasRetainedReviewCommit,
-    readPlanReviewOperationResult,
-} from "./operation-results.ts";
+import { findSequenceReviewOperationResult } from "./operation-results.ts";
 import { applyManagedSequenceReview, managedPlanStoreActive, readManagedSequenceHandoff } from "./managed.ts";
 import {
     applyPlanReviewForExecution,
