@@ -1,4 +1,5 @@
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
+import { PlanPackageError } from "@runwield/plan-storage-format";
 import { checkedProjectRuntimeLayout, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { readWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
 import { join } from "node:path";
@@ -41,7 +42,11 @@ import {
     type PackageWorkflowEvidence,
     type PackageWorkflowInput,
 } from "./package-storage.ts";
-import { readRetainedExecutionPlan, type RetainedExecutionRead } from "./retained-execution.ts";
+import {
+    projectRetainedExecutionPlan,
+    readRetainedExecutionPlan,
+    type RetainedExecutionRead,
+} from "./retained-execution.ts";
 import { PlanNotFoundError } from "./store-errors.ts";
 import type {
     ProjectPlanCatalog,
@@ -69,6 +74,11 @@ interface PackagePlanText extends PlanTextLoaded {
     pendingControllerRepairs?: PendingControllerRepair[];
 }
 
+interface PackageGenerationOptions {
+    activeOnly?: boolean;
+    requireSettledRelations?: boolean;
+}
+
 async function selectPackage(
     identity: ProjectStoreIdentity,
     target: PackagePlanTarget,
@@ -79,12 +89,13 @@ async function selectPackage(
     if (typeof target !== "string") {
         const plan = await readPlanPackage(identity, target);
         if (activeOnly && plan.kind === "missing") throw new PlanNotFoundError(target.planId);
-        if (plan.kind !== "loaded") throw new Error(plan.message);
+        if (plan.kind !== "loaded") throw new PlanPackageError(plan.kind, plan.message);
         return plan;
     }
     const planName = target;
     const catalog = await listPlanPackages(identity, true);
-    if (catalog.issues.length) throw new Error(catalog.issues[0].message);
+    const issue = catalog.issues[0];
+    if (issue) throw new PlanPackageError(issue.kind, issue.message);
     const admitted = catalog.packages.find((p) => p.metadata.planId === selection?.planId);
     if (admitted?.metadata.name === planName) return admitted;
     if (selection?.expectedName === planName) throw new Error("The bound Plan identity changed.");
@@ -209,10 +220,20 @@ async function prepareWorkflowUpdate(
     return { ...relations, definition, controller, workflow: { ...workflow, controller: ref } };
 }
 
-async function projectPackage(identity: ProjectStoreIdentity, plan: LoadedPlanPackage): Promise<PackagePlanText> {
+async function projectPackage(
+    identity: ProjectStoreIdentity,
+    plan: LoadedPlanPackage,
+    requireSettledRelations = false,
+): Promise<PackagePlanText> {
     const { parentPlanId, dependencyPlanIds } = plan.metadata;
-    const family = parentPlanId || dependencyPlanIds.length ? (await listPlanPackages(identity, true)).packages : [];
-    const name = (id: string) => family.find((p) => p.metadata.planId === id)?.metadata.name || id;
+    const references = parentPlanId ? [parentPlanId, ...dependencyPlanIds] : dependencyPlanIds;
+    const family = references.length ? await listPlanPackages(identity, true) : undefined;
+    const names = new Map(family?.packages.map(({ metadata }) => [metadata.planId, metadata.name]));
+    if (requireSettledRelations && references.some((id) => !names.has(id))) {
+        const pending = family?.issues.find(({ kind }) => kind === "pending_recovery");
+        if (pending) throw new PlanPackageError(pending.kind, pending.message);
+    }
+    const name = (id: string) => names.get(id) || id;
     const markdown = new TextDecoder().decode(plan.documents.find((doc) => doc.name === "context.md")!.bytes);
     const attempt = await observeAttempt(identity, plan, plan.metadata.workflow?.attempt);
     const attrs = {
@@ -269,11 +290,8 @@ async function selectWorkflowRead(
     if (checkout && typeof target !== "string" && isPlanId(target.planId))
         return await readRetainedExecutionPlan(checkout, target.planId);
     const selected = await selectPackage(identity, target, selection, activeOnly);
-    if (checkout && selected.metadata.references.legacyImport) {
-        const planId = selected.metadata.planId;
-        if (!isPlanId(planId)) throw new Error("Invalid Plan ID.");
-        return await readRetainedExecutionPlan(checkout, planId);
-    }
+    if (checkout && selected.metadata.references.legacyImport)
+        return await projectRetainedExecutionPlan(checkout, selected);
     return { selected };
 }
 
@@ -417,10 +435,14 @@ function forOwner(identity: ProjectStoreIdentity) {
         );
     }
 
-    async function readGeneration(target: PackagePlanTarget, selection?: PackageReadSelection, activeOnly = false) {
+    async function readGeneration(
+        target: PackagePlanTarget,
+        selection?: PackageReadSelection,
+        { activeOnly = false, requireSettledRelations = false }: PackageGenerationOptions = {},
+    ) {
         const { selected, retained } = await selectWorkflowRead(identity, target, selection, activeOnly);
         if (activeOnly && isArchived(selected)) throw new PlanNotFoundError(selected.metadata.planId);
-        return { selected, loaded: retained ?? (await projectPackage(identity, selected)) };
+        return { selected, loaded: retained ?? (await projectPackage(identity, selected, requireSettledRelations)) };
     }
 
     /** Check and retain the package inputs owned by the lifecycle event. */
@@ -484,7 +506,7 @@ function forOwner(identity: ProjectStoreIdentity) {
     }
 
     async function readResource(target: PackagePlanTarget, selection?: PackageReadSelection, activeOnly = false) {
-        const { selected, loaded } = await readGeneration(target, selection, activeOnly);
+        const { selected, loaded } = await readGeneration(target, selection, { activeOnly });
         return resourceFields(loaded, selected.metadata);
     }
 
@@ -573,6 +595,9 @@ function forOwner(identity: ProjectStoreIdentity) {
         readResource,
         async readWorkflow(target: PackagePlanTarget, selection?: PackageReadSelection): Promise<PackagePlanText> {
             return (await readGeneration(target, selection)).loaded;
+        },
+        readWorkflowGeneration(target: PackagePlanTarget, selection?: PackageReadSelection) {
+            return readGeneration(target, selection, { requireSettledRelations: true });
         },
         select,
         selectLifecycleSource(planId: PlanId) {

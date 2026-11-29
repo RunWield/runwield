@@ -1,14 +1,15 @@
 import { projects } from "@runwield/projects";
-import { withPlanPackageCatalogRead } from "@runwield/plans/package-storage";
+import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { managedPlanStoreActive, readManagedPlan, readManagedExecution } from "./managed.ts";
-import { inspectLocalHomeStore, selectLocalPlanWorkflow } from "./access.ts";
+import { inspectLocalHomeStore, lookupLocalPlanWorkflow } from "./access.ts";
 import {
     currentPackageSelection,
     currentPackageProject,
     withPackageProject,
-    selectedPackage,
     withPackageWorkflow,
     loadPackageWorkflowPlan,
+    readPackageWorkflowGeneration,
+    readSettledWorkflowCatalog,
     type PackageWorkflowSelection,
 } from "./workflows.ts";
 import { effectiveDeliveryBranch, isPublicationCleanupPending } from "@runwield/workflow/publication";
@@ -125,10 +126,15 @@ export async function resolveWorkflowPlanLocation(
         if (store.kind === "empty") return { registryRoot: cwd, documentRoot: cwd, plan: null };
         if (store.kind === "local") {
             return await withPackageProject(cwd, store.identity, async () => {
-                const { selection, plan } = await withPlanPackageCatalogRead(store.identity, async () => {
-                    const selection = await selectLocalPlanWorkflow(cwd, planName);
-                    const plan = await loadPackageWorkflowPlan({ planId: selection!.planId });
-                    return { selection, plan };
+                const { selection, plan } = await readSettledWorkflowCatalog(store.identity, async () => {
+                    const selection = await lookupLocalPlanWorkflow(store.identity, planName);
+                    const { selected, loaded } = await readPackageWorkflowGeneration({ planId: selection.planId });
+                    if (selected.metadata.revision !== selection.expectedRevision)
+                        throw new PlanPackageError(
+                            "pending_recovery",
+                            "The Plan changed during workflow lookup; retry the read.",
+                        );
+                    return { selection, plan: loaded };
                 });
                 const archived = typeof plan.attrs.archivedAt === "string";
                 return {
@@ -159,15 +165,9 @@ async function resolveWorkflowPlanLocationInScope(
 ) {
     const selection = currentPackageSelection();
     if (selection) {
-        const { plan, hasAttempt } = await withPlanPackageCatalogRead(selection.identity, async () => {
-            const plan = await loadPackageWorkflowPlan(planName);
-            return {
-                plan,
-                hasAttempt: Boolean(
-                    plan.attrs.worktreeId || (await selectedPackage(planName)).metadata.workflow?.attempt,
-                ),
-            };
-        });
+        const { selected, loaded: plan } = await readSettledWorkflowCatalog(selection.identity, () =>
+            readPackageWorkflowGeneration(planName),
+        );
         const archived = typeof plan.attrs.archivedAt === "string";
         return {
             registryRoot: projects.home.requireCheckout(selection.identity).checkoutRoot,
@@ -175,7 +175,7 @@ async function resolveWorkflowPlanLocationInScope(
             plan: archived ? null : plan,
             archived,
             packageSelection: currentPackageSelection(),
-            resumeInterruptedPreparation: hasAttempt,
+            resumeInterruptedPreparation: Boolean(plan.attrs.worktreeId || selected.metadata.workflow?.attempt),
         };
     }
     planName = canonicalizeStoredPlanName(planName).name;
