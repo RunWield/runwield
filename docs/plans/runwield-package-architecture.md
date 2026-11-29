@@ -304,8 +304,10 @@ retained checkout. Individual review replays return the original committed revis
 by the caller, including when reading older result files. Plans also stores Sequence review outcomes and returns
 compact decisions at their original committed revisions. It uses accepted transition evidence from the host to
 settle Sequence receipts and fill in missing child approval fields in older results. The host coordinates transition
-journals and milestone capture and publishes the full workflow handoff.
-[Review receipts](../../packages/plans/operation-receipts.ts) · [Sequence decisions](../../src/plan-store/sequence-review.ts) · [Recovery](../../src/plan-store/transitions.ts)
+journals and milestone capture and publishes the full workflow handoff. Plans stores child authoring results before
+publishing the family and replays the original result after the matching receipt completes. The SSH execution host
+translates the saved paths for its callers.
+[Operation receipts](../../packages/plans/operation-receipts.ts) · [Sequence decisions](../../src/plan-store/sequence-review.ts) · [Recovery](../../src/plan-store/transitions.ts)
 
 Plans also decides whether a change to reviewed text, definition, or family references reopens approval. Authoring,
 document edits, and history restore use the same comparison and commit the review update with the changed data.

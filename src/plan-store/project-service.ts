@@ -108,12 +108,14 @@ import {
     operationDigest,
     operationHash,
     planOperationReceiptDirectory,
+    readChildAuthoringResult,
     readPlanReviewOperationResult,
     readSequenceOperationResult,
     readSequenceReviewOperationResult,
     retainSequenceOperationResult,
     runReceiptedOperation,
     type OperationOutcome,
+    type SavedChildFeaturePlan,
     type SequenceReviewResult,
     type SharedPlanReviewActionResult,
 } from "@runwield/plans/operation-receipts";
@@ -422,7 +424,7 @@ export interface ProjectStoreChildrenResultRead {
     operationId: string;
 }
 export interface ProjectStoreChildrenResult {
-    children: import("../plan-store.ts").SavedChildFeaturePlan[];
+    children: SavedChildFeaturePlan[];
 }
 export interface ProjectStoreRetainedRecordingSettle extends importRetainedCleanup {
     kind: "settle-retained-record";
@@ -1093,11 +1095,7 @@ export class PreparedProjectStore {
                           };
                 if (command.kind === "read-children-result")
                     return {
-                        children: (await import("./operation-results.ts")).readChildAuthoringResult(
-                            directory,
-                            command.operationId,
-                            command.planId,
-                        ),
+                        children: readChildAuthoringResult(directory, command.operationId, command.planId),
                     };
                 if (command.kind === "settle-retained-record") {
                     if (!this.homeOwner || !this.launch)

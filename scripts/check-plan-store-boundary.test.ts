@@ -118,6 +118,18 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
     }
 });
 
+test("the application facade keeps child receipts private and exposes the child authoring result type", () => {
+    const facade = "src/plan-store/index.ts";
+    const driver = 'from "@runwield/plans/operation-receipts";';
+    for (const statement of [
+        "export { readChildAuthoringResult }",
+        "export { type SavedChildFeaturePlan, readChildAuthoringResult }",
+        "export type { SavedChildFeaturePlan }",
+    ])
+        equal(inspectPlanStoreImports(facade, `${statement} ${driver}`).length, 1, statement);
+    equal(inspectPlanStoreImports(facade, 'export type { SavedChildFeaturePlan } from "./children.ts";').length, 0);
+});
+
 test("only the designated Plan document adapters can import the canonical document driver", () => {
     const entry = "@runwield/plans/project-plan-documents";
     const driver = `import { projectPlanDocuments as documents } from "${entry}";`;

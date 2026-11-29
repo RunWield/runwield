@@ -5,26 +5,8 @@ import {
     inspectOperationReceipt,
     operationReceiptResultPath,
 } from "@runwield/plans/operation-receipts";
-import type { SavedChildFeaturePlan } from "../plan-store.ts";
 import type { CollaborationMutation } from "./collaboration/operation-state.ts";
 import type { CollaborationResult } from "./collaboration/operations.ts";
-
-/** Keep the authoring result beside its receipt before the batch can publish any child. */
-export function retainChildAuthoringResult(children: SavedChildFeaturePlan[]): void {
-    const path = currentOperationReceiptResultPath("child-authoring-results");
-    if (!path) return;
-    writeJsonAtomically(path, children);
-}
-export function readChildAuthoringResult(
-    directory: string,
-    operationId: string,
-    planId: string,
-): SavedChildFeaturePlan[] {
-    const receipt = inspectOperationReceipt(directory, operationId, planId);
-    if (receipt.status !== "completed") throw new Error("Child authoring has not committed.");
-    const path = operationReceiptResultPath(directory, operationId, "child-authoring-results");
-    return JSON.parse(readFileSync(path, "utf8"));
-}
 
 /** A share receipt settled by the Plan Server's durable deletion or expiry record. */
 export interface GoneShareOperationResult {

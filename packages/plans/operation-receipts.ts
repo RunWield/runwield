@@ -410,6 +410,48 @@ export function currentOperationReceiptResultPath(kind: OperationReceiptResult):
     return operationReceiptResultPath(scope.directory, scope.receipt.operationId, kind);
 }
 
+type SavedChildPlanMetadata = Partial<PlanFrontMatter> & {
+    classification: "PLANNED_CHANGE";
+    status: "draft";
+    parentPlan: string;
+    order?: number;
+    affectedPaths: string[];
+};
+
+/** The saved outcome of materializing one draft child Plan. */
+export interface SavedChildFeaturePlan {
+    /** Canonical nested plan name, e.g. `epic/01-child`. */
+    name: string;
+    /** Absolute markdown path written. */
+    path: string;
+    /** Human-readable child plan title. */
+    title: string;
+    /** Whether the derived file existed before this write. */
+    action: "created" | "updated";
+    /** Names of the Plans this child depends on. */
+    dependencies: string[];
+    /** Front matter values owned by child materialization. */
+    metadata: SavedChildPlanMetadata;
+}
+
+/** Keep the authoring result beside its receipt before the batch can publish any child. */
+export function retainChildAuthoringResult(children: SavedChildFeaturePlan[]): void {
+    const path = currentOperationReceiptResultPath("child-authoring-results");
+    if (!path) return;
+    writeJsonAtomically(path, children);
+}
+/** Read the saved children from a completed authoring receipt for the given parent. */
+export function readChildAuthoringResult(
+    directory: string,
+    operationId: string,
+    planId: string,
+): SavedChildFeaturePlan[] {
+    const receipt = inspectOperationReceipt(directory, operationId, planId);
+    if (receipt.status !== "completed") throw new Error("Child authoring has not committed.");
+    const path = operationReceiptResultPath(directory, operationId, "child-authoring-results");
+    return JSON.parse(readFileSync(path, "utf8"));
+}
+
 /** The owner result for an individual review, including details needed for local recovery. */
 export interface SharedPlanReviewActionResult {
     approved: boolean;

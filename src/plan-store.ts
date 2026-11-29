@@ -1,3 +1,4 @@
+import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
@@ -134,29 +135,6 @@ export interface ChildFeaturePlanDescriptor {
     order?: number;
     /** Deprecated alias for order. */
     sequence?: number;
-}
-
-type SavedChildPlanMetadata = Partial<PlanFrontMatter> & {
-    classification: "PLANNED_CHANGE";
-    status: "draft";
-    parentPlan: string;
-    order?: number;
-    affectedPaths: string[];
-};
-
-export interface SavedChildFeaturePlan {
-    /** Canonical nested plan name, e.g. `epic/01-child`. */
-    name: string;
-    /** Absolute markdown path written. */
-    path: string;
-    /** Human-readable child plan title. */
-    title: string;
-    /** Whether the derived file existed before this write. */
-    action: "created" | "updated";
-    /** Serialized child FEATURE dependencies. */
-    dependencies: string[];
-    /** Front matter values owned by child materialization. */
-    metadata: SavedChildPlanMetadata;
 }
 
 export interface PlanReadAvailability {
@@ -1352,14 +1330,7 @@ export async function saveChildFeaturePlans(
 
         const dependencies = normalizeStringList(child.dependencies) || [];
         const affectedPaths = normalizeStringList(child.affectedPaths) || [];
-        /** @type {Partial<PlanFrontMatter> & { classification: "PLANNED_CHANGE", status: "draft", parentPlan: string, order?: number, affectedPaths: string[] }} */
-        const metadata: Partial<PlanFrontMatter> & {
-            classification: "PLANNED_CHANGE";
-            status: "draft";
-            parentPlan: string;
-            order?: number;
-            affectedPaths: string[];
-        } = {
+        const metadata: SavedChildFeaturePlan["metadata"] = {
             classification: "PLANNED_CHANGE",
             status: /** @type {const} */ "draft",
             parentPlan: parentPlanName,

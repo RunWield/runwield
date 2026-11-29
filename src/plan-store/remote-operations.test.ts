@@ -91,6 +91,116 @@ function connectPreparedStore(owner: LaptopProjectStoreService): ProjectStoreCli
     );
 }
 
+test("child authoring replays its saved result after a lost reply and later child authoring", async () => {
+    const fixture = await packageFixture();
+    try {
+        const owner = new LaptopProjectStoreService(fixture.root);
+        const client = connectPreparedStore(owner);
+        const disconnected = new ProjectStoreClient(async ({ body }) => {
+            const response = await owner.handle(
+                new Request("http://localhost/project-store", { method: "POST", body }),
+                () => true,
+            );
+            equal(response.status, 200);
+            return new Response(null, { status: 503 });
+        }, owner.binding);
+        await authorLocalPlan(fixture.root, {
+            planName: "family",
+            contextMarkdown: "# Family\n",
+            definition: { classification: "PROJECT", type: "epic" },
+        });
+        const parent = await loadPlan(fixture.root, "family");
+        ok(parent?.attrs.planId && parent.revision);
+        const child = {
+            title: "Child",
+            summary: "Original child summary",
+            content: "# Original child\n",
+            dependencies: [],
+            order: 1,
+            affectedPaths: ["child.ts"],
+            executionAgent: "engineer" as const,
+            collaborationRecommendation: "autonomous" as const,
+        };
+        const first = {
+            kind: "author-children" as const,
+            planId: parent.attrs.planId,
+            expectedRevision: parent.revision,
+            operationId: randomUUID(),
+            children: [child],
+            options: {},
+            finalize: false,
+        };
+        const read = { kind: "read-children-result" as const, planId: first.planId, operationId: first.operationId };
+        await rejects(client.execute(read));
+        await rejects(disconnected.execute(first), /503/);
+        const original = (await client.execute(read)).result;
+        ok("children" in original);
+        const saved = original.children[0];
+        equal(original.children.length, 1);
+        equal(saved.name, "family/child");
+        equal(saved.path, (await loadPlan(fixture.root, saved.name))?.path);
+        equal(saved.action, "created");
+        equal(saved.metadata.summary, child.summary);
+        const sidecar = join(
+            planOperationReceiptDirectory(fixture.identity),
+            "child-authoring-results",
+            `${first.operationId}.json`,
+        );
+        deepEqual(JSON.parse(await readFile(sidecar, "utf8")), original.children);
+        await rejects(client.execute({ ...read, planId: randomUUID() }));
+
+        const afterFirst = await loadPlan(fixture.root, "family");
+        ok(afterFirst?.revision && afterFirst.revision !== first.expectedRevision);
+        const laterChild = { ...child, summary: "New child summary", content: "# New child\n" };
+        const later = await client.execute({
+            ...first,
+            expectedRevision: afterFirst.revision,
+            operationId: randomUUID(),
+            children: [laterChild],
+        });
+        ok("status" in later.result && later.result.status === "completed");
+        const reconnected = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
+        const replay = (await reconnected.execute(first)).result;
+        ok("status" in replay && replay.status === "completed");
+        equal(replay.revision, afterFirst.revision);
+        deepEqual((await reconnected.execute(read)).result, original);
+        equal((await loadPlan(fixture.root, saved.name))?.body, laterChild.content);
+
+        const historical = [
+            {
+                name: "family/03-child",
+                path: join(
+                    fixture.identity.executionAccountHome,
+                    ".wld",
+                    "projects",
+                    fixture.identity.projectId,
+                    "plans",
+                    "family",
+                    "03-child",
+                    "context.md",
+                ),
+                title: "Historical child title",
+                action: "updated",
+                dependencies: ["family/02-previous"],
+                metadata: {
+                    classification: "PLANNED_CHANGE",
+                    status: "draft",
+                    parentPlan: "family",
+                    order: 3,
+                    affectedPaths: ["old-child.ts"],
+                    summary: "Historical child summary",
+                    targetBranch: "release/historical",
+                },
+            },
+        ];
+        await writeFile(sidecar, JSON.stringify(historical));
+        const reopened = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
+        deepEqual((await reopened.execute(read)).result, { children: historical });
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 for (const wire of ["current", "legacy", "no worktree"] as const) {
     test(`a managed live review with ${wire} evidence replays its receipt after a newer Plan generation`, async () => {
         const fixture = await packageFixture();
