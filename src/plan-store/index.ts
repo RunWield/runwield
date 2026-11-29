@@ -349,6 +349,11 @@ export {
 } from "./project-lifecycle.ts";
 export {
     preparePlanReviewVersion,
+    planReviewDocumentRevision,
+    refreshPlanReviewVersion,
+    SupersededPlanReviewError,
+    PlanReviewRecoveryRequiredError,
+    RetainedPlanReviewWriteInterruptedError,
     prepareSequenceReviewVersion,
     prepareSequenceReviewPresentation,
     snapshotSequenceReviewPresentation,

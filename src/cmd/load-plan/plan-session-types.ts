@@ -36,6 +36,7 @@ export interface PlanReviewOutcome {
     spaceId?: string;
     serverUrl?: string;
     revision?: string;
+    documentRevision?: string;
     reused?: boolean;
     message?: string;
     sequenceDecision?: SequenceReviewDecision;

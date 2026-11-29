@@ -219,6 +219,7 @@ export async function reviewLoadedPlanDirectly({
             documentRoot,
             displayedVersion,
             response.sequenceDecision,
+            response.documentRevision,
         );
         if (applied.cancellationReason) {
             uiAPI.appendSystemMessage(applied.feedback || "Reopen the complete Sequence review.", true, "RunWield");

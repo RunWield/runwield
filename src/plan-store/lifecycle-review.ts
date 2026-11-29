@@ -30,12 +30,16 @@ import {
 } from "@runwield/plans/operation-receipts";
 import { withPlanPackageCatalogDiscovery } from "@runwield/plans/package-storage";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
+import { loadPlanActionEvidence, type PlanActionResult } from "../shared/workflow/plan-actions.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { checkoutPlanIdentity } from "./project-binding.ts";
 import { renderPlanReviewMarkdown } from "./resources.ts";
-import { findSequenceReviewOperationResult, readPlanReviewOperationResult } from "./operation-results.ts";
+import {
+    findSequenceReviewOperationResult,
+    hasRetainedReviewCommit,
+    readPlanReviewOperationResult,
+} from "./operation-results.ts";
 import { managedPlanStoreActive } from "./managed.ts";
 import {
     applyPlanReviewForExecution,
@@ -63,11 +67,30 @@ interface PlanReviewPreparation {
     renderMarkdown?: boolean;
 }
 
-interface InternalProjectPlanReviewEventResult extends ProjectPlanReviewEventResult {
+export interface InternalProjectPlanReviewEventResult extends ProjectPlanReviewEventResult {
     approvalControllerRevision?: number;
     sequence?: NonNullable<ProjectPlanReviewEventResult["sequence"]> & {
         planAttrs?: NonNullable<SequenceReviewResult["workflowOutcome"]>["triageMeta"];
     };
+}
+
+interface RefreshedPlanReviewVersion {
+    displayedVersion: PlanReviewVersion;
+    documentRevision: string;
+    plan: string;
+    planPath: string;
+    frontmatter: PlanFrontMatter;
+    sequenceDocuments?: SequenceReviewPresentation[];
+}
+
+export class SupersededPlanReviewError extends Error {}
+
+export class RetainedPlanReviewWriteInterruptedError extends Error {}
+
+export class PlanReviewRecoveryRequiredError extends Error {
+    constructor(readonly evidence: Extract<PlanActionResult, { kind: "recovery_required" }>) {
+        super(evidence.message);
+    }
 }
 
 interface PlanReviewOperationReference {
@@ -160,6 +183,7 @@ export async function preparePlanReviewVersion(
             options.runwieldSessionId,
         );
         const evidence = await loadPlanActionEvidence(cwd, identity.planId);
+        if (evidence.kind === "recovery_required") throw new PlanReviewRecoveryRequiredError(evidence);
         if (evidence.kind !== "success") throw new Error(evidence.message);
         if (evidence.evidence.planName !== planName || evidence.evidence.revision !== document.revision)
             throw new StalePlanWriteError(document.revision, evidence.evidence.revision);
@@ -226,6 +250,91 @@ export async function prepareSequenceReviewVersion(
         ...reviewIdentity(cwd, parent, runwieldSessionId),
         retainedCheckout: currentRetainedCheckoutSource(),
         source: { kind: "sequence", documents: current },
+    });
+}
+
+/** The browser can echo this revision without receiving retained review evidence. */
+export function planReviewDocumentRevision(reference: PlanReviewVersion): string | undefined {
+    const version = retainedVersions.serialize(reference);
+    if (!version) return undefined;
+    if (version.source.kind === "sequence")
+        return operationDigest(
+            JSON.stringify(version.source.documents.map(({ planId, revision }) => [planId, revision])),
+        );
+    const { expectedControllerRevision, reviewEvidence } = version.source.review;
+    return operationDigest(JSON.stringify([version.revision, expectedControllerRevision, reviewEvidence?.worktree]));
+}
+
+function reviewOperationForDocument({ operationId, planId }: PlanReviewOperationReference, revision: string) {
+    return { operationId: operationDigest(JSON.stringify([operationId, revision])).slice(0, 36), planId };
+}
+
+/** Refresh the same selected Plan or complete Sequence from its authoritative checkout. */
+export async function refreshPlanReviewVersion(
+    cwd: string,
+    original: PlanReviewVersion,
+    options: Pick<PlanReviewPreparation, "triage" | "renderMarkdown"> = {},
+): Promise<RefreshedPlanReviewVersion> {
+    const owner = reviewOwner(cwd);
+    const retained = owner && checkedVersion(owner.projectId, cwd, original.planId, original);
+    if (!retained) throw new Error(staleReview().feedback);
+    const { version } = retained;
+    const { source, runwieldSessionId } = version;
+    const originalRevision = planReviewDocumentRevision(original);
+    return await inReviewCheckout(version, async () => {
+        const bindRevision = (prepared: PlanReviewVersion) => {
+            if (prepared.planId !== original.planId) throw new Error(staleReview().feedback);
+            const revision = planReviewDocumentRevision(prepared)!;
+            if (revision === originalRevision) return { displayedVersion: original, documentRevision: revision };
+            const { operationId } = reviewOperationForDocument(version, revision);
+            return {
+                displayedVersion: retainedVersions.retain({ ...retainedVersions.serialize(prepared)!, operationId }),
+                documentRevision: revision,
+            };
+        };
+
+        if (source.kind === "sequence") {
+            const documents = await snapshotSequenceReview(version.cwd, source.documents[0].planName);
+            const parent = documents[0];
+            const prepared = retainedVersions.retain({
+                ...reviewIdentity(version.cwd, parent, runwieldSessionId),
+                retainedCheckout: version.retainedCheckout,
+                source: { kind: "sequence", documents },
+            });
+            return {
+                ...bindRevision(prepared),
+                plan: parent.plan,
+                planPath: parent.planPath,
+                frontmatter: parent.frontmatter,
+                sequenceDocuments: documents.map(presentSequenceMember),
+            };
+        }
+
+        const { planName } = source.review;
+        const location = await resolveWorkflowPlanLocation(version.cwd, planName, { readOnly: true }).catch(
+            async (error) => {
+                // A registry conflict can prevent selecting the review document in the first place.
+                const evidence = await loadPlanActionEvidence(version.cwd, version.planId);
+                if (evidence.kind === "recovery_required") throw new PlanReviewRecoveryRequiredError(evidence);
+                throw error;
+            },
+        );
+        if (!location.plan) throw new Error(staleReview().feedback);
+        const prepared = await preparePlanReviewVersion(location.documentRoot, planName, location.plan.path, {
+            ...options,
+            runwieldSessionId,
+        });
+        if (source.review.reviewEvidence?.status !== prepared.document.attrs.status) {
+            throw new SupersededPlanReviewError(
+                "Plan Status changed after review opened. Reload the Plan and review again.",
+            );
+        }
+        return {
+            ...bindRevision(prepared.displayedVersion),
+            plan: prepared.markdown,
+            planPath: location.plan.path,
+            frontmatter: prepared.document.attrs,
+        };
     });
 }
 
@@ -299,11 +408,70 @@ export async function recoverPlanReviewResult(
     cwd: string,
     reference: PlanReviewOperationReference,
     decision: ReviewDecision,
+    live?: LivePlanReviewReplay,
 ): Promise<ProjectPlanReviewEventResult | undefined> {
+    const committed =
+        (await recoverPlanReviewOperation(cwd, reference, decision)) ??
+        (live && (await resumeLiveRetainedReview(cwd, reference, decision, live)));
+    return committed && presentPlanReviewResult(committed);
+}
+
+interface LivePlanReviewReplay {
+    original: PlanReviewVersion;
+    documentRevision?: string;
+}
+
+/** Complete only a write already admitted by an exact, authenticated live answer. */
+async function resumeLiveRetainedReview(
+    cwd: string,
+    reference: PlanReviewOperationReference,
+    decision: ReviewDecision,
+    { original, documentRevision }: LivePlanReviewReplay,
+) {
+    const owner = reviewOwner(cwd);
+    const retained = owner && checkedVersion(owner.projectId, cwd, reference.planId, original);
+    const version = retained?.version;
+    if (!version?.retainedCheckout || version.source.kind !== "individual") return undefined;
+    const originalRevision = planReviewDocumentRevision(original);
+    const refreshed = documentRevision !== undefined && documentRevision !== originalRevision;
+    const expected = refreshed ? reviewOperationForDocument(version, documentRevision) : version;
+    if (expected.operationId !== reference.operationId) return undefined;
+
+    const replay = { ...version, operationId: reference.operationId };
+    const location = reviewReceiptLocation(replay);
+    if (!location) return undefined;
+    const digest = reviewDecisionDigest(reference, decision);
+    const receipt = inspectOperationReceipt(location.directory, replay.operationId, replay.planId, digest);
+    if (receipt.status === "completed") return readCommittedReview(location.directory, reference);
+    if (receipt.status !== "unstarted" || !hasRetainedReviewCommit(location.directory, replay.operationId))
+        return undefined;
+    return await applyReceiptedReview(replay, decision, digest, undefined, { refreshed });
+}
+
+export async function recoverRefreshedSequenceReview(
+    cwd: string,
+    original: PlanReviewVersion,
+    documentRevision: string,
+    decision: SequenceReviewDecision,
+): Promise<InternalProjectPlanReviewEventResult | undefined> {
+    const originalReference = getPlanReviewOperationReference(original);
+    if (!originalReference) return undefined;
+    return await recoverPlanReviewOperation(
+        cwd,
+        reviewOperationForDocument(originalReference, documentRevision),
+        decision,
+    );
+}
+
+async function recoverPlanReviewOperation(
+    cwd: string,
+    reference: PlanReviewOperationReference,
+    decision: ReviewDecision,
+) {
     const owner = checkoutPlanIdentity(cwd);
     if (!owner || managedPlanStoreActive() || owner.personalOwner.kind !== "execution-account") return undefined;
     const directory = planOperationReceiptDirectory(owner);
-    const committed = await withPlanPackageCatalogDiscovery(owner, () => {
+    return await withPlanPackageCatalogDiscovery(owner, () => {
         const receipt = inspectOperationReceipt(
             directory,
             reference.operationId,
@@ -312,7 +480,6 @@ export async function recoverPlanReviewResult(
         );
         return Promise.resolve(receipt.status === "completed" ? readCommittedReview(directory, reference) : undefined);
     });
-    return committed && presentPlanReviewResult(committed);
 }
 
 function checkedVersion(projectId: ProjectId, cwd: string, planId: PlanId, displayedVersion: PlanReviewVersion) {
@@ -366,21 +533,32 @@ async function applyRetainedReview(
     };
 }
 
+function reviewReceiptLocation(version: SerializedPlanReviewVersion) {
+    const owner = checkoutPlanIdentity(version.cwd);
+    if (!owner || managedPlanStoreActive()) return undefined;
+    const localOwner = owner.personalOwner.kind === "execution-account";
+    if (!localOwner && !version.retainedCheckout) return undefined;
+    const directory = localOwner
+        ? planOperationReceiptDirectory(owner)
+        : join(resolveProjectRuntimeLayout(version.cwd).selected.transitionJournalsDir, "plan-review-operations");
+    return { owner, localOwner, directory };
+}
+
+interface RetainedReviewReplay {
+    refreshed: boolean;
+}
+
 /** Scope package writes to the same operation receipt for every restoration of the displayed review. */
 async function applyReceiptedReview(
     version: SerializedPlanReviewVersion,
     decision: ReviewDecision,
     digest: string,
     disposition?: "prepare_execution",
+    replay?: RetainedReviewReplay,
 ): Promise<InternalProjectPlanReviewEventResult> {
-    const owner = checkoutPlanIdentity(version.cwd);
-    if (!owner || managedPlanStoreActive() || disposition)
-        return await applyRetainedReview(version, decision, disposition);
-    const localOwner = owner.personalOwner.kind === "execution-account";
-    if (!localOwner && !version.retainedCheckout) return await applyRetainedReview(version, decision, disposition);
-    const directory = localOwner
-        ? planOperationReceiptDirectory(owner)
-        : join(resolveProjectRuntimeLayout(version.cwd).selected.transitionJournalsDir, "plan-review-operations");
+    const location = disposition ? undefined : reviewReceiptLocation(version);
+    if (!location) return replay ? staleReview() : await applyRetainedReview(version, decision, disposition);
+    const { owner, localOwner, directory } = location;
     const { operationId, planId } = version;
     const apply = async () => {
         let rejected: InternalProjectPlanReviewEventResult | undefined;
@@ -394,8 +572,12 @@ async function applyReceiptedReview(
                 async () => {
                     const resumed =
                         version.retainedCheckout && version.source.kind === "individual"
-                            ? await resumeRetainedReviewWrite(version.cwd, version.source.review)
+                            ? await resumeRetainedReviewWrite(version.cwd, version.source.review, replay?.refreshed)
                             : undefined;
+                    if (replay && !resumed) {
+                        rejected = staleReview();
+                        throw stopped;
+                    }
                     const result = resumed ?? (await applyRetainedReview(version, decision, disposition));
                     if (!result.revision || result.cancellationReason || result.recoveryRequired) {
                         rejected = result;
@@ -414,6 +596,19 @@ async function applyReceiptedReview(
             if (error instanceof OperationRequestConflictError) return staleReview();
             if (error instanceof StaleRetainedReviewWriteError || error instanceof StalePlanWriteError)
                 return { ...staleReview(), feedback: error.message };
+            if (
+                version.retainedCheckout &&
+                version.source.kind === "individual" &&
+                inspectOperationReceipt(directory, operationId, planId, digest).status === "unstarted" &&
+                hasRetainedReviewCommit(directory, operationId)
+            ) {
+                throw new RetainedPlanReviewWriteInterruptedError(
+                    error instanceof Error ? error.message : String(error),
+                    {
+                        cause: error,
+                    },
+                );
+            }
             throw error;
         }
     };

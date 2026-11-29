@@ -21,8 +21,7 @@ import {
     withProject,
 } from "./attached-test-fixture.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
-
-
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 test("Codex browser review and restored chat identify the coordinating host", async () => {
     await withProject(async (root) => {
@@ -87,10 +86,11 @@ test("the production decision route acknowledges only a committed Attached outco
             await conversation.text();
             const oldPlan = await loadPlan(root, "dark-mode-toggle");
             assert(oldPlan);
+            const oldView = await readReviewPagePayload(url);
             const response = await fetch(new URL(`/api/review/deny${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: oldView.documentRevision,
                     feedback: "Revise the title.",
                     reviewRevision: 0,
                 }),
@@ -120,10 +120,11 @@ test("the production decision route acknowledges only a committed Attached outco
             assertEquals(second.url, hosted.url);
             assertEquals(second.round, 2);
             assertEquals((await (await fetch(revisionUrl)).json()).revision, 1);
+            const newView = await readReviewPagePayload(url);
             const staleTab = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: oldView.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
@@ -137,7 +138,7 @@ test("the production decision route acknowledges only a committed Attached outco
             const approved = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: newView.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
@@ -169,10 +170,11 @@ test("restoring hosting retains the durable round and does not invent cancellati
             assertEquals(restored.round, original.round);
             assert(restored.url !== original.url);
             const url = new URL(restored.url);
+            const view = await readReviewPagePayload(url);
             const canceled = await fetch(new URL(`/api/review/exit${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: view.documentRevision,
                     reviewRevision: 0,
                 }),
             });
@@ -195,12 +197,16 @@ test("the production stale-review response preserves the pending durable round",
             assert(hosted);
             const plan = await loadPlan(root, "dark-mode-toggle");
             assert(plan);
-            await fsWriteFile(plan.path, plan.markdown.replace("Add a toggle.", "Delete the toggle."));
             const url = new URL(hosted.url);
+            const oldView = await readReviewPagePayload(url);
+            await fsWriteFile(plan.path, plan.markdown.replace("Add a toggle.", "Delete the toggle."));
+            const newView = await readReviewPagePayload(url);
+            assertStringIncludes(newView.plan, "Delete the toggle.");
+            assert(newView.documentRevision !== oldView.documentRevision);
             const rejected = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: plan.revision,
+                    documentRevision: oldView.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
@@ -208,7 +214,7 @@ test("the production stale-review response preserves the pending durable round",
                 }),
             });
             assertEquals(rejected.status, 409);
-            assertEquals((await rejected.json()).error, "stale_sequence_review");
+            assertEquals((await rejected.json()).error, "stale_plan_review");
             const saved = await loadAttachedWorkflowRecord(locateAttachedWorkflows(root), workflow.workflowId);
             assert(saved.status === "found");
             assertEquals(saved.record.review?.status, "pending");
@@ -228,7 +234,7 @@ test("the production stale-review response preserves the pending durable round",
             const accepted = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: newView.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
@@ -250,7 +256,7 @@ test("a Core-advanced browser reload returns its position without waiting on its
             const workflow = await submitReview(root);
             const hosted = await ensureReviewHosted(root, workflow, NO_OPEN_BROWSER_PORT);
             assert(hosted);
-            const reviewedPlan = (await loadPlan(root, "dark-mode-toggle"))!;
+            const view = await readReviewPagePayload(hosted.url);
             await recordPlanEvent({
                 cwd: root,
                 planName: "dark-mode-toggle",
@@ -261,7 +267,7 @@ test("a Core-advanced browser reload returns its position without waiting on its
             const rejected = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: reviewedPlan.revision,
+                    documentRevision: view.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",

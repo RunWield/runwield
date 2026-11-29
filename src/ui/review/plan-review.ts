@@ -1,10 +1,11 @@
 import {
     applyPlanReviewConversation,
-    hasCanonicalPlanAccess,
     openPlanLifecycleForCheckout,
+    planReviewDocumentRevision,
     preparePlanReviewVersion,
     preparePlanWorkflow,
     prepareSequenceReviewVersion,
+    refreshPlanReviewVersion,
     validatePlanReviewSequence,
     withLocalPlanWorkflow,
 } from "../../plan-store/index.ts";
@@ -26,6 +27,7 @@ import type { PlanFrontMatter } from "@runwield/plans";
 import type { ReviewConversation, ReviewServerOutput } from "@runwield/session-runtime/interactions";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { BrowserPort } from "../../shared/browser-port.ts";
+import type { ReviewDecision } from "../workspace/routes/api/review-handlers.ts";
 
 interface PlanReviewDecision extends SequenceReviewDecision {
     approved?: boolean;
@@ -68,6 +70,7 @@ export interface PlanReviewResult {
     approvalAction?: PlanApprovalAction;
     planAttrs?: PlanFrontMatter;
     revision?: string;
+    documentRevision?: string;
     savedPath?: string;
     images?: LoadedReviewImage[];
     recoveryRequired?: PlanReviewRecoveryRequired;
@@ -120,12 +123,24 @@ async function submitPlanForReviewInScope({
     browser,
 }: SubmitPlanForReviewOptions): Promise<PlanReviewResult> {
     await preparePlanWorkflow(cwd, planName);
-    const prepare = () =>
-        preparePlanReviewVersion(cwd, planName, planPath, { triage: triageMeta, renderMarkdown: true });
-    let individual = sequenceDocuments ? undefined : await prepare();
+    const preparation = { triage: triageMeta, renderMarkdown: true };
+    const individual = sequenceDocuments
+        ? undefined
+        : await preparePlanReviewVersion(cwd, planName, planPath, preparation);
     const sequenceVersion = sequenceDocuments
         ? (displayedVersion ?? (await prepareSequenceReviewVersion(cwd, planName, sequenceDocuments)))
         : undefined;
+    const initialVersion = sequenceVersion ?? individual!.displayedVersion;
+    const acceptedVersions = new WeakMap<ReviewDecision, PlanReviewVersion>();
+    const bindDecision = (version: PlanReviewVersion) => async (decision: ReviewDecision) => {
+        if (!decision.exit) {
+            if (sequenceVersion) await validatePlanReviewSequence(cwd, version, decision);
+            const current = await refreshPlanReviewVersion(cwd, version, preparation);
+            if (current.documentRevision !== planReviewDocumentRevision(version))
+                throw new Error("Plan documents changed. Refresh the review; your draft was kept.");
+        }
+        acceptedVersions.set(decision, version);
+    };
     const server = await startPlanReviewSurface<PlanReviewDecision>({
         cwd,
         plan: individual?.markdown ?? sequenceDocuments![0].plan,
@@ -138,17 +153,21 @@ async function submitPlanForReviewInScope({
         browser,
         onOutput,
         onSurfaceReady,
-        onDecision: sequenceVersion
-            ? async (decision) => {
-                  if (!decision.exit) await validatePlanReviewSequence(cwd, sequenceVersion, decision);
-              }
-            : undefined,
-        onReviewOpen:
-            individual && hasCanonicalPlanAccess()
-                ? async () => {
-                      individual = await prepare();
-                  }
-                : undefined,
+        documentRevision: planReviewDocumentRevision(initialVersion),
+        onDecision: bindDecision(initialVersion),
+        refreshPlanReview: async () => {
+            const { displayedVersion: refreshed, ...source } = await refreshPlanReviewVersion(
+                cwd,
+                initialVersion,
+                preparation,
+            );
+            source.sequenceDocuments?.forEach((document) => {
+                document.planVersions = sequenceDocuments?.find(
+                    (prior) => prior.planId === document.planId,
+                )?.planVersions;
+            });
+            return { ...source, planRevision: refreshed.revision, onDecision: bindDecision(refreshed) };
+        },
     });
 
     let keepSurfaceOpen = false;
@@ -191,6 +210,8 @@ async function submitPlanForReviewInScope({
             };
         }
 
+        const version = acceptedVersions.get(decision);
+        if (!version) throw new Error("Plan review decision did not retain its displayed revision.");
         if (sequenceDocuments) {
             // The workflow owns the complete group transaction, including its durable dispatch event.
             return {
@@ -198,10 +219,10 @@ async function submitPlanForReviewInScope({
                 approvalAction: decision.approvalAction,
                 feedback: decision.feedback,
                 sequenceDecision: decision,
+                documentRevision: planReviewDocumentRevision(version),
                 ...(decision.conversationTurn === true && { conversationTurn: true }),
             };
         }
-        const version = individual!.displayedVersion;
         const lifecycle = openPlanLifecycleForCheckout(cwd);
         if (!lifecycle) throw new Error("The review Project is no longer available.");
         const actionResult = decision.conversationTurn

@@ -4,7 +4,6 @@ import type { ArchiveProjectPlan } from "./lifecycle.ts";
 import {
     archivedPlanPackageMetadata,
     archivePlanPackage,
-    renamePlanPackage,
     restoredPlanPackageMetadata,
     restorePlanPackage,
     withPlanPackageLocks,
@@ -21,7 +20,6 @@ interface ArchiveCatalogPlan extends Omit<ArchiveProjectPlan, "expectedRevision"
 
 interface RestoreCatalogPlan {
     expectedRevision?: string;
-    destination?: string;
 }
 
 function requireObservedRevision(expected: string | undefined, actual: string): void {
@@ -62,17 +60,12 @@ export const catalogPlanLifecycle = {
             if (!source) throw new PlanNotFoundError(planId);
             requireObservedRevision(options.expectedRevision, source.revision);
             const selected = await files.select(target);
-            const metadata =
-                options.destination && options.destination !== source.name
-                    ? await renamePlanPackage(owner, planId, selected.metadata.revision, options.destination)
-                    : selected.metadata;
             const now = new Date().toISOString();
             if (requiresLifecycleOperationDocument(planId)) {
-                const current = metadata === selected.metadata ? selected : await files.select(target);
-                const generation = { ...current, metadata: restoredPlanPackageMetadata(metadata, now) };
+                const generation = { ...selected, metadata: restoredPlanPackageMetadata(selected.metadata, now) };
                 stageLifecycleOperationDocument(await files.projectLifecycleGeneration(generation, planId));
             }
-            await restorePlanPackage(owner, planId, metadata.revision, now);
+            await restorePlanPackage(owner, planId, selected.metadata.revision, now);
             const restored = await files.readResource(target, undefined, true);
             return { source, restored, document: { ...projectPlanDocumentFields(restored), planId } };
         });

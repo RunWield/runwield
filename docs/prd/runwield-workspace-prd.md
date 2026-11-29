@@ -946,10 +946,13 @@ feedback, approves for later, or approves and runs the current Plan:
 - **Approve for Later** makes the Plan Ready For Work and waits for a later decision.
 
 Only Approve & Run authorizes execution, and only for the current Session; approval gives no other Session permission
-to run the Plan. If the Plan changed after the owner opened it, Workspace shows the
-changed content before it accepts approval. A decision on a review that the TUI or an ACP client opened uses the
-originally reviewed document. A repeated delivery of the same click runs the action once. If a review request supplies
-an approval value, it must be a boolean; malformed approval values leave the Plan and live review unchanged. Feedback
+to run the Plan. Refreshing a live Plan review loads the current saved text from the checkout or store that owns the
+review. A Sequence refresh includes all its members. Refreshing a live Code Review regenerates the diff from its
+original comparison in the current worktree. Each tab's decision applies to the version it displayed, including when
+the TUI or an ACP client opened the review. If the displayed revision has changed, the tab must refresh before its
+decision can be accepted. When the reply to a live Plan decision is interrupted, retrying the same decision from the
+open tab reuses the request ID. A changed decision or displayed revision starts a new request. A review request that
+supplies an approval value must use a boolean. Malformed values leave the Plan and live review unchanged. Feedback
 and review chat may omit approval.
 
 **Requirement: Full-window review.** Plan and Code Review replace the Workspace shell with the full-window review
@@ -1122,6 +1125,11 @@ every action stays available.
 - Given a Workspace Plan review, chat replies and revisions stay on the page. Approval returns to its Session in the
   same tab. Code Review chat stays on the page; approval or no-chat feedback returns to its Session. A failed decision
   stays in review.
+- Given a live Plan review that requires recovery to verify its saved source, Workspace shows the recovery reason and
+  offers to reload the same review. The Session continues waiting. Repeating the same submission returns the original
+  recovery outcome, and a fresh submission can proceed when Workspace can verify the saved source again.
+- Given concurrent edits to the reviewed worktree, [Code Review reload](./runwield-core-prd.md#code-review-gate) shows
+  the current diff. An earlier tab cannot approve the changed diff.
 - Given a child Plan in `docs/plans/external-plan-store/` with a `../external-plan-store.md` link, Plan Review opens
   `docs/plans/external-plan-store.md` in standalone and Workspace review without changing the pending review.
 - Given an inside-Project working file, Code Review returns its content. A static outside-Project symlink is rejected.

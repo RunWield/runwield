@@ -12,7 +12,7 @@ import {
     validateProjectStoreRequest,
 } from "../shared/remote/project-store-protocol.ts";
 import { test } from "node:test";
-import { equal, deepEqual, ok, rejects } from "node:assert/strict";
+import { equal, deepEqual, ok, rejects, throws } from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { readFile, writeFile, unlink, mkdir, mkdtemp, rm, rename, symlink, stat, utimes } from "node:fs/promises";
@@ -435,25 +435,44 @@ test("lifecycle mutation retries return their committed documents after subseque
         equal(committedArchive.result.document.attrs.archivedAt, archive.now);
         equal(committedArchive.result.document.attrs.archiveReason, archive.reason);
         equal(committedArchive.result.document.body, body);
+        // Older clients used a separate archived rename command before requesting restore.
+        const rename = {
+            kind: "rename-plan" as const,
+            operationId: randomUUID(),
+            planId,
+            expectedRevision: committedArchive.result.document.revision,
+            name: "renamed-proposal",
+        };
+        validateProjectStoreRequest({ binding: committedArchive.binding, command: rename });
+        const committedRename = await service.execute(rename);
+        ok("revision" in committedRename.result && committedRename.result.revision);
         const restore = {
             kind: "restore-plan" as const,
             operationId: randomUUID(),
             planId,
-            expectedRevision: committedArchive.result.document.revision,
+            expectedRevision: committedRename.result.revision,
         };
+        const renameOnRestore = { ...restore, name: "unexpected" };
+        throws(
+            () => validateProjectStoreRequest({ binding: committedArchive.binding, command: renameOnRestore }),
+            /Unsupported store operation or fields/,
+        );
         const committedRestore = await service.execute(restore);
         ok("document" in committedRestore.result && committedRestore.result.document);
         ok(committedRestore.result.document.attrs.restoredAt);
+        equal(committedRestore.result.document.name, rename.name);
+        equal(committedRestore.result.document.planId, planId);
         equal(committedRestore.result.document.body, body);
 
-        await savePlanProse(fixture.root, "proposal", "# Later Plan\n", committedRestore.result.document.revision);
+        await savePlanProse(fixture.root, rename.name, "# Later Plan\n", committedRestore.result.document.revision);
         const reopened = new PreparedProjectStore(fixture.root);
         deepEqual(await reopened.execute(event), committedEvent);
         deepEqual(await reopened.execute(archive), committedArchive);
+        deepEqual(await reopened.execute(rename), committedRename);
         deepEqual(await reopened.execute(restore), committedRestore);
         await unlink(snapshotPath);
         await rejects(reopened.execute(event), /ENOENT|lifecycle document evidence/);
-        equal((await loadPlan(fixture.root, "proposal"))!.body, "# Later Plan\n");
+        equal((await loadPlan(fixture.root, rename.name))!.body, "# Later Plan\n");
     } finally {
         await fixture.cleanup();
     }

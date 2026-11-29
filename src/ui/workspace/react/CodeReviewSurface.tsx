@@ -128,6 +128,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const queuedConversation = conversationEnabled && !initialPayload.standaloneReview;
     const [reviewRevision, setReviewRevision] = useState(initialPayload.reviewRevision || 0);
     const [activeRawPatch, setActiveRawPatch] = useState(initialPayload.rawPatch || "");
+    const [documentRevision, setDocumentRevision] = useState(initialPayload.documentRevision);
     const [activeReviewStatus, setActiveReviewStatus] = useState(initialPayload.reviewStatus || null);
     const files = useMemo(() => parseDiffToFiles(activeRawPatch), [activeRawPatch]);
     const codeReviewPlanTitle =
@@ -1038,8 +1039,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             const conversation = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(conversation.error || `${agentLabel} status is unavailable.`);
             if (conversation.standaloneReview) setStandaloneReview(conversation.standaloneReview);
-            if (Number.isInteger(conversation.reviewRevision)) setReviewRevision(conversation.reviewRevision);
-            if (conversation.error) throw new Error(conversation.error);
+            if (conversation.error) {
+                if (conversation.rawPatch === activeRawPatch && Number.isInteger(conversation.reviewRevision))
+                    setReviewRevision(conversation.reviewRevision);
+                throw new Error(conversation.error);
+            }
             const events = Array.isArray(conversation.events) ? conversation.events : [];
             const reply = collectArtifactConversationReply(events, options.eventStartIndex);
             if (reply.text) upsertAgentReply(options.agentMessageId, reply.text);
@@ -1047,6 +1051,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                 if (typeof conversation.rawPatch !== "string") {
                     throw new Error("The refreshed Code Review response is incomplete.");
                 }
+                if (Number.isInteger(conversation.reviewRevision)) setReviewRevision(conversation.reviewRevision);
                 applyAgentRevision({
                     rawPatch: conversation.rawPatch,
                     reviewStatus: conversation.reviewStatus || null,
@@ -1082,6 +1087,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             ) {
                 applyAgentRevision({
                     rawPatch: codeReview.rawPatch,
+                    documentRevision: codeReview.documentRevision,
                     reviewStatus: codeReview.reviewStatus || null,
                     interactionId: interaction.interactionId,
                     reply:
@@ -1110,6 +1116,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         const nextFileIndex = nextFiles.findIndex((file) => file.path === currentFile?.path);
         setActiveFileIndex(nextFileIndex < 0 ? 0 : nextFileIndex);
         setActiveRawPatch(options.rawPatch);
+        if (initialPayload.interactionAnswerUrl) setDocumentRevision(options.documentRevision);
         setActiveReviewStatus(options.reviewStatus);
         setActiveInteractionId(options.interactionId);
         if (initialPayload.interactionAnswerBaseUrl) {
@@ -1718,16 +1725,19 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                           runwieldSessionId: initialPayload.runwieldSessionId,
                           response: {
                               outcome: body.approved ? "accepted" : "selected",
-                              _meta: body,
+                              _meta: { ...body, documentRevision },
                           },
                       }
                     : { ...body, reviewRevision },
             ),
         });
         if (!response.ok) {
-            const message = await response.text();
-            setError(message || `Decision failed: ${response.status}`);
-            throw new Error(message || `Decision failed: ${response.status}`);
+            const contentType = response.headers.get("content-type") || "";
+            const problem = contentType.includes("application/json") ? await response.json().catch(() => null) : null;
+            const details = problem ? problem.message || problem.error : await response.text().catch(() => "");
+            const message = details || `Decision failed: ${response.status}`;
+            setError(message);
+            throw new Error(message);
         }
     }
 }

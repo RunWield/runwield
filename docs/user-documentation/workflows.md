@@ -119,7 +119,7 @@ wld load-plan <name-or-path>       # review, run, continue, or recover a Plan
 wld plans read <name>              # open a Plan read-only in the browser
 wld plans ui                       # open the Plan Board for this checkout
 wld plans archive <name>           # hide a finished canonical Plan from active listings
-wld plans archive restore <name>   # bring an archived Plan back
+wld plans archive restore <name>   # bring a Plan back with its saved name and ID
 wld plans doctor                   # find and repair problems with Plans and worktrees
 ```
 

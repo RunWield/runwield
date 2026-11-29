@@ -68,8 +68,13 @@ import "./plannotator.css";
 
 const DEFAULT_PLAN_PAYLOAD = { plan: "", token: "", mode: "dev" };
 
+interface PendingPlanReviewAnswer {
+    submission: string;
+    requestId: string;
+}
+
 function isStaleReviewError(message) {
-    return /Review is out of date|Plan changed while review was open|stale/i.test(message || "");
+    return /Review is out of date|Plan changed while review was open|Plan documents changed|stale/i.test(message || "");
 }
 
 function usePlanDocumentLinks(payload) {
@@ -95,7 +100,7 @@ function usePlanDocumentLinks(payload) {
                 ? projectPath.slice(0, projectPath.lastIndexOf("/"))
                 : "docs/plans";
             const params = new URLSearchParams({ path: requestedPath, base });
-            if (payload.documentRevision) params.set("planId", payload.planId);
+            if (payload.documentRevision && payload.planId) params.set("planId", payload.planId);
             if (payload.mode === "workspace" && payload.projectId) {
                 return `/api/owner/projects/${encodeURIComponent(payload.projectId)}/files/content?${params}`;
             }
@@ -119,11 +124,12 @@ function usePlanDocumentLinks(payload) {
 export function PlanReviewSurface({ payload, presentation = "standalone" }) {
     const source = payload || readEmbeddedPayload("review-payload") || DEFAULT_PLAN_PAYLOAD;
     const [document, setDocument] = useState("context.md");
+    const pendingAnswer = useRef<PendingPlanReviewAnswer | null>(null);
     const linkedDocument = usePlanDocumentLinks(source);
     const review = source.sequenceDocuments?.length ? (
-        <SequenceReviewSurface payload={source} presentation={presentation} />
+        <SequenceReviewSurface payload={source} presentation={presentation} pendingAnswer={pendingAnswer} />
     ) : (
-        <PlanReviewDocument payload={source} presentation={presentation} />
+        <PlanReviewDocument payload={source} presentation={presentation} pendingAnswer={pendingAnswer} />
     );
     const choices = source.documentRevision ? Object.keys(source.linkedFiles || {}) : [];
     if (choices.length > 1)
@@ -159,9 +165,14 @@ export function PlanReviewSurface({ payload, presentation = "standalone" }) {
     return review;
 }
 
-function SequenceReviewSurface({ payload, presentation }) {
+function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
     const [documents, setDocuments] = useState(payload.sequenceDocuments);
     const [active, setActive] = useState(documents[0].planId);
+    const [interaction, setInteraction] = useState({
+        interactionId: payload.interactionId,
+        interactionAnswerUrl: payload.interactionAnswerUrl,
+        documentRevision: payload.documentRevision,
+    });
     const controls = useRef(new Map());
     const [busy, setBusy] = useState(false);
     const [, refreshQueue] = useState(0);
@@ -194,6 +205,13 @@ function SequenceReviewSurface({ payload, presentation }) {
                 return control?.hasOwnerRevision() || document.plan !== control?.basePlan();
             });
             setDocuments(next);
+            setInteraction((prior) => ({
+                interactionId: options.interactionId,
+                interactionAnswerUrl: payload.interactionAnswerBaseUrl
+                    ? `${payload.interactionAnswerBaseUrl}/${encodeURIComponent(options.interactionId)}/answer`
+                    : prior.interactionAnswerUrl,
+                documentRevision: options.documentRevision ?? prior.documentRevision,
+            }));
             if (!next.some((doc) => doc.planId === active)) setActive(next[0].planId);
             for (const document of next) {
                 controls.current.get(document.planId)?.revise({ ...options, groupRevised, revisedPlan: document.plan });
@@ -220,10 +238,12 @@ function SequenceReviewSurface({ payload, presentation }) {
                             payload={{
                                 ...payload,
                                 ...document,
+                                ...interaction,
                                 classification: document.frontmatter.classification,
                                 sequenceDocuments: undefined,
                             }}
                             presentation={presentation}
+                            pendingAnswer={pendingAnswer}
                             reviewGroup={group}
                             active={active === document.planId}
                         />
@@ -234,7 +254,7 @@ function SequenceReviewSurface({ payload, presentation }) {
     );
 }
 
-function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup, active = true }) {
+function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone", reviewGroup, active = true }) {
     useDocumentPrintMode();
     const initialPayload = useMemo(
         () => payload || readEmbeddedPayload("review-payload") || DEFAULT_PLAN_PAYLOAD,
@@ -317,6 +337,7 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
     const [submitted, setSubmitted] = useState(null);
     const [error, setError] = useState("");
     const [recoveryRequest, setRecoveryRequest] = useState(null);
+    const reviewRecoveryPending = recoveryRequest?.reloadReview === true;
     const staleReviewError = isStaleReviewError(error);
     const [pendingReviewDraft, setPendingReviewDraft] = useState(null);
     const [reviewDraftReady, setReviewDraftReady] = useState(false);
@@ -343,6 +364,7 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
     const [plannerDiffBase, setPlannerDiffBase] = useState(null);
     const [plannerDiffRevision, setPlannerDiffRevision] = useState(0);
     const [activeInteractionId, setActiveInteractionId] = useState(initialPayload.interactionId || "");
+    const [activeDocumentRevision, setActiveDocumentRevision] = useState(initialPayload.documentRevision);
     const [activeInteractionAnswerUrl, setActiveInteractionAnswerUrl] = useState(
         initialPayload.interactionAnswerUrl || "",
     );
@@ -432,7 +454,7 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
         [initialPayload.planPath, planVersions],
     );
     const planDiff = usePlanDiff(
-        plan,
+        plannerDiffBase ? reviewBasePlan : plan,
         plannerDiffBase || previousPlan,
         plannerDiffBase ? { version: 2, totalVersions: 2, project: "RunWield" } : versionInfo,
         planDiffFetchers,
@@ -511,6 +533,7 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
                     priorPlan: currentPlan(),
                     revisedPlan: snapshot.plan,
                     interactionId: `conversation-${snapshot.revision}`,
+                    documentRevision: snapshot.documentRevision,
                     reply: event?.delta,
                     agentMessageId: event ? `agent-${event.messageId}` : undefined,
                     clearAttachedContext: true,
@@ -648,7 +671,8 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
     }, [pendingReviewDraft, persistReviewDraftLocally, reviewDraftReady, submitted]);
 
     async function submitApprove(approvalAction, confirmed = false) {
-        if (turnInFlight.current || submitting !== null || plannerWorking || reviewGroup?.busy) return;
+        if (reviewRecoveryPending || turnInFlight.current || submitting !== null || plannerWorking || reviewGroup?.busy)
+            return;
         if (!confirmed && (replyOnlySinceRevision || reviewGroup?.hasReplyOnly())) {
             setPendingApproval(approvalAction);
             return;
@@ -685,6 +709,7 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
     }
 
     async function sendFallbackAnnotations() {
+        if (reviewRecoveryPending) return;
         setSubmitting("feedback");
         reviewGroup?.setBusy(true);
         try {
@@ -704,7 +729,8 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
     }
 
     async function sendPlannerMessage({ answersOnly = false, fixedMessage } = {}) {
-        if (turnInFlight.current || plannerWorking || reviewGroup?.busy || submitting !== null) return;
+        if (reviewRecoveryPending || turnInFlight.current || plannerWorking || reviewGroup?.busy || submitting !== null)
+            return;
         const message = answersOnly ? "" : (fixedMessage ?? conversationComposer.trim());
         const selection = { queued: true, answersOnly };
         const documents = reviewGroup ? reviewGroup.collect(selection) : null;
@@ -842,6 +868,7 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
                     reviewGroup.revise(conversation.sequenceDocuments, {
                         ...options,
                         interactionId: `conversation-${conversation.revision}`,
+                        documentRevision: conversation.documentRevision,
                         reply: reply.text || "I updated the Sequence.",
                     });
                     return;
@@ -850,6 +877,7 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
                     priorPlan: options.priorPlan,
                     revisedPlan: conversation.plan,
                     interactionId: `conversation-${conversation.revision}`,
+                    documentRevision: conversation.documentRevision,
                     reply:
                         reply.text ||
                         (conversation.plan === options.priorPlan
@@ -888,6 +916,7 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
                     reviewGroup.revise(interaction.request.planReview.sequenceDocuments, {
                         ...options,
                         interactionId: interaction.interactionId,
+                        documentRevision: interaction.request.planReview.documentRevision,
                         reply: reply.text || "I updated the Sequence.",
                     });
                     return;
@@ -897,10 +926,17 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
                 if (!planResponse.ok) throw new Error(planPayload.error || "The revised Plan could not be loaded.");
                 const revisedPlan = planPayload.plan?.markdown || planPayload.plan?.body;
                 if (typeof revisedPlan !== "string") throw new Error("The revised Plan response is incomplete.");
+                const documentRevision = interaction.request?.planReview?.documentRevision;
+                if (documentRevision && planPayload.plan.revision !== interaction.request.planReview.expectedRevision) {
+                    updateReviewInteractionUrl(interaction.interactionId);
+                    globalThis.location.reload();
+                    return;
+                }
                 applyPlannerRevision({
                     priorPlan: options.priorPlan,
                     revisedPlan,
                     interactionId: interaction.interactionId,
+                    documentRevision,
                     reply:
                         reply.text ||
                         (revisedPlan === options.priorPlan
@@ -918,6 +954,7 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
     function applyPlannerRevision(options) {
         if (options.reply) upsertPlannerReply(options.agentMessageId, options.reply);
         setActiveInteractionId(options.interactionId);
+        if (options.documentRevision) setActiveDocumentRevision(options.documentRevision);
         if (initialPayload.interactionAnswerBaseUrl) {
             setActiveInteractionAnswerUrl(
                 `${initialPayload.interactionAnswerBaseUrl}/${encodeURIComponent(options.interactionId)}/answer`,
@@ -1297,7 +1334,11 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
                                     collaborationRecommendation={collaborationRecommendation}
                                     setExecutionPolicy={setExecutionPolicy}
                                     disabled={
-                                        submitting !== null || plannerWorking || waitingForRevision || reviewGroup?.busy
+                                        reviewRecoveryPending ||
+                                        submitting !== null ||
+                                        plannerWorking ||
+                                        waitingForRevision ||
+                                        reviewGroup?.busy
                                     }
                                     primaryApprovalAction={primaryApprovalAction}
                                     sequenceCount={reviewGroup?.count}
@@ -1330,7 +1371,11 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
                                 collaborationRecommendation={collaborationRecommendation}
                                 setExecutionPolicy={setExecutionPolicy}
                                 disabled={
-                                    submitting !== null || plannerWorking || waitingForRevision || reviewGroup?.busy
+                                    reviewRecoveryPending ||
+                                    submitting !== null ||
+                                    plannerWorking ||
+                                    waitingForRevision ||
+                                    reviewGroup?.busy
                                 }
                                 primaryApprovalAction={primaryApprovalAction}
                                 sequenceCount={reviewGroup?.count}
@@ -1400,7 +1445,15 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
                         <section className="rw-plan-review-notice state-recovery" role="alert">
                             <strong>Recovery needed</strong>
                             <p>{recoveryRequest.message}</p>
-                            {recoveryRequest.url ? (
+                            {recoveryRequest.reloadReview ? (
+                                <button
+                                    type="button"
+                                    className="rw-plan-review-recovery-action"
+                                    onClick={() => globalThis.location.reload()}
+                                >
+                                    Reload review
+                                </button>
+                            ) : recoveryRequest.url ? (
                                 <button
                                     type="button"
                                     className="rw-plan-review-recovery-action"
@@ -1787,6 +1840,7 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
                                                     <FeedbackButton
                                                         onClick={sendFallbackAnnotations}
                                                         disabled={
+                                                            reviewRecoveryPending ||
                                                             !hasGroupFeedback ||
                                                             submitting !== null ||
                                                             plannerWorking ||
@@ -1859,7 +1913,7 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
                                                     ),
                                             }}
                                             working={plannerWorking || reviewGroup?.busy}
-                                            disabled={submitting !== null}
+                                            disabled={reviewRecoveryPending || submitting !== null}
                                             error={plannerError}
                                             onComposerChange={setConversationComposer}
                                             onSend={() => sendPlannerMessage()}
@@ -1963,33 +2017,58 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
         body = {
             ...body,
             ...reviewRevisionFields,
-            ...(initialPayload.documentRevision ? { documentRevision: initialPayload.documentRevision } : {}),
+            ...(activeDocumentRevision ? { documentRevision: activeDocumentRevision } : {}),
         };
-        const requestId = crypto.randomUUID();
+        let ownerAnswer: PendingPlanReviewAnswer | undefined;
+        if (activeInteractionAnswerUrl) {
+            const submission = JSON.stringify([
+                targetUrl,
+                activeInteractionId,
+                initialPayload.runwieldSessionId,
+                endpoint,
+                body,
+            ]);
+            ownerAnswer =
+                pendingAnswer.current?.submission === submission
+                    ? pendingAnswer.current
+                    : { submission, requestId: crypto.randomUUID() };
+            pendingAnswer.current = ownerAnswer;
+        }
         const response = await fetch(targetUrl, {
             method: "POST",
             headers,
             body: JSON.stringify(
-                activeInteractionAnswerUrl
+                ownerAnswer
                     ? {
-                          requestId,
+                          requestId: ownerAnswer.requestId,
                           runwieldSessionId: initialPayload.runwieldSessionId,
                           response: { outcome: "accepted", _meta: body },
                       }
                     : initialPayload.submitUrl
-                      ? { requestId, action: endpoint, ...body }
+                      ? { requestId: crypto.randomUUID(), action: endpoint, ...body }
                       : body,
             ),
+        }).catch((error) => {
+            if (!ownerAnswer) throw error;
+            const message = "The review response was interrupted. Try again.";
+            setError(message);
+            throw new Error(message, { cause: error });
         });
         const contentType = response.headers.get("content-type") || "";
         const payload = contentType.includes("application/json") ? await response.json().catch(() => ({})) : null;
         const result = payload?.result || payload;
-        if (result?.status === "recovery_required" || result?.kind === "recovery_required") {
+        const recoveryRequired = result?.status === "recovery_required" || result?.kind === "recovery_required";
+        const accepted = response.ok && result?.status === "accepted";
+        if (ownerAnswer && pendingAnswer.current === ownerAnswer && (accepted || recoveryRequired)) {
+            pendingAnswer.current = null;
+        }
+        if (recoveryRequired) {
             setRecoveryRequest({
                 message:
                     result.message ||
                     payload?.error ||
                     "Plan review recovery is required before this decision can be applied.",
+                reloadReview: result.reloadReview === true,
                 url: initialPayload.recoveryUrl,
                 expectedGeneration: initialPayload.recoveryExpectedGeneration,
                 expectedCurrentSegmentId: initialPayload.recoveryExpectedCurrentSegmentId,
@@ -2000,6 +2079,11 @@ function PlanReviewDocument({ payload, presentation = "standalone", reviewGroup,
             const message = payload?.message || payload?.error || `Decision failed: ${response.status}`;
             setError(message || `Decision failed: ${response.status}`);
             throw new Error(message || `Decision failed: ${response.status}`);
+        }
+        if (ownerAnswer && !accepted) {
+            const message = "The review response was incomplete. Try again.";
+            setError(message);
+            throw new Error(message);
         }
         return payload || { status: "accepted" };
     }

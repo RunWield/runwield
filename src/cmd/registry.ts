@@ -510,7 +510,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("plans import <file-or-folder> [--include-archived]")}`,
             `${bin("plans archive <plan-name-or-id> [--reason <text>] [--force] [--help]")}`,
             `${bin("plans archive --all --status <status> [--reason <text>] [--force] [--help]")}`,
-            `${bin("plans archive restore <archived-plan-name-or-id> [--to <plan-name>] [--help]")}`,
+            `${bin("plans archive restore <archived-plan-name-or-id> [--help]")}`,
             `${bin("plans prune [--dry-run] [--yes] [--help]")}`,
             `${bin("plans ui [--bind <host>|--host <host>] [--port <port>] [--no-open]")}`,
             `${bin("plans --help")}`,

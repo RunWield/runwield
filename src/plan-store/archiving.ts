@@ -63,33 +63,29 @@ export async function archiveObservedPlan(
     });
 }
 
-/** Restore the observed archived entry, allowing the legacy destination option. */
+/** Restore the observed archived entry with its saved name and ID. */
 export async function restoreObservedPlan(
     cwd: string,
     source: Pick<ObservedCheckoutPlan, "planName" | "planId" | "revision">,
-    destination?: string,
 ) {
     if (!source.revision) throw new Error("Restore requires an observed Plan revision.");
     const managedId = managedPlanStoreActive() ? source.planId : undefined;
-    return await restoreSavedPlan(
-        cwd,
-        managedId ?? source.planName,
-        destination,
-        source.revision,
-        managedId !== undefined,
-        source.planId,
-    );
+    return await restoreSavedPlan(cwd, managedId ?? source.planName, {
+        expectedRevision: source.revision,
+        byId: managedId !== undefined,
+        expectedPlanId: source.planId,
+    });
 }
 
-export async function restoreSavedPlan(
-    cwd: string,
-    reference: string,
-    destination?: string,
-    expectedRevision?: string,
-    byId = expectedRevision !== undefined,
-    expectedPlanId?: string,
-) {
-    if (managedPlanStoreActive()) return await restoreManagedPlan(cwd, reference, destination, expectedRevision);
+interface RestoreSavedPlanOptions {
+    expectedRevision?: string;
+    byId?: boolean;
+    expectedPlanId?: string;
+}
+
+export async function restoreSavedPlan(cwd: string, reference: string, options: RestoreSavedPlanOptions = {}) {
+    const { expectedRevision, byId = expectedRevision !== undefined, expectedPlanId } = options;
+    if (managedPlanStoreActive()) return await restoreManagedPlan(cwd, reference, expectedRevision, byId);
     return await withLocalProjectAction(cwd, async () => {
         const canonicalId = currentPackageProject() ? expectedPlanId : undefined;
         const selected = canonicalId ?? reference;
@@ -105,7 +101,6 @@ export async function restoreSavedPlan(
                 action: "restore",
                 move: () =>
                     restoreArchivedPlan(cwd, selected, {
-                        to: destination,
                         byId: selectById,
                         expectedPlanId,
                         expectedRevision,

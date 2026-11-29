@@ -265,7 +265,11 @@ async function resolveFromRequest(ctx: ReviewRequestContext, createDecision: Rev
         try {
             receipt = await ctx.state.onDecision(decision);
         } catch (error) {
-            return jsonError("stale_sequence_review", error instanceof Error ? error.message : String(error), 409);
+            return jsonError(
+                ctx.state.reviewType === "code" ? "stale_code_review" : "stale_sequence_review",
+                error instanceof Error ? error.message : String(error),
+                409,
+            );
         }
     }
     if (!(decision.conversationTurn && ctx.state?.keepConversationTurns) && !resolveReviewDecision(token, decision)) {

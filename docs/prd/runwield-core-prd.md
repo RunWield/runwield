@@ -299,9 +299,10 @@ conversation history, global settings, memory, and external sources are separate
 
 **Requirement: Apply the user's review decision to the saved Plan.** Planner or Architect presents a saved Plan for
 review. Users can approve and run, approve for later, discuss the Plan, or cancel. Epics offer Approve & Slice.
-Approval leads to a readiness check; a Plan that needs repair explains what blocks it. Formatting-only changes during
-review keep the decision valid. Changes to Plan meaning, code, execution policy, or workflow evidence require review of
-the current Plan.
+Approval leads to a readiness check. A Plan that needs repair explains what blocks it. Formatting-only edits can
+preserve existing approval. A live browser review checks the revision the tab displayed on submit. Refresh loads the
+current version at the same review. Changes to Plan meaning, code, execution policy, or workflow evidence require
+review of the current Plan.
 
 **Requirement: Package review proves the complete input.** Ordinary local and manual-SSH canonical packages use the
 same approval/readiness rules over every required document and parent context. Changes to resource membership,
@@ -767,7 +768,7 @@ User Verified and RunWield Verified Plans share one terminal menu: Archive, Re-o
 
 **Requirement: Preserve Plan identity during catalog archive and restore.** Project-bound archive and restore
 check the Plan ID and observed revision. Restoring a Plan returns its current saved content to the active catalog
-under the same ID. Restoring a historical version is a separate document edit.
+under the same name and ID. Restoring a historical version is a separate document edit.
 
 **Requirement: Archive without blocking the conversation.** After required confirmations, Load Plan runs Plan and
 Epic archive writes and retention checks in the background. It reopens the Load Plan menu with pending archives
@@ -820,7 +821,7 @@ review. Ready Epics also offer the explicit Architect send-back action defined i
 [Plan review](#plan-review); it preserves child work and requires new parent approval.
 
 **Requirement: Every Epic starts and ends on its own branch.** Architect names an Epic branch, by default
-`epic/<epic-name>`. Children deliver to it, so the primary branch receives the Epic only when it is ready. When the Epic
+`epic/<epic-name>`. Each child Plan publishes its implementation to that branch. The integration gate reviews their combined changes before the branch can be merged into its final target. When the Epic
 starts executing its first child, RunWield prepares the branch from the latest primary branch and records the child's
 starting commit on its execution attempt. An existing branch keeps its history. Saved Plans stay in the Plan Store
 and the user's checkout stays as it is. Epics whose children started before Epic branches existed keep their earlier
@@ -1487,6 +1488,10 @@ authoritative for execution, AI review, and Work Records. Agreement in chat alon
 Code Review keeps the same live URL through conversation and completed repair rounds until approval. Explanation-only
 turns do not refresh the diff; a changed reviewed patch publishes a diff revision at that URL after checks.
 
+**Requirement: Bind decisions to the displayed code.** A browser reload recomputes the proposed patch from the
+reviewed worktree. Approval and feedback apply only to the displayed patch while it still matches the current patch.
+If the patch changed or the checkout is unavailable, the review stays open and asks the user to reload.
+
 **Requirement: Reach the live review from the terminal.** From launch until a decision arrives, the TUI shows
 “Waiting for Code Review”. When the review surface is ready, the card also shows a clickable live review URL,
 including for resumed and direct reviews and when the browser does not open automatically. The message input stays
@@ -1507,6 +1512,8 @@ Guided Review keeps its `auto` option; stored review `none` is labeled **Never**
   again.
 - Given repeated terminal cancellation, the Plan stays `reviewed` with no recorded decision; Retry presents a working
   link, and approval records one decision.
+- Given the reviewed worktree changes while the browser is open, approval from the old page fails before and after a
+  second tab reloads. The refreshed tab displays the current target-relative patch and can submit a decision.
 - Given a Git-backed Plan in Code Review, when the owner asks why a change was made and Engineer only replies, review
   reopens with the same patch and approval remains available. No CI starts, no Delivery Evidence changes, the decision
   and timestamp stay unchanged, and the Plan stays `reviewed`.
@@ -1916,6 +1923,11 @@ One saved Engineer Session serves the review and can be resumed. Branch and PR r
 worktree at the first Engineer request; uncommitted review uses the current checkout. Users direct Engineer commits and
 pushes.
 
+**Requirement: Refresh the selected Git source.** Reload reads the latest local patch from the current checkout,
+selected branch, or existing review worktree, according to the review source. A PR or MR without a review worktree
+continues to show the fetched head until Forge refresh updates it. The review checks the displayed patch before
+accepting a decision and leaves the review open if the patch changed or became unavailable.
+
 **Requirement: Source-specific actions.**
 
 - **PR or MR review:** Post comments submits a neutral review; Approve submits annotations and approval. Global notes
@@ -1948,6 +1960,7 @@ terminal prints the review link, progress, result, cleanup outcome, and Engineer
 
 - Given staged, unstaged, and untracked edits, `wld review` shows all three. Guided Review starts only when the
   owner clicks its toolbar button, not when review opens or the diff refreshes, regardless of diff size.
+- Given an edit after `wld review` opens, a reload shows the edit and approval from an earlier tab is rejected.
 - Given a local branch, review opens without a worktree; an Engineer request creates one and the next diff includes its
   edits.
 - Given a PR in a matching remote, Post comments and Approve reach the Forge; a foreign repository is rejected.

@@ -38,6 +38,7 @@ interface RawReviewPayload {
     spaceId?: unknown;
     serverUrl?: unknown;
     revision?: unknown;
+    documentRevision?: string;
     reused?: unknown;
     sequenceDecision?: SequenceReviewDecision;
 }
@@ -151,6 +152,7 @@ export function createPlanSessionSurface(
                 spaceId: typeof review.spaceId === "string" ? review.spaceId : undefined,
                 serverUrl: typeof review.serverUrl === "string" ? review.serverUrl : undefined,
                 revision: typeof review.revision === "string" ? review.revision : undefined,
+                documentRevision: typeof review.documentRevision === "string" ? review.documentRevision : undefined,
                 reused: typeof review.reused === "boolean" ? review.reused : undefined,
                 sequenceDecision: review.sequenceDecision,
                 message: typeof response.message === "string" ? response.message : undefined,

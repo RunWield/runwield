@@ -97,6 +97,9 @@ export async function runStandaloneReview(
                           ? `${target.branch} vs ${target.baseLabel}`
                           : "Uncommitted changes",
                 diffText,
+                ...(target.mode !== "pr" || target.worktree
+                    ? { readCodeReviewPatch: () => target.computeDiff(cwd) }
+                    : {}),
                 executionCwd: cwd,
                 browser,
                 standaloneReview: payload,

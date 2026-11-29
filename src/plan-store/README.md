@@ -39,11 +39,11 @@ Approval and feedback require the Plan or Sequence version that Plans retained f
 TUI and Workspace actions pass their observed Plan revision to the lifecycle. The checkout adapter also verifies
 that revision for an original retained Plan. Execution and validation hosts keep their private event operation
 for checkpoints and recovery steps that read evidence inside the owning transition.
-The archive command adapters pass observed revisions while preserving physical archive paths, bulk archive, and
-the legacy restore destination option. Canonical catalog writes use the same Plans package lifecycle policy.
+The archive command adapters pass observed revisions and support physical archive paths and bulk archive.
+Canonical catalog writes use the Plans package lifecycle policy.
 
 `lifecycle.archive(planId, { expectedRevision, reason, force })` moves the saved Plan out of the active catalog.
-`lifecycle.restore(planId, expectedRevision)` returns the archived Plan to the active catalog with its original ID.
+`lifecycle.restore(planId, expectedRevision)` returns the archived Plan to the active catalog with its saved name and ID.
 Use `store.readArchived(planId)` to read the archived document and its revision.
 
 ### Plan milestone history

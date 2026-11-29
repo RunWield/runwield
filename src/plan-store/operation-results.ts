@@ -15,6 +15,7 @@ import type { SharedPlanReviewActionResult } from "./review.ts";
 import type { WorkflowControllerState, WorkflowWorktreeContext } from "@runwield/plans/controller-state";
 import type { CollaborationMutation } from "./collaboration/operation-state.ts";
 import type { CollaborationResult } from "./collaboration/operations.ts";
+import type { SharedPlanReviewEvidence } from "@runwield/plans/live-review";
 
 /** Keep the authoring result beside its receipt before the batch can publish any child. */
 export function retainChildAuthoringResult(children: SavedChildFeaturePlan[]): void {
@@ -48,6 +49,7 @@ export interface RetainedReviewCommit {
     controllerState: WorkflowControllerState;
     controllerRecovery?: WorkflowWorktreeContext;
     worktreeId?: string;
+    reviewEvidence?: SharedPlanReviewEvidence;
 }
 
 interface PlanReviewOperationResult {
@@ -65,7 +67,15 @@ export function retainPlanReviewOperationResult(
 
 export function readPendingRetainedReview(): PlanReviewOperationResult | undefined {
     const path = currentOperationReceiptResultPath("plan-review-results");
-    if (!path || !existsSync(path)) return undefined;
+    return path ? readRetainedReviewCommit(path) : undefined;
+}
+
+export function hasRetainedReviewCommit(directory: string, operationId: string): boolean {
+    return Boolean(readRetainedReviewCommit(operationReceiptResultPath(directory, operationId, "plan-review-results")));
+}
+
+function readRetainedReviewCommit(path: string): PlanReviewOperationResult | undefined {
+    if (!existsSync(path)) return undefined;
     const operation: PlanReviewOperationResult = JSON.parse(readFileSync(path, "utf8"));
     return operation.retained ? operation : undefined;
 }

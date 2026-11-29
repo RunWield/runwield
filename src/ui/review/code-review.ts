@@ -56,6 +56,7 @@ interface RunCodeReviewOptions {
     planName: string;
     planTitle?: string;
     diffText: string;
+    readCodeReviewPatch?(): Promise<string>;
     planContent?: string;
     planAttrs?: Record<string, ReviewData>;
     executionCwd: string;
@@ -174,6 +175,7 @@ export async function runCodeReview({
     planName,
     planTitle,
     diffText,
+    readCodeReviewPatch,
     planContent,
     planAttrs,
     executionCwd,
@@ -189,6 +191,7 @@ export async function runCodeReview({
     const server = await startCodeReviewSurface<ReviewData>({
         standaloneReview,
         rawPatch: diffText,
+        readCodeReviewPatch,
         gitRef: gitRef || `RunWield workflow diff: ${planName}`,
         agentCwd: executionCwd,
         targetBranch,

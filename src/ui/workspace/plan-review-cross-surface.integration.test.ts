@@ -14,6 +14,7 @@ import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
+import { readReviewPagePayload } from "../review/review-test-fixture.ts";
 
 function stopChild(child) {
     try {
@@ -89,14 +90,20 @@ async function withRemoteReview(changePlan, expectDecision) {
             }
             assert(operation?.liveInteraction?.request?.reviewUrl, "The live TUI review must appear in Workspace");
             assertEquals(operation.remote, true);
+            const reference = {
+                projectId: fixture.project.projectId,
+                runwieldSessionId: fixture.session.runwieldSessionId,
+                operationId: operation.operationId,
+                interactionId: operation.liveInteraction.interactionId,
+            };
+            const readReview = () => service.getLivePlanReview({ ...reference, planId: "saved-id" });
+            const original = (await readReview())?.request.planReview;
+            assert(original?.documentRevision);
             await changePlan(projectRoot);
-            const answer = () =>
+            const answer = (documentRevision = original.documentRevision, requestId = "review-decision") =>
                 service.answerInteraction({
-                    projectId: fixture.project.projectId,
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    operationId: operation.operationId,
-                    interactionId: operation.liveInteraction.interactionId,
-                    requestId: "review-decision",
+                    ...reference,
+                    requestId,
                     response: {
                         outcome: "accepted",
                         _meta: {
@@ -104,16 +111,15 @@ async function withRemoteReview(changePlan, expectDecision) {
                             approvalAction: "later",
                             executionAgent: "engineer",
                             collaborationRecommendation: "autonomous",
+                            documentRevision,
                         },
                     },
                 });
-            await expectDecision(answer, projectRoot);
-            if (changePlan === unchanged) {
-                const output = await outputPromise;
-                finished = true;
-                assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
-                assertEquals(JSON.parse(new TextDecoder().decode(output.stdout).trim()).outcome, "accepted");
-            }
+            await expectDecision(answer, projectRoot, readReview);
+            const output = await outputPromise;
+            finished = true;
+            assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
+            assertEquals(JSON.parse(new TextDecoder().decode(output.stdout).trim()).outcome, "accepted");
         } finally {
             if (!finished) {
                 stopChild(child);
@@ -135,7 +141,7 @@ test("Workspace approves the original Plan from a live TUI review", async () => 
     });
 });
 
-test("Workspace rejects a changed Plan from a live TUI review", async () => {
+test("Workspace rejects a stale tab and approves its refreshed Plan for a live TUI review", async () => {
     await withRemoteReview(
         async (root) => {
             const current = await loadPlan(root, "saved");
@@ -143,7 +149,7 @@ test("Workspace rejects a changed Plan from a live TUI review", async () => {
                 expectedRevision: current.revision,
             });
         },
-        async (answer, root) => {
+        async (answer, root, readReview) => {
             let error;
             try {
                 await answer();
@@ -151,6 +157,12 @@ test("Workspace rejects a changed Plan from a live TUI review", async () => {
                 error = cause;
             }
             assert(error, "The changed Plan must not be approved");
+            assertEquals((await loadPlan(root, "saved"))?.attrs.status, "draft");
+            const refreshed = (await readReview())?.request.planReview;
+            assert(refreshed?.documentRevision);
+            assertStringIncludes(refreshed.plan, "Changed after review opened.");
+            assertEquals((await answer(refreshed.documentRevision, "refreshed-review")).status, "accepted");
+            assertEquals((await loadPlan(root, "saved"))?.attrs.status, "approved");
             assertStringIncludes((await loadPlan(root, "saved")).body, "Changed after review opened.");
         },
     );
@@ -190,8 +202,7 @@ test("ordinary Core browser review rejects a concurrent package edit and reloads
             }),
         );
         const surface = await ready;
-        const page = await fetch(surface.url);
-        equal(page.status, 200);
+        const original = await readReviewPagePayload(surface.url);
         const fileUrl = new URL(surface.url);
         fileUrl.pathname = "/api/file-content";
         fileUrl.searchParams.set("path", "../../README.md");
@@ -217,15 +228,13 @@ test("ordinary Core browser review rejects a concurrent package edit and reloads
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({ approved: true, approvalAction: "later", documentRevision: revision }),
             });
-        equal((await decide(first.revision)).status, 409);
+        equal((await decide(original.documentRevision)).status, 409);
         equal((await read(f.identity)).metadata.definition.status, "draft");
-        equal((await fetch(surface.url)).status, 200);
-        const current = await withPlanAccess(
-            f.root,
-            (await selectPlanAccess(f.root, "plan-one"))!,
-            async () => (await loadPlan(f.root, "one"))!,
-        );
-        equal((await decide(current.revision)).status, 200);
+        const current = await readReviewPagePayload(surface.url);
+        assert(current.documentRevision !== original.documentRevision);
+        assertStringIncludes(current.linkedFiles?.["validation.md"] || "", "Changed validation");
+        equal((await decide(original.documentRevision)).status, 409);
+        equal((await decide(current.documentRevision)).status, 200);
         const result = await completion;
         assert(result.approved, JSON.stringify(result));
     } finally {

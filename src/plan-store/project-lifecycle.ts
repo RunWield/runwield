@@ -17,7 +17,11 @@ import { recordPlanEvent, recordProjectPlanEvent, type RecordPlanEventRequest } 
 import {
     applyProjectPlanReviewEvent,
     applyRetainedPlanReviewConversation,
+    planReviewDocumentRevision,
     presentPlanReviewResult,
+    recoverRefreshedSequenceReview,
+    refreshPlanReviewVersion,
+    type InternalProjectPlanReviewEventResult,
 } from "./lifecycle-review.ts";
 import type { SequenceReviewDecision } from "./sequence-review.ts";
 import {
@@ -142,9 +146,23 @@ export async function applySequencePlanReviewForWorkflow(
     cwd: string,
     displayedVersion: PlanReviewVersion,
     decision: SequenceReviewDecision,
-) {
+    documentRevision?: string,
+): Promise<InternalProjectPlanReviewEventResult> {
     const binding = bindCheckoutPlanLifecycle(cwd);
     if (!binding) throw new Error("The review Project is no longer available.");
+    if (documentRevision && documentRevision !== planReviewDocumentRevision(displayedVersion)) {
+        const recovered = await recoverRefreshedSequenceReview(cwd, displayedVersion, documentRevision, decision);
+        if (recovered) return recovered;
+        const refreshed = await refreshPlanReviewVersion(cwd, displayedVersion);
+        if (documentRevision !== refreshed.documentRevision) {
+            return {
+                approved: false,
+                cancellationReason: "stale_plan_review",
+                feedback: "Plan documents changed. Refresh the review; your draft was kept.",
+            };
+        }
+        displayedVersion = refreshed.displayedVersion;
+    }
     if (decision.conversationTurn)
         return await binding.run(
             (root) => applyRetainedPlanReviewConversation(root, displayedVersion, decision),
@@ -214,7 +232,7 @@ function projectPlanLifecycle(
                 requireRevision(expectedRevision);
                 const current = await readArchivedProjectPlan(cwd, planId);
                 checkRevision(expectedRevision, current.revision);
-                const { document } = await restoreSavedPlan(cwd, planId, undefined, expectedRevision);
+                const { document } = await restoreSavedPlan(cwd, planId, { expectedRevision });
                 if (!document) throw new Error("Restore did not return its committed Project Plan.");
                 return document;
             }),

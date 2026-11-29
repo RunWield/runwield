@@ -188,6 +188,7 @@ export interface RuntimeInteractionResponseMetadata {
     planAttrs?: Partial<PlanFrontMatter>;
     revision?: string;
     savedPath?: string;
+    documentRevision?: string;
     url?: string;
     images?: readonly (RuntimeInteractionReviewImage | RuntimeInteractionImageReference)[];
     annotations?: readonly CodeReviewAnnotation[];

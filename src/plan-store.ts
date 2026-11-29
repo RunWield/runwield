@@ -58,7 +58,6 @@ type ArchivePlanResult = {
 };
 
 type RestoreArchivedPlanOptions = {
-    to?: string;
     now?: string;
     byId?: boolean;
     expectedRevision?: string;
@@ -437,7 +436,7 @@ import {
 
 import { probeGitRepository } from "./shared/git.ts";
 
-import { prepareWorktreeRegistry, renameRestoredPlanEntry } from "./shared/worktree-registry.ts";
+import { prepareWorktreeRegistry } from "./shared/worktree-registry.ts";
 
 import { writePlanDocumentAndController } from "./plan-store/transitions.ts";
 
@@ -2785,11 +2784,7 @@ export async function updateArchivedPlanFrontMatter(
 }
 
 /**
- * Restore an archived Plan back under docs/plans/.
- * @param {string} cwd
- * @param {string} archivedPlanNameOrId
- * @param {{ to?: string, now?: string }} [options]
- * @returns {Promise<{ name: string, fromPath: string, toPath: string, relativePath: string, attrs: PlanFrontMatter, artifacts?: Array<{ fileName: string, relativePath: string }> }>}
+ * Restore an archived Plan with its saved name and ID.
  */
 export async function restoreArchivedPlan(
     cwd: string,
@@ -2805,7 +2800,6 @@ export async function restoreArchivedPlan(
         const planId = archived.attrs.planId;
         if (!isPlanId(planId)) throw new Error("Restore requires a durable Plan ID.");
         const { source, restored, document } = await catalogPlanLifecycle.restore(owner, planId, {
-            destination: options.to,
             expectedRevision: options.expectedRevision,
         });
         return {
@@ -2830,7 +2824,7 @@ export async function restoreArchivedPlan(
         if (revision !== options.expectedRevision) throw new StalePlanWriteError(options.expectedRevision, revision);
     }
     cwd = getPlanDocumentRoot(archived.path);
-    const destination = getStoredPlanLocation(cwd, options.to || archived.name);
+    const destination = getStoredPlanLocation(cwd, archived.name);
     if (destination.segments[0] === ARCHIVED_DIR_NAME) {
         throw new Error("Restore destination must be an active Plan name, not archived/...");
     }
@@ -2855,21 +2849,6 @@ export async function restoreArchivedPlan(
         cwd,
         async () =>
             await withPlanLock(cwd, destination.name, async () => {
-                const renamedAttempt =
-                    destination.name !== archived.name
-                        ? (await listControllerDocumentWorktrees(cwd)).find(
-                              (entry) =>
-                                  entry.planName === archived.name &&
-                                  resolve(entry.path) === resolve(cwd) &&
-                                  entry.planId === archived.attrs.planId,
-                          )
-                        : undefined;
-                if (
-                    destination.name !== archived.name &&
-                    (await listPlans(projects.checkout.primaryRoot(cwd))).some((plan) => plan.name === destination.name)
-                ) {
-                    throw new Error(`Active Plan already exists: ${destination.name}`);
-                }
                 const lockedArchived = await resolveArchivedPlanNameOrId(cwd, archived.name);
                 if (
                     (await getPlanRevisionForText(lockedArchived.markdown)) !==
@@ -2887,7 +2866,6 @@ export async function restoreArchivedPlan(
                 await atomicWriteTextFileIfAbsent(destination.filePath, markdown);
                 /** @type {MoveEpicArtifactResult[]} */
                 let movedArtifacts: MoveEpicArtifactResult[] = [];
-                let renamed = false;
                 let sourceRemoved = false;
                 try {
                     movedArtifacts =
@@ -2895,10 +2873,6 @@ export async function restoreArchivedPlan(
                             ? await moveCheckoutEpicArtifacts(cwd, archived.name, false)
                             : [];
                     await syncDirectory(dirname(destination.filePath));
-                    if (renamedAttempt) {
-                        await renameRestoredPlanEntry(cwd, renamedAttempt.id, archived.name, destination.name);
-                        renamed = true;
-                    }
                     await fsRm(archived.path);
                     sourceRemoved = true;
                     await syncDirectory(dirname(archived.path));
@@ -2906,11 +2880,8 @@ export async function restoreArchivedPlan(
                     for (const artifact of movedArtifacts) await syncDirectory(dirname(artifact.toPath));
                 } catch (error) {
                     // Once the archive was removed, the destination is the only copy.
-                    // Keep it (and its registry address) even if directory syncing failed.
+                    // Keep it even if directory syncing failed.
                     if (sourceRemoved) throw error;
-                    if (renamed && renamedAttempt) {
-                        await renameRestoredPlanEntry(cwd, renamedAttempt.id, destination.name, archived.name);
-                    }
                     for (const artifact of movedArtifacts.toReversed()) {
                         await fs.rename(artifact.toPath, artifact.fromPath).catch(() => {});
                     }

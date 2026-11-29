@@ -903,7 +903,7 @@ export async function readManagedArchive(
 ): ReturnType<typeof import("../plan-store.ts").loadArchivedPlan> {
     if (byId) {
         const resource = await readManagedPlanResource(cwd, reference);
-        return resource.attrs.archivedAt ? resource : null;
+        return resource.attrs.archivedAt !== undefined ? resource : null;
     }
     const owner = await client(cwd);
     if (!owner) return null;
@@ -962,37 +962,23 @@ export async function renameManagedPlan(
 export async function restoreManagedPlan(
     cwd: string,
     reference: string,
-    destination?: string,
     expectedRevision?: string,
+    byId = expectedRevision !== undefined,
 ): ReturnType<typeof import("../plan-store.ts").restoreArchivedPlan> {
     return await withManagedProjectConnection(async () => {
-        let source = await readManagedArchive(cwd, reference, expectedRevision !== undefined);
+        const source = await readManagedArchive(cwd, reference, byId);
         const planId = plans.identity.parse(source?.attrs.planId);
         if (!source || !planId) throw new Error("Archived Plan is unavailable.");
-        const beforePath = source.path;
-        if (destination && source.name !== destination) {
-            const renamed = await mutateManagedPlan(cwd, {
-                kind: "rename-plan",
-                operationId: randomUUID(),
-                planId,
-                expectedRevision: expectedRevision ?? (await readManagedPlanResource(cwd, planId)).revision,
-                name: destination,
-            });
-            source = await readManagedArchive(cwd, planId, true);
-            if (!source) throw new Error("Renamed archive is unavailable.");
-            if (!renamed.revision) throw new Error("Archive rename did not return its committed revision.");
-            expectedRevision = renamed.revision;
-        }
         const receipt = await mutateManagedPlan(cwd, {
             kind: "restore-plan",
             operationId: randomUUID(),
             planId,
-            expectedRevision: expectedRevision ?? (await readManagedPlanResource(cwd, planId)).revision,
+            expectedRevision: expectedRevision ?? source.revision,
         });
         const document = await managedCommittedPlanDocument(cwd, planId, receipt);
         return {
-            name: destination || source.name,
-            fromPath: beforePath,
+            name: document.name,
+            fromPath: source.path,
             toPath: source.path,
             relativePath: planArtifactReference(planId),
             attrs: document.attrs,

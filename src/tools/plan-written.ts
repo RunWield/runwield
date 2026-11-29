@@ -97,6 +97,7 @@ interface ToolResultDetails extends PlanWrittenExecutionPolicy {
 }
 
 interface PlanReviewMeta {
+    documentRevision?: string;
     conversationTurn?: boolean;
     approved?: boolean;
     feedback?: string;
@@ -134,6 +135,7 @@ function parsePlanReviewMeta(meta: InteractionMeta | undefined): PlanReviewMeta 
             source.planAttrs && typeof source.planAttrs === "object" ? (source.planAttrs as TriageMeta) : undefined,
         revision:
             typeof source.revision === "string" || typeof source.revision === "number" ? source.revision : undefined,
+        documentRevision: typeof source.documentRevision === "string" ? source.documentRevision : undefined,
         remoteReview: source.remoteReview === true,
         reviewerUrl: typeof source.reviewerUrl === "string" ? source.reviewerUrl : undefined,
         spaceId: typeof source.spaceId === "string" ? source.spaceId : undefined,
@@ -679,7 +681,12 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                     reviewResponse.outcome !== RuntimeInteractionOutcomes.CANCELED
                 ) {
                     const decision = reviewMeta.sequenceDecision;
-                    const accepted = await applySequencePlanReviewForWorkflow(reviewCwd, displayedVersion, decision);
+                    const accepted = await applySequencePlanReviewForWorkflow(
+                        reviewCwd,
+                        displayedVersion,
+                        decision,
+                        reviewMeta.documentRevision,
+                    );
                     if (accepted.cancellationReason) {
                         return textResult(accepted.feedback || "Refresh the Sequence review.", {
                             outcome: "repair_required",

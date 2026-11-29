@@ -199,6 +199,7 @@ async function finishRetainedReviewWrite(
 export async function resumeRetainedReviewWrite(
     cwd: string,
     source: IndividualReviewSource,
+    refreshed = false,
 ): Promise<SharedPlanReviewActionResult | undefined> {
     const pending = readPendingRetainedReview();
     const proof = pending?.retained;
@@ -206,7 +207,7 @@ export async function resumeRetainedReviewWrite(
     if (
         proof.planId !== source.originalAttrs.planId ||
         proof.planName !== source.planName ||
-        resolve(proof.path) !== resolve(source.planPath)
+        (!refreshed && resolve(proof.path) !== resolve(source.planPath))
     )
         throw new Error("Retained review write belongs to a different Plan source.");
     return await withOrderedTransitionResources(
@@ -216,7 +217,7 @@ export async function resumeRetainedReviewWrite(
             ...(proof.worktreeId ? [{ kind: "attempt" as const, id: proof.worktreeId }] : []),
         ],
         async () => {
-            await finishRetainedReviewWrite(cwd, proof, source.reviewEvidence);
+            await finishRetainedReviewWrite(cwd, proof, proof.reviewEvidence ?? source.reviewEvidence);
             return pending.result;
         },
     );
@@ -470,7 +471,7 @@ async function applySharedPlanReviewDecisionInScope({
             resolve(beforePlan.path) !== resolve(planPath) ||
             beforePlan.attrs.planId !== originalAttrs.planId
         )
-            throw new Error("The reviewed Plan document is no longer the selected source.");
+            throw new StaleRetainedReviewWriteError("The reviewed Plan document is no longer the selected source.");
         if (
             (exactPlanRevision !== undefined && beforePlan.revision !== exactPlanRevision) ||
             (expectedControllerRevision !== undefined &&
@@ -478,7 +479,9 @@ async function applySharedPlanReviewDecisionInScope({
             (beforePlan.revision !== planRevision &&
                 !reviewSourceStillMatches(beforePlan, originalAttrs, reviewBaseBody))
         ) {
-            throw new Error("Plan changed after review opened; reload the review before applying this decision.");
+            throw new StaleRetainedReviewWriteError(
+                "Plan changed after review opened; reload the review before applying this decision.",
+            );
         }
         let nextMarkdown = reviewedPlan;
         let nextAttrs = { ...beforePlan.attrs, ...stripRuntimeFields(reviewedAttrs) };
@@ -523,6 +526,7 @@ async function applySharedPlanReviewDecisionInScope({
                 controllerState: { ...controller?.state, ...updates },
                 controllerRecovery: reopenWorktreeId ? undefined : controller?.recovery,
                 worktreeId: reopenWorktreeId,
+                reviewEvidence,
             };
             const result = {
                 ...decisionResult,

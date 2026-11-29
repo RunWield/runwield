@@ -655,8 +655,11 @@ async function executeManagedFixture() {
             retained = error instanceof Error && error.message.includes("requires a confirmed retention preview");
         }
         if (!retained) throw new Error("Name-only deletion bypassed the retention preview.");
-        await restoreSavedPlan(input.cwd, plan.attrs.planId, "public-tool");
-        if ((await listArchivedPlans(input.cwd)).length || !(await loadPlan(input.cwd, "public-tool")))
+        await restoreSavedPlan(input.cwd, plan.attrs.planId);
+        if (
+            (await listArchivedPlans(input.cwd)).length ||
+            (await loadPlan(input.cwd, "renamed-public-tool"))?.attrs.planId !== plan.attrs.planId
+        )
             throw new Error("Archive restoration did not preserve identity.");
         const historyStore = openPlanStoreForCheckout(input.cwd)!.history;
         const historyPlanId = plan.attrs.planId;
@@ -666,10 +669,10 @@ async function executeManagedFixture() {
         if (!approvedVersion || !history.milestones.some((item) => item.milestone === "delivered"))
             throw new Error("The laptop did not retain the reviewed and delivered inputs.");
         const frozen = await historyStore.read(historyPlanId, approvedVersion.version);
-        const edit = await savePlanProse(input.cwd, "public-tool", "# Later live edit\n", history.revision);
+        const edit = await savePlanProse(input.cwd, "renamed-public-tool", "# Later live edit\n", history.revision);
         const restoredRevision = await historyStore.restore(historyPlanId, approvedVersion.version, edit);
         const replay = await historyStore.restore(historyPlanId, approvedVersion.version, edit);
-        const restoredDocument = await loadPlan(input.cwd, "public-tool");
+        const restoredDocument = await loadPlan(input.cwd, "renamed-public-tool");
         if (
             restoredRevision !== replay ||
             restoredDocument?.revision !== restoredRevision ||
@@ -1307,7 +1310,7 @@ async function executeManagedFixture() {
             retainedExecutionCwd: retainedAttempt.path,
             planId: plan.attrs.planId,
             attemptId,
-            recordId: (await loadPlan(input.cwd, "public-tool"))?.attrs.workRecord?.recordId,
+            recordId: (await loadPlan(input.cwd, "renamed-public-tool"))?.attrs.workRecord?.recordId,
             executionCwd: execution.executionCwd,
             registryPath: resolveProjectRuntimeLayout(input.cwd).primary.worktreeRegistryPath,
             legacyRuntime: getRunWieldRuntimeDir(input.cwd),

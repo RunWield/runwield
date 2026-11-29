@@ -16,7 +16,13 @@ import {
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../testing/assertions.ts";
+import {
+    assertEquals,
+    assertExists,
+    assertRejects,
+    assertStringIncludes,
+    assertThrows,
+} from "../../testing/assertions.ts";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "../../shared/session/root-session.ts";
 import { createOwnerWorkspaceApp, startWorkspaceServer } from "./server.ts";
@@ -1007,6 +1013,15 @@ test("owner Workspace reviews a complete Sequence and rejects stale sibling evid
             },
             answer: { resolve: (answer) => answers.push(answer), reject: () => {} },
         });
+        const displayed = await service.getLivePlanReview({
+            projectId: project.projectId,
+            operationId: "sequence-review",
+            interactionId: "sequence-interaction",
+            runwieldSessionId: "sequence-session",
+            planId: documents[0].planId,
+        });
+        const documentRevision = displayed?.request.planReview?.documentRevision;
+        assertExists(documentRevision);
         const second = documents[2];
         await fsWriteFile(second.planPath, `${second.plan}\nNew requirements.`);
         const decision = {
@@ -1021,9 +1036,9 @@ test("owner Workspace reviews a complete Sequence and rejects stale sibling evid
             interactionId: "sequence-interaction",
             runwieldSessionId: "sequence-session",
             requestId: "stale-sequence",
-            response: decision,
+            response: { ...decision, documentRevision },
         };
-        await assertRejects(() => service.answerInteraction(request), Error, "Required Plan documents changed");
+        await assertRejects(() => service.answerInteraction(request), Error, "Plan documents changed");
         assertEquals(answers.length, 0);
         assertEquals((await loadPlan(root, "sequence/first"))?.attrs.status, "draft");
         await fsWriteFile(second.planPath, second.plan);

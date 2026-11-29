@@ -229,7 +229,7 @@ attempts and publication receipts. It asks Plans to change a Plan. [Lifecycle co
 | `applyEvent` | Plan ID, event, observed revision and applicable evidence | The updated Plan. |
 | `applyEvent` for approval or feedback | Plan ID, event, displayed review version, user decision fields and edits | The review outcome and committed revision when applicable. |
 | `archive` | Plan ID, observed revision and archive options | The archived Plan. |
-| `restore` | Plan ID and observed revision | The active Plan with the same ID. |
+| `restore` | Plan ID and observed revision | The active Plan with its saved name and ID. |
 
 Plans binds each displayed version to its original reviewed source. For a Sequence that source includes every member.
 The private live Session connection can carry the source between same-account host processes. A browser submits its
@@ -246,10 +246,10 @@ implementation of review writes, Sequence transactions and their recovery out of
 Review work still open in this pass:
 
 - Managed individual review requires a refresh after any controller revision change. Accepting timestamp-only updates requires the owner to compare captured controller evidence while ignoring the update timestamp.
-- A managed host can replay a committed review when it receives the same decision. After both the reply and the live Session are lost, the SSH recovery call exposes the write status and revision. Returning the accepted decision to the Session needs a private owner lookup bound to the original request.
+- If the Plan store saves an approval and SSH disconnects before the Session receives the reply, sending the original decision again returns the saved result. If the Session also ends, the existing recovery call can confirm the write and its revision. The proposed owner lookup would let a reconnected client retrieve the full result for that same Project, Plan, and request.
 - A retained checkout can finish an interrupted review write when the original review is replayed. If the Session loses that review before the write finishes, the Workspace can retrieve only a settled decision.
 - Attached approval and execution readiness have separate committed generations. Recovery between them still depends on the Attached workflow. A Sequence answer forwarded to a Session that dies before committing the decision requires reopening the review.
-- An individual Workspace review page currently reads the latest text on refresh. Its decision uses the original reviewed source. The display behavior after a concurrent edit is under review.
+- Refresh should read the current Plan text or regenerate the current code diff. Each tab submits against the version it actually displayed. For a Sequence, that version must cover the parent and all displayed children. Workspace needs to carry the displayed revision through to the owner when a review crosses processes.
 
 ## Project-bound Plan Store
 

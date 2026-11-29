@@ -68,9 +68,9 @@ function printArchiveHelp(): void {
   ${CLI_BIN} plans archive
   ${CLI_BIN} plans archive <plan-name-or-id> [--reason <text>] [--force]
   ${CLI_BIN} plans archive --all --status <status> [--reason <text>] [--force]
-  ${CLI_BIN} plans archive restore <archived-plan-name-or-id> [--to <plan-name>]
+  ${CLI_BIN} plans archive restore <archived-plan-name-or-id>
 
-Archived Plans remain available through the Plan store.`);
+Archived Plans remain available through the Plan store. Restore keeps the saved Plan name and ID.`);
 }
 
 function printArchivedPlans(plans: ArchivedPlanEntry[]): void {
@@ -245,6 +245,7 @@ async function runPlansArchiveCommandInScope(argv: string[]): Promise<void> {
 
     const positionals = parsed._.map(String);
     if (positionals[0] === "restore") {
+        if (parsed.to !== undefined) throw new Error("Archive restore keeps the saved Plan name and ID. Remove --to.");
         if (parsed.all) throw new Error("Cannot use --all with archive restore.");
         if (parsed.status !== undefined) throw new Error("Cannot use --status with archive restore.");
         const target = positionals[1];
@@ -255,14 +256,16 @@ async function runPlansArchiveCommandInScope(argv: string[]): Promise<void> {
         if (!(await confirmProjectDirectory(root))) return;
         if (!(await admitProjectWithIdentityChoice(root))) return;
         if (!source) throw new Error(`Archived Plan not found: ${target}`);
-        const restored = await restoreObservedPlan(
-            getCwd(),
-            { planName: source.name, planId: source.attrs.planId, revision: source.revision },
-            parsed.to,
-        );
+        const restored = await restoreObservedPlan(getCwd(), {
+            planName: source.name,
+            planId: source.attrs.planId,
+            revision: source.revision,
+        });
         console.log(`[RunWield] Restored ${target} to ${restored.relativePath}`);
         return;
     }
+
+    if (parsed.to !== undefined) throw new Error("Unexpected archive option: --to");
 
     if (parsed.all) {
         if (parsed.status === undefined) throw new Error("Missing --status for bulk archive.");

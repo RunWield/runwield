@@ -1328,6 +1328,7 @@ export class PreparedProjectStore {
                                         planRevision: command.expectedRevision,
                                         originalAttrs: { ...document.attrs, status: command.sourceStatus },
                                         expectedControllerRevision: command.controllerRevision ?? undefined,
+                                        requireExactPlanRevision: command.controllerRevision === null,
                                         packageInput: command.input,
                                         decision: command.decision,
                                         trustedClassification: command.classification,

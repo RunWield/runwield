@@ -119,11 +119,22 @@ archiveTest("archive command restores archived Plans through the real transactio
     await archivePlan(projectRoot, "done", { reason: "done" });
     const archived = await loadArchivedPlan(projectRoot, "done");
 
-    const logs = await captureLogs(() => runPlansArchiveCommand(["restore", "done-id", "--to", "done-restored"]));
+    for (const rename of [["--to", "done-restored"], ["--to=done-restored"], ["--to"]]) {
+        await assertRejects(
+            () => runPlansArchiveCommand(["restore", "done-id", ...rename]),
+            Error,
+            "Archive restore keeps the saved Plan name and ID",
+        );
+        assertEquals(await loadArchivedPlan(projectRoot, "done"), archived);
+        assertEquals(await listPlans(projectRoot), []);
+    }
+
+    const logs = await captureLogs(() => runPlansArchiveCommand(["restore", "done-id"]));
 
     assertEquals(await loadArchivedPlan(projectRoot, "done"), null);
-    const restored = await loadPlan(projectRoot, "done-restored");
+    const restored = await loadPlan(projectRoot, "done");
     assertEquals(restored?.body, "# Done\n\nPreserved.");
+    assertEquals(restored?.attrs.planId, "done-id");
     assertEquals(restored?.attrs.restoredFromPath, archived?.path);
     assertEquals(
         logs.some((line) => line.includes(`Restored done-id to ${relative(projectRoot, restored!.path)}`)),
@@ -194,6 +205,7 @@ archiveTest("archive command validates its argument combinations before filesyst
 
     const logs = await captureLogs(() => runPlansArchiveCommand(["--help"]));
     assertStringIncludes(logs.join("\n"), "plans archive restore");
+    assertEquals(logs.join("\n").includes("--to"), false);
 });
 
 archiveTest(

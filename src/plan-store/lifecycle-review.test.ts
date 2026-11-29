@@ -1,14 +1,17 @@
-import { deepEqual, equal, ok } from "node:assert/strict";
+import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { test } from "node:test";
 import { createHash, randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { platform } from "node:process";
 import { getHomeDir } from "../constants.ts";
 import { readLiveSessionConnection } from "../shared/session/live-session-connection.ts";
 import { applySequencePlanReviewForWorkflow } from "./project-lifecycle.ts";
 import { create, packageFixture } from "../shared/testing/plan-package-fixture.ts";
-import { seedPlanController } from "../shared/testing/plan-state-fixture.ts";
+import { seedPlan, seedPlanController } from "../shared/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import {
+    openPlanLifecycleForCheckout,
     openProjectPlanLifecycle,
     openProjectPlanStore,
     planDocumentsForCheckout,
@@ -22,6 +25,39 @@ import {
     restorePlanReviewVersion,
     serializePlanReviewVersion,
 } from "./lifecycle-review.ts";
+
+test("a retained checkout review reports stale after a body edit and preserves the later text", async () => {
+    const fixture = await packageFixture();
+    try {
+        await withRetainedPlanFixture(fixture.root, async () => {
+            await seedPlan(fixture.root, "review", "# Original prose\n", {
+                planId: "retained-review",
+                classification: "PLANNED_CHANGE",
+                status: "draft",
+            });
+            const documents = planDocumentsForCheckout(fixture.root);
+            const original = await documents.load("review");
+            const lifecycle = openPlanLifecycleForCheckout(fixture.root);
+            ok(original && lifecycle);
+            const { displayedVersion } = await preparePlanReviewVersion(fixture.root, "review", original.path);
+            await writeFile(original.path, original.markdown.replace("Original prose", "Later prose"));
+            const edited = await documents.load("review");
+            ok(edited && edited.revision !== original.revision);
+
+            const result = await lifecycle.applyEvent(displayedVersion.planId, {
+                event: "review_approved",
+                displayedVersion,
+                approvalAction: "later",
+            });
+            equal(result.approved, false);
+            equal(result.cancellationReason, "stale_plan_review");
+            match(result.feedback ?? "", /changed after review opened/);
+            deepEqual(await documents.load("review"), edited);
+        });
+    } finally {
+        await fixture.cleanup();
+    }
+});
 
 test("a transported review decision uses the sender's source and admitted Project and Session", async () => {
     const fixture = await packageFixture();
