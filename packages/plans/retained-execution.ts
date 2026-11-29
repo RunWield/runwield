@@ -13,7 +13,7 @@ import {
 } from "@runwield/project-runtime/registry-inspection";
 import { assertContainedPath } from "@runwield/resources/fs";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import type { PlanId } from "@runwield/plan-storage-format";
+import { isPlanId, PlanPackageError, type PlanId } from "@runwield/plan-storage-format";
 import { PLANS_DIR_NAME } from "./classification.ts";
 import {
     projectCheckoutControllerView,
@@ -135,8 +135,18 @@ export async function readRetainedExecutionPlan(
 ): Promise<RetainedExecutionRead> {
     const selected = await readPlanPackage(checkout, { planId });
     if (selected.kind === "missing") throw new PlanNotFoundError(planId);
-    if (selected.kind !== "loaded") throw new Error(selected.message);
+    if (selected.kind !== "loaded") throw new PlanPackageError(selected.kind, selected.message);
     if (selected.metadata.planId !== planId) throw new Error("Imported execution Plan identity changed.");
+    return await projectRetainedExecutionPlan(checkout, selected);
+}
+
+/** Project the original execution using the same package selected by the caller. */
+export async function projectRetainedExecutionPlan(
+    checkout: ProjectIdentity,
+    selected: LoadedPlanPackage,
+): Promise<RetainedExecutionRead> {
+    const planId = selected.metadata.planId;
+    if (!isPlanId(planId)) throw new Error("Invalid Plan ID.");
     const { references, workflow, archive } = selected.metadata;
     if (!references.legacyImport || workflow?.legacySettlement || (archive && !archive.restoredAt)) return { selected };
     const retained = await readPlanImportEvidence(checkout, references.legacyImport, planId);

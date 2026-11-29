@@ -311,12 +311,16 @@ for (const scenario of [
 test("concurrent duplicates have one outcome while a stale competing write is refused", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
+        await authorLocalPlan(fixture.root, {
+            planName: "proposal",
+            contextMarkdown: "# Before\n",
+            validationMarkdown: "# Initial validation\n",
+        });
         const before = (await loadPlan(fixture.root, "proposal"))!;
         const service = new PreparedProjectStore(fixture.root);
         const command = {
             kind: "save-document" as const,
-            resource: "context.md",
+            resource: "validation.md",
             planId: before.attrs.planId!,
             operationId: randomUUID(),
             expectedRevision: before.revision!,
@@ -325,7 +329,15 @@ test("concurrent duplicates have one outcome while a stale competing write is re
         const [first, second] = await Promise.all([service.execute(command), service.execute(command)]);
         deepEqual(first, second);
         await rejects(service.execute({ ...command, operationId: randomUUID(), body: "# Lost\n" }), /[Ss]tale|changed/);
-        equal((await loadPlan(fixture.root, "proposal"))!.body, "# First\n");
+        const { result } = await service.execute({ kind: "read", planId: command.planId, resource: command.resource });
+        ok("status" in first.result && first.result.status === "completed" && first.result.revision);
+        ok("body" in result);
+        equal(result.body, "# First\n");
+        equal(first.result.revision, result.revision);
+        equal((await loadPlan(fixture.root, "proposal"))!.body, "# Before\n");
+        const later = await savePlanProse(fixture.root, "proposal", "# Later\n", first.result.revision);
+        ok(later !== first.result.revision);
+        deepEqual(await service.execute(command), first);
     } finally {
         await fixture.cleanup();
     }

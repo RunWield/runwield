@@ -1,4 +1,5 @@
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
+import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
@@ -1091,13 +1092,15 @@ export async function writePlanMarkdownWithRevisionLocked(
                     if (expectedRevision !== undefined && current.revision !== expectedRevision)
                         throw new StalePlanWriteError(expectedRevision, current.revision);
                     const plan = await selectedPackage(planName);
-                    const { savePlanDocument, saveReviewedPlanDocument } = await import("./plan-store/documents.ts");
                     if (source === "generated-epic-projection") {
+                        const { saveReviewedPlanDocument } = await import("./plan-store/documents.ts");
                         await saveReviewedPlanDocument(planName, current.markdown, nextMarkdown);
                         return (await loadPackageWorkflowPlan(planName)).revision;
                     }
-                    return (await savePlanDocument(plan.metadata.planId, "context.md", current.revision, nextMarkdown))
-                        .revision;
+                    const saved = await projectPlanDocuments
+                        .forOwner(project)
+                        .savePlanDocument(plan.metadata.planId, "context.md", current.revision, nextMarkdown);
+                    return saved.revision;
                 });
             }
             return await withPlanLock(
@@ -3415,8 +3418,8 @@ export async function savePlanBodyById(
         return await withLocalProjectAction(cwd, () =>
             savePlanBodyById(cwd, planId, newBody, expectedBodyHash, options),
         );
-    const selection = currentPackageProject();
-    if (selection) {
+    const owner = currentPackageProject();
+    if (owner) {
         return await packageWorkflowLocks([{ planId }], async () => {
             const resource = await findPlanEvidenceById(cwd, planId);
             assertSharedPlanWriteAllowed(resource.attrs, options);
@@ -3424,8 +3427,9 @@ export async function savePlanBodyById(
                 throw new StalePlanWriteError(options.expectedRevision || "required", resource.revision);
             const actual = await hashPlanBody(resource.body);
             if (actual !== expectedBodyHash) throw new StalePlanBodyError(expectedBodyHash, actual);
-            const { savePlanDocument } = await import("./plan-store/documents.ts");
-            await savePlanDocument(planId, "context.md", resource.revision, newBody, options);
+            await projectPlanDocuments
+                .forOwner(owner)
+                .savePlanDocument(planId, "context.md", resource.revision, newBody, options);
             return { ...(await findPlanEvidenceById(cwd, planId)), bodyHash: await hashPlanBody(newBody) };
         });
     }

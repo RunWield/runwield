@@ -22,7 +22,6 @@ import { readPlanPackage } from "@runwield/plans/package-storage";
 import { withPackageProject } from "./workflows.ts";
 import { projectPlanDocuments, type PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
 import { currentRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { savePlanDocument } from "./documents.ts";
 import { withPlanCatalogLock, withPlanLock, writePlanMarkdownWithRevisionLocked } from "../plan-store.ts";
 import { atomicWriteTextFileIfAbsent } from "../shared/atomic-text-file.ts";
 
@@ -223,9 +222,13 @@ async function operatePlanFileInScope(cwd: string, command: PlanFileCommand): Pr
             const edited = exactEdit(new TextDecoder().decode(document.bytes), command.oldText, command.newText, path);
             if (/^\ufeff?---\s*\r?\n/.test(edited))
                 throw new Error("Live Plan documents must not contain YAML front matter.");
-            await withPackageProject(cwd, store.identity, () =>
-                savePlanDocument(plan.metadata.planId, resource, packageWorkflowRevision(plan), edited),
-            );
+            await withPackageProject(cwd, store.identity, async () => {
+                if (currentRetainedCheckoutSource())
+                    throw new Error("Plan document access requires Project admission.");
+                await projectPlanDocuments
+                    .forOwner(store.identity)
+                    .savePlanDocument(plan.metadata.planId, resource, packageWorkflowRevision(plan), edited);
+            });
             return { message: `Updated ${resource}.` };
         }
         if (checkoutDocument)

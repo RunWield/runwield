@@ -63,6 +63,7 @@ const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
 };
 const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
     [projectStoreService]: ["projectPlanDocuments", "PlanDocumentView", "PreparedPlanDocumentEdit"],
+    "src/plan-store.ts": ["projectPlanDocuments"],
     "src/plan-store/agent-files.ts": ["projectPlanDocuments", "PreparedPlanDocumentEdit"],
     "src/plan-store/documents.ts": ["projectPlanDocuments", "PlanDocumentView"],
     "src/plan-store/managed.ts": ["PlanDocumentView", "PreparedPlanDocumentEdit"],

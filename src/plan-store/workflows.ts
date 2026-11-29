@@ -28,7 +28,7 @@ import { retainPlanReviewOperationResult, type SharedPlanReviewActionResult } fr
 /** Explicit internal package authority. A scope propagates an admitted source through existing workflow owners. */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { packageDocumentText, type PackageInputReference } from "@runwield/plans/file-snapshots";
+import { packageDocumentText, PlanPackageError, type PackageInputReference } from "@runwield/plans/file-snapshots";
 import {
     packageDocumentContent,
     packageWorkflowRevision,
@@ -38,6 +38,7 @@ import {
     readPlanPackageInput,
     readPlanPackagePublication,
     updatePlanPackageMetadata,
+    withPlanPackageCatalogRead,
     type LoadedPlanPackage,
     type PackageDefinition,
     type PackageWorkflowEvidence,
@@ -170,7 +171,11 @@ export async function withPackageWorkflow<T>(
         owner.identity.executionAccountHome !== selection.identity.executionAccountHome
     )
         throw new Error("Package selection does not belong to this launch owner and repository.");
-    const selected = await readPlanPackage(selection.identity, { planId: selection.planId });
+    const readSelected = () =>
+        withPlanPackageCatalogRead(selection.identity, () =>
+            readPlanPackage(selection.identity, { planId: selection.planId }),
+        );
+    const selected = await readSelected();
     if (selected.kind !== "loaded") throw new Error(selected.message);
     if (planName !== undefined && selected.metadata.name !== planName)
         throw new Error("Package selection does not match the requested Plan name.");
@@ -179,7 +184,7 @@ export async function withPackageWorkflow<T>(
     if (selected.metadata.archive && !selected.metadata.archive.restoredAt)
         throw new Error("This Plan package is archived.");
     const canonical = async (expectedRevision = selection.expectedRevision) => {
-        const current = await readPlanPackage(selection.identity, { planId: selection.planId });
+        const current = await readSelected();
         if (current.kind !== "loaded") throw new Error(current.message);
         if (
             current.metadata.name !== selected.metadata.name ||
@@ -281,6 +286,22 @@ export async function releaseSettledPackageAttempt(planName: string): Promise<vo
 
 export async function packageController(plan: LoadedPlanPackage): Promise<WorkflowControllerState> {
     return await projectPlanFiles.forOwner(currentPackageProject()!).readController(plan);
+}
+
+/** Healthy workflow observations must remain available while a writer runs delivery or cleanup. */
+export async function readSettledWorkflowCatalog<T>(identity: ProjectIdentity, read: () => Promise<T>): Promise<T> {
+    try {
+        return await read();
+    } catch (error) {
+        if (!(error instanceof PlanPackageError) || error.kind !== "pending_recovery") throw error;
+        return await withPlanPackageCatalogRead(identity, read);
+    }
+}
+
+export async function readPackageWorkflowGeneration(planName: PackagePlanTarget) {
+    return await projectPlanFiles
+        .forOwner(currentPackageProject()!)
+        .readWorkflowGeneration(planName, currentPackageSelection());
 }
 
 export async function loadPackageWorkflowPlan(

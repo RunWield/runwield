@@ -59,6 +59,39 @@ test("portable Plan tools create once and preserve bytes after rejected edits", 
     }
 });
 
+test("the single edit tool saves a canonical Plan document through its Project", async () => {
+    const { packageFixture, create, read } = await import("../shared/testing/plan-package-fixture.ts");
+    const fixture = await packageFixture();
+    try {
+        const plan = await create(fixture.identity, {
+            documents: { "context.md": "# Plan\n", "validation.md": "Original validation.\n" },
+        });
+        const edit = wrapPlanSafeFileTool(createSingleEditToolDefinition(fixture.root), {
+            cwd: fixture.root,
+            mode: "edit",
+        });
+        const result = await edit.execute(
+            "edit",
+            {
+                path: join(plan.path, "validation.md"),
+                oldText: "Original validation.",
+                newText: "Updated validation.",
+            },
+            undefined,
+            undefined,
+            undefined as never,
+        );
+        ok(!result.isError);
+        const saved = await read(fixture.identity);
+        const documents = saved.documents.map(({ name, bytes }) => [name, new TextDecoder().decode(bytes)] as const);
+        const content = Object.fromEntries(documents);
+        equal(content["context.md"], "# Plan\n");
+        equal(content["validation.md"], "Updated validation.\n");
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 test("Pi and the Plan Store protect metadata through home, URL, parent and symbolic paths", async () => {
     const { packageFixture, create } = await import("../shared/testing/plan-package-fixture.ts");
     const { relative } = await import("node:path");
