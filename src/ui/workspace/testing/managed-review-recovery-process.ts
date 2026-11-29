@@ -127,7 +127,11 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
                         event: "review_approved",
                         displayedVersion,
                     });
-                    assert.equal(result.approved, true, result.feedback);
+                    assert.equal(
+                        result.approved,
+                        true,
+                        result.feedback ?? "The Session could not commit the Sequence approval.",
+                    );
                 }
                 events.push({
                     type: "interaction_resolved",
