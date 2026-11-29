@@ -19,6 +19,7 @@ import {
     recoverPlanPackages,
     updatePlanPackageMetadata,
     readPlanImportEvidence,
+    renamePlanPackage,
 } from "@runwield/plans/package-storage";
 import { git } from "./shared/git-test-fixture.ts";
 import { resolveWorkflowPlanLocation, withLocalPlanWorkflow } from "./plan-store/index.ts";
@@ -175,6 +176,85 @@ async function stopProcesses(processes: ReturnType<typeof startDriver>[]) {
     for (const { child } of processes) if (child.exitCode === null) child.kill();
     await Promise.allSettled(processes.map(({ done }) => done));
 }
+
+test("workflow location resolves a rebound name when publication changes its selection", async () => {
+    const f = await packageFixture();
+    try {
+        const original = await create(f.identity);
+        const result = await driver({
+            identity: f.identity,
+            command: "workflow-location",
+            name: original.metadata.name,
+            boundary: "change-workflow-generation",
+        });
+        equal(result.code, 0, result.output);
+        const { result: plan } = JSON.parse(result.output.trim().split("\n").at(-1)!);
+        equal(plan.attrs.planId, "replacement");
+        equal(plan.selectionPlanId, plan.attrs.planId);
+        equal(plan.markdown, "# Created\n");
+        equal((await read(f.identity)).metadata.name, "renamed");
+        equal(plan.selectionRevision, plan.controllerRevision);
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("workflow location preserves an admitted name when another Plan takes it", async () => {
+    const f = await packageFixture();
+    try {
+        const original = await create(f.identity);
+        const { name, planId, revision } = original.metadata;
+        await withLocalPlanWorkflow(
+            f.root,
+            name,
+            async () => {
+                await renamePlanPackage(f.identity, planId, revision, "renamed");
+                await create(f.identity, { name, planId: "replacement" });
+                await rejects(
+                    resolveWorkflowPlanLocation(f.root, name, { readOnly: true }),
+                    /bound Plan identity changed/,
+                );
+            },
+            planId,
+        );
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("workflow location waits for a related Plan name during publication", async () => {
+    const f = await packageFixture();
+    const processes: ReturnType<typeof startDriver>[] = [];
+    try {
+        const parent = await create(f.identity);
+        await create(f.identity, { name: "child", planId: "child", parentPlanId: parent.metadata.planId });
+        const readerBarrier = join(f.root, "read-relations");
+        const writerBarrier = join(f.root, "finish-parent-write");
+        const reader = startDriver({
+            identity: f.identity,
+            command: "workflow-location",
+            name: "child",
+            boundary: "observe-import-reader-relations",
+            barrier: readerBarrier,
+        });
+        processes.push(reader);
+        await reader.ready("reading-relations");
+        const writer = startDriver({ identity: f.identity, command: "publish-plan-batch", barrier: writerBarrier });
+        processes.push(writer);
+        await writer.ready("publication-pending");
+        await fs.writeFile(readerBarrier, "read");
+        await reader.ready("import-reader-blocked");
+        await fs.writeFile(writerBarrier, "commit");
+        equal((await writer.done).code, 0);
+        const { code, output } = await reader.done;
+        equal(code, 0, output);
+        const { result: plan } = JSON.parse(output.trim().split("\n").at(-1)!);
+        equal(plan.attrs.parentPlan, parent.metadata.name);
+    } finally {
+        await stopProcesses(processes);
+        await f.cleanup();
+    }
+});
 
 for (const phase of ["selection", "recheck"] as const)
     test(`saved workflow admission waits for a same-Plan write during ${phase}`, async () => {

@@ -18,7 +18,8 @@ const plansDirectory = join(project, "plans");
 const batchPath = join(internal, "batch.json");
 const readsWorkflowLocation = ["workflow-location", "activated-workflow-location"].includes(request.command);
 let observeImportReader =
-    request.boundary === "observe-import-reader" && request.command !== "activated-workflow-location";
+    ["observe-import-reader", "observe-import-reader-relations"].includes(request.boundary ?? "") &&
+    request.command !== "activated-workflow-location";
 let catalogReadAttempts = 0;
 let firstCatalogReadHeld = false;
 const originalRename = fs.renameSync;
@@ -154,7 +155,7 @@ Object.defineProperty(promises, "readFile", {
         const result = await originalReadFile(...args);
         const source = String(args[0]);
         if (source.startsWith(plansDirectory + sep) && basename(source) === "context.md") {
-            if (observeImportReader && readsWorkflowLocation && !firstCatalogReadHeld)
+            if (observeImportReader && readsWorkflowLocation && catalogReadAttempts && !firstCatalogReadHeld)
                 throw new Error("Workflow location read Plan bytes outside its catalog snapshot.");
             if (
                 request.command === "publish-plan-batch" &&
@@ -198,8 +199,36 @@ if (observeHistoryRecovery) {
 
 const originalReadDirectory = promises.readdir;
 let interruptedScan = false;
+let workflowCatalogScans = 0;
 Object.defineProperty(promises, "readdir", {
     value: async (...args: Parameters<typeof promises.readdir>) => {
+        if (String(args[0]) === plansDirectory) workflowCatalogScans++;
+        if (
+            request.boundary === "observe-import-reader-relations" &&
+            workflowCatalogScans === 3 &&
+            String(args[0]) === plansDirectory
+        ) {
+            console.log("reading-relations");
+            await waitForBarrier();
+        }
+        if (
+            request.boundary === "change-workflow-generation" &&
+            workflowCatalogScans === 2 &&
+            String(args[0]) === plansDirectory
+        ) {
+            for (const mutation of [
+                { command: "rename", name: "renamed" },
+                { command: "create", name: request.name, planId: "replacement" },
+            ]) {
+                const result = spawnSync(
+                    process.execPath,
+                    [process.argv[1], JSON.stringify({ ...request, ...mutation, boundary: undefined })],
+                    { encoding: "utf8", timeout: 10_000 },
+                );
+                if (result.status !== 0)
+                    throw new Error(`Rebinding the Plan name failed: ${result.stdout} ${result.stderr}`);
+            }
+        }
         if (observeHistoryRecovery && recoveredIntent && String(args[0]) === join(project, "plans")) {
             recoveredHistoryScans++;
             readKeptRecoveryCatalog &&= !releasedRecoveryCatalog;
@@ -326,6 +355,7 @@ try {
         if (
             request.boundary !== "pause-import-publication" &&
             request.boundary !== "observe-import-reader-recheck" &&
+            request.boundary !== "observe-import-reader-relations" &&
             !["publish-plan-batch", "activated-workflow-location"].includes(request.command)
         )
             await waitForBarrier();
@@ -475,7 +505,12 @@ try {
                 const location = await resolveWorkflowPlanLocation(request.identity.checkoutRoot, request.name!, {
                     readOnly: true,
                 });
-                result = location.plan;
+                const selection = "packageSelection" in location ? location.packageSelection : undefined;
+                result = {
+                    ...location.plan,
+                    selectionPlanId: selection?.planId,
+                    selectionRevision: selection?.expectedRevision,
+                };
                 break;
             }
             case "activated-workflow-location": {
