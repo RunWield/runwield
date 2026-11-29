@@ -40,7 +40,7 @@ import { randomUUID } from "node:crypto";
 import { join, relative, isAbsolute } from "node:path";
 import { mountedPersonalGlobalRoot, personalGlobalRoot } from "../shared/remote/personal-resources.ts";
 import { readFile } from "node:fs/promises";
-import { ProjectStoreClient } from "../shared/remote/project-store-client.ts";
+import { ProjectStoreClient, ProjectStoreRequestRefusedError } from "../shared/remote/project-store-client.ts";
 import {
     parseHistoryList,
     parseMilestoneDocuments,
@@ -50,6 +50,7 @@ import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import {
     operationHash,
     projectPlanReviewApproval,
+    type ReviewAnswerReference,
     type SavedChildFeaturePlan,
     type SequenceReviewResult,
     type SharedPlanReviewActionResult,
@@ -227,6 +228,7 @@ async function executeManagedMutation<Result>(
     command: ProjectStoreCommand,
     readResult: (result: ProjectStoreReply["result"]) => Result | Promise<Result>,
     artifactRevisionSource: EpicArtifactRevisionSource = "explicit",
+    disposition?: "prepare_execution",
 ): Promise<Result> {
     if (!("operationId" in command)) throw new Error("Managed mutation requires an operation identity.");
     // A completed document batch can settle local source files after its authenticated reply.
@@ -237,7 +239,8 @@ async function executeManagedMutation<Result>(
         return await executeRetainedManagedMutation(
             { cwd, binding: owner.binding, checkout, command, artifactRevisionSource },
             (binding, retained) => validateProjectStoreRequest({ binding, command: retained }),
-            (retained) => withConnection(async () => readResult((await owner.execute(retained)).result)),
+            (retained) =>
+                withConnection(async () => readResult((await owner.execute(retained, undefined, disposition)).result)),
         );
     });
 }
@@ -245,6 +248,7 @@ export async function mutateManagedPlan(
     cwd: string,
     command: ProjectStoreCommand,
     artifactRevisionSource: EpicArtifactRevisionSource = "explicit",
+    disposition?: "prepare_execution",
 ) {
     return await executeManagedMutation(
         cwd,
@@ -255,6 +259,7 @@ export async function mutateManagedPlan(
             return result;
         },
         artifactRevisionSource,
+        disposition,
     );
 }
 export async function mutateManagedExecutionCheckpoint(
@@ -771,6 +776,7 @@ export async function captureManagedReview(
 }
 export async function applyManagedReview(
     options: import("./review.ts").SharedPlanReviewActionOptions,
+    disposition?: "prepare_execution",
 ): Promise<SharedPlanReviewActionResult> {
     return await withManagedProjectConnection(async () => {
         if (!options.packageInput) throw new Error("Review requires its retained input.");
@@ -781,20 +787,25 @@ export async function applyManagedReview(
             (await selectManagedPlan(options.cwd, options.planName)).planId;
         if (options.expectedSessionId && options.reviewEvidence?.runwieldSessionId !== options.expectedSessionId)
             return { approved: false, feedback: "Review Session changed.", cancellationReason: "stale_plan_review" };
-        const committed = await mutateManagedPlan(options.cwd, {
-            kind: "review-decision",
-            operationId: options.operationId ?? randomUUID(),
-            planId,
-            expectedRevision: options.planRevision,
-            input: options.packageInput,
-            decision: options.decision,
-            sourceStatus: options.originalAttrs.status,
-            sourceMarkdown: options.planWithFrontMatter,
-            controllerRevision: options.expectedControllerRevision ?? null,
-            classification: options.trustedClassification,
-            workKind: options.trustedWorkKind ?? null,
-            ...(options.reviewEvidence && { sourceWorktree: options.reviewEvidence.worktree }),
-        }).catch((error) => {
+        const committed = await mutateManagedPlan(
+            options.cwd,
+            {
+                kind: "review-decision",
+                operationId: options.operationId ?? randomUUID(),
+                planId,
+                expectedRevision: options.planRevision,
+                input: options.packageInput,
+                decision: options.decision,
+                sourceStatus: options.originalAttrs.status,
+                sourceMarkdown: options.planWithFrontMatter,
+                controllerRevision: options.expectedControllerRevision ?? null,
+                classification: options.trustedClassification,
+                workKind: options.trustedWorkKind ?? null,
+                ...(options.reviewEvidence && { sourceWorktree: options.reviewEvidence.worktree }),
+            },
+            "explicit",
+            disposition,
+        ).catch((error) => {
             if (error instanceof ProjectStorePreconditionError) return null;
             throw error;
         });
@@ -845,6 +856,31 @@ export async function applyManagedReview(
             revision: committed.revision,
             ...(approval && { planAttrs: approval }),
         };
+    });
+}
+
+/** Use the current connection's read-only access, including when the host has just reconnected. */
+export async function hasManagedReviewAnswer(
+    cwd: string,
+    { planId, operationId, documentRevision, decisionDigest }: ReviewAnswerReference,
+): Promise<boolean> {
+    return await withManagedProjectConnection(async () => {
+        const owner = await client(cwd);
+        if (!owner) return false;
+        try {
+            const { result } = await owner.execute({
+                kind: "lookup-review-decision",
+                planId,
+                reviewOperationId: operationId,
+                documentRevision,
+                decisionDigest,
+            });
+            return "reviewCommitted" in result && result.reviewCommitted;
+        } catch (error) {
+            // Older owners reject commands they do not recognize.
+            if (error instanceof ProjectStoreRequestRefusedError && error.status === 400) return false;
+            throw error;
+        }
     });
 }
 

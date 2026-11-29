@@ -23,23 +23,33 @@ import { StalePlanWriteError } from "@runwield/plans/store";
 import type { ProjectId } from "@runwield/projects";
 import {
     findSequenceReviewOperationResult,
+    hasCommittedManagedReviewAnswer,
+    individualReviewDocumentRevision,
     hasRetainedReviewCommit,
     inspectOperationReceipt,
     OperationRequestConflictError,
     operationDigest,
+    operationHash,
     planOperationReceiptDirectory,
+    planReviewAnswerDigest,
+    sequenceReviewDocumentRevision,
     readPlanReviewOperationResult,
     runReceiptedOperation,
     type SequenceReviewResult,
 } from "@runwield/plans/operation-receipts";
-import { withPlanPackageCatalogDiscovery } from "@runwield/plans/package-storage";
+import { withPlanPackageCatalogDiscovery, withPlanPackageCatalogRead } from "@runwield/plans/package-storage";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { loadPlanActionEvidence, type PlanActionResult } from "../shared/workflow/plan-actions.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { checkoutPlanIdentity } from "./project-binding.ts";
 import { renderPlanReviewMarkdown } from "./resources.ts";
-import { applyManagedSequenceReview, managedPlanStoreActive, readManagedSequenceHandoff } from "./managed.ts";
+import {
+    applyManagedSequenceReview,
+    hasManagedReviewAnswer,
+    managedPlanStoreActive,
+    readManagedSequenceHandoff,
+} from "./managed.ts";
 import {
     applyPlanReviewForExecution,
     applySharedPlanReviewDecision,
@@ -260,12 +270,9 @@ export async function prepareSequenceReviewVersion(
 export function planReviewDocumentRevision(reference: PlanReviewVersion): string | undefined {
     const version = retainedVersions.serialize(reference);
     if (!version) return undefined;
-    if (version.source.kind === "sequence")
-        return operationDigest(
-            JSON.stringify(version.source.documents.map(({ planId, revision }) => [planId, revision])),
-        );
+    if (version.source.kind === "sequence") return sequenceReviewDocumentRevision(version.source.documents);
     const { expectedControllerRevision, reviewEvidence } = version.source.review;
-    return operationDigest(JSON.stringify([version.revision, expectedControllerRevision, reviewEvidence?.worktree]));
+    return individualReviewDocumentRevision(version.revision, expectedControllerRevision, reviewEvidence?.worktree);
 }
 
 function reviewOperationForDocument({ operationId, planId }: PlanReviewOperationReference, revision: string) {
@@ -442,6 +449,34 @@ export async function recoverPlanReviewResult(
     return committed && presentPlanReviewResult(committed);
 }
 
+/** Confirm a saved managed decision on the canonical owner after the live interaction has ended. */
+export async function hasCommittedPlanReviewAnswer(
+    cwd: string,
+    projectId: string,
+    reference: PlanReviewOperationReference,
+    documentRevision: string,
+    decision: ReviewDecision,
+): Promise<boolean> {
+    const owner = checkoutPlanIdentity(cwd);
+    if (!owner || owner.projectId !== projectId) return false;
+    const answer = { ...reference, documentRevision, decisionDigest: planReviewAnswerDigest(decision) };
+    if (managedPlanStoreActive()) return await hasManagedReviewAnswer(cwd, answer);
+    if (owner.personalOwner.kind !== "execution-account") return false;
+    return await withPlanPackageCatalogRead(owner, () =>
+        Promise.resolve(
+            hasCommittedManagedReviewAnswer(
+                planOperationReceiptDirectory(owner),
+                {
+                    projectId: owner.projectId,
+                    repositoryId: owner.repositoryId,
+                    ownerId: operationHash(owner.personalOwner.identity),
+                },
+                answer,
+            ),
+        ),
+    );
+}
+
 interface LivePlanReviewReplay {
     original: PlanReviewVersion;
     documentRevision?: string;
@@ -497,7 +532,7 @@ async function recoverPlanReviewOperation(
     const owner = checkoutPlanIdentity(cwd);
     if (!owner || managedPlanStoreActive() || owner.personalOwner.kind !== "execution-account") return undefined;
     const directory = planOperationReceiptDirectory(owner);
-    return await withPlanPackageCatalogDiscovery(owner, () => {
+    return await withPlanPackageCatalogRead(owner, () => {
         const receipt = inspectOperationReceipt(
             directory,
             reference.operationId,

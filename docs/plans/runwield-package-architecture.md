@@ -239,7 +239,10 @@ The same lifecycle contract applies to a future PostgreSQL driver.
 Plans binds each displayed version to its original reviewed source. For a Sequence that source includes every member.
 The private live Session connection can carry the source between same-account host processes. A browser submits its
 decision through its existing interaction. The lifecycle checks the reviewed source and records the decision. Existing
-owner receipts handle managed retries. History, storage paths, and commit coordination belong to the owner.
+owner receipts handle managed retries. If the Session ends after the owner commits, Workspace can confirm the original
+individual or Sequence answer through a read-only lookup. Plans checks the displayed revision, answer digest, and
+saved result for that operation. Older receipts without this evidence require reopening the review.
+History, storage paths, and commit coordination belong to the owner.
 [Review version](../../packages/plans/live-review.ts) · [Live review adapter](../../src/plan-store/lifecycle-review.ts)
 
 The package owns the state rules, the catalog archive and restore policy, and the review version. The host still
@@ -251,7 +254,6 @@ implementation of review writes, Sequence transactions and their recovery out of
 Review work still open in this pass:
 
 - Managed individual review requires a refresh after any controller revision change. Accepting timestamp-only updates requires the owner to compare captured controller evidence while ignoring the update timestamp.
-- If the Plan store saves an approval and SSH disconnects before the Session receives the reply, sending the original decision again returns the saved result. If the Session also ends, the existing recovery call can confirm the write and its revision. Recovering the exact review decision after losing the Session still requires proof that the saved request matches the original decision.
 - A retained checkout can finish an interrupted review write when the original review is replayed. If the Session loses that review before the write finishes, the Workspace can retrieve only a settled decision.
 - Attached approval and execution readiness have separate committed generations. Recovery between them still depends on the Attached workflow. A Sequence answer forwarded to a Session that dies before committing the decision requires reopening the review.
 - Refresh should read the current Plan text or regenerate the current code diff. Each tab submits against the version it actually displayed. For a Sequence, that version must cover the parent and all displayed children. Workspace needs to carry the displayed revision through to the owner when a review crosses processes.

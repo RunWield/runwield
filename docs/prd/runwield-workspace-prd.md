@@ -1088,6 +1088,12 @@ receipts. A failed Work Record keeps the delivery confirmation and offers **Retr
 that backfill regenerates missing or failed records across completed Plans. On narrow screens, identifiers wrap and
 every action stays available.
 
+**Requirement: Recover the acknowledgement of a saved managed Plan review.** When Workspace reconnects after losing the
+acknowledgement for a live individual or Sequence review, repeating the original answer checks the Plan owner's saved
+decision for that Project, Plan, displayed revision, and review operation. Workspace shows acceptance for an exact
+match without applying the decision again or starting another workflow step. Without matching committed evidence,
+Workspace directs the user to reopen review and keeps their draft.
+
 **Acceptance scenarios:**
 
 - Given a Plan Review with no saved width choice, it opens Wide and its front matter card is hidden. Show front matter
@@ -1128,6 +1134,10 @@ every action stays available.
 - Given a live Plan review that requires recovery to verify its saved source, Workspace shows the recovery reason and
   offers to reload the same review. The Session continues waiting. Repeating the same submission returns the original
   recovery outcome, and a fresh submission can proceed when Workspace can verify the saved source again.
+- Given the managed owner saved a review decision before the connection dropped and the live interaction has ended,
+  repeating the same answer returns the original acknowledgement, even if the Plan has since advanced.
+- Given the reviewed revision or any answer content differs, or the saved operation lacks evidence of the exact committed
+  answer, Workspace asks the user to reopen review and leaves the Plans as saved.
 - Given concurrent edits to the reviewed worktree, [Code Review reload](./runwield-core-prd.md#code-review-gate) shows
   the current diff. An earlier tab cannot approve the changed diff.
 - Given a child Plan in `docs/plans/external-plan-store/` with a `../external-plan-store.md` link, Plan Review opens

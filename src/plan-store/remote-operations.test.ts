@@ -2,7 +2,14 @@ import { authenticatedProjectStoreRequest } from "../shared/remote/project-store
 import { workRecords } from "@runwield/plans/work-records";
 import { plans } from "@runwield/plans";
 import { openNativeFileLock } from "@runwield/resources/fs";
-import { planOperationReceiptDirectory } from "@runwield/plans/operation-receipts";
+import {
+    individualReviewDocumentRevision,
+    operationDigest,
+    operationReceiptResultPath,
+    planOperationReceiptDirectory,
+    planReviewAnswerDigest,
+    sequenceReviewDocumentRevision,
+} from "@runwield/plans/operation-receipts";
 import { workRecordFiles } from "@runwield/plans/work-record-files";
 import { parseProjectId, projects, type HomeProjectOwner } from "@runwield/projects";
 import { constants, tmpdir } from "node:os";
@@ -17,9 +24,19 @@ import { equal, deepEqual, ok, rejects, throws } from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { readFile, writeFile, unlink, mkdir, mkdtemp, rm, rename, symlink, stat, utimes } from "node:fs/promises";
-import { PreparedProjectStore, authorLocalPlan, savePlanProse, type ProjectStoreReply } from "./index.ts";
+import {
+    PreparedProjectStore,
+    authorLocalPlan,
+    saveChildFeaturePlans,
+    savePlanProse,
+    type ProjectStoreReply,
+} from "./index.ts";
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
-import { PROJECT_STORE_MAX_BYTES, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
+import {
+    PROJECT_STORE_MAX_BYTES,
+    PROJECT_STORE_REVIEW_ANSWER_HEADER,
+    type ProjectStoreBinding,
+} from "@runwield/plans/project-store-wire";
 import { LaptopProjectStoreService } from "../shared/remote/project-store-service.ts";
 import type { SharedPlan } from "@runwield/plans/sharing";
 import { PlanNotFoundError, StalePlanWriteError, type ProjectPlanDocument } from "@runwield/plans/store";
@@ -27,7 +44,7 @@ import type { ProjectStoreRequest } from "../shared/remote/project-store-protoco
 import { ProjectStoreClient } from "../shared/remote/project-store-client.ts";
 import type { composedRemoteFixture } from "../shared/remote/composed-store-fixture.ts";
 import { withCollaborationServer } from "../cmd/plans/collaboration-command-test-fixture.ts";
-import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
+import { loadPlan, prepareSequenceReview } from "../shared/testing/plan-query-fixture.ts";
 import { packageFixture, startDriver } from "../shared/testing/plan-package-fixture.ts";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -86,7 +103,18 @@ test("a lost receipt is reconciled before a later local edit and original retrie
 
 function connectPreparedStore(owner: LaptopProjectStoreService): ProjectStoreClient {
     return new ProjectStoreClient(
-        ({ body }) => owner.handle(new Request("http://localhost/project-store", { method: "POST", body }), () => true),
+        (request) =>
+            owner.handle(
+                new Request("http://localhost/project-store", {
+                    method: "POST",
+                    body: request.body,
+                    headers:
+                        request.route === "/project-store" && request.retainReviewAnswer
+                            ? { [PROJECT_STORE_REVIEW_ANSWER_HEADER]: "1" }
+                            : undefined,
+                }),
+                () => true,
+            ),
         owner.binding,
     );
 }
@@ -201,7 +229,7 @@ test("child authoring replays its saved result after a lost reply and later chil
     }
 });
 
-for (const wire of ["current", "legacy", "no worktree"] as const) {
+for (const wire of ["current", "legacy", "no worktree", "prepare execution", "legacy unsettled"] as const) {
     test(`a managed live review with ${wire} evidence replays its receipt after a newer Plan generation`, async () => {
         const fixture = await packageFixture();
         try {
@@ -229,10 +257,16 @@ for (const wire of ["current", "legacy", "no worktree"] as const) {
                 expectedRevision: before.revision,
                 sourceStatus: before.attrs.status,
                 sourceMarkdown: before.markdown,
-                controllerRevision: wire === "current" ? before.controllerRevision : null,
+                controllerRevision:
+                    wire === "current" || wire === "prepare execution" ? before.controllerRevision : null,
                 ...(wire !== "no worktree" && { sourceWorktree: { kind: "none" as const } }),
                 input: capture.result.reviewInput,
-                decision: { approved: true, approvalAction: "later" as const, plan: "# Reviewed\n" },
+                decision: {
+                    approved: true,
+                    approvalAction: "later" as const,
+                    plan: "# Reviewed\n",
+                    feedback: "Original private feedback.",
+                },
                 classification: "PLANNED_CHANGE" as const,
                 workKind: null,
             };
@@ -259,7 +293,48 @@ for (const wire of ["current", "legacy", "no worktree"] as const) {
                     /Invalid reviewed worktree evidence/,
                 );
             }
-            const first = await client.execute(command);
+            const lookup = {
+                kind: "lookup-review-decision" as const,
+                planId: command.planId,
+                reviewOperationId: command.operationId,
+                documentRevision: individualReviewDocumentRevision(
+                    command.expectedRevision,
+                    command.controllerRevision ?? undefined,
+                    command.sourceWorktree,
+                ),
+                decisionDigest: planReviewAnswerDigest({
+                    feedback: command.decision.feedback,
+                    plan: command.decision.plan,
+                    approvalAction: command.decision.approvalAction,
+                    approved: command.decision.approved,
+                }),
+            };
+            deepEqual((await client.execute(lookup)).result, { reviewCommitted: false });
+            if (wire === "legacy unsettled") {
+                const directory = planOperationReceiptDirectory(fixture.identity);
+                const digest = operationDigest(JSON.stringify(request));
+                for (const [folder, record] of [
+                    [
+                        "operations",
+                        {
+                            version: 1,
+                            operationId: command.operationId,
+                            planId: command.planId,
+                            digest,
+                            outcome: { operationId: command.operationId, status: "unstarted" },
+                        },
+                    ],
+                    ["operation-identities", { digest }],
+                ] as const) {
+                    await mkdir(join(directory, folder), { recursive: true });
+                    await writeFile(join(directory, folder, `${command.operationId}.json`), JSON.stringify(record));
+                }
+            }
+            const first = await client.execute(
+                command,
+                undefined,
+                wire === "prepare execution" ? "prepare_execution" : undefined,
+            );
             validateProjectStoreReply(first, request);
             ok("status" in first.result && first.result.status === "completed" && first.result.revision);
             ok("reviewResult" in first.result && first.result.reviewResult?.approved);
@@ -267,7 +342,81 @@ for (const wire of ["current", "legacy", "no worktree"] as const) {
             deepEqual(first.result.reviewResult.planAttrs, { status: "approved", classification: "PLANNED_CHANGE" });
             equal((await loadPlan(fixture.root, "proposal"))?.body, "# Reviewed\n");
             await savePlanProse(fixture.root, "proposal", "# External later edit\n", first.result.revision);
-            deepEqual(await connectPreparedStore(new LaptopProjectStoreService(fixture.root)).execute(command), first);
+            const restarted = new LaptopProjectStoreService(fixture.root);
+            const reconnected = new ProjectStoreClient(
+                ({ body }) =>
+                    restarted.handle(
+                        new Request("http://localhost/project-store", { method: "POST", body }),
+                        () => true,
+                        false,
+                    ),
+                restarted.binding,
+            );
+            const reviewCommitted = wire !== "prepare execution" && wire !== "legacy unsettled";
+            deepEqual((await reconnected.execute(lookup)).result, { reviewCommitted });
+            deepEqual(await client.execute(command), first);
+            deepEqual((await reconnected.execute(lookup)).result, { reviewCommitted });
+            if (wire === "current") {
+                const lookupRequest = (binding: ProjectStoreBinding) =>
+                    new Request("http://localhost/project-store", {
+                        method: "POST",
+                        body: JSON.stringify({ binding, command: lookup }),
+                    });
+                equal((await restarted.handle(lookupRequest(restarted.binding), () => false)).status, 403);
+                equal(
+                    (
+                        await restarted.handle(
+                            lookupRequest({ ...restarted.binding, projectId: parseProjectId(randomUUID())! }),
+                            () => true,
+                        )
+                    ).status,
+                    403,
+                );
+                for (const mismatch of [
+                    { planId: randomUUID() },
+                    { reviewOperationId: randomUUID() },
+                    { documentRevision: hash("different display") },
+                    { decisionDigest: planReviewAnswerDigest({ ...command.decision, feedback: "Changed feedback." }) },
+                ]) {
+                    deepEqual((await reconnected.execute({ ...lookup, ...mismatch })).result, {
+                        reviewCommitted: false,
+                    });
+                }
+                const directory = planOperationReceiptDirectory(fixture.identity);
+                const receiptPath = join(directory, "operations", `${command.operationId}.json`);
+                const committed = await readFile(receiptPath, "utf8");
+                const receipt = JSON.parse(committed);
+                const resultPath = operationReceiptResultPath(directory, command.operationId, "plan-review-results");
+                const resultContents = await readFile(resultPath, "utf8");
+                const savedResult = JSON.parse(resultContents);
+                const contradicted = JSON.stringify({ ...savedResult, result: { approved: false } });
+                await writeFile(resultPath, contradicted);
+                deepEqual((await reconnected.execute(lookup)).result, { reviewCommitted: false });
+                equal(await readFile(resultPath, "utf8"), contradicted);
+                await writeFile(resultPath, resultContents);
+                const pendingPath = join(directory, "operation-effect.json");
+                for (const operationId of [randomUUID(), command.operationId]) {
+                    const pending = JSON.stringify({ version: 1, receipt: { ...receipt, operationId } });
+                    await writeFile(pendingPath, pending);
+                    deepEqual((await reconnected.execute(lookup)).result, {
+                        reviewCommitted: operationId !== command.operationId,
+                    });
+                    equal(await readFile(pendingPath, "utf8"), pending);
+                    equal(await readFile(receiptPath, "utf8"), committed);
+                }
+                await unlink(pendingPath);
+                const { reviewAnswerDigest: _proof, reviewResultDigest: _resultProof, ...olderReceipt } = receipt;
+                for (const retained of [
+                    olderReceipt,
+                    { ...receipt, outcome: { operationId: command.operationId, status: "unstarted" } },
+                ]) {
+                    const contents = JSON.stringify(retained);
+                    await writeFile(receiptPath, contents);
+                    deepEqual((await reconnected.execute(lookup)).result, { reviewCommitted: false });
+                    equal(await readFile(receiptPath, "utf8"), contents);
+                }
+                await writeFile(receiptPath, committed);
+            }
             await rejects(owner.execute({ ...command, operationId: randomUUID() }), /changed|review/i);
             equal((await loadPlan(fixture.root, "proposal"))?.body, "# External later edit\n");
         } finally {
@@ -275,6 +424,128 @@ for (const wire of ["current", "legacy", "no worktree"] as const) {
         }
     });
 }
+
+test("a managed Sequence lookup confirms only a completed decision for the full displayed family", async () => {
+    const fixture = await packageFixture();
+    try {
+        await authorLocalPlan(fixture.root, {
+            planName: "sequence",
+            contextMarkdown: "# Sequence\n",
+            definition: { classification: "PROJECT", type: "sequence", targetBranch: "main" },
+        });
+        await saveChildFeaturePlans(fixture.root, "sequence", [
+            {
+                title: "First",
+                summary: "First step",
+                content: "# First\n",
+                order: 1,
+                dependencies: [],
+                affectedPaths: ["first.ts"],
+                executionAgent: "engineer",
+                collaborationRecommendation: "autonomous",
+            },
+        ]);
+        const documents = await prepareSequenceReview(fixture.root, "sequence");
+        const parent = documents[0];
+        ok(parent && documents.length === 2);
+        const decision = {
+            approved: true,
+            approvalAction: "later" as const,
+            documents: documents.map(({ planId, plan }) => ({ planId, plan })),
+            feedback: "Sequence notes",
+        };
+        const command = {
+            kind: "sequence-decision" as const,
+            planId: parent.planId,
+            operationId: randomUUID(),
+            expectedRevision: parent.revision,
+            documents,
+            decision,
+        };
+        const lookup = {
+            kind: "lookup-review-decision" as const,
+            planId: parent.planId,
+            reviewOperationId: command.operationId,
+            documentRevision: sequenceReviewDocumentRevision(documents),
+            decisionDigest: planReviewAnswerDigest(decision),
+        };
+        const client = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
+        deepEqual((await client.execute(lookup)).result, { reviewCommitted: false });
+        const legacyOwner = new PreparedProjectStore(fixture.root);
+        const legacyDecision = { approved: false, conversationTurn: true, documents: decision.documents };
+        const legacyOperationId = randomUUID();
+        const legacy = await legacyOwner.execute({
+            ...command,
+            operationId: legacyOperationId,
+            decision: legacyDecision,
+        });
+        ok("status" in legacy.result && legacy.result.status === "completed");
+        deepEqual(
+            (
+                await client.execute({
+                    ...lookup,
+                    reviewOperationId: legacyOperationId,
+                    decisionDigest: planReviewAnswerDigest(legacyDecision),
+                })
+            ).result,
+            { reviewCommitted: false },
+        );
+        const rejectedOperationId = randomUUID();
+        const rejectedDecision = { ...decision, documents: decision.documents.slice(0, 1) };
+        await client.execute({ ...command, operationId: rejectedOperationId, decision: rejectedDecision });
+        deepEqual(
+            (
+                await client.execute({
+                    ...lookup,
+                    reviewOperationId: rejectedOperationId,
+                    decisionDigest: planReviewAnswerDigest(rejectedDecision),
+                })
+            ).result,
+            { reviewCommitted: false },
+        );
+        await client.execute(command);
+        const reconnected = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
+        deepEqual((await reconnected.execute(lookup)).result, { reviewCommitted: true });
+        const reviewPath = operationReceiptResultPath(
+            planOperationReceiptDirectory(fixture.identity),
+            command.operationId,
+            "sequence-review-results",
+        );
+        const savedReview = await readFile(reviewPath, "utf8");
+        const decoded = JSON.parse(savedReview);
+        const contradicted = JSON.stringify({ ...decoded, result: { ...decoded.result, approved: false } });
+        await writeFile(reviewPath, contradicted);
+        deepEqual((await reconnected.execute(lookup)).result, { reviewCommitted: false });
+        equal(await readFile(reviewPath, "utf8"), contradicted);
+        await writeFile(reviewPath, savedReview);
+        deepEqual(
+            (
+                await reconnected.execute({
+                    ...lookup,
+                    documentRevision: sequenceReviewDocumentRevision(documents.slice(0, 1)),
+                })
+            ).result,
+            { reviewCommitted: false },
+        );
+        deepEqual(
+            (
+                await reconnected.execute({
+                    ...lookup,
+                    decisionDigest: planReviewAnswerDigest({
+                        ...decision,
+                        documents: decision.documents.map((item, index) =>
+                            index === 1 ? { ...item, feedback: "Different child feedback" } : item,
+                        ),
+                    }),
+                })
+            ).result,
+            { reviewCommitted: false },
+        );
+        equal((await loadPlan(fixture.root, "sequence/first"))?.attrs.status, "ready_for_work");
+    } finally {
+        await fixture.cleanup();
+    }
+});
 
 test("an ordinary managed review approves its unchanged displayed source", async () => {
     const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");

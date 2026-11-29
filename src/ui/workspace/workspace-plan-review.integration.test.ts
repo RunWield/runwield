@@ -76,9 +76,9 @@ test("Workspace Plan review carries revision history, returns feedback to Core, 
                 const documentRevision = displayedRevision(refreshed);
                 assert(documentRevision && documentRevision !== oldRevision);
                 assertStringIncludes(refreshed, "New requirements.");
-                const request = (requestId: string, revision?: string) =>
+                const request = (requestId: string, revision?: string, interactionId = reference.interactionId) =>
                     new Request(
-                        `${origin}/api/owner/projects/${reference.projectId}/session-operations/${reference.operationId}/interactions/${reference.interactionId}/answer`,
+                        `${origin}/api/owner/projects/${reference.projectId}/session-operations/${reference.operationId}/interactions/${interactionId}/answer`,
                         {
                             method: "POST",
                             headers: { cookie, "x-runwield-csrf": csrf, "content-type": "application/json", origin },
@@ -101,6 +101,15 @@ test("Workspace Plan review carries revision history, returns feedback to Core, 
                 assertEquals(answered.status, 202, await answered.clone().text());
                 assertEquals((await response)._meta?.feedback, "Clarify the revised requirement.");
                 assertEquals(await service.getLivePlanReview({ ...reference, planId: "review-plan" }), null);
+                // The browser allocates a new request ID when the shown revision or answer has changed.
+                const changed = await app.handler()(request("changed-after-review", oldRevision));
+                assertEquals(changed.status, 409);
+                assertStringIncludes(await changed.text(), "reopen the review");
+                const unrelated = await app.handler()(
+                    request("unrelated-after-review", undefined, "different-interaction"),
+                );
+                assertEquals(unrelated.status, 409);
+                assertEquals((await unrelated.text()).includes("reopen the review"), false);
                 const settled = await read();
                 assertEquals(settled.status, 200);
                 const settledHtml = await settled.text();
@@ -937,6 +946,14 @@ test("Workspace recovers the exact committed Plan answer after the Session owner
             );
             await assert.rejects(() => service.answerInteraction(abandoned), /Reopen the review/);
             assertEquals(store.getOperationReceipt(abandoned.receiptId)?.status, "failed");
+            assertEquals((await loadPlan(projectRoot, "sequence"))?.attrs.status, "draft");
+
+            // Earlier Workspace versions saved a completed delivery without the reviewed operation identity.
+            store.updateOperationReceipt(abandoned.receiptId, {
+                status: "completed",
+                resultBody: { status: "accepted" },
+            });
+            await assert.rejects(() => service.answerInteraction(abandoned), /Reopen the review/);
             assertEquals((await loadPlan(projectRoot, "sequence"))?.attrs.status, "draft");
 
             const previousRecovery = interrupted("recovery-response", {});

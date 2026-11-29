@@ -421,4 +421,5 @@ export const PLAN_TEST_SUPPORT = new Set([
     "src/ui/tui/testing/scenario-runner.ts",
     "src/ui/tui/testing/shared-environment-child.ts",
     "src/ui/workspace/package-surface-qa.ts",
+    "src/ui/workspace/testing/managed-review-recovery-process.ts",
 ]);

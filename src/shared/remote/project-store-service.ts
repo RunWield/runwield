@@ -1,6 +1,7 @@
 import { PlanServerUpgradeRequiredError } from "@runwield/plans/plan-server";
 import {
     PROJECT_STORE_MAX_BYTES,
+    PROJECT_STORE_REVIEW_ANSWER_HEADER,
     ProjectStorePreconditionError,
     readProjectStoreBody,
     sameProjectStoreBinding,
@@ -51,7 +52,8 @@ export class LaptopProjectStoreService {
         if (!admitted() || !sameProjectStoreBinding(input.binding, this.owner.binding))
             return new Response(null, { status: 403 });
         try {
-            const result = JSON.stringify(await this.owner.execute(input.command));
+            const retainReviewAnswer = request.headers.get(PROJECT_STORE_REVIEW_ANSWER_HEADER) === "1";
+            const result = JSON.stringify(await this.owner.execute(input.command, { retainReviewAnswer }));
             if (new TextEncoder().encode(result).length > PROJECT_STORE_MAX_BYTES)
                 return new Response(null, { status: 413 });
             return new Response(result, { headers: { "Content-Type": "application/json" } });

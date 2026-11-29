@@ -60,6 +60,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             command.kind === "restore-history" ||
             command.kind === "revise-plan" ||
             command.kind === "plan-resource" ||
+            command.kind === "lookup-review-decision" ||
             command.kind === "read-documents" ||
             command.kind === "collaboration" ||
             command.kind === "save-epic-artifact" ||
@@ -159,6 +160,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         "capture-review": ["kind", "planId", "expectedRevision"],
         "record-human-review": [...common, "metadata"],
         "save-epic-review": [...common, "review"],
+        "lookup-review-decision": ["kind", "planId", "reviewOperationId", "documentRevision", "decisionDigest"],
         "review-decision": [
             ...common,
             "input",
@@ -311,6 +313,16 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         (typeof command.name !== "string" || !command.name || command.name.length > 1024)
     )
         throw new Error("Invalid Plan name.");
+    if (
+        command.kind === "lookup-review-decision" &&
+        (typeof command.reviewOperationId !== "string" ||
+            !/^[a-f0-9-]{36}$/.test(command.reviewOperationId) ||
+            typeof command.documentRevision !== "string" ||
+            !/^[a-f0-9]{64}$/.test(command.documentRevision) ||
+            typeof command.decisionDigest !== "string" ||
+            !/^[a-f0-9]{64}$/.test(command.decisionDigest))
+    )
+        throw new Error("Invalid Plan review lookup.");
     if (
         command.kind === "review-decision" &&
         (typeof command.sourceStatus !== "string" ||
@@ -597,6 +609,7 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
     if ("planResource" in result) allowed = ["planResource"];
     if ("presentation" in result) allowed = ["presentation"];
     if ("reviewInput" in result) allowed = ["reviewInput"];
+    if ("reviewCommitted" in result) allowed = ["reviewCommitted"];
     if ("reviewResult" in result && request.command.kind === "review-decision" && "operationId" in result) {
         allowed.push("reviewResult");
         if (
@@ -655,6 +668,9 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
             typeof result.shareEffectStarted !== "boolean"
         )
             throw new Error("Invalid retained share identity.");
+    } else if (request.command.kind === "lookup-review-decision") {
+        if (!("reviewCommitted" in result) || typeof result.reviewCommitted !== "boolean")
+            throw new Error("Invalid Plan review lookup result.");
     } else if (request.command.kind === "sequence-snapshot") {
         if (!("sequenceDocuments" in result) || !Array.isArray(result.sequenceDocuments))
             throw new Error("Invalid Sequence snapshot.");
