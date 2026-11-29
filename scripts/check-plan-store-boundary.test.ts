@@ -118,6 +118,22 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
     }
 });
 
+test("only the designated Plan document adapters can import the canonical document driver", () => {
+    const entry = "@runwield/plans/project-plan-documents";
+    const driver = `import { projectPlanDocuments as documents } from "${entry}";`;
+    for (const file of ["agent-files.ts", "documents.ts", "project-service.ts"])
+        equal(inspectPlanStoreImports(`src/plan-store/${file}`, driver).length, 0, file);
+    for (const file of ["managed.ts", "project-plans.ts"])
+        equal(inspectPlanStoreImports(`src/plan-store/${file}`, driver).length, 1, file);
+    const managed = "src/plan-store/managed.ts";
+    equal(inspectPlanStoreImports(managed, `await import("${entry}");`).length, 1);
+    equal(
+        inspectPlanStoreImports(managed, `import type { PreparedPlanDocumentEdit as Edit } from "${entry}";`).length,
+        0,
+    );
+    equal(inspectPlanStoreImports("src/plan-store/index.ts", driver.replace("import", "export")).length, 1);
+});
+
 test("SSH authoring is limited to its host and local adapters import only their named helpers", () => {
     const entry = "@runwield/plans/project-plan-authoring";
     const host = 'import { projectPlanAuthoring as authoring } from "' + entry + '";';

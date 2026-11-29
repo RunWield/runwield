@@ -95,7 +95,11 @@ import {
 /** Prepared owner service. Only trusted local registration supplies the Project location. */
 import { inspectLocalHomeStore, withLocalPlanWorkflow, readLocalHomeStore } from "./access.ts";
 import { packageWorkflowLocks, selectedPackage } from "./workflows.ts";
-import type { PlanDocumentView, PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
+import {
+    projectPlanDocuments,
+    type PlanDocumentView,
+    type PreparedPlanDocumentEdit,
+} from "@runwield/plans/project-plan-documents";
 import { readPlanDocuments, savePlanDocument, savePlanProse } from "./documents.ts";
 import { savePlanDefinition, type PlanDefinitionChanges } from "./definition.ts";
 import { recordProjectPlanEvent, recordManagedExecutionCheckpoint, type ManagedExecutionCheckpoint } from "./events.ts";
@@ -2060,7 +2064,7 @@ export class PreparedProjectStore {
                                 );
                                 return { revision: saved.revision };
                             } else if (command.kind === "edit-documents") {
-                                await (await import("./documents.ts")).savePlanDocumentBatch(command.edits);
+                                await projectPlanDocuments.forOwner(owner).savePlanDocumentBatch(command.edits);
                             } else if (command.kind === "save-document") {
                                 await savePlanDocument(
                                     command.planId,

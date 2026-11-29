@@ -1,9 +1,5 @@
 import { StalePlanWriteError } from "@runwield/plans/store";
-import {
-    projectPlanDocuments,
-    type PlanDocumentView,
-    type PreparedPlanDocumentEdit,
-} from "@runwield/plans/project-plan-documents";
+import { projectPlanDocuments, type PlanDocumentView } from "@runwield/plans/project-plan-documents";
 import {
     assertSharedPlanWriteAllowed,
     isSharedPlanLocked,
@@ -25,12 +21,6 @@ export async function readPlanDocuments(planId: string, name = "context.md"): Pr
     const owner = currentPackageProject();
     if (!owner) throw new Error("Package authority requires explicit admission.");
     return await projectPlanDocuments.forOwner(owner).readPlanDocuments(planId, name);
-}
-
-export async function savePlanDocumentBatch(edits: PreparedPlanDocumentEdit[]): Promise<void> {
-    const owner = currentPackageProject();
-    if (!owner) throw new Error("A document batch requires an admitted Project and edits.");
-    await projectPlanDocuments.forOwner(owner).savePlanDocumentBatch(edits);
 }
 
 export async function savePlanDocument(

@@ -13,14 +13,16 @@ import {
     readManagedPlan,
     readManagedDocument,
     saveManagedDocument,
+    saveManagedDocumentBatch,
 } from "./managed.ts";
 import { mkdir, readFile, stat, realpath, lstat } from "node:fs/promises";
 import { dirname, basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inspectLocalHomeStore } from "./access.ts";
 import { readPlanPackage } from "@runwield/plans/package-storage";
 import { withPackageProject } from "./workflows.ts";
-import type { PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
-import { savePlanDocument, savePlanDocumentBatch } from "./documents.ts";
+import { projectPlanDocuments, type PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
+import { currentRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
+import { savePlanDocument } from "./documents.ts";
 import { withPlanCatalogLock, withPlanLock, writePlanMarkdownWithRevisionLocked } from "../plan-store.ts";
 import { atomicWriteTextFileIfAbsent } from "../shared/atomic-text-file.ts";
 
@@ -116,10 +118,12 @@ export function withPlanFileOperation<Result>(run: () => Promise<Result>): Promi
 
 export function savePlanFileBatch(cwd: string, edits: PreparedPlanDocumentEdit[]): Promise<void> {
     return withPlanFileOperation(async () => {
-        if (managedPlanStoreActive()) return await (await import("./managed.ts")).saveManagedDocumentBatch(cwd, edits);
+        if (managedPlanStoreActive()) return await saveManagedDocumentBatch(cwd, edits);
         const store = inspectLocalHomeStore(cwd);
         if (store.kind !== "local") throw new Error("Plan document owner changed.");
-        await withPackageProject(cwd, store.identity, () => savePlanDocumentBatch(edits));
+        if (currentRetainedCheckoutSource())
+            throw new Error("A document batch requires an admitted Project and edits.");
+        await projectPlanDocuments.forOwner(store.identity).savePlanDocumentBatch(edits);
     });
 }
 

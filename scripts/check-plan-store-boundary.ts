@@ -12,6 +12,7 @@ const compilerOptions = ts.parseJsonConfigFileContent(configuration.config, ts.s
 const projectStoreSurface = "packages/plans/store.ts";
 const collaborationLock = "packages/plans/collaboration-lock.ts";
 const projectPlanAuthoring = "packages/plans/project-plan-authoring.ts";
+const projectPlanDocuments = "packages/plans/project-plan-documents.ts";
 const packageStorage = "packages/plans/package-storage.ts";
 const publicStoreErrors = new Set(["PlanNotFoundError", "StalePlanWriteError"]);
 const privateMembers = new Set([
@@ -39,7 +40,7 @@ const privateMembers = new Set([
     "packages/plans/managed-execution-adoption.ts",
     "packages/plans/project-plan-files.ts",
     projectPlanAuthoring,
-    "packages/plans/project-plan-documents.ts",
+    projectPlanDocuments,
     "packages/plans/execution-recovery.ts",
     "packages/plans/retained-checkout.ts",
     "packages/plans/retained-execution.ts",
@@ -59,6 +60,12 @@ const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     [projectStoreService]: ["projectPlanAuthoring"],
     "src/plan-store/access.ts": ["canonicalPlanAuthoring", "saveCanonicalPlan", "CanonicalPlanWrite"],
     "src/plan-store/children.ts": ["authoredPackageDefinition"],
+};
+const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
+    [projectStoreService]: ["projectPlanDocuments", "PlanDocumentView", "PreparedPlanDocumentEdit"],
+    "src/plan-store/agent-files.ts": ["projectPlanDocuments", "PreparedPlanDocumentEdit"],
+    "src/plan-store/documents.ts": ["projectPlanDocuments", "PlanDocumentView"],
+    "src/plan-store/managed.ts": ["PlanDocumentView", "PreparedPlanDocumentEdit"],
 };
 const collaborationBypassCallers = new Set([
     "src/cmd/plans/collaboration-commands.integration.test.ts",
@@ -270,8 +277,7 @@ function isCollaborationLockImport(file: string, specifier: ts.Node): boolean {
     });
 }
 
-function isPlanAuthoringImport(file: string, specifier: ts.Node): boolean {
-    const allowed = planAuthoringImports[file];
+function isAllowedNamedImport(specifier: ts.Node, allowed: readonly string[] | undefined): boolean {
     if (!allowed) return false;
     const statement = specifier.parent;
     if (!ts.isImportDeclaration(statement) || statement.importClause?.name) return false;
@@ -524,11 +530,19 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             });
             return;
         }
-        if (target === projectPlanAuthoring && !isPlanAuthoringImport(file, node)) {
+        if (target === projectPlanAuthoring && !isAllowedNamedImport(node, planAuthoringImports[file])) {
             violations.push({
                 file,
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                 message: "Only the SSH store and local Plan authoring adapters can import canonical Plan authoring.",
+            });
+            return;
+        }
+        if (target === projectPlanDocuments && !isAllowedNamedImport(node, planDocumentImports[file])) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "Only the Plan document adapters can import the canonical document driver.",
             });
             return;
         }
