@@ -433,7 +433,7 @@ test("live ID relationships survive rename and unrelated sibling edits without s
                     ports: createExecutionStartPorts(),
                 });
                 executionCwd = execution.executionCwd;
-                equal((await loadPackageWorkflowPlan("one")).attrs.targetBranch, "main");
+                equal((await loadPackageWorkflowPlan("one")).attrs.targetBranch, "epic/renamed-parent");
                 const artifacts = await workflowEpicArtifacts(f.root, "renamed-parent");
                 await artifacts.appendManualQaSection("one", {
                     childHeading: "Check",

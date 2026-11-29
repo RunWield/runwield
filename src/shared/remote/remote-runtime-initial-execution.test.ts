@@ -263,10 +263,10 @@ test("canceling Approve and Run during the planning checkpoint prevents initial 
     });
 });
 
-test("an evidence-load failure after Approve and Run clears the Agent transition", async () => {
+test("Approve and Run keeps the saved approval and clears the Agent transition when its revision is unavailable", async () => {
     await withRetainedRemoteRuntimeFixture(async (f) => {
         await prepareDelivery(f);
-        scriptInitialExecution(f);
+        const model = scriptInitialExecution(f);
         const planPath = join(f.remoteProject, "docs/plans/remote-delivery.md");
         const hiddenPath = join(f.remoteHome, "accepted-plan.md");
         let faultApplied = false;
@@ -289,18 +289,26 @@ test("an evidence-load failure after Approve and Run clears the Agent transition
         const client = await f.start();
         try {
             await approveAndRun(f, await startPlanning(client));
-            const failed = await client.read();
-            assertEquals(failed.kind, "workflow-plan", JSON.stringify(failed));
+            const completed = await client.read();
+            assertEquals(completed.kind, "workflow-plan", JSON.stringify(completed));
             assertEquals(faultApplied, true, "Fault must follow the accepted approved_execute event");
-            assertEquals(failed.ok, false, JSON.stringify(failed));
-            // This message originates in loadPlanActionEvidence, not the earlier review guards.
-            assertEquals(failed.error, "Error: Plan action evidence check failed.", JSON.stringify(failed));
-            assert(failed.savedId);
-            const transcript = (await f.control.list(failed.savedId))[0].contents;
+            assertEquals(completed.ok, true, completed.error);
+            assert(
+                completed.workflowSystemStatuses?.some(
+                    (status) =>
+                        status.message ===
+                            "Plan approval was saved. Its reviewed revision is unavailable. Open the saved Plan to continue." &&
+                        status.isAgentTransitioning,
+                ),
+                JSON.stringify(completed),
+            );
+            assert(completed.savedId);
+            const transcript = (await f.control.list(completed.savedId))[0].contents;
             assert(transcript);
             assert(containsAcceptedExecution(transcript), "Owner must retain the accepted approval event");
-            console.log("evidence-load failure evidence", JSON.stringify(failed));
-            assertEquals(failed.isAgentTransitioning, false, "A failed evidence read must release the transition");
+            assertEquals(f.store.listSessionTranscriptSegments(completed.savedId).length, 1);
+            assertEquals(model.engineerRequests(), 0);
+            assertEquals(completed.isAgentTransitioning, false, "A failed evidence read must release the transition");
         } finally {
             if (faultApplied) await rename(hiddenPath, planPath);
             await client.close();

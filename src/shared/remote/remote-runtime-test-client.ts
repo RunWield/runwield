@@ -114,6 +114,10 @@ export interface RuntimeClientSnapshot {
     busy: boolean;
     disposed: boolean;
 }
+interface WorkflowSystemStatus {
+    message: string;
+    isAgentTransitioning: boolean;
+}
 export interface RuntimeClientReport {
     kind: string;
     text?: string;
@@ -145,6 +149,7 @@ export interface RuntimeClientReport {
     result?: Awaited<ReturnType<SessionRuntime["runValidation"]>>;
     reviewUrl?: string;
     isAgentTransitioning?: boolean;
+    workflowSystemStatuses?: WorkflowSystemStatus[];
     turnEndResults?: string[];
     publicationPhase?: string | null;
     priorValidationCheckpoint?: import("@runwield/plans/controller-state").ValidationCheckpoint;
@@ -181,6 +186,7 @@ const runtime = new SessionRuntime({
     ownerInstanceId: crypto.randomUUID(),
 });
 let { sessionId } = await runtime.createSession({ cwd: input.cwd, agentName: "remote-runtime" });
+let workflowSystemStatuses: WorkflowSystemStatus[] = [];
 let workflowTurnEndResults: string[] = [];
 const report = (kind: string, ok?: boolean, error?: string) => {
     const snapshot = runtime.getSessionSnapshot(sessionId);
@@ -203,6 +209,7 @@ const report = (kind: string, ok?: boolean, error?: string) => {
                 kind === "workflow-plan" || kind === "cancel"
                     ? host.requireSession(sessionId).isAgentTransitioning()
                     : undefined,
+            workflowSystemStatuses,
             turnEndResults: workflowTurnEndResults,
         }),
     );
@@ -299,8 +306,15 @@ async function runCommands() {
                     hostedSession: host.requireSession(sessionId),
                     agentName: command.agentName || "remote-runtime",
                 });
+                workflowSystemStatuses = [];
                 workflowTurnEndResults = [];
                 const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event) => {
+                    if (event.type === RuntimeEventTypes.SYSTEM_STATUS) {
+                        workflowSystemStatuses.push({
+                            message: event.message,
+                            isAgentTransitioning: host.requireSession(sessionId).isAgentTransitioning(),
+                        });
+                    }
                     // Serialize during delivery: later cleanup can mutate the result object.
                     if (event.type === RuntimeEventTypes.TURN_END && event.result) {
                         workflowTurnEndResults.push(JSON.stringify(event.result));
