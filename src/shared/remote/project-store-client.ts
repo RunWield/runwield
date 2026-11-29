@@ -14,6 +14,12 @@ import {
     validateProjectStoreReply,
 } from "./project-store-protocol.ts";
 
+export class ProjectStoreRequestRefusedError extends Error {
+    constructor(readonly status: number) {
+        super(`Project store request refused (${status}); retain its operation identity.`);
+    }
+}
+
 /** Validate and execute a command against a bound Plan store. */
 export class ProjectStoreClient {
     /** Bind the authenticated request to the supplied Plan store owner. */
@@ -22,10 +28,24 @@ export class ProjectStoreClient {
         readonly binding: ProjectStoreBinding,
     ) {}
     /** Send a command and validate that its reply matches the request and owner. */
-    async execute(command: ProjectStoreCommand, signal?: AbortSignal): Promise<ProjectStoreReply> {
+    async execute(
+        command: ProjectStoreCommand,
+        signal?: AbortSignal,
+        disposition?: "prepare_execution",
+    ): Promise<ProjectStoreReply> {
         const request = { binding: this.binding, command };
         validateProjectStoreRequest(request);
-        const response = await this.request({ route: "/project-store", body: JSON.stringify(request) }, signal);
+        // Transport metadata preserves the command bytes and digest on mixed-version retries.
+        const retainReviewAnswer =
+            !disposition && (command.kind === "review-decision" || command.kind === "sequence-decision");
+        const response = await this.request(
+            {
+                route: "/project-store",
+                body: JSON.stringify(request),
+                ...(retainReviewAnswer && { retainReviewAnswer }),
+            },
+            signal,
+        );
         if (command.kind === "revise-plan" || isProjectStoreLifecycleMutation(command)) {
             const revision = response.headers.get(PROJECT_STORE_PLAN_REVISION_HEADER);
             if (response.status === 404 && revision === "missing") throw new PlanNotFoundError(command.planId);
@@ -58,8 +78,7 @@ export class ProjectStoreClient {
                     );
             }
         }
-        if (!response.ok)
-            throw new Error(`Project store request refused (${response.status}); retain its operation identity.`);
+        if (!response.ok) throw new ProjectStoreRequestRefusedError(response.status);
         const reply: ProjectStoreReply = JSON.parse(await readProjectStoreBody(response));
         validateProjectStoreReply(reply, request);
         return reply;

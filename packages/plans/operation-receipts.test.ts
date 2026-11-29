@@ -15,6 +15,7 @@ import {
     retainPlanReviewOperationResult,
     retainSequenceOperationResult,
     runReceiptedOperation,
+    sequenceReviewDocumentRevision,
     settleSequenceOperationResult,
 } from "./operation-receipts.ts";
 
@@ -75,6 +76,16 @@ for (const reserved of [false, true]) {
         }
     });
 }
+
+test("Sequence document revision keeps the existing displayed revision encoding", () => {
+    equal(
+        sequenceReviewDocumentRevision([
+            { planId: "parent", revision: "parent-revision" },
+            { planId: "child", revision: "child-revision" },
+        ]),
+        "94325ec55085571dfd14d1286bb82101c1d4ca9dc0d21433d45a3e94e81c1f33",
+    );
+});
 
 test("legacy and current review receipts return only the committed decision fields", async () => {
     const directory = await mkdtemp(join(tmpdir(), "review-result-"));

@@ -14,6 +14,7 @@ async function executeManagedFixture() {
         recordParent: boolean;
         remoteTarget: boolean;
         collaborationUrl: string;
+        preparationOperationId: string;
     } = JSON.parse((await lines.read()).value || "{}");
     await lines.cancel();
     const { getHomeDir } = await import("../../constants.ts");
@@ -456,6 +457,7 @@ async function executeManagedFixture() {
         const reviewInput = await capturePlanReviewInput(input.cwd, "public-tool", reviewPlan.revision);
         const reviewed = await applyPlanReviewForExecution({
             cwd: input.cwd,
+            operationId: input.preparationOperationId,
             planName: "public-tool",
             planPath: reviewPlan.path,
             planRevision: reviewPlan.revision,

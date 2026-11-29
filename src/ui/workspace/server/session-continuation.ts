@@ -37,7 +37,11 @@ import {
     validatePlanReviewSequence,
 } from "../../../plan-store/index.ts";
 
-import { getPlanReviewOperationReference, recoverPlanReviewResult } from "../../../plan-store/lifecycle-review.ts";
+import {
+    getPlanReviewOperationReference,
+    hasCommittedPlanReviewAnswer,
+    recoverPlanReviewResult,
+} from "../../../plan-store/lifecycle-review.ts";
 
 import fs, { stat as fsStat } from "node:fs/promises";
 export interface LiveCodeReviewOptions {
@@ -270,8 +274,30 @@ function readReviewAnswerReference(body: JsonRecord | null | undefined) {
     const source = body?.planReview;
     if (!source || Array.isArray(source) || typeof source !== "object") return undefined;
     const planId = plans.identity.parse(source.planId);
-    const operationId = source.operationId;
-    return planId && typeof operationId === "string" ? { planId, operationId } : undefined;
+    const { operationId, documentRevision, reviewKind } = source;
+    if (!planId || typeof operationId !== "string") return undefined;
+    if (
+        documentRevision !== undefined &&
+        (typeof documentRevision !== "string" || !/^[a-f0-9]{64}$/.test(documentRevision))
+    )
+        return undefined;
+    return {
+        planId,
+        operationId,
+        ...(documentRevision && { documentRevision }),
+        ...(reviewKind === "sequence" && { reviewKind }),
+    };
+}
+
+/** Older Workspace receipts recorded delivery alone. Their original, hash-checked answer can identify a Sequence. */
+function isLegacySequenceReviewAnswer(response: RuntimeInteractionResponse): boolean {
+    if (response.outcome !== "accepted" || !response._meta || !("documents" in response._meta)) return false;
+    const { documents } = response._meta;
+    return (
+        Array.isArray(documents) &&
+        documents.length > 0 &&
+        documents.every((document) => typeof document?.planId === "string" && typeof document?.plan === "string")
+    );
 }
 
 function readCompletedInteractionAnswer(body: JsonRecord) {
@@ -279,7 +305,23 @@ function readCompletedInteractionAnswer(body: JsonRecord) {
     const previous = body.result;
     if (previous && !Array.isArray(previous) && typeof previous === "object" && previous.status === "recovery_required")
         return previous;
-    return body;
+    const { planReview: _retained, ...result } = body;
+    return result;
+}
+
+function canStillApplySequenceAnswer(
+    events: readonly SessionRuntimeEvent[],
+    activeInteractionId: string | undefined,
+    interactionId: string,
+): boolean {
+    if (activeInteractionId) return activeInteractionId === interactionId;
+    const last = events.findLast(
+        (event) =>
+            event.type === "interaction_requested" ||
+            event.type === "interaction_resolved" ||
+            event.type === "interaction_canceled",
+    );
+    return last?.type === "interaction_resolved" && last.interactionId === interactionId && last.outcome === "accepted";
 }
 
 function acceptedInteractionResponse(response: unknown): RuntimeInteractionResponse {
@@ -2174,6 +2216,9 @@ export class WorkspaceSessionContinuationService {
             requestHash,
             runwieldSessionId,
         };
+        const shownRevision = readPlanReviewDocumentRevision(acceptedInteractionResponse(options.response));
+        const browserReviewAnswer =
+            options.requirePlanDocumentRevision && !!shownRevision && /^[a-f0-9]{64}$/.test(shownRevision);
         const answerKey = JSON.stringify([request.deviceId, request.runwieldSessionId, request.requestId]);
         if (this.interactionAnswers.has(answerKey))
             throw new Error("Interaction answer request is already in progress.");
@@ -2182,13 +2227,34 @@ export class WorkspaceSessionContinuationService {
             const existing = this.store.findOperationReceiptByRequest(request);
             if (existing && existing.projectId !== options.projectId)
                 throw new Error("Live Workspace interaction is not available for this Project.");
-            if (existing?.status === "completed" && existing.resultBody)
-                return readCompletedInteractionAnswer(existing.resultBody);
             const retainedReference = readReviewAnswerReference(existing?.resultBody);
+            if (existing?.status === "completed" && existing.resultBody) {
+                if (
+                    existing.resultBody.status === "accepted" &&
+                    (retainedReference?.reviewKind === "sequence" ||
+                        isLegacySequenceReviewAnswer(acceptedInteractionResponse(options.response))) &&
+                    !(await this.isReviewSessionLive(
+                        options.projectId,
+                        runwieldSessionId,
+                        options.operationId,
+                        options.interactionId,
+                        operation,
+                    )) &&
+                    (!retainedReference || !(await this.isReviewAnswerCommitted(options, retainedReference, true)))
+                )
+                    throw new Error("Live Workspace interaction ended. Reopen the review to try again.");
+                return readCompletedInteractionAnswer(existing.resultBody);
+            }
             if (existing?.status === "conflict" || (existing?.status === "failed" && !retainedReference))
                 throw new Error(existing.errorMessage || "Live Workspace interaction is not available.");
             if (
-                (!operation?.liveInteraction || (operation.remote && existing?.status === "running")) &&
+                (!operation?.liveInteraction ||
+                    (operation.remote &&
+                        (existing?.status === "running" ||
+                            (existing?.status === "failed" && retainedReference) ||
+                            (!existing &&
+                                browserReviewAnswer &&
+                                operation.liveInteraction?.interactionId === options.interactionId)))) &&
                 this.store.getSessionById(runwieldSessionId)
             ) {
                 if (operation?.remote) await this.refreshOperation(options.operationId);
@@ -2200,19 +2266,24 @@ export class WorkspaceSessionContinuationService {
                 operation.liveInteraction.interactionId !== options.interactionId ||
                 !operation.answer
             ) {
-                if (existing?.status === "running") {
-                    if (retainedReference) {
-                        const root = requireOwnerProjectRoot(this.store, options.projectId);
-                        const decision = readPlanReviewDecisionMeta(options.response);
-                        if (await recoverPlanReviewResult(root, retainedReference, decision))
-                            return this.completeInteractionAnswer(existing.operationId);
-                    }
+                if (
+                    existing &&
+                    retainedReference &&
+                    (existing.status === "running" || existing.status === "failed") &&
+                    (await this.isReviewAnswerCommitted(options, retainedReference, existing.status === "running"))
+                )
+                    return this.completeInteractionAnswer(existing.operationId);
+                if (existing?.status === "running" || (existing?.status === "failed" && retainedReference)) {
                     const message = retainedReference
                         ? "Live Workspace interaction ended. Reopen the review to try again."
                         : "Live Workspace interaction is not available.";
                     this.failInteractionAnswer(existing.operationId, new Error(message));
                     throw new Error(message);
                 }
+                if (browserReviewAnswer)
+                    throw new Error(
+                        "Live Workspace interaction is not available. If this was a review, reopen the review to try again.",
+                    );
                 if (operation?.liveInteraction)
                     throw new Error("Interaction id does not match the live Workspace operation.");
                 throw new Error("Live Workspace interaction is not available.");
@@ -2286,9 +2357,23 @@ export class WorkspaceSessionContinuationService {
                 throw new Error(message);
             }
             const receipt = answerReceipt();
+            const documentRevision = recoveredPlanDecision
+                ? retainedReference?.documentRevision
+                : version && planReviewDocumentRevision(version);
             this.store.updateOperationReceipt(receipt.operationId, {
                 status: "running",
-                ...(currentReference && { resultBody: { planReview: { ...currentReference } } }),
+                ...(currentReference && {
+                    resultBody: {
+                        planReview: {
+                            planId: currentReference.planId,
+                            operationId: currentReference.operationId,
+                            ...(Array.isArray(operation.liveInteraction.request.planReview?.sequenceDocuments) && {
+                                reviewKind: "sequence",
+                            }),
+                            ...(documentRevision && { documentRevision }),
+                        },
+                    },
+                }),
             });
             return await this.deliverInteractionAnswer(
                 options,
@@ -2303,9 +2388,55 @@ export class WorkspaceSessionContinuationService {
         }
     }
 
+    /** A live Sequence can still be handling this answer after the runtime accepted it. */
+    private async isReviewSessionLive(
+        projectId: string,
+        runwieldSessionId: string,
+        operationId: string,
+        interactionId: string,
+        operation?: WorkspaceOperationRecord,
+    ): Promise<boolean> {
+        if (operation?.status === "running" && !operation.remote)
+            return canStillApplySequenceAnswer(
+                operation.events,
+                operation.liveInteraction?.interactionId,
+                interactionId,
+            );
+        if (!this.store.getSessionById(runwieldSessionId)) return false;
+        const live = (await this.liveSession(projectId, runwieldSessionId)).operation;
+        return (
+            live?.operationId === operationId &&
+            live.status === "running" &&
+            canStillApplySequenceAnswer(live.events, live.liveInteraction?.interactionId, interactionId)
+        );
+    }
+
+    private async isReviewAnswerCommitted(
+        options: AnswerInteractionOptions,
+        { planId, operationId, documentRevision }: NonNullable<ReturnType<typeof readReviewAnswerReference>>,
+        allowLocalReceipt: boolean,
+    ): Promise<boolean> {
+        const root = requireOwnerProjectRoot(this.store, options.projectId);
+        const decision = readPlanReviewDecisionMeta(options.response);
+        const shown = readPlanReviewDocumentRevision(acceptedInteractionResponse(options.response));
+        const reference = { planId, operationId };
+        return Boolean(
+            (documentRevision &&
+                shown === documentRevision &&
+                (await hasCommittedPlanReviewAnswer(root, options.projectId, reference, documentRevision, decision))) ||
+            (allowLocalReceipt &&
+                (!documentRevision || !shown || shown === documentRevision) &&
+                (await recoverPlanReviewResult(root, reference, decision))),
+        );
+    }
+
     private completeInteractionAnswer(receiptId: string) {
         const result = { status: "accepted" };
-        this.store.updateOperationReceipt(receiptId, { status: "completed", resultBody: result });
+        const planReview = readReviewAnswerReference(this.store.getOperationReceipt(receiptId)?.resultBody);
+        this.store.updateOperationReceipt(receiptId, {
+            status: "completed",
+            resultBody: { ...result, ...(planReview && { planReview }) },
+        });
         return result;
     }
 

@@ -567,7 +567,7 @@ async function applySharedPlanReviewDecisionInScope({
 /** Bind approval, readiness and the returned revision under the same owner locks. */
 export async function applyPlanReviewForExecution(options: SharedPlanReviewActionOptions) {
     if (managedPlanStoreActive()) {
-        const applied = await applyManagedReview(options);
+        const applied = await applyManagedReview(options, "prepare_execution");
         if (!applied.approved) return { ...applied, approvalControllerRevision: undefined };
         await recordPlanEvent({
             cwd: options.cwd,

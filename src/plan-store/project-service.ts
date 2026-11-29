@@ -90,6 +90,7 @@ import {
     readPlanPackageInput,
     readPlanPackagePublication,
     withPlanPackageCatalogDiscovery,
+    withPlanPackageCatalogRead,
     type PlanImportCommitted,
 } from "@runwield/plans/package-storage";
 /** Prepared owner service. Only trusted local registration supplies the Project location. */
@@ -104,7 +105,10 @@ import { readPlanDocuments, savePlanProse } from "./documents.ts";
 import { savePlanDefinition, type PlanDefinitionChanges } from "./definition.ts";
 import { recordProjectPlanEvent, recordManagedExecutionCheckpoint, type ManagedExecutionCheckpoint } from "./events.ts";
 import {
+    hasCommittedManagedReviewAnswer,
+    individualReviewDocumentRevision,
     inspectOperationReceipt,
+    planReviewAnswerDigest,
     operationDigest,
     operationHash,
     planOperationReceiptDirectory,
@@ -114,7 +118,9 @@ import {
     readSequenceReviewOperationResult,
     retainSequenceOperationResult,
     runReceiptedOperation,
+    sequenceReviewDocumentRevision,
     type OperationOutcome,
+    type ReviewAnswerReceipt,
     type SavedChildFeaturePlan,
     type SequenceReviewResult,
     type SharedPlanReviewActionResult,
@@ -534,6 +540,41 @@ export interface ProjectStoreReviewDecision extends PlanMutation {
     classification: import("@runwield/plans").PlanFrontMatter["classification"];
     workKind: import("@runwield/plans").PlanFrontMatter["workKind"] | null;
 }
+function reviewAnswerReceipt(
+    binding: ProjectStoreBinding,
+    command: ProjectStoreReviewDecision | ProjectStoreSequenceDecision,
+): ReviewAnswerReceipt | undefined {
+    if (command.kind === "sequence-decision") {
+        const parent = command.documents[0];
+        if (parent?.planId !== command.planId || parent.revision !== command.expectedRevision) return undefined;
+    }
+    const documentRevision =
+        command.kind === "sequence-decision"
+            ? sequenceReviewDocumentRevision(command.documents)
+            : individualReviewDocumentRevision(
+                  command.expectedRevision,
+                  command.controllerRevision ?? undefined,
+                  command.sourceWorktree,
+              );
+    return {
+        binding,
+        reference: {
+            documentRevision,
+            decisionDigest: planReviewAnswerDigest(command.decision),
+            operationId: command.operationId,
+            planId: command.planId,
+        },
+    };
+}
+
+/** Read proof for a saved managed review using only its identity and digests. */
+export interface ProjectStoreReviewDecisionLookup {
+    kind: "lookup-review-decision";
+    planId: string;
+    reviewOperationId: string;
+    documentRevision: string;
+    decisionDigest: string;
+}
 export interface ProjectStoreRecordCreate {
     kind: "create-project-work-record";
     operationId: string;
@@ -672,6 +713,7 @@ export type ProjectStoreCommand =
     | ProjectStoreEpicReview
     | ProjectStoreReviewCapture
     | ProjectStoreReviewDecision
+    | ProjectStoreReviewDecisionLookup
     | ProjectStoreRecordCreate
     | ProjectStoreRecordCatalog
     | ProjectStoreRecordQuery
@@ -750,6 +792,7 @@ export interface ProjectStoreReply {
         | ProjectStorePlanResource
         | ProjectStoreReviewPresentation
         | ProjectStoreReviewInput
+        | { reviewCommitted: boolean }
         | ProjectStoreRecordCreated
         | ProjectStoreRecordResources
         | ProjectStoreRecordQueryResult
@@ -823,16 +866,34 @@ export class PreparedProjectStore {
         };
         return this.homeOwner ? await projects.home.withOwner(this.homeOwner, author) : await author();
     }
-    async execute(command: ProjectStoreCommand): Promise<ProjectStoreReply> {
-        const run = () =>
-            this.homeOwner
-                ? projects.home.withOwner(this.homeOwner, () => this.executeAdmitted(command))
-                : this.executeAdmitted(command);
+    async execute(
+        command: ProjectStoreCommand,
+        options?: { retainReviewAnswer?: boolean },
+    ): Promise<ProjectStoreReply> {
+        const execute = () => this.executeAdmitted(command, options?.retainReviewAnswer === true);
+        const run = () => (this.homeOwner ? projects.home.withOwner(this.homeOwner, execute) : execute());
         return this.execution ? await withPackageExecutionHost(this.execution, run) : await run();
     }
-    private async executeAdmitted(command: ProjectStoreCommand): Promise<ProjectStoreReply> {
+    private async executeAdmitted(
+        command: ProjectStoreCommand,
+        retainReviewAnswer: boolean,
+    ): Promise<ProjectStoreReply> {
         const owner = this.owner();
         const directory = planOperationReceiptDirectory(owner);
+        if (command.kind === "lookup-review-decision") {
+            const { planId, reviewOperationId, documentRevision, decisionDigest } = command;
+            const reviewCommitted = await withPlanPackageCatalogRead(owner, () =>
+                Promise.resolve(
+                    hasCommittedManagedReviewAnswer(directory, this.binding, {
+                        planId,
+                        operationId: reviewOperationId,
+                        documentRevision,
+                        decisionDigest,
+                    }),
+                ),
+            );
+            return { binding: this.binding, result: { reviewCommitted } };
+        }
         const result = await readLocalHomeStore(
             this.cwd,
             async () => {
@@ -1368,6 +1429,8 @@ export class PreparedProjectStore {
                                     );
                                 return { revision: reviewed.revision };
                             },
+                            false,
+                            retainReviewAnswer ? reviewAnswerReceipt(this.binding, command) : undefined,
                         );
                         const reviewResult = readPlanReviewOperationResult(
                             directory,
@@ -1509,6 +1572,9 @@ export class PreparedProjectStore {
                                 );
                             },
                             true,
+                            retainReviewAnswer && command.kind === "sequence-decision"
+                                ? reviewAnswerReceipt(this.binding, command)
+                                : undefined,
                         ),
                     );
                 const plan = await selectedPackage({ planId: command.planId });

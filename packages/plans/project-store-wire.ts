@@ -134,7 +134,9 @@ export interface LegacyManagedPlanAuthoring {
 /** The authenticated Plan store routes and the serialized body of a validated operation. */
 export type ManagedPlanStoreRequest =
     | { route: "/project-store/inspect" | "/project-store/admit"; body?: never }
-    | { route: "/project-store"; body: string };
+    | { route: "/project-store"; body: string; retainReviewAnswer?: true };
+
+export const PROJECT_STORE_REVIEW_ANSWER_HEADER = "X-RunWield-Retain-Review-Answer";
 
 /** Send a Plan store request with the host's authentication and connection lifetime. */
 export type RequestManagedPlanStore = (request: ManagedPlanStoreRequest, signal?: AbortSignal) => Promise<Response>;

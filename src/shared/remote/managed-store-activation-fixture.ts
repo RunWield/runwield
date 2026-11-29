@@ -14,7 +14,8 @@ import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
 import { writeManagedStoreSshFixture } from "./managed-store-ssh-fixture.ts";
 import { ProjectStoreClient } from "./project-store-client.ts";
-import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
+import { PROJECT_STORE_REVIEW_ANSWER_HEADER, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
+import type { ProjectStoreRequest } from "./project-store-protocol.ts";
 import type { ProjectStoreCommand } from "../../plan-store/index.ts";
 
 const gitFixture = defineCommittedGitFixture({ "README.md": "Remote source\n" });
@@ -57,6 +58,22 @@ export async function qualifyManagedStoreActivation(
         );
         if (collaborationServer.addr.transport !== "tcp") throw new Error("Collaboration fixture requires TCP.");
         const collaborationUrl = `http://127.0.0.1:${collaborationServer.addr.port}`;
+        const preparationOperationId = randomUUID();
+        const preparationHeaders: (string | null)[] = [];
+        const executionConnection = Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            async fetch(request) {
+                const url = new URL(request.url);
+                if (url.pathname === "/project-store") {
+                    const { command }: ProjectStoreRequest = await request.clone().json();
+                    if (command.kind === "review-decision" && command.operationId === preparationOperationId) {
+                        preparationHeaders.push(request.headers.get(PROJECT_STORE_REVIEW_ANSWER_HEADER));
+                    }
+                }
+                return await fetch(new Request(new URL(url.pathname + url.search, endpoint), request));
+            },
+        });
         let healthTimer: ReturnType<typeof setInterval> | undefined;
         try {
             for (const action of ["handshake", "readiness"]) {
@@ -99,7 +116,8 @@ export async function qualifyManagedStoreActivation(
                         recordParent,
                         remoteTarget,
                         collaborationUrl,
-                        connection: { port: control.port, credential: control.credential },
+                        preparationOperationId,
+                        connection: { port: executionConnection.port, credential: control.credential },
                         resources: {
                             globalRoot: mountedResources,
                             personalOwner: { kind: "managed-remote", identity: getHomeDir() },
@@ -107,6 +125,7 @@ export async function qualifyManagedStoreActivation(
                     }) + "\n",
             });
             equal(publicJourney.code, 0, new TextDecoder().decode(publicJourney.stderr));
+            deepEqual(preparationHeaders, [null], "Preparing execution must not acknowledge a complete review");
             const publicResult: {
                 retainedRecordId: string;
                 retainedPlanId: string;
@@ -278,6 +297,7 @@ export async function qualifyManagedStoreActivation(
                 code: "ENOENT",
             });
         } finally {
+            executionConnection.stop(true);
             if (healthTimer) clearInterval(healthTimer);
             await control.close();
             await collaborationServer.shutdown();

@@ -90,7 +90,9 @@ const collaborationLockUiImports: Readonly<Record<string, readonly string[]>> = 
     "src/ui/workspace/server/plan-adapter.ts": ["isSharedPlanLocked", "SHARED_PLAN_LOCK_REPAIR", "SharedPlanLockError"],
 };
 const remoteBootstrap = "src/shared/remote/managed-project-owner.ts";
+const managedReviewRecoveryFixture = "src/ui/workspace/testing/managed-review-recovery-process.ts";
 const remoteBootstrapCallers = new Set([
+    managedReviewRecoveryFixture,
     "src/shared/remote/entry.ts",
     "src/shared/remote/composed-store-process.ts",
     "src/shared/remote/managed-store-client.ts",
@@ -138,6 +140,7 @@ const privateLifecycleMembers = new Set([
     "applyProjectPlanReviewEvent",
     "PlanReviewOperationReference",
     "getPlanReviewOperationReference",
+    "hasCommittedPlanReviewAnswer",
     "recoverPlanReviewResult",
     "presentPlanReviewResult",
     "applyRetainedPlanReviewConversation",
@@ -232,12 +235,17 @@ const liveReviewTransportMembers = new Set([
     "serializePlanReviewVersion",
 ]);
 const liveReviewTransportTypes = new Set(["LegacyPlanReviewMetadata", "SerializedPlanReviewVersion"]);
-const workspaceReviewReceiptMembers = new Set(["getPlanReviewOperationReference", "recoverPlanReviewResult"]);
+const workspaceReviewReceiptMembers = new Set([
+    "getPlanReviewOperationReference",
+    "hasCommittedPlanReviewAnswer",
+    "recoverPlanReviewResult",
+]);
 
 function isLiveReviewTransportImport(file: string, target: string, specifier: ts.Node): boolean {
     const isSessionConnection = file === "src/shared/session/live-session-connection.ts";
     const isWorkspaceReceipt = file === "src/ui/workspace/server/session-continuation.ts";
-    const isWorkspaceReceiptFixture = file === "src/ui/workspace/workspace-plan-review.integration.test.ts";
+    const isWorkspaceReceiptFixture =
+        file === managedReviewRecoveryFixture || file === "src/ui/workspace/workspace-plan-review.integration.test.ts";
     if (!isSessionConnection && !isWorkspaceReceipt && !isWorkspaceReceiptFixture) return false;
     const statement = specifier.parent;
     if (!ts.isImportDeclaration(statement) || statement.importClause?.name) return false;
@@ -246,8 +254,13 @@ function isLiveReviewTransportImport(file: string, target: string, specifier: ts
     if (isWorkspaceReceiptFixture)
         return (
             target === liveReviewTransport &&
-            bindings.elements.length === 1 &&
-            (bindings.elements[0].propertyName ?? bindings.elements[0].name).text === "getPlanReviewOperationReference"
+            bindings.elements.every((member) => {
+                const name = (member.propertyName ?? member.name).text;
+                return (
+                    name === "getPlanReviewOperationReference" ||
+                    (file === managedReviewRecoveryFixture && name === "serializePlanReviewVersion")
+                );
+            })
         );
     if (isWorkspaceReceipt)
         return (
