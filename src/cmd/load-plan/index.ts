@@ -147,6 +147,7 @@ export async function runLoadPlanCommand(
     let selectedPlan: Awaited<ReturnType<typeof listSelectablePlanDocuments>>[number] | undefined;
     let planCatalog: Awaited<ReturnType<typeof listSelectablePlanDocuments>> | undefined;
     let [planArg] = parsedArgs._.map(String);
+    const explicitlyLoaded = Boolean(planArg);
     if (!planArg) {
         if (options.uiAPI) {
             const clearEditor = () => {
@@ -321,7 +322,7 @@ export async function runLoadPlanCommand(
             ) {
                 throw new PlanAccessMismatchError("The selected Plan belongs to another Project.");
             }
-            const catalog = planCatalog ?? (await listSelectablePlanDocuments(projectRoot));
+            const catalog = planCatalog ?? (await listSelectablePlanDocuments(projectRoot, "canonical"));
             const entry = catalog.find(
                 (candidate) =>
                     (candidate.name === planArg || candidate.attrs.planId === planArg || candidate.path === planArg) &&
@@ -357,6 +358,7 @@ export async function runLoadPlanCommand(
                     runSlicerAgent,
                     loadChildPlan,
                     session,
+                    reconcilePublication: explicitlyLoaded,
                     savedChildren: catalog.filter((candidate) => candidate.attrs.parentPlan === plan.planName),
                     runAction,
                 });
@@ -723,6 +725,7 @@ export async function runLoadPlanCommand(
                 uiAPI,
                 runSlicerAgent,
                 loadChildPlan: loadAnotherPlan,
+                reconcilePublication: explicitlyLoaded,
                 session,
             }));
         if (epicResult === "architect_re_review") {

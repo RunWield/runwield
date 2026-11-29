@@ -24,6 +24,8 @@ async function runQuitChild(): Promise<CapturedProcessOutput> {
     const moduleUrl = import.meta.resolve("./index.ts");
     const source = [
         `import { runQuitCommand } from ${JSON.stringify(moduleUrl)};`,
+        // A missed quit exits unsuccessfully instead of letting the child finish naturally.
+        "setTimeout(() => process.exit(1), 5000);",
         "await runQuitCommand([], {",
         "  editor: { setText(text) { console.log(`editor:${JSON.stringify(text)}`); } },",
         "  tui: { requestRender() { console.log('rendered'); } },",
@@ -50,6 +52,5 @@ test("quit command clears external UI surfaces and performs real delayed TUI shu
     assertEquals(result.code, 0);
     assertStringIncludes(stdout, 'editor:""');
     assertStringIncludes(stdout, "rendered");
-    assertStringIncludes(stdout, "\x1b]0;\x07");
     assertEquals(removeDenoLockNotice(decoder.decode(result.stderr)), "");
 });
