@@ -662,6 +662,8 @@ conditions for reconsideration. Routine choices receive brief treatment; individ
 - Given a registered document worktree, ready reads use its current document and controller facts; missing or unsafe
   authority never authorizes fallback to stale primary workflow facts. An unattached directory or another repository
   cannot authorize a document or action. Other healthy Plans remain available.
+- Given a retained execution with a malformed Plan copy in the primary checkout, naming the Plan in `/load-plan`
+  opens the execution document and leaves the primary copy untouched.
 - Given a new Plan from Planner, each section leads with its point, the key risk is easy to find, and every step and
   verification item is exact.
 - Given new child Plans, their filenames have no generated ordinal prefix; changing only `order` changes child menu

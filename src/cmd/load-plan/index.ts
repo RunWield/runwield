@@ -322,7 +322,7 @@ export async function runLoadPlanCommand(
             ) {
                 throw new PlanAccessMismatchError("The selected Plan belongs to another Project.");
             }
-            const catalog = planCatalog ?? (await listSelectablePlanDocuments(projectRoot));
+            const catalog = planCatalog ?? (await listSelectablePlanDocuments(projectRoot, "canonical"));
             const entry = catalog.find(
                 (candidate) =>
                     (candidate.name === planArg || candidate.attrs.planId === planArg || candidate.path === planArg) &&
