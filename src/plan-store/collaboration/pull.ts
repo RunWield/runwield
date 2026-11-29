@@ -1,3 +1,7 @@
+import type {
+    PulledPlanRevision as PlanPullResult,
+    PullReviewComment,
+} from "@runwield/plans/collaboration-operation-receipts";
 import { projects } from "@runwield/projects";
 import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
 import { pullManagedPlan } from "../managed.ts";
@@ -41,10 +45,11 @@ import {
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import {
     buildPullRevisionRequest,
-    type PullReviewComment,
     selectPullPlanningAgent,
     summarizePullPlanningOutcome,
 } from "../../shared/workflow/collaboration-pull.ts";
+
+export type PulledPlanRevision = Awaited<ReturnType<typeof pullPlanForRevision>>;
 
 interface PlansPullArgs {
     target?: string;
@@ -90,22 +95,6 @@ interface LocalPull {
     path?: string;
     attrs: PlanAttrs;
     action: "created" | "updated" | "up-to-date";
-}
-
-export interface PulledPlanRevision {
-    planName: string;
-    planPath?: string;
-    title: string;
-    attrs: PlanAttrs;
-    action: LocalPull["action"];
-    serverUrl: string;
-    spaceId: string;
-    remoteStatus: string;
-    expiresAt?: string;
-    revision: number;
-    comments: PullReviewComment[];
-    unreadableCommentCount: number;
-    secretImported: boolean;
 }
 
 /** @param {string[]} argv */
@@ -207,7 +196,7 @@ function redactedError(error: Error, secrets: string[]): string {
     return redactSecrets(error, secrets);
 }
 
-export async function pullPlanForRevision(pullOptions: PullPlanForRevisionOptions): Promise<PulledPlanRevision> {
+export async function pullPlanForRevision(pullOptions: PullPlanForRevisionOptions): Promise<PlanPullResult> {
     if (managedPersonalStoreActive()) return await pullManagedPlan(pullOptions);
     const cwd = pullOptions.cwd || getCwd();
     if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
@@ -436,7 +425,7 @@ export async function pullPlanForRevision(pullOptions: PullPlanForRevisionOption
     };
 }
 
-async function launchPlanningAgent(pulled: PulledPlanRevision, options: RunPlansPullOptions) {
+async function launchPlanningAgent(pulled: PlanPullResult, options: RunPlansPullOptions) {
     const agentName = selectPullPlanningAgent(pulled.attrs);
     const initialRequest = buildPullRevisionRequest({
         planName: pulled.planName,

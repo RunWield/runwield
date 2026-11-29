@@ -2095,6 +2095,15 @@ test("managed sharing resumes after a server upgrade and settles a tombstone acr
                     deepEqual(ownerOperations, Array(4).fill(ownerOperations[0]));
                     deepEqual(serverRequests, Array(3).fill(serverRequests[0]));
 
+                    const tombstoneOperationId = ownerOperations[0];
+                    ok(tombstoneOperationId);
+                    const { client } = await connectAuthoringOwner(f);
+                    const { result } = await client.execute({
+                        kind: "read-collaboration-result",
+                        operationId: tombstoneOperationId,
+                    });
+                    deepEqual(result, { collaborationResult: { action: "share-gone", value: { planId } } });
+
                     const shared: SharedPlan = JSON.parse(await f.run("managed-share-desktop", proxy.port, options));
                     ok(shared.spaceId !== original.id);
                     ok(ownerOperations[4] !== ownerOperations[0]);

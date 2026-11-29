@@ -26,12 +26,15 @@ import {
 } from "../../shared/collaboration/secrets.ts";
 import { getDefaultPlanServerUrl } from "../../shared/settings.ts";
 import {
+    type SharedPlanReviewLink as PlanShareResult,
     markCollaborationNetworkEffect,
     markReplayableShareNetworkEffect,
     retainCollaborationOperationResult,
     retainGoneShareOperationResult,
-} from "../operation-results.ts";
+} from "@runwield/plans/collaboration-operation-receipts";
 import { loadPlan } from "../queries.ts";
+
+export type SharedPlanReviewLink = Awaited<ReturnType<typeof sharePreparedPlan>>;
 
 /** Sharing preferences used by the active Plan owner. */
 export interface PlanSharePreferences {
@@ -39,19 +42,6 @@ export interface PlanSharePreferences {
     projectSecrets?: boolean;
     allowExisting?: boolean;
     requireSelectedServer?: boolean;
-}
-
-/** Links and metadata for a published Shared Space. */
-export interface SharedPlanReviewLink {
-    planName: string;
-    planId: string;
-    reviewerUrl: string;
-    maintainerUrl: string;
-    serverUrl: string;
-    spaceId: string;
-    revision: number;
-    expiresAt?: string;
-    reused: boolean;
 }
 
 function resolvePlanServerUrl(args: PlanSharePreferences): string {
@@ -69,7 +59,7 @@ async function reuseSharedPlan(
     args: PlanSharePreferences,
     preferredStore: SecretStoreLocation,
     fallbackStore: SecretStoreLocation,
-): Promise<SharedPlanReviewLink> {
+): Promise<PlanShareResult> {
     if (!args.allowExisting) {
         throw new Error(
             "This Plan is already shared and remote-canonical. Use future `wld plans pull`, `wld plans push`, or `wld plans unshare` flows.",
@@ -112,7 +102,7 @@ interface ReviewSecrets {
     maintainerCapability?: string;
 }
 
-function shareLinks(resource: PlanResource, space: ReviewSpace, secrets: ReviewSecrets): SharedPlanReviewLink {
+function shareLinks(resource: PlanResource, space: ReviewSpace, secrets: ReviewSecrets): PlanShareResult {
     const { serverUrl, spaceId } = space;
     const base = { serverUrl, spaceId, contentKey: secrets.contentKey };
     return {
@@ -136,7 +126,7 @@ export async function sharePreparedPlan(
     project: ProjectStoreIdentity,
     selected: PlanResource,
     args: PlanSharePreferences,
-): Promise<SharedPlanReviewLink> {
+): Promise<PlanShareResult> {
     if (!plans.identity.isValid(selected.planId)) throw new Error("Plan sharing requires a durable Plan ID.");
     return await openShareAttemptJournal(project).withAttempt(
         selected.planId,

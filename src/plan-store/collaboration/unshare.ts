@@ -1,5 +1,9 @@
 import { projects } from "@runwield/projects";
-import { markCollaborationNetworkEffect, retainCollaborationMutation } from "../operation-results.ts";
+import {
+    type UnsharedPlan as PlanUnshareResult,
+    markCollaborationNetworkEffect,
+    retainCollaborationMutation,
+} from "@runwield/plans/collaboration-operation-receipts";
 import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
 import { unshareManagedPlan } from "../managed.ts";
 import { prepareCollaborationPlan as preparePlanWorkflow } from "./operations.ts";
@@ -30,6 +34,8 @@ import {
 } from "../../shared/collaboration/secrets.ts";
 import { collaborationPlanLocation as resolveWorkflowPlanLocation } from "./operations.ts";
 
+export type UnsharedPlan = Awaited<ReturnType<typeof unsharePlan>>;
+
 interface PlansUnshareArgs {
     target?: string;
     planServer?: string;
@@ -45,17 +51,6 @@ export interface UnsharePlanOptions {
     projectSecrets?: boolean;
     force?: boolean;
     confirmation?: string;
-}
-
-export interface UnsharedPlan {
-    planName: string;
-    planId: string;
-    serverUrl: string;
-    spaceId: string;
-    revision: number;
-    alreadyDeleted: boolean;
-    deletedSecretCount: number;
-    localMetadataCleared: true;
 }
 
 interface RemoteDetails {
@@ -302,7 +297,7 @@ export async function previewUnsharePlan(options: UnsharePlanOptions): Promise<U
     };
 }
 
-export async function unsharePlan(unshareOptions: UnsharePlanOptions): Promise<UnsharedPlan> {
+export async function unsharePlan(unshareOptions: UnsharePlanOptions): Promise<PlanUnshareResult> {
     if (managedPersonalStoreActive()) return await unshareManagedPlan(unshareOptions);
     const context = await inspectUnshareContext(unshareOptions);
     const { cwd, now, resource, attrs, planId, planName, spaceId, serverUrl, paths, secrets, client, remoteDetails } =
@@ -379,7 +374,7 @@ export async function unsharePlan(unshareOptions: UnsharePlanOptions): Promise<U
         );
     }
 
-    const acceptedResult: UnsharedPlan = {
+    const acceptedResult: PlanUnshareResult = {
         planName,
         planId,
         serverUrl,

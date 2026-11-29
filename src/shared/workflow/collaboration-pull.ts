@@ -6,20 +6,9 @@ import { CLI_BIN } from "../../constants.ts";
 import { redactSecrets } from "@runwield/plans/plan-server";
 
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { DecryptedReviewCommentPayload } from "@runwield/plans/plan-server";
+import type { pullPlanForRevision } from "../../plan-store/index.ts";
 
-export interface PullReviewComment {
-    id: string;
-    createdAt: string;
-    resolved: boolean;
-    readable: boolean;
-    displayName?: string;
-    body?: string;
-    type?: string;
-    originalText?: string;
-    anchor?: DecryptedReviewCommentPayload["anchor"];
-    error?: string;
-}
+export type PullReviewComment = Awaited<ReturnType<typeof pullPlanForRevision>>["comments"][number];
 
 export interface PullPlanMetadata {
     classification?: string;

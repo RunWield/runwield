@@ -91,6 +91,7 @@ test("the Plan facade rejects aliased or private owner exports", () => {
         'import type { SerializedPlanReviewVersion as Token } from "@runwield/plans/live-review"; export type { Token };',
         'export * as review from "@runwield/plans/live-review";',
         'export const driver = await import("@runwield/plans/live-review");',
+        'export { inspectCollaborationOperationResult } from "@runwield/plans/collaboration-operation-receipts";',
     ];
     for (const source of forbidden) equal(inspectPlanStoreImports(facade, source).length > 0, true, source);
     equal(
@@ -110,6 +111,7 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
         "project-plan-files",
         "package-storage",
         "operation-receipts",
+        "collaboration-operation-receipts",
     ]) {
         const source = `import * as driver from "@runwield/plans/${entry}";`;
         equal(inspectPlanStoreImports("packages/plans/package-storage.ts", source).length, 0, entry);

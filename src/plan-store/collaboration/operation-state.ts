@@ -1,21 +1,13 @@
 /** Private recovery for local collaboration effects after an external response has been accepted. */
-import type { CollaborationResult } from "./operations.ts";
-import type { PlanFrontMatter } from "@runwield/plans";
 import { normalizeCollaborationFrontMatter } from "@runwield/plans/format";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 import { findPlanEvidenceById, loadPlan } from "../queries.ts";
 import { operationDigest } from "@runwield/plans/operation-receipts";
-import { inspectCollaborationMutation, retainCollaborationOperationResult } from "../operation-results.ts";
-export interface CollaborationMutation {
-    action: "share" | "push" | "unshare";
-    planName: string;
-    planId: string;
-    beforeBody: string;
-    beforeAttrs: PlanFrontMatter;
-    updates: Partial<PlanFrontMatter>;
-    body?: string;
-    result: CollaborationResult;
-}
+import {
+    inspectCollaborationMutation,
+    retainCollaborationOperationResult,
+    type CollaborationResult,
+} from "@runwield/plans/collaboration-operation-receipts";
 export async function recoverCollaborationMutation(
     cwd: string,
     directory: string,
