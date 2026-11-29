@@ -2,13 +2,14 @@ import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
 import { test } from "node:test";
 import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 import type { ProjectStoreReply } from "../../plan-store/index.ts";
+import type { ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
 import type { PlanHistory } from "@runwield/plans/history";
 import { deepEqual, equal, notEqual, ok, rejects } from "node:assert/strict";
 import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
-import { openProjectPlanStore } from "../../plan-store/index.ts";
+import { openProjectPlanLifecycle, openProjectPlanStore } from "../../plan-store/index.ts";
 import { composedRemoteFixture } from "./composed-store-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { git } from "../git-test-fixture.ts";
@@ -598,9 +599,70 @@ test("retrying the restore CLI after a lost reply preserves an intervening edit"
         }
     }));
 
+test("a public managed archive retry returns its committed revision after another client restores the Plan", () =>
+    withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        let archived: ProjectPlanLifecycleResult | undefined;
+        let binding: ProjectStoreBinding | undefined;
+        const proxy = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
+            const path = new URL(request.url).pathname;
+            const body = await request.text();
+            const input: ProjectStoreRequest | undefined = path === "/project-store" ? JSON.parse(body) : undefined;
+            const reply = await fetch(fixture.endpoint + path, {
+                method: request.method,
+                headers: request.headers,
+                body: body || undefined,
+            });
+            if (!archived && input?.command.kind === "archive-plan" && reply.ok) {
+                const { result }: ProjectStoreReply = await reply.json();
+                const planId = plans.identity.parse(input.command.planId);
+                ok(planId && "revision" in result && result.revision);
+                binding = input.binding;
+                archived = { planId, revision: result.revision };
+                return new Response(null, { status: 503 });
+            }
+            return reply;
+        });
+        try {
+            const history: PlanHistory = JSON.parse(await fixture.run("managed-history-seed"));
+            const source: ProjectPlanLifecycleResult = JSON.parse(
+                await fixture.run("managed-close-plan", undefined, {
+                    planId: history.planId,
+                    revision: history.revision,
+                }),
+            );
+            const interrupted = await fixture.runRaw("managed-archive-plan", proxy.addr.port, source);
+            ok(interrupted.code !== 0 && archived && binding, new TextDecoder().decode(interrupted.stderr));
+            const identity = projects.home.inspect(binding.projectId, binding.repositoryId);
+            const localLifecycle = openProjectPlanLifecycle(binding.projectId, { admitted: identity });
+            const restored = await localLifecycle.restore(archived.planId, archived.revision);
+            notEqual(restored.revision, archived.revision);
+            deepEqual(JSON.parse(await fixture.run("managed-archive-plan", undefined, source)), archived);
+            const current = await openProjectPlanStore(binding.projectId, { admitted: identity }).read(archived.planId);
+            equal(current.revision, restored.revision);
+        } finally {
+            await proxy.shutdown();
+            await fixture.cleanup();
+        }
+    }));
+
 test("managed history CLI reads large catalogs and multi-document milestones across reply boundaries", () =>
     withProcessGlobalTestLock(async () => {
         const fixture = await composedRemoteFixture();
+        const mutationCommands: ProjectStoreRequest["command"]["kind"][] = [];
+        const proxy = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
+            const path = new URL(request.url).pathname;
+            const body = await request.text();
+            if (path === "/project-store") {
+                const input: ProjectStoreRequest = JSON.parse(body);
+                mutationCommands.push(input.command.kind);
+            }
+            return await fetch(fixture.endpoint + path, {
+                method: request.method,
+                headers: request.headers,
+                body: body || undefined,
+            });
+        });
         try {
             const history: PlanHistory = JSON.parse(await fixture.run("managed-history-seed"));
             const binding: ProjectStoreBinding = await (
@@ -632,31 +694,16 @@ test("managed history CLI reads large catalogs and multi-document milestones acr
                 revision = saved.revision;
             }
             const reason = "R".repeat(600000);
-            const closed = (
-                await client.execute({
-                    kind: "lifecycle-decision",
-                    planId,
-                    expectedRevision: revision,
-                    operationId: crypto.randomUUID(),
-                    decision: {
-                        event: "manual_closed_without_verification",
-                        details: { closedWithoutVerificationReason: reason },
-                    },
-                })
-            ).result;
-            ok("revision" in closed && closed.revision);
-            const archived = (
-                await client.execute({
-                    kind: "archive-plan",
-                    planId,
-                    expectedRevision: closed.revision,
-                    operationId: crypto.randomUUID(),
-                    reason,
-                    force: false,
-                    now: "",
-                })
-            ).result;
-            ok("revision" in archived && archived.revision);
+            const closed: ProjectPlanLifecycleResult = JSON.parse(
+                await fixture.run("managed-close-plan", proxy.addr.port, { planId, revision }),
+            );
+            ok(closed.revision && closed.revision !== revision);
+            deepEqual(closed, { planId, revision: closed.revision });
+            const archived: ProjectPlanLifecycleResult = JSON.parse(
+                await fixture.run("managed-archive-plan", proxy.addr.port, closed),
+            );
+            ok(archived.revision && archived.revision !== closed.revision);
+            deepEqual(archived, { planId, revision: archived.revision });
             const lines = (await fixture.run("managed-history-list")).split("\n");
             equal(lines.length, 3);
             const [version, milestone, , why] = lines[1].split("\t");
@@ -667,7 +714,14 @@ test("managed history CLI reads large catalogs and multi-document milestones acr
                 await fixture.run("managed-history-show", undefined, version),
                 `# context.md\n\n${context}\n# validation.md\n\n${validation}`.trim(),
             );
+            const restored: ProjectPlanLifecycleResult = JSON.parse(
+                await fixture.run("managed-restore-plan", proxy.addr.port, archived),
+            );
+            ok(restored.revision && restored.revision !== archived.revision);
+            deepEqual(restored, { planId, revision: restored.revision });
+            deepEqual(mutationCommands, ["lifecycle-decision", "archive-plan", "restore-plan"]);
         } finally {
+            await proxy.shutdown();
             await fixture.cleanup();
         }
     }));

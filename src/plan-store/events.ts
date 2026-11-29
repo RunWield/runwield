@@ -1,33 +1,40 @@
+import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { samePackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
 import {
     managedPlanStoreActive,
     mutateManagedPlan,
+    managedCommittedLifecycleResult,
     readManagedActivePlanById,
-    readManagedPlan,
     readManagedExecution,
+    readManagedPlan,
+    mutateManagedExecutionCheckpoint,
 } from "./managed.ts";
 import { packageWorkflowLocks } from "./workflows.ts";
-import { plans, type PlanFrontMatter } from "@runwield/plans";
+import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
+import { packageWorkflowRevision } from "@runwield/plans/package-storage";
+import { StalePlanWriteError } from "@runwield/plans/store";
 import {
     buildStalePlanStatusMessage,
+    type ApplyBasicProjectPlanEvent,
     type PlanEvent,
     type PlanStatus,
     type PlanEventDetails,
+    type ProjectPlanLifecycleResult,
 } from "@runwield/plans/lifecycle";
 import { selectPlanAccess, withPlanAccess, type PlanAccess } from "./handles.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
 import {
     selectedPackage,
-    capturePackageWorkflowInput,
-    assertPackageWorkflowInput,
+    commitPackageWorkflowMetadata,
+    currentPackageProject,
     updatePackageWorkflowMetadata,
     currentPackageSelection,
 } from "./workflows.ts";
 import { preparePlanWorkflow } from "./preparation.ts";
 import { loadPlan as queryPlan } from "./queries.ts";
-import { getPlanDocumentRoot, updatePlanFrontMatter, loadPlan } from "../plan-store.ts";
+import { getPlanDocumentRoot, updatePlanFrontMatter, updateRetainedPlanFrontMatter, loadPlan } from "../plan-store.ts";
 import {
     isPlannedChangeClassification,
     isProjectPlan,
@@ -55,8 +62,11 @@ export interface RecordPlanEventRequest {
 interface ParentCompletion extends Omit<RecordPlanEventRequest, "currentStatus"> {
     updatedAttrs: PlanFrontMatter;
 }
-interface AppliedEvent {
+interface PlanEventCommit {
     attrs: PlanFrontMatter;
+    lifecycle?: ProjectPlanLifecycleResult;
+}
+interface AppliedEvent extends PlanEventCommit {
     details: PlanEventDetails;
 }
 interface CompletionChild {
@@ -162,38 +172,10 @@ async function advanceParentEpicWhenAllChildrenVerified({
     });
 }
 
-/**
- * Record a Plan Event and persist the resulting Plan Front Matter.
- *
- * @param {Object} opts
- * @param {string} opts.cwd
- * @param {string} opts.planName
- * @param {PlanEvent} opts.event
- * @param {PlanStatus} opts.currentStatus
- * @param {PlanEventDetails} [opts.details]
- * @param {string} [opts.expectedRevision]
- * @param {import("./workflows.ts").PackageWorkflowSelection} [opts.packageSelection]
- * @returns {Promise<import('@runwield/plans').PlanFrontMatter>}
- */
 async function packageEventWorkflow(planName: string, event: PlanEvent) {
-    const selected = await selectedPackage(planName);
-    const workflow = { ...selected.metadata.workflow };
-    if (event === "readiness_passed" || event === "execution_started") {
-        const input = event === "readiness_passed" ? workflow.review : workflow.readiness;
-        if (!input) throw new Error("Current package review/readiness evidence is required.");
-        await assertPackageWorkflowInput(planName, input);
-    }
-    if (event === "hold_reset_to_draft") {
-        workflow.review = undefined;
-        workflow.readiness = undefined;
-    }
-    if (event === "implementation_finished" && workflow.attempt)
-        await assertPackageWorkflowInput(planName, workflow.readiness || workflow.attempt.input);
-    if (event === "epic_integration_passed") workflow.integration = await capturePackageWorkflowInput(planName);
-    if (event === "epic_integration_stale" || event === "epic_integration_failed") workflow.integration = undefined;
-    if (event === "review_approved") workflow.review = await capturePackageWorkflowInput(planName);
-    if (event === "readiness_passed") workflow.readiness = await capturePackageWorkflowInput(planName);
-    return workflow;
+    const owner = currentPackageProject();
+    if (!owner) throw new Error("Package lifecycle requires an admitted Plan owner.");
+    return await projectPlanFiles.forOwner(owner).prepareLifecycleEvidence(planName, currentPackageSelection(), event);
 }
 
 export const MANAGED_LIFECYCLE_DECISIONS = [
@@ -295,7 +277,7 @@ export async function recordManagedExecutionCheckpoint(
     attemptId: string,
     expectedRevision: string,
     checkpoint: ManagedExecutionCheckpoint,
-) {
+): Promise<ProjectPlanLifecycleResult> {
     if (!projects.home.current()) throw new Error("Managed checkpoint requires its personal owner.");
     return await packageWorkflowLocks([planName], async () => {
         const selected = await selectedPackage(planName);
@@ -307,13 +289,18 @@ export async function recordManagedExecutionCheckpoint(
         )
             throw new Error("Managed in-place completion requires its reserved non-Git attempt.");
         const before = await loadPlan(cwd, planName);
-        if (!before || before.revision !== expectedRevision) throw new Error("Plan revision changed.");
-        if (checkpoint.event === "validation_checkpoint_saved")
-            return await updatePackageWorkflowMetadata(
+        if (!before) throw new Error("Plan is unavailable.");
+        if (before.revision !== expectedRevision) throw new StalePlanWriteError(expectedRevision, before.revision);
+        const planId = plans.identity.parse(selected.metadata.planId);
+        if (!planId) throw new Error("Execution checkpoint requires a durable Plan ID.");
+        if (checkpoint.event === "validation_checkpoint_saved") {
+            const revision = await commitPackageWorkflowMetadata(
                 planName,
                 { validationCheckpoint: checkpoint.details.validationCheckpoint },
                 expectedRevision,
             );
+            return { planId, revision };
+        }
         const workflow = await packageEventWorkflow(planName, checkpoint.event);
         const updates = plans.lifecycle.changesFor(checkpoint.event, before.attrs.status, {
             ...checkpoint.details,
@@ -329,116 +316,151 @@ export async function recordManagedExecutionCheckpoint(
                 : {}),
             triageMeta: before.attrs,
         });
-        return await updatePackageWorkflowMetadata(planName, updates, expectedRevision, workflow);
+        const revision = await commitPackageWorkflowMetadata(planName, updates, expectedRevision, workflow);
+        return { planId, revision };
     });
 }
 
-export async function recordPlanEvent({
-    cwd,
-    planName,
-    event,
-    currentStatus,
-    details = {},
-    expectedRevision,
-    expectedPlanId,
-    packageSelection,
-}: RecordPlanEventRequest): Promise<PlanFrontMatter> {
+export async function recordPlanEvent(request: RecordPlanEventRequest): Promise<PlanFrontMatter> {
+    return (await recordPlanEventCommit(request)).attrs;
+}
+
+export async function recordProjectPlanEvent(
+    request: RecordPlanEventRequest & { expectedPlanId: PlanId },
+): Promise<ProjectPlanLifecycleResult> {
+    const { lifecycle } = await recordPlanEventCommit(request, request.expectedPlanId);
+    if (!lifecycle) throw new Error("Lifecycle event did not return its committed Plan revision.");
+    return lifecycle;
+}
+
+function isManagedCheckpointEvent(event: PlanEvent): event is ManagedExecutionCheckpoint["event"] & PlanEvent {
+    return (
+        event === "execution_started" ||
+        event === "execution_failed" ||
+        event === "implementation_finished" ||
+        event === "mechanical_validation_failed" ||
+        event === "mechanical_validation_passed" ||
+        event === "semantic_review_feedback" ||
+        event === "semantic_review_passed" ||
+        event === "validation_passed" ||
+        event === "validation_failed"
+    );
+}
+
+async function mutateManagedLifecycleEvent(
+    cwd: string,
+    planId: PlanId,
+    expectedRevision: string,
+    event: PlanEvent,
+    details: PlanEventDetails,
+) {
+    const command = { operationId: crypto.randomUUID(), planId, expectedRevision };
+    if (isManagedCheckpointEvent(event)) {
+        const {
+            failureReason,
+            executionReport,
+            executionBaselineTree,
+            validationCiAttempts,
+            validationSemanticRounds,
+            mechanicalFailureKind,
+            validationCheckpoint,
+            humanReviewMode,
+            humanReviewDecision,
+            humanReviewedAt,
+        } = details;
+        return await mutateManagedExecutionCheckpoint(
+            cwd,
+            {
+                kind: "execution-checkpoint",
+                ...command,
+                checkpoint: {
+                    event,
+                    details: {
+                        failureReason,
+                        executionReport,
+                        executionBaselineTree,
+                        validationCiAttempts,
+                        validationSemanticRounds,
+                        mechanicalFailureKind,
+                        validationCheckpoint,
+                        humanReviewMode,
+                        humanReviewDecision,
+                        humanReviewedAt,
+                    },
+                },
+            },
+            details.worktreeId,
+        );
+    }
+    if (isManagedLifecycleDecision(event)) {
+        return await mutateManagedPlan(cwd, {
+            kind: "lifecycle-decision",
+            ...command,
+            decision: { event, details: managedLifecycleDetails(details) },
+        });
+    }
+    if (
+        event !== "review_approved" &&
+        event !== "review_feedback" &&
+        event !== "hold_reset_to_draft" &&
+        event !== "readiness_passed" &&
+        event !== "epic_readiness_passed"
+    )
+        throw new Error("Managed lifecycle transition requires matched execution evidence.");
+    return await mutateManagedPlan(cwd, { kind: "record-event", event, ...command });
+}
+
+/** Apply or replay an observed action by ID before looking up current Plan state. */
+export async function applyManagedProjectLifecycleEvent(
+    cwd: string,
+    planId: PlanId,
+    { event, expectedRevision, details = {} }: ApplyBasicProjectPlanEvent,
+): Promise<ProjectPlanLifecycleResult> {
+    return managedCommittedLifecycleResult(
+        planId,
+        await mutateManagedLifecycleEvent(cwd, planId, expectedRevision, event, details),
+    );
+}
+
+async function recordPlanEventCommit(
+    {
+        cwd,
+        planName,
+        event,
+        currentStatus,
+        details = {},
+        expectedRevision,
+        expectedPlanId,
+        packageSelection,
+    }: RecordPlanEventRequest,
+    resultPlanId?: PlanId,
+): Promise<PlanEventCommit> {
+    const commit = async (attrs: PlanFrontMatter): Promise<PlanEventCommit> => {
+        if (resultPlanId === undefined) return { attrs };
+        const saved = await selectedPackage({ planId: resultPlanId });
+        return { attrs, lifecycle: { planId: resultPlanId, revision: packageWorkflowRevision(saved) } };
+    };
     if (managedPlanStoreActive()) {
         return await withManagedProjectConnection(async () => {
-            const readBefore = () =>
-                expectedPlanId ? readManagedActivePlanById(cwd, expectedPlanId) : readManagedPlan(cwd, planName);
-            if (
-                [
-                    "execution_started",
-                    "execution_failed",
-                    "implementation_finished",
-                    "mechanical_validation_failed",
-                    "mechanical_validation_passed",
-                    "semantic_review_feedback",
-                    "semantic_review_passed",
-                    "validation_passed",
-                    "validation_failed",
-                ].includes(event)
-            ) {
-                const before = await readBefore();
-                if (!before?.attrs.planId) throw new Error("Managed Plan is unavailable.");
-                const execution = await readManagedExecution(cwd, before.attrs.planId);
-                if (!execution || (details.worktreeId && details.worktreeId !== execution.attemptId))
-                    throw new Error("Execution checkpoint belongs to another attempt.");
-                const {
-                    failureReason,
-                    executionReport,
-                    executionBaselineTree,
-                    validationCiAttempts,
-                    validationSemanticRounds,
-                    mechanicalFailureKind,
-                    validationCheckpoint,
-                    humanReviewMode,
-                    humanReviewDecision,
-                    humanReviewedAt,
-                } = details;
-                await mutateManagedPlan(cwd, {
-                    kind: "execution-checkpoint",
-                    operationId: crypto.randomUUID(),
-                    planId: before.attrs.planId,
-                    expectedRevision: expectedRevision || before.revision,
-                    attemptId: execution.attemptId,
-                    checkpoint: {
-                        event: event as ManagedExecutionCheckpoint["event"],
-                        details: {
-                            failureReason,
-                            executionReport,
-                            executionBaselineTree,
-                            validationCiAttempts,
-                            validationSemanticRounds,
-                            mechanicalFailureKind,
-                            validationCheckpoint,
-                            humanReviewMode,
-                            humanReviewDecision,
-                            humanReviewedAt,
-                        },
-                    },
-                });
-                const after = await readManagedActivePlanById(cwd, before.attrs.planId);
-                if (!after) throw new Error("Managed Plan is unavailable after its checkpoint.");
-                return after.attrs;
-            }
-            if (isManagedLifecycleDecision(event)) {
-                const before = await readBefore();
-                if (!before?.attrs.planId || (currentStatus && currentStatus !== before.attrs.status))
-                    throw new Error("Plan status changed.");
-                await mutateManagedPlan(cwd, {
-                    kind: "lifecycle-decision",
-                    operationId: crypto.randomUUID(),
-                    planId: before.attrs.planId,
-                    expectedRevision: expectedRevision || before.revision,
-                    decision: { event, details: managedLifecycleDetails(details) },
-                });
-                const after = await readManagedActivePlanById(cwd, before.attrs.planId);
-                if (!after) throw new Error("Lifecycle decision Plan is unavailable.");
-                return after.attrs;
-            }
-            if (
-                event !== "review_approved" &&
-                event !== "review_feedback" &&
-                event !== "hold_reset_to_draft" &&
-                event !== "readiness_passed" &&
-                event !== "epic_readiness_passed"
-            )
-                throw new Error("Managed lifecycle transition requires matched execution evidence.");
-            const before = await readBefore();
-            if (!before?.attrs.planId) throw new Error("Managed Plan is unavailable.");
+            const before = expectedPlanId
+                ? await readManagedActivePlanById(cwd, expectedPlanId)
+                : await readManagedPlan(cwd, planName);
+            const planId = plans.identity.parse(before?.attrs.planId);
+            if (!before || !planId) throw new Error("Managed Plan is unavailable.");
             if (currentStatus && currentStatus !== before.attrs.status) throw new Error("Plan status changed.");
-            await mutateManagedPlan(cwd, {
-                kind: "record-event",
+            const mutation = await mutateManagedLifecycleEvent(
+                cwd,
+                planId,
+                expectedRevision || before.revision,
                 event,
-                operationId: crypto.randomUUID(),
-                planId: before.attrs.planId,
-                expectedRevision: expectedRevision || before.revision,
-            });
-            const after = await readManagedActivePlanById(cwd, before.attrs.planId);
+                details,
+            );
+            const after = await readManagedActivePlanById(cwd, planId);
             if (!after) throw new Error("Managed Plan is unavailable after its event.");
-            return after.attrs;
+            return {
+                attrs: after.attrs,
+                ...(resultPlanId && { lifecycle: managedCommittedLifecycleResult(resultPlanId, mutation) }),
+            };
         });
     }
     const retained = hasRetainedCheckoutSource(cwd);
@@ -447,15 +469,18 @@ export async function recordPlanEvent({
             cwd,
             planName,
             () =>
-                recordPlanEvent({
-                    cwd,
-                    planName,
-                    event,
-                    currentStatus,
-                    details,
-                    expectedRevision,
-                    expectedPlanId,
-                }),
+                recordPlanEventCommit(
+                    {
+                        cwd,
+                        planName,
+                        event,
+                        currentStatus,
+                        details,
+                        expectedRevision,
+                        expectedPlanId,
+                    },
+                    resultPlanId,
+                ),
             expectedPlanId,
         );
     if (!packageSelection && !currentPackageSelection()) packageSelection = await selectPlanAccess(cwd, planName);
@@ -463,7 +488,11 @@ export async function recordPlanEvent({
         return await withPlanAccess(
             cwd,
             packageSelection,
-            () => recordPlanEvent({ cwd, planName, event, currentStatus, details, expectedRevision, expectedPlanId }),
+            () =>
+                recordPlanEventCommit(
+                    { cwd, planName, event, currentStatus, details, expectedRevision, expectedPlanId },
+                    resultPlanId,
+                ),
             planName,
         );
     if (expectedPlanId !== undefined && !retained && currentPackageSelection()?.planId !== expectedPlanId)
@@ -483,20 +512,32 @@ export async function recordPlanEvent({
         return await packageWorkflowLocks([planName], async () => {
             const before = await loadPlan(cwd, planName);
             if (!before) throw new Error("Plan is unavailable.");
-            if (expectedRevision && before.revision !== expectedRevision) throw new Error("Plan revision changed.");
+            if (expectedRevision && before.revision !== expectedRevision)
+                throw new StalePlanWriteError(expectedRevision, before.revision);
             if (currentStatus && before.attrs.status !== currentStatus) throw new Error("Plan status changed.");
             const updates = plans.lifecycle.changesFor(event, before.attrs.status, {
                 ...details,
                 triageMeta: before.attrs,
             });
             const workflow = await packageEventWorkflow(planName, event);
-            return await updatePackageWorkflowMetadata(
+            if (resultPlanId) {
+                const revision = await commitPackageWorkflowMetadata(
+                    planName,
+                    updates,
+                    before.revision,
+                    workflow,
+                    event === "review_approved" ? "approved" : undefined,
+                );
+                return { attrs: { ...before.attrs, ...updates }, lifecycle: { planId: resultPlanId, revision } };
+            }
+            const attrs = await updatePackageWorkflowMetadata(
                 planName,
                 updates,
                 before.revision,
                 workflow,
                 event === "review_approved" ? "approved" : undefined,
             );
+            return { attrs };
         });
     }
     if (currentPackageSelection() && event === "validation_passed") {
@@ -559,13 +600,23 @@ export async function recordPlanEvent({
                 workflow,
                 event === "review_approved" ? "approved" : integrated ? { delivered: integrated } : undefined,
             );
-            return { attrs, details: canonicalDetails };
+            return { ...(await commit(attrs)), details: canonicalDetails };
         }
-        const attrs = await updatePlanFrontMatter(cwd, planName, updates, canonicalDetails.triageMeta, {
-            expectedRevision: beforePlan.revision,
-            expectedPlanId,
-        });
-        return { attrs, details: canonicalDetails };
+        const { attrs, revision } = await updateRetainedPlanFrontMatter(
+            cwd,
+            planName,
+            updates,
+            canonicalDetails.triageMeta,
+            {
+                expectedRevision: beforePlan.revision,
+                expectedPlanId,
+            },
+        );
+        return {
+            attrs,
+            ...(resultPlanId && { lifecycle: { planId: resultPlanId, revision } }),
+            details: canonicalDetails,
+        };
     };
     const run = async () => {
         const transition = await runPlanLifecycleEventTransition({
@@ -591,7 +642,7 @@ export async function recordPlanEvent({
             updatedAttrs: value.attrs,
             details: value.details,
         });
-        return value.attrs;
+        return value;
     };
     try {
         if (event === "validation_passed" || event === "manual_user_verified") {
@@ -711,18 +762,32 @@ export async function recordPlanEvent({
                         }
                     }
 
-                    let childAttrs;
+                    let child;
                     try {
-                        childAttrs = await updatePlanFrontMatter(
-                            cwd,
-                            planName,
-                            childUpdates,
-                            canonicalDetails.triageMeta,
-                            {
-                                expectedRevision: beforePlan.revision,
-                                expectedPlanId,
-                            },
-                        );
+                        const options = { expectedRevision: beforePlan.revision, expectedPlanId };
+                        if (retained && resultPlanId) {
+                            const saved = await updateRetainedPlanFrontMatter(
+                                cwd,
+                                planName,
+                                childUpdates,
+                                canonicalDetails.triageMeta,
+                                options,
+                            );
+                            child = {
+                                attrs: saved.attrs,
+                                lifecycle: { planId: resultPlanId, revision: saved.revision },
+                            };
+                        } else {
+                            child = await commit(
+                                await updatePlanFrontMatter(
+                                    cwd,
+                                    planName,
+                                    childUpdates,
+                                    canonicalDetails.triageMeta,
+                                    options,
+                                ),
+                            );
+                        }
                         if (parentUpdates && lockedParent) {
                             await updatePlanFrontMatter(cwd, parentPlanName, parentUpdates, lockedParent.attrs, {
                                 expectedRevision: lockedParent.revision,
@@ -734,10 +799,9 @@ export async function recordPlanEvent({
                         // of the current child revision does not prove no unmanaged
                         // editor/Git change happened after our write. Leave the
                         // semantic transition journal to drive explicit recovery.
-                        void childAttrs;
                         throw error;
                     }
-                    return { attrs: childAttrs, details: canonicalDetails };
+                    return { ...child, details: canonicalDetails };
                 },
             });
             if (transition.status !== "committed") {
@@ -746,9 +810,7 @@ export async function recordPlanEvent({
                     transition.message || `Plan Lifecycle transition ${event} did not commit for ${planName}.`,
                 );
             }
-            return /** @type {{ attrs: import('@runwield/plans').PlanFrontMatter }} */ (
-                transition.value as AppliedEvent
-            ).attrs;
+            return transition.value as AppliedEvent;
         }
         return await run();
     } catch (error) {

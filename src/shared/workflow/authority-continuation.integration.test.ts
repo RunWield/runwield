@@ -1,4 +1,4 @@
-import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { makeReadOnlyDirectoryFixture } from "../../testing/read-only-directory-fixture.ts";
 import { test } from "node:test";
@@ -15,18 +15,24 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { join } from "node:path";
 
-import { archivePlan, savePlanBodyById } from "../../plan-store/index.ts";
-import { listPlans, loadPlan, loadPlanBodyById, restoreArchivedPlan } from "../testing/plan-query-fixture.ts";
+import { savePlanBodyById } from "../../plan-store/index.ts";
+
+import {
+    archivePlan,
+    listPlans,
+    loadPlan,
+    loadPlanBodyById,
+    restoreArchivedPlan,
+} from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { addEntry, findById, updateEntry } from "../worktree-registry.ts";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import { createPublicationAttempt } from "@runwield/workflow/publication";
 import { findCompletionSiblings, prepareCompletionSiblings } from "../../plan-store/index.ts";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "app.ts": "// app\n" });
@@ -177,7 +183,7 @@ for (const primaryState of ["missing", "malformed"] as const) {
 }
 
 for (const retired of [false, true]) {
-    test(`restoring a ${retired ? "retired" : "live"} execution Plan with a new name keeps its identity and discovery`, async () => {
+    test(`restoring a ${retired ? "retired" : "live"} execution Plan keeps its name, ID, and discovery`, async () => {
         await withProject(async (root, directory) => {
             await createPlan(root);
             const tree = await addTree(root, directory, "current");
@@ -199,69 +205,40 @@ for (const retired of [false, true]) {
             assert(primary);
             await setStatus(tree, "verified");
             await archivePlan(root, "demo");
-            await restoreArchivedPlan(root, "demo", { to: "renamed" });
-            assertEquals(
-                (await listPlans(root)).map((plan) => plan.name),
-                ["renamed"],
-            );
-            const selected = await resolveWorkflowPlanLocation(root, "renamed");
-            assertEquals(selected.plan?.attrs.planId, "demo");
-            assertEquals(selected.documentRoot, tree);
-            assertEquals((await resolvePlanWithPrimaryRecovery(root, "renamed")).plan.attrs.status, "verified");
-            await assertRejects(() => resolvePlanWithPrimaryRecovery(root, "demo"), Error, "now named renamed");
-            await archivePlan(root, "renamed");
-            assertEquals((await listPlans(root)).length, 0);
             await restoreArchivedPlan(root, "demo");
             assertEquals(
                 (await listPlans(root)).map((plan) => plan.name),
-                ["renamed"],
+                ["demo"],
             );
+            const selected = await resolveWorkflowPlanLocation(root, "demo");
+            assertEquals(selected.plan?.attrs.planId, "demo");
+            assertEquals(selected.documentRoot, tree);
+            assertEquals((await resolvePlanWithPrimaryRecovery(root, "demo")).plan.attrs.status, "verified");
+            assertEquals((await findById(root, "current"))?.planName, "demo");
             assertEquals(await fsReadFile(primary.path, "utf8"), primary.markdown);
         });
     });
 }
 
-for (const failure of ["name_collision", "archive_unlink", "publication_started"] as const) {
-    test(`restore rename preserves the archived Plan when ${failure}`, async () => {
-        await withProject(async (root, directory) => {
-            await createPlan(root);
-            const tree = await addTree(root, directory, "current");
-            await setStatus(tree, "verified");
-            await archivePlan(root, "demo");
-            const archivedPath = join(tree, "docs/plans/archived/demo.md");
-            const before = await fsReadFile(archivedPath, "utf8");
-            let restorePermissions: (() => Promise<void>) | undefined;
-            if (failure === "name_collision") {
-                await seedPlan(root, "renamed", "# Different Plan\n", { planId: "other", status: "draft" });
-            } else if (failure === "publication_started") {
-                const head = await git(tree, ["rev-parse", "HEAD"]);
-                await updateEntry(root, "current", {
-                    publication: createPublicationAttempt({
-                        attemptId: "current",
-                        planId: "demo",
-                        planName: "demo",
-                        targetBranch: "main",
-                        executionBranch: "worktree/current",
-                        executionCwd: tree,
-                        publicationRoot: tree,
-                        validatedCommit: head,
-                        targetHeadAtSeal: head,
-                    }),
-                });
-            } else {
-                restorePermissions = await makeReadOnlyDirectoryFixture(join(tree, "docs/plans/archived"));
-            }
-            try {
-                await assertRejects(() => restoreArchivedPlan(root, "demo", { to: "renamed" }));
-                assertEquals(await fsReadFile(archivedPath, "utf8"), before);
-                assertEquals(await loadPlan(tree, "renamed"), null);
-                assertEquals((await findById(root, "current"))?.planName, "demo");
-            } finally {
-                await restorePermissions?.();
-            }
-        });
+test("restore preserves the archived Plan when removing the archived file fails", async () => {
+    await withProject(async (root, directory) => {
+        await createPlan(root);
+        const tree = await addTree(root, directory, "current");
+        await setStatus(tree, "verified");
+        await archivePlan(root, "demo");
+        const archivedPath = join(tree, "docs/plans/archived/demo.md");
+        const before = await fsReadFile(archivedPath, "utf8");
+        const restorePermissions = await makeReadOnlyDirectoryFixture(join(tree, "docs/plans/archived"));
+        try {
+            await assertRejects(() => restoreArchivedPlan(root, "demo"));
+            assertEquals(await fsReadFile(archivedPath, "utf8"), before);
+            await assertRejects(() => fsReadFile(join(tree, "docs/plans/demo.md"), "utf8"), Error, "ENOENT");
+            assertEquals((await findById(root, "current"))?.planName, "demo");
+        } finally {
+            await restorePermissions();
+        }
     });
-}
+});
 
 for (const event of ["manual_user_verified", "validation_passed"] as const) {
     test(`${event} does not finish an Epic while a newer unstarted sibling remains`, async () => {

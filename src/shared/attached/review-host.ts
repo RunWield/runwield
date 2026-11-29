@@ -1,13 +1,13 @@
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { planReviewDocumentRevision, withLocalPlanWorkflow } from "../../plan-store/index.ts";
 import { capturePlanAccess } from "../../plan-store/index.ts";
 import { applyAttachedCodeReviewDecision } from "./code-review-decision.ts";
 /** Process-local browser hosting; the coordinator owns every durable review decision. */
 import { type BrowserPort, SYSTEM_BROWSER_PORT } from "../browser-port.ts";
-import { preparePlanReviewPayload } from "../../ui/review/plan-review.ts";
 import { type ReviewSurface, startCodeReviewSurface, startPlanReviewSurface } from "../../ui/review/review-launcher.ts";
 import type { ReviewConversation, ReviewConversationEvent } from "@runwield/session-runtime/interactions";
 import type { ReviewDecision } from "../../ui/workspace/routes/api/review-handlers.ts";
 import { readStatus, applyAttachedReviewDecision, openAttachedReviewRound } from "./coordinator.ts";
+import type { AttachedReviewPayloadBasis } from "./coordinator.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
 import type { AttachedChatReply, AttachedWorkflowView } from "./operations.ts";
 import { ATTACHED_HOSTS, type AttachedHostId } from "./hosts.ts";
@@ -213,41 +213,46 @@ async function ensureReviewHostedInScope(
             return null;
         }
         const basis = opened.basis;
-        const payload = await preparePlanReviewPayload(basis.planPath, basis.triageMeta ?? undefined);
-        if (payload.planRevision !== basis.review.planRevision) {
-            throw new Error("The Plan changed while opening. Retry status.");
-        }
         const conversation = await conversationFor(projectRoot, workflow, "plan", browser, hostId);
+        const onDecision = (displayed: AttachedReviewPayloadBasis) => async (decision: ReviewDecision) => {
+            try {
+                await applyAttachedReviewDecision(projectRoot, workflow.workflowId, displayed, decision);
+            } catch (error) {
+                const live = hosted.get(workflow.workflowId);
+                if (live?.actionId === displayed.review.actionId) live.stale = true;
+                throw error;
+            }
+        };
         const surface = await startPlanReviewSurface<ReviewDecision>({
             reviewConversation: conversation,
             cwd: basis.documentRoot,
-            plan: payload.planWithFm,
+            plan: basis.displayedMarkdown,
             planPath: basis.planPath,
+            documentRevision: planReviewDocumentRevision(basis.displayedVersion),
             agentLabel: host.agentLabel,
             surfaceId: workflow.workflowId,
             browser,
-            onReviewOpen: async () => {
-                if (hosted.get(workflow.workflowId)?.stale) {
-                    const review = await ensureReviewHosted(projectRoot, workflow, browser, undefined, hostId);
-                    if (!review) {
-                        return new Response(
-                            `The Plan advanced in Core. Return to ${host.displayName} for its current position.`,
-                            {
-                                status: 409,
-                            },
-                        );
-                    }
+            refreshPlanReview: async () => {
+                const current = await openAttachedReviewRound(projectRoot, workflow.workflowId);
+                if (current.kind !== "opened" || current.basis.review.actionId !== basis.review.actionId) {
+                    return new Response(
+                        `The Plan advanced in Core. Return to ${host.displayName} for its current position.`,
+                        { status: 409 },
+                    );
                 }
+                const displayed = current.basis;
+                const live = hosted.get(workflow.workflowId);
+                if (live?.actionId === displayed.review.actionId) live.stale = false;
+                return {
+                    plan: displayed.displayedMarkdown,
+                    planPath: displayed.planPath,
+                    planRevision: displayed.displayedVersion.revision,
+                    documentRevision: planReviewDocumentRevision(displayed.displayedVersion)!,
+                    frontmatter: displayed.attrs,
+                    onDecision: onDecision(displayed),
+                };
             },
-            onDecision: async (decision) => {
-                try {
-                    await applyAttachedReviewDecision(projectRoot, workflow.workflowId, basis, decision);
-                } catch (error) {
-                    const live = hosted.get(workflow.workflowId);
-                    if (live) live.stale = true;
-                    throw error;
-                }
-            },
+            onDecision: onDecision(basis),
         });
         const review: HostedAttachedReview = {
             url: surface.url,

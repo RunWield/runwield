@@ -16,8 +16,8 @@ import { openOwnerCoordinationStore } from "../../shared/owner-coordination/inde
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { getRunWieldSessionDir } from "../../shared/session/root-session.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 import { getSettingsManager } from "../../shared/settings.ts";
+import { readReviewPagePayload } from "../review/review-test-fixture.ts";
 import { createInteractiveTuiComposition, type InteractiveTuiComposition } from "./interactive-tui-composition.ts";
 
 import { createInteractiveCompositionHarness } from "./testing/interactive-composition-fixture.ts";
@@ -194,6 +194,9 @@ test("composed TUI keeps /plan-review reachable during the original browser revi
                 terminal.pressEnter();
                 await terminal.flush();
                 await waitFor(() => urls.length === 1, "original browser review");
+                const reviewUrl = new URL(urls[0]);
+                const { reviewRevision, documentRevision } = await readReviewPagePayload(reviewUrl);
+                assert(documentRevision, "The original browser review must display a document revision.");
 
                 const reviewChanges: string[] = [];
                 const unsubscribe = composition.runtime.subscribeSessionEvents(composition.sessionId, (event) => {
@@ -223,7 +226,6 @@ test("composed TUI keeps /plan-review reachable during the original browser revi
                 assertEquals(urls.length, 1);
                 assertEquals(reviewChanges, []);
                 unsubscribe();
-                const reviewUrl = new URL(urls[0]);
                 const token = reviewUrl.searchParams.get("token") || "";
                 const response = await fetch(
                     new URL(`/api/review/decision?token=${encodeURIComponent(token)}`, reviewUrl.origin),
@@ -233,11 +235,12 @@ test("composed TUI keeps /plan-review reachable during the original browser revi
                         body: JSON.stringify({
                             approved: true,
                             approvalAction: "later",
-                            documentRevision: (await loadPlan(projectRoot, "target"))!.revision,
+                            reviewRevision,
+                            documentRevision,
                         }),
                     },
                 );
-                assertEquals(response.ok, true);
+                assert(response.ok, `Review decision failed (${response.status}) ${await response.text()}`);
                 await waitFor(() => modelTurns > 0, "queued turn after review decision");
             } finally {
                 composition.runtime.cancelSession(composition.sessionId);

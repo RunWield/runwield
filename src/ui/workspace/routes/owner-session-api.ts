@@ -558,6 +558,7 @@ export async function ownerSessionInteractionAnswerApi(ctx: OwnerRouteContext<Ow
                     : null,
             requestId: requireBoundedString(body.requestId, "requestId", 128),
             response: body.response,
+            requirePlanDocumentRevision: true,
         });
         return ownerJson(result, result?.status === "recovery_required" ? 409 : 202);
     } catch (error) {

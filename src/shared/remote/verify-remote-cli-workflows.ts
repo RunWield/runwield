@@ -13,6 +13,7 @@ import process from "node:process";
 import { readPinnedBunVersion } from "../../../scripts/check-bun-runtime.ts";
 import { Terminal } from "@xterm/headless";
 import type { FileSessionManifest } from "../session/file-session-store-types.ts";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 interface DriverStart {
     root: string;
@@ -122,11 +123,14 @@ async function approve(url: string, plan = false): Promise<void> {
     const page = new URL(url);
     const token = page.searchParams.get("token");
     ok(token);
+    const { documentRevision, reviewRevision } = await readReviewPagePayload(page);
     const decision = new URL("/api/review/decision", page);
     const response = await fetch(decision, {
         method: "POST",
         headers: { "content-type": "application/json", "x-runwield-review-token": token },
         body: JSON.stringify({
+            documentRevision,
+            reviewRevision,
             approved: true,
             ...(plan
                 ? { approvalAction: "run", executionAgent: "engineer", collaborationRecommendation: "autonomous" }

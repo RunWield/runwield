@@ -374,15 +374,30 @@ reviewLauncherTest("reloading Code Review recomputes the proposed branch patch",
         targetBranch: "target",
         browser: recordingBrowser(false),
     });
+    const loadReview = async () => {
+        const response = await fetch(server.url);
+        const html = await response.text();
+        const embedded = html.match(/<script[^>]*data-code-review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1] || "{}";
+        return { response, html, payload: JSON.parse(embedded) };
+    };
+    const reviewUrl = new URL(server.url);
+    const approve = (reviewRevision: number) =>
+        fetch(new URL(`/api/review/feedback${reviewUrl.search}`, reviewUrl), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ approved: true, reviewRevision }),
+        });
+    const original = await loadReview();
+    assertStringIncludes(original.payload.rawPatch, "+export const label = 'first';");
     await runGit(projectRoot, ["add", "review.ts"]);
     await runGit(projectRoot, ["commit", "-m", "advance target"]);
     await runGit(projectRoot, ["update-ref", "refs/heads/target", "HEAD"]);
     await fsWriteFile(`${projectRoot}/review.ts`, "export const label = 'second';\n");
+    const rejectedBeforeReload = await approve(original.payload.reviewRevision);
+    assertEquals(rejectedBeforeReload.status, 409);
+    assertStringIncludes(await rejectedBeforeReload.text(), "The diff changed");
     const expectedPatch = await getWorktreeReviewDiff(projectRoot, "target");
-    const response = await fetch(server.url);
-    const html = await response.text();
-    const embedded = html.match(/<script[^>]*data-code-review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1] || "{}";
-    const payload = JSON.parse(embedded);
+    const { response, html, payload } = await loadReview();
 
     assertEquals(response.status, 200);
     assertEquals(payload.rawPatch, expectedPatch);
@@ -392,22 +407,24 @@ reviewLauncherTest("reloading Code Review recomputes the proposed branch patch",
     assertEquals(html.includes("stale patch"), false);
     assertEquals(html.includes("targetBranch"), false);
     assertEquals(html.includes(projectRoot), false);
+    assertEquals((await approve(original.payload.reviewRevision)).status, 409);
+    assertEquals((await loadReview()).payload.reviewRevision, payload.reviewRevision);
 
     const indexPath = `${projectRoot}/.git/index`;
     const savedIndexPath = `${projectRoot}/.git/index.saved`;
     await fsRename(indexPath, savedIndexPath);
     await fsMkdir(indexPath);
     try {
-        const fallbackResponse = await fetch(server.url);
-        const fallbackHtml = await fallbackResponse.text();
-        const fallbackEmbedded =
-            fallbackHtml.match(/<script[^>]*data-code-review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1] || "{}";
-        assertEquals(fallbackResponse.status, 200);
-        assertEquals(JSON.parse(fallbackEmbedded).rawPatch, "stale patch");
+        const unavailable = await loadReview();
+        assertEquals(unavailable.response.status, 500);
+        assertStringIncludes(unavailable.html, "The current diff is unavailable");
+        assertEquals((await approve(payload.reviewRevision)).status, 409);
     } finally {
         await fsRmdir(indexPath);
         await fsRename(savedIndexPath, indexPath);
     }
+    assertEquals((await approve(payload.reviewRevision)).status, 200);
+    assertEquals((await server.waitForDecision()).approved, true);
 
     const unrelatedRoot = await fsMkdtemp(join(tmpdir(), "runwield-unrelated-review-target-"));
     try {
@@ -445,6 +462,9 @@ reviewLauncherTest("TUI Code Review interaction keeps planTitle through the real
                         assertStringIncludes(html, '"planTitle":"Readable Plan Title"');
                         assertStringIncludes(html, '"autoStart":true');
                         assertStringIncludes(html, '"untrackedFiles":["change.ts"]');
+                        const embedded =
+                            html.match(/<script[^>]*data-code-review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1] || "{}";
+                        const { reviewRevision } = JSON.parse(embedded);
                         const response = await fetch(
                             `${new URL(url).origin}/api/review/deny?token=${encodeURIComponent(token)}`,
                             {
@@ -453,7 +473,7 @@ reviewLauncherTest("TUI Code Review interaction keeps planTitle through the real
                                     "content-type": "application/json",
                                     "x-runwield-review-token": token,
                                 },
-                                body: JSON.stringify({ feedback: "Not yet.", reviewRevision: 0 }),
+                                body: JSON.stringify({ feedback: "Not yet.", reviewRevision }),
                             },
                         );
                         assertEquals(response.status, 200);

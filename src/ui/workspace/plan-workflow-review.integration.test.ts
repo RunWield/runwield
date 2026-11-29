@@ -1,10 +1,10 @@
-import { holdPlanFixtureCatalogLock } from "../../shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, holdPlanFixtureCatalogLock } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import type { FileSessionGeneration } from "../../shared/session/file-session-store-types.ts";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import { readFile as fsReadFile, rm as fsRm, stat as fsStat } from "node:fs/promises";
 import { test } from "node:test";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -22,7 +22,7 @@ import { loadOwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import { ownerSessionPlanWorkflowApi } from "./routes/owner-session-api.ts";
 
 interface PlanReviewReference {
-    expectedStatus: string | null;
+    planId: string;
     expectedRevision: string | null;
 }
 interface PlanReviewRequest extends Pick<RuntimeInteractionRequest, "prompt"> {
@@ -126,7 +126,7 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                         assertExists(interaction);
                         const plan = await loadPlan(root, "saved-plan");
                         assertEquals(plan?.attrs.status, "ready_for_work");
-                        assertEquals(interaction.request.planReview.expectedStatus, "ready_for_work");
+                        assertEquals(interaction.request.planReview.planId, plan?.attrs.planId);
                         assertExists(interaction.request.planReview.expectedRevision);
                         // A live review must not wait for board/catalog work elsewhere in the process.
                         const locked = Promise.withResolvers<void>();
@@ -155,6 +155,15 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                             await holdCatalog;
                         }
 
+                        const review = await service.getLivePlanReview({
+                            projectId: project.projectId,
+                            operationId: started.operationId,
+                            interactionId: interaction.interactionId,
+                            runwieldSessionId: managed.runwieldSessionId,
+                            planId: "saved-plan-id",
+                        });
+                        const documentRevision = review?.request.planReview?.documentRevision;
+                        assertExists(documentRevision);
                         const decision = await service.answerInteraction({
                             projectId: project.projectId,
                             operationId: started.operationId,
@@ -162,6 +171,7 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                             runwieldSessionId: managed.runwieldSessionId,
                             requestId: crypto.randomUUID(),
                             response: {
+                                documentRevision,
                                 approved: true,
                                 approvalAction,
                                 executionAgent: "engineer",

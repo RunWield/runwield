@@ -167,7 +167,7 @@ Implement approved work, inspect the evidence, and distinguish successful checks
 - Force archive other safe statuses when explicitly requested.
 - Bulk archive active plans by exact status with `wld plans archive --all --status <status>`.
 - List archived plans with `wld plans archive`.
-- Restore archived plans with `wld plans archive restore <name-or-id>`.
+- Restore archived Plans with `wld plans archive restore <name-or-id>` and keep their saved names and IDs.
 - Refuse unsafe archive and restore operations that would overwrite or lose recoverable state.
 
 ## Workspace and Sessions

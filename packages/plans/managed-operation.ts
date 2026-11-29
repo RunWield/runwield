@@ -15,6 +15,7 @@ import {
 } from "./project-store-wire.ts";
 import type { CreateProjectPlan, CreateProjectWorkRecord, PackageWorkflowInput, ReviseProjectPlan } from "./store.ts";
 import { operationDigest } from "./operation-receipts.ts";
+import type { PlanEventDetails } from "./lifecycle.ts";
 import { isPlanId, type PlanId } from "@runwield/plan-storage-format";
 
 /** The server admits the launch target. The local journal may use another checkout of that repository. */
@@ -244,6 +245,57 @@ async function pendingOperationFiles(directory: string) {
     return entries
         .filter((entry) => entry.isFile() && /^managed-operation-[a-f0-9]{64}\.json$/.test(entry.name))
         .map((entry) => join(directory, entry.name));
+}
+
+interface RetainedExecutionCheckpoint extends ManagedMutation {
+    kind: "execution-checkpoint";
+    planId: string;
+    expectedRevision: string;
+    attemptId: string;
+    checkpoint: { event: string; details: PlanEventDetails };
+}
+
+/** Recover an implicitly selected execution attempt from the exact journaled checkpoint. */
+export async function findRetainedManagedExecutionCheckpointAttempt(
+    cwd: string,
+    binding: ProjectStoreBinding,
+    checkout: ProjectIdentity,
+    request: Omit<RetainedExecutionCheckpoint, "attemptId">,
+): Promise<string | undefined> {
+    const layout = await managedOperationLayout(cwd, binding, checkout);
+    const directory = join(layout.selected.transitionJournalsDir, "managed-operations");
+    let attemptId: string | undefined;
+    const checkpoint = JSON.stringify(request.checkpoint);
+    for (const path of await pendingOperationFiles(directory)) {
+        const prior: RetainedManagedCommand<RetainedExecutionCheckpoint> | undefined = await readFile(path, "utf8")
+            .then((contents) => JSON.parse(contents))
+            .catch((error) => {
+                if (
+                    error instanceof SyntaxError ||
+                    (error instanceof Error && "code" in error && error.code === "ENOENT")
+                )
+                    return undefined;
+                throw error;
+            });
+        if (
+            !prior?.binding ||
+            prior.command?.kind !== request.kind ||
+            prior.command.planId !== request.planId ||
+            prior.command.expectedRevision !== request.expectedRevision ||
+            !sameProjectStoreBinding(prior.binding, binding) ||
+            JSON.stringify(prior.command.checkpoint) !== checkpoint
+        )
+            continue;
+        validateRetainedManagedCommand(prior);
+        if (
+            !prior.command.attemptId ||
+            basename(path) !== `managed-operation-${managedOperationKey(binding, prior.command, "explicit")}.json`
+        )
+            throw new Error("Managed checkpoint intent changed.");
+        if (attemptId !== undefined) throw new Error("More than one retained operation matches this checkpoint.");
+        attemptId = prior.command.attemptId;
+    }
+    return attemptId;
 }
 
 async function findLegacyShareJournal(

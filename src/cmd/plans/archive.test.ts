@@ -5,8 +5,9 @@ import { relative } from "node:path";
 import { mkdir as fsMkdir, readdir as fsReaddir, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
-import { archivePlan } from "../../plan-store/index.ts";
+
 import {
+    archivePlan,
     listFixturePlanHistory,
     readFixtureMilestone,
     restoreFixtureMilestone,
@@ -118,11 +119,22 @@ archiveTest("archive command restores archived Plans through the real transactio
     await archivePlan(projectRoot, "done", { reason: "done" });
     const archived = await loadArchivedPlan(projectRoot, "done");
 
-    const logs = await captureLogs(() => runPlansArchiveCommand(["restore", "done-id", "--to", "done-restored"]));
+    for (const rename of [["--to", "done-restored"], ["--to=done-restored"], ["--to"]]) {
+        await assertRejects(
+            () => runPlansArchiveCommand(["restore", "done-id", ...rename]),
+            Error,
+            "Archive restore keeps the saved Plan name and ID",
+        );
+        assertEquals(await loadArchivedPlan(projectRoot, "done"), archived);
+        assertEquals(await listPlans(projectRoot), []);
+    }
+
+    const logs = await captureLogs(() => runPlansArchiveCommand(["restore", "done-id"]));
 
     assertEquals(await loadArchivedPlan(projectRoot, "done"), null);
-    const restored = await loadPlan(projectRoot, "done-restored");
+    const restored = await loadPlan(projectRoot, "done");
     assertEquals(restored?.body, "# Done\n\nPreserved.");
+    assertEquals(restored?.attrs.planId, "done-id");
     assertEquals(restored?.attrs.restoredFromPath, archived?.path);
     assertEquals(
         logs.some((line) => line.includes(`Restored done-id to ${relative(projectRoot, restored!.path)}`)),
@@ -193,6 +205,7 @@ archiveTest("archive command validates its argument combinations before filesyst
 
     const logs = await captureLogs(() => runPlansArchiveCommand(["--help"]));
     assertStringIncludes(logs.join("\n"), "plans archive restore");
+    assertEquals(logs.join("\n").includes("--to"), false);
 });
 
 archiveTest(
@@ -212,7 +225,8 @@ archiveTest(
 archiveTest(
     "renamed Epics retain readable archived versions and keep their new name after content restore",
     async ({ projectRoot }) => {
-        const { authorLocalPlan, recordPlanEvent, renamePlan } = await import("../../plan-store/index.ts");
+        const { authorLocalPlan, renamePlan } = await import("../../plan-store/index.ts");
+        const { recordPlanEvent } = await import("../../shared/testing/plan-state-fixture.ts");
         await authorLocalPlan(projectRoot, {
             planName: "original",
             contextMarkdown: "# Epic\n",

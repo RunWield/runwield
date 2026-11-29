@@ -19,6 +19,7 @@ export interface WorkflowLocation {
 /** Carries the host session and collaboration preferences into execution. */
 export interface StartWorkflowOptions {
     hostedSession?: ExecutionStartOptions["hostedSession"];
+    expectedRevision?: string;
     collaborationStyle?: "autonomous" | "pair";
     collaborationRecommendation?: "autonomous" | "pair";
 }

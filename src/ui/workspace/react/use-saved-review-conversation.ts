@@ -20,6 +20,7 @@ interface SavedReviewStatus {
     untrackedFiles: string[];
 }
 export interface SavedReviewSnapshot {
+    documentRevision?: string;
     turns: SavedReviewTurn[];
     events: SavedReviewEvent[];
     pending: boolean;

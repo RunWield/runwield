@@ -38,6 +38,7 @@ export type WorkflowDecisionReason =
 export interface WorkflowDecisionPayload {
     planName?: string;
     triageMeta?: Partial<PlanFrontMatter>;
+    approval?: PlanWrittenEventPayload["approval"];
     reviewFeedback?: string;
     reviewImages?: PlanWrittenEventPayload["images"];
     agentName?: string;
@@ -102,6 +103,7 @@ export function decidePostPlanning(
             planName: planOutcome.planName,
             triageMeta: planOutcome.triageMeta || fallbackTriageMeta || {},
         };
+        if (planOutcome.approval) payload.approval = planOutcome.approval;
         if (planOutcome.feedback) payload.reviewFeedback = planOutcome.feedback;
         if (planOutcome.images?.length) payload.reviewImages = planOutcome.images;
         return decision("execute_plan", payload);

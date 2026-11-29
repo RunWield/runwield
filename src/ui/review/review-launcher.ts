@@ -7,7 +7,7 @@ import process from "node:process";
  * Hosts human Plan, code, and artifact review surfaces in Workspace.
  */
 
-import type { SequenceReviewDocument } from "../../plan-store/index.ts";
+import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { startReviewWorkspaceServer } from "../../review-workspace-server.ts";
 import { parsePlanFrontMatter, resolvePlanExecutionPolicy, type PlanExecutionPolicy } from "@runwield/plans/format";
 import type { PlanFrontMatter } from "@runwield/plans";
@@ -34,13 +34,15 @@ interface ReviewSurfaceServer<TDecision> {
     beginReviewRound?(options: {
         reviewPayload: PlanReviewPayload | CodeReviewPayload;
         reviewConversation?: ReviewConversation;
+        readCodeReviewPatch?(): Promise<string>;
         onDecision?: ReviewDecisionSink;
         onReviewOpen?(): Promise<void | Response>;
+        refreshPlanReview?: Parameters<typeof startReviewWorkspaceServer>[0]["refreshPlanReview"];
     }): void;
 }
 
 interface PlanReviewPayload {
-    sequenceDocuments?: SequenceReviewDocument[];
+    sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
     plan: string;
     planPath?: string;
     previousPlan?: string;
@@ -64,7 +66,9 @@ interface PlanReviewSurfaceOptions {
     surfaceId?: string;
     onReviewOpen?(): Promise<void | Response>;
     onDecision?: ReviewDecisionSink;
-    sequenceDocuments?: SequenceReviewDocument[];
+    documentRevision?: string;
+    refreshPlanReview?(): Promise<PlanReviewSurfaceContent | Response>;
+    sequenceDocuments?: SequenceReviewPresentation[];
     cwd: string;
     plan: string;
     planPath?: string;
@@ -77,6 +81,16 @@ interface PlanReviewSurfaceOptions {
     onOutput?(output: ReviewServerOutput): void;
     onSurfaceReady?(surface: ReviewSurfaceReady): void;
     signal?: AbortSignal;
+}
+
+interface PlanReviewSurfaceContent {
+    plan: string;
+    planPath: string;
+    planRevision: string;
+    documentRevision: string;
+    frontmatter: PlanFrontMatter;
+    sequenceDocuments?: SequenceReviewPresentation[];
+    onDecision: ReviewDecisionSink;
 }
 
 interface ArtifactReadSurfaceOptions {
@@ -122,6 +136,7 @@ interface CodeReviewSurfaceOptions {
     onDecision?: ReviewDecisionSink;
     onReviewOpen?(): Promise<void | Response>;
     rawPatch: string;
+    readCodeReviewPatch?(): Promise<string>;
     gitRef: string;
     agentCwd: string;
     targetBranch?: string;
@@ -336,6 +351,8 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
     onDecision,
     surfaceId,
     onReviewOpen,
+    documentRevision,
+    refreshPlanReview,
 }: PlanReviewSurfaceOptions): Promise<ReviewSurface<TDecision>> {
     if (!cwd) throw new Error("startPlanReviewSurface: cwd is required");
     const presentation = await readPlanReviewPresentation();
@@ -344,7 +361,7 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
     const executionPolicy = policy.ok ? policy.policy : undefined;
     const resolvedAgentLabel = agentLabel || reviewConversation?.agentLabel || "Planner";
     const reviewPayload = {
-        sequenceDocuments,
+        sequenceDocuments: sequenceDocuments?.map(({ body: _body, ...document }) => document),
         plan,
         planPath,
         ...(previousPlan && { previousPlan }),
@@ -357,12 +374,37 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
                   documentRevision: presentation.documentRevision,
               }
             : {}),
+        ...(documentRevision && { documentRevision }),
         ...(executionPolicy && { executionPolicy }),
         ...((agentLabel || reviewConversation) && { agentLabel: resolvedAgentLabel }),
         ...(reviewConversation && { conversationStatusUrl: "/api/review/conversation" }),
         ...(reviewConversation?.turns && { savedConversation: true }),
         ...(surfaceId && { reviewRevisionUrl: "/api/review/revision", reviewRevision: 0 }),
     };
+    const refresh =
+        refreshPlanReview &&
+        (async () => {
+            const source = await refreshPlanReview();
+            if (source instanceof Response) return source;
+            const currentPresentation = presentation && (await readPlanReviewPresentation(presentation.planId));
+            const policy = resolvePlanExecutionPolicy(source.frontmatter);
+            return {
+                onDecision: source.onDecision,
+                payload: {
+                    plan: source.plan,
+                    planPath: source.planPath,
+                    documentRevision: source.documentRevision,
+                    classification: source.frontmatter.classification,
+                    frontmatter: source.frontmatter,
+                    executionPolicy: policy.ok ? policy.policy : undefined,
+                    sequenceDocuments: source.sequenceDocuments?.map(({ body: _body, ...document }) => document),
+                    linkedFiles:
+                        currentPresentation?.documentRevision === source.planRevision
+                            ? currentPresentation?.linkedFiles
+                            : undefined,
+                },
+            };
+        });
     const externalDecision = onDecision;
     if (presentation && !externalDecision)
         onDecision = async (decision) => {
@@ -374,7 +416,13 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
     const existing = reuseId ? activePlanReviewConversations.get(reuseId) : null;
     if (reuseId && existing?.server.beginReviewRound) {
         const conversationId = reuseId;
-        existing.server.beginReviewRound({ reviewPayload, reviewConversation, onDecision, onReviewOpen });
+        existing.server.beginReviewRound({
+            reviewPayload,
+            reviewConversation,
+            onDecision,
+            onReviewOpen,
+            refreshPlanReview: refresh,
+        });
         onSurfaceReady?.({ url: existing.pageUrl, opened: false });
         return {
             url: existing.pageUrl,
@@ -394,6 +442,7 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
         reviewConversation,
         onDecision,
         onReviewOpen,
+        refreshPlanReview: refresh,
         onOutput,
         signal,
     });
@@ -454,6 +503,7 @@ export async function startArtifactReadSurface<TDecision = ReviewDecisionValue>(
 export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
     standaloneReview,
     rawPatch,
+    readCodeReviewPatch,
     gitRef,
     agentCwd,
     targetBranch,
@@ -501,7 +551,13 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
     const existing = reuseId ? activeCodeReviewConversations.get(reuseId) : null;
     if (reuseId && existing?.server.beginReviewRound) {
         const conversationId = reuseId;
-        existing.server.beginReviewRound({ reviewPayload, reviewConversation, onDecision, onReviewOpen });
+        existing.server.beginReviewRound({
+            reviewPayload,
+            reviewConversation,
+            readCodeReviewPatch,
+            onDecision,
+            onReviewOpen,
+        });
         onSurfaceReady?.({ url: existing.pageUrl, opened: false });
         return {
             url: existing.pageUrl,
@@ -518,6 +574,7 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
         token,
         reviewPayload,
         reviewType: "code",
+        readCodeReviewPatch,
         reviewConversation,
         onDecision,
         onReviewOpen,

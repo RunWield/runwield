@@ -114,6 +114,7 @@ test("owner Plan review command opens a saved review through the authorized rout
                                 runwieldSessionId: fixture.session.runwieldSessionId,
                                 requestId: "approve-later",
                                 response: {
+                                    documentRevision: review.planReview.documentRevision,
                                     approved: true,
                                     approvalAction: "later",
                                     executionAgent: "engineer",

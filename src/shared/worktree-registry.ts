@@ -537,45 +537,6 @@ export async function renamePlanningWorktreePlan(
 }
 
 /**
- * Rename a restored document without changing its stable Plan or attempt identity.
- * Ordinary registry updates cannot rename an attempt. Only the archive transaction,
- * holding the document/catalog locks, may move this address. Publication receipts
- * bind the original path and must never be renamed underneath a pending publication.
- */
-export async function renameRestoredPlanEntry(projectRoot: string, id: string, expectedName: string, nextName: string) {
-    return await withWorktreeRegistryLock(projectRoot, async () => {
-        const entries = await readRegistry(projectRoot);
-        const entry = entries.find((candidate) => candidate.id === id);
-        if (!entry || entry.planName !== expectedName) {
-            throw new Error(
-                "The Plan location changed while restoring it. Its archived copy has been preserved; retry the restore.",
-            );
-        }
-        if (entry.publication) {
-            throw new Error(
-                `Restore this Plan without --to first. Its saved publication uses ${expectedName}; finish publishing before renaming it.`,
-            );
-        }
-        if (
-            entries.some(
-                (candidate) =>
-                    candidate.id !== id &&
-                    candidate.planName === nextName &&
-                    isNonterminalWorktreeStatus(candidate.status),
-            )
-        ) {
-            throw new Error(
-                `Another execution already uses the Plan name ${nextName}. Choose a different restore name.`,
-            );
-        }
-        entry.planName = nextName;
-        entry.updatedAt = new Date().toISOString();
-        await writeRegistry(entries);
-        return entry;
-    });
-}
-
-/**
  * Compare-and-swap the durable publication authority for one execution attempt.
  * A stale process cannot overwrite a phase another process has already proven.
  * @param expected null creates the first record. A snapshot also binds the write to its sealed candidate.
@@ -948,7 +909,14 @@ export async function readPlanActionWorktreeEvidence(
     }
     const integrityIssue = inspected.integrityIssues[0];
     if (integrityIssue) {
-        return { kind: "ambiguous", message: integrityIssue.message, entryIds: integrityIssue.ids };
+        return {
+            kind: "ambiguous",
+            message:
+                integrityIssue.kind === "duplicate_live_attempt"
+                    ? "RunWield found more than one unfinished worktree attempt and could not verify which one holds the saved Plan."
+                    : integrityIssue.message,
+            entryIds: integrityIssue.ids,
+        };
     }
     const entries = inspected.entries.filter((entry) => entry.planId === planId);
     const live = entries.filter((entry) => entry.status !== "planning" && isNonterminalWorktreeStatus(entry.status));

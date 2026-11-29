@@ -1,5 +1,5 @@
 /** Owner-private receipt recovery. The package catalog lock protects both intent and effect. */
-import type { ManualQaSectionAppend } from "./store.ts";
+import type { ManualQaSectionAppend, ProjectPlanDocument } from "./store.ts";
 import type { ProjectStoreIdentity } from "@runwield/projects";
 import { localPackageLayout } from "./package-files.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -7,6 +7,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, lstatSync } from "node:fs";
 import { dirname, join, relative, isAbsolute } from "node:path";
 import { writeJsonAtomically, writeTextAtomically, syncParentDirectory } from "@runwield/resources/fs";
+
+export class OperationRequestConflictError extends Error {}
 
 export interface OperationOutcome {
     operationId: string;
@@ -24,6 +26,8 @@ interface Receipt {
     operationId: string;
     digest: string;
     planId: string;
+    registrationPending?: true;
+    lifecycleDocumentDigest?: string;
     outcome: OperationOutcome;
 }
 interface Effect {
@@ -40,6 +44,7 @@ interface OperationScope {
     directory: string;
     receipt: Receipt;
     settlementRequired: boolean;
+    lifecycleCommitRequired: boolean;
 }
 const operations = new AsyncLocalStorage<OperationScope>();
 interface JsonFields {
@@ -91,6 +96,9 @@ function readReceipt(directory: string, id: string): Receipt | null {
         receipt.outcome.operationId !== id ||
         !/^[a-f0-9]{64}$/.test(receipt.digest) ||
         !["unstarted", "completed", "pending"].includes(receipt.outcome.status) ||
+        (receipt.registrationPending !== undefined &&
+            (receipt.registrationPending !== true || receipt.outcome.status !== "unstarted")) ||
+        (receipt.lifecycleDocumentDigest !== undefined && !/^[a-f0-9]{64}$/.test(receipt.lifecycleDocumentDigest)) ||
         (receipt.outcome.status === "completed" && !/^[a-f0-9]{64}$/.test(receipt.outcome.revision || "")) ||
         (receipt.outcome.qaStatus !== undefined &&
             !["recorded", "already_present"].includes(receipt.outcome.qaStatus)) ||
@@ -115,7 +123,7 @@ export function recoverOperationEffect(directory: string, plans: string): void {
         throw new Error("Operation effect evidence is corrupt.");
     assertSafePath(plans, effect.path);
     const retained = readReceipt(directory, effect.receipt.operationId);
-    if (!retained || retained.digest !== effect.receipt.digest)
+    if (!retained || retained.registrationPending || retained.digest !== effect.receipt.digest)
         throw new Error("Operation identity evidence is unavailable.");
     const metadataPath = effect.identityPath || join(dirname(effect.path), "plan.wld.json");
     assertSafePath(plans, metadataPath);
@@ -133,6 +141,8 @@ export function recoverOperationEffect(directory: string, plans: string): void {
     }
     if (observed !== effect.beforeHash && observed !== effect.afterHash)
         throw new Error("Operation effect conflicts with the owner document; recovery remains pending.");
+    // Older effects retain the original document hash. Verify that evidence before recovering them.
+    if (effect.receipt.lifecycleDocumentDigest) verifyLegacyLifecycleDocument(directory, effect.receipt);
     if (observed === effect.beforeHash) writeTextAtomically(effect.path, effect.after);
     writeJsonAtomically(receiptPath(directory, retained.operationId), effect.receipt);
     unlinkSync(path);
@@ -154,24 +164,28 @@ export function commitOperationEffect(
     const receipt = readReceipt(scope.directory, scope.receipt.operationId);
     if (
         !receipt ||
+        receipt.registrationPending ||
         receipt.digest !== scope.receipt.digest ||
         (receipt.outcome.status !== "unstarted" && !(scope.settlementRequired && receipt.outcome.status === "pending"))
     )
         throw new Error("Operation cannot commit another effect.");
+    const identity: { planId: string } = JSON.parse(identityPath === path ? after : readFileSync(identityPath, "utf8"));
+    if (!identity.planId) throw new Error("Operation effect has no Plan identity.");
+    if (scope.lifecycleCommitRequired && identity.planId !== receipt.planId)
+        throw new Error("Lifecycle effect belongs to a different Plan.");
     const completed: Receipt = {
         ...receipt,
         outcome: {
             operationId: receipt.operationId,
             status: scope.settlementRequired ? "pending" : "completed",
             revision,
+            ...(scope.lifecycleCommitRequired ? { planId: receipt.planId } : {}),
             ...(recordId ? { recordId } : {}),
             ...(snapshot
                 ? { snapshotId: snapshot.inputId, snapshotDigest: snapshot.digest, attemptId: snapshot.attemptId }
                 : {}),
         },
     };
-    const identity: { planId: string } = JSON.parse(identityPath === path ? after : readFileSync(identityPath, "utf8"));
-    if (!identity.planId) throw new Error("Operation effect has no Plan identity.");
     const effect: Effect = {
         version: 1,
         identityPath,
@@ -192,10 +206,21 @@ export function commitOperationEffect(
     return true;
 }
 
-export function inspectOperationReceipt(directory: string, id: string, planId?: string): OperationOutcome {
+export function inspectOperationReceipt(
+    directory: string,
+    id: string,
+    planId?: string,
+    digest?: string,
+): OperationOutcome {
     try {
         const receipt = readReceipt(directory, id);
-        if (!receipt || (planId && receipt.planId !== planId)) return { operationId: id, status: "unavailable" };
+        if (
+            !receipt ||
+            receipt.registrationPending ||
+            (planId && receipt.planId !== planId) ||
+            (digest && receipt.digest !== digest)
+        )
+            return { operationId: id, status: "unavailable" };
         const reservation = join(directory, "operation-identities", `${id}.json`);
         assertSafePath(directory, reservation);
         const reserved: { digest: string } = JSON.parse(readFileSync(reservation, "utf8"));
@@ -214,8 +239,9 @@ export async function runReceiptedOperation(
     planId: string,
     action: (recovering: boolean) => Promise<OperationResult>,
     settlementRequired = false,
+    result?: "lifecycle-commit",
 ): Promise<OperationOutcome> {
-    return await runOperation(directory, operationId, digest, planId, action, settlementRequired);
+    return await runOperation(directory, operationId, digest, planId, action, settlementRequired, result);
 }
 
 /** Authoring chooses a Plan identity only for new creation, under the owner's catalog lock. */
@@ -244,6 +270,7 @@ async function runOperation(
     target: string | AuthoringIdentity,
     action: (recovering: boolean, planId: string) => Promise<OperationResult>,
     settlementRequired = false,
+    result?: "lifecycle-commit",
 ): Promise<OperationOutcome> {
     const authoring = typeof target !== "string";
     const planId = authoring ? target.existingPlanId : target;
@@ -251,34 +278,52 @@ async function runOperation(
     assertSafePath(directory, reservation);
     const prior = readReceipt(directory, operationId);
     if (prior && (prior.digest !== digest || (planId !== undefined && prior.planId !== planId)))
-        throw new Error("Operation ID was already bound to a different request.");
+        throw new OperationRequestConflictError("Operation ID was already bound to a different request.");
     const reserved = existsSync(reservation);
     if (reserved) {
         const retained: { digest: string } = JSON.parse(readFileSync(reservation, "utf8"));
-        if (retained.digest !== digest) throw new Error("Operation ID was already bound to a different request.");
+        if (retained.digest !== digest)
+            throw new OperationRequestConflictError("Operation ID was already bound to a different request.");
         if (!prior) throw new Error("Reserved operation evidence is unavailable.");
-    } else {
-        if (prior && (!authoring || prior.outcome.status !== "unstarted"))
-            throw new Error("Operation reservation evidence is unavailable.");
-        if (!authoring) writeJsonAtomically(reservation, { digest });
+    } else if (prior && !prior.registrationPending && (!authoring || prior.outcome.status !== "unstarted"))
+        throw new Error("Operation reservation evidence is unavailable.");
+    if (prior?.outcome.status === "completed") {
+        if (result === "lifecycle-commit") {
+            if (prior.outcome.planId !== undefined && prior.outcome.planId !== prior.planId)
+                throw new Error("Lifecycle receipt belongs to a different Plan.");
+            return { operationId, status: "completed", planId: prior.planId, revision: prior.outcome.revision };
+        }
+        return prior.outcome;
     }
-    if (prior?.outcome.status === "completed") return prior.outcome;
     if (prior && prior.outcome.status !== "unstarted" && !settlementRequired) return prior.outcome;
-    const receipt: Receipt = prior || {
-        version: 1,
-        operationId,
-        digest,
-        planId: planId ?? randomUUID(),
-        outcome: { operationId, status: settlementRequired ? "pending" : "unstarted" },
-    };
-    // Authoring retains the chosen identity first so an interrupted request can restore its guard.
-    if (!prior) writeJsonAtomically(receiptPath(directory, operationId), receipt);
-    if (authoring && !reserved) writeJsonAtomically(reservation, { digest });
-    const observed = await operations.run({ directory, receipt, settlementRequired }, () =>
-        action(Boolean(prior), receipt.planId),
+    const recovering = Boolean(prior && !prior.registrationPending);
+    const receipt: Receipt =
+        prior && !prior.registrationPending
+            ? prior
+            : {
+                  version: 1,
+                  operationId,
+                  digest,
+                  planId: prior?.planId ?? planId ?? randomUUID(),
+                  outcome: { operationId, status: settlementRequired ? "pending" : "unstarted" },
+              };
+    const path = receiptPath(directory, operationId);
+    // Keep proof that execution has yet to start until both records are durable.
+    if (!prior)
+        writeJsonAtomically(path, {
+            ...receipt,
+            registrationPending: true,
+            outcome: { operationId, status: "unstarted" },
+        } satisfies Receipt);
+    if (!reserved) writeJsonAtomically(reservation, { digest });
+    if (!recovering) writeJsonAtomically(path, receipt);
+    const lifecycleCommitRequired = result === "lifecycle-commit";
+    const observed = await operations.run({ directory, receipt, settlementRequired, lifecycleCommitRequired }, () =>
+        action(recovering, receipt.planId),
     );
     const outcome = inspectOperationReceipt(directory, operationId);
-    if (outcome.status === "unstarted" || (settlementRequired && outcome.status === "pending"))
+    if (outcome.status === "unstarted" || (settlementRequired && outcome.status === "pending")) {
+        if (lifecycleCommitRequired) throw new Error("Lifecycle operation did not commit its Plan revision.");
         writeJsonAtomically(receiptPath(directory, operationId), {
             ...receipt,
             outcome: {
@@ -289,6 +334,7 @@ async function runOperation(
                 revision: outcome.revision || observed.revision,
             },
         } satisfies Receipt);
+    }
     return inspectOperationReceipt(directory, operationId);
 }
 
@@ -306,7 +352,12 @@ export function captureBatchOperation(): BatchOperationIntent | undefined {
 /** The authoring journal carries this receipt until its complete generation is visible. */
 export function settleBatchOperation(directory: string, intent: BatchOperationIntent, revision: string): void {
     const retained = readReceipt(directory, intent.operationId);
-    if (!retained || retained.digest !== intent.digest || retained.planId !== intent.planId)
+    if (
+        !retained ||
+        retained.registrationPending ||
+        retained.digest !== intent.digest ||
+        retained.planId !== intent.planId
+    )
         throw new Error("Authoring operation identity is unavailable.");
     if (retained.outcome.status === "completed") {
         if (retained.outcome.revision !== revision) throw new Error("Authoring operation result changed.");
@@ -324,7 +375,12 @@ function completeOperationReceipt(directory: string, receipt: Receipt, revision?
 }
 
 type OperationReceiptResult =
-    "child-authoring-results" | "collaboration-results" | "collaboration-effects" | "sequence-review-results";
+    | "child-authoring-results"
+    | "collaboration-results"
+    | "collaboration-effects"
+    | "sequence-review-results"
+    | "plan-review-results"
+    | "plan-lifecycle-documents";
 
 export function operationReceiptResultPath(
     directory: string,
@@ -343,9 +399,21 @@ export function currentOperationReceiptResultPath(kind: OperationReceiptResult):
     return operationReceiptResultPath(scope.directory, scope.receipt.operationId, kind);
 }
 
+function verifyLegacyLifecycleDocument(directory: string, receipt: Receipt): void {
+    const path = operationReceiptResultPath(directory, receipt.operationId, "plan-lifecycle-documents");
+    const serialized = readFileSync(path, "utf8");
+    if (operationHash(serialized) !== receipt.lifecycleDocumentDigest)
+        throw new Error("Committed lifecycle document evidence changed.");
+    const document: Pick<ProjectPlanDocument, "planId" | "revision"> = JSON.parse(serialized);
+    if (document.planId !== receipt.planId || document.revision !== receipt.outcome.revision)
+        throw new Error("Committed lifecycle document does not match its receipt.");
+}
+
 /** A missing or invalid operation has no Sequence result to recover. */
 export function hasSequenceOperationReceipt(directory: string, operationId: string): boolean {
-    return /^[a-f0-9-]{36}$/.test(operationId) && Boolean(readReceipt(directory, operationId));
+    if (!/^[a-f0-9-]{36}$/.test(operationId)) return false;
+    const receipt = readReceipt(directory, operationId);
+    return Boolean(receipt && !receipt.registrationPending);
 }
 
 /** Complete the canonical receipt after the Sequence owner verifies its retained result. */
@@ -356,7 +424,7 @@ export function completeSequenceOperationReceipt(
     revision?: string,
 ): void {
     const receipt = readReceipt(directory, operationId);
-    if (!receipt) return;
+    if (!receipt || receipt.registrationPending) return;
     if (
         retained.operationId !== operationId ||
         retained.digest !== receipt.digest ||

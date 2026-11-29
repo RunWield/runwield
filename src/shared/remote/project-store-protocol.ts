@@ -21,6 +21,22 @@ export interface ProjectStoreRequest {
     binding: ProjectStoreBinding;
     command: ProjectStoreCommand;
 }
+type ProjectStoreLifecycleMutation = Extract<
+    ProjectStoreCommand,
+    { kind: "archive-plan" | "restore-plan" | "lifecycle-decision" | "record-event" | "execution-checkpoint" }
+>;
+
+export function isProjectStoreLifecycleMutation(
+    command: ProjectStoreCommand,
+): command is ProjectStoreLifecycleMutation {
+    return (
+        command.kind === "archive-plan" ||
+        command.kind === "restore-plan" ||
+        command.kind === "lifecycle-decision" ||
+        command.kind === "record-event" ||
+        command.kind === "execution-checkpoint"
+    );
+}
 const identity = (value: string | undefined) =>
     typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value);
 function fields(value: ProjectStoreRequest, allowed: string[]) {
@@ -102,7 +118,12 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         "sequence-snapshot": ["kind", "planId"],
         "prepare-sequence": [...common, "inputs"],
         "sequence-decision": [...common, "documents", "decision"],
-        "read-sequence-result": ["kind", "planId", "operationId"],
+        "read-sequence-result": [
+            "kind",
+            "planId",
+            "operationId",
+            ...(command.kind === "read-sequence-result" && "projection" in command ? ["projection"] : []),
+        ],
         "author-children": [...common, "children", "options", "finalize"],
         "read-children-result": ["kind", "planId", "operationId"],
         "read-execution": ["kind", "planId"],
@@ -147,6 +168,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             "sourceStatus",
             "sourceMarkdown",
             "controllerRevision",
+            ...(command.kind === "review-decision" && "sourceWorktree" in command ? ["sourceWorktree"] : []),
         ],
         "create-project-work-record": ["kind", "operationId", "input"],
         "record-catalog": ["kind"],
@@ -274,6 +296,8 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             typeof command.checklistMarkdown !== "string")
     )
         throw new Error("Invalid Epic QA section.");
+    if (command.kind === "read-sequence-result" && "projection" in command && command.projection !== "review")
+        throw new Error("Invalid Sequence result projection.");
     if (
         command.kind === "archive-plan" &&
         (typeof command.reason !== "string" ||
@@ -300,6 +324,24 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             Array.isArray(command.decision))
     )
         throw new Error("Invalid review decision.");
+    if (command.kind === "review-decision" && command.sourceWorktree !== undefined) {
+        const worktree = command.sourceWorktree;
+        if (
+            !worktree ||
+            (worktree.kind !== "none" &&
+                (worktree.kind !== "attempt" ||
+                    worktree.planId !== command.planId ||
+                    ![
+                        worktree.id,
+                        worktree.status,
+                        worktree.branch,
+                        worktree.baseBranch,
+                        worktree.baseRef,
+                        worktree.baseCommit,
+                    ].every((field) => typeof field === "string" && field.length > 0)))
+        )
+            throw new Error("Invalid reviewed worktree evidence.");
+    }
     if (command.kind === "create-project-work-record") validateWorkRecordCreation(command.input);
     if (command.kind === "record-query" && !["current", "all"].includes(command.accessMode))
         throw new Error("Invalid record access mode.");
@@ -527,6 +569,7 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
                                       "status",
                                       "revision",
                                       "qaStatus",
+                                      "document",
                                       "snapshotId",
                                       "snapshotDigest",
                                       "attemptId",
@@ -541,6 +584,7 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
     if ("sharePlanId" in result) allowed = ["sharePlanId", "shareEffectStarted"];
     if ("sequenceDocuments" in result) allowed = ["sequenceDocuments"];
     if ("sequenceResult" in result) allowed = ["sequenceResult"];
+    if ("sequenceReview" in result) allowed = ["sequenceReview"];
     if ("children" in result) allowed = ["children"];
     if ("retainedRecording" in result) allowed = ["retainedRecording"];
     if ("retainedExecution" in result) allowed = ["retainedExecution"];
@@ -553,6 +597,16 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
     if ("planResource" in result) allowed = ["planResource"];
     if ("presentation" in result) allowed = ["presentation"];
     if ("reviewInput" in result) allowed = ["reviewInput"];
+    if ("reviewResult" in result && request.command.kind === "review-decision" && "operationId" in result) {
+        allowed.push("reviewResult");
+        if (
+            result.status !== "completed" ||
+            typeof result.reviewResult?.approved !== "boolean" ||
+            result.reviewResult.revision !== result.revision ||
+            (result.reviewResult.planId !== undefined && result.reviewResult.planId !== request.command.planId)
+        )
+            throw new Error("Invalid committed review result.");
+    }
     if ("createdRecord" in result) allowed = ["operationId", "createdRecord"];
     if ("recordResources" in result) allowed = ["recordResources"];
     if ("recordSearch" in result) allowed = ["recordSearch"];
@@ -605,8 +659,32 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
         if (!("sequenceDocuments" in result) || !Array.isArray(result.sequenceDocuments))
             throw new Error("Invalid Sequence snapshot.");
     } else if (request.command.kind === "read-sequence-result") {
-        if (!("sequenceResult" in result) || typeof result.sequenceResult.approved !== "boolean")
+        if (request.command.projection === "review") {
+            if (
+                !("sequenceReview" in result) ||
+                typeof result.sequenceReview.approved !== "boolean" ||
+                (result.sequenceReview.cancellationReason || result.sequenceReview.recoveryRequired
+                    ? result.sequenceReview.planId !== undefined || result.sequenceReview.revision !== undefined
+                    : result.sequenceReview.planId !== request.command.planId ||
+                      !/^[a-f0-9]{64}$/.test(result.sequenceReview.revision || "")) ||
+                Object.keys(result.sequenceReview).some(
+                    (field) =>
+                        ![
+                            "approved",
+                            "planId",
+                            "revision",
+                            "conversationTurn",
+                            "feedback",
+                            "approvalAction",
+                            "cancellationReason",
+                            "recoveryRequired",
+                        ].includes(field),
+                )
+            )
+                throw new Error("Invalid committed Sequence review result.");
+        } else if (!("sequenceResult" in result) || typeof result.sequenceResult.approved !== "boolean") {
             throw new Error("Invalid Sequence result.");
+        }
     } else if (request.command.kind === "read-children-result") {
         if (!("children" in result) || !Array.isArray(result.children))
             throw new Error("Invalid child authoring result.");
@@ -809,6 +887,19 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
         !("status" in result) ||
         result.operationId !== request.command.operationId ||
         !["completed", "unstarted", "pending", "unavailable"].includes(result.status) ||
+        (isProjectStoreLifecycleMutation(request.command) &&
+            (result.status !== "completed" ||
+                (result.planId !== undefined && result.planId !== request.command.planId))) ||
+        // Legacy owners included a document. Its identity must agree with the same committed receipt.
+        ("document" in result &&
+            (result.status !== "completed" ||
+                !isProjectStoreLifecycleMutation(request.command) ||
+                !result.document ||
+                typeof result.document !== "object" ||
+                !("planId" in result.document) ||
+                result.document.planId !== request.command.planId ||
+                !("revision" in result.document) ||
+                result.document.revision !== result.revision)) ||
         (result.qaStatus !== undefined &&
             (result.status !== "completed" ||
                 !["append-epic-qa", "reconcile"].includes(request.command.kind) ||

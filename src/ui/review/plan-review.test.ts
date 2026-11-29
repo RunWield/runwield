@@ -18,10 +18,10 @@ import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import type { BrowserPort } from "../../shared/browser-port.ts";
 import { submitPlanForReview } from "./plan-review.ts";
-import { createScriptedReviewBrowser, type ReviewDecisionBody } from "./review-test-fixture.ts";
+import { createScriptedReviewBrowser, readReviewPagePayload, type ReviewDecisionBody } from "./review-test-fixture.ts";
 import { addEntry as addRegistryEntry, findById as findRegistryEntryById } from "../../shared/worktree-registry.ts";
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
-import { prepareSequenceReview } from "../../plan-store/index.ts";
+import { prepareSequenceReviewPresentation } from "../../plan-store/index.ts";
 
 interface PlanReviewFixture {
     dir: string;
@@ -74,29 +74,33 @@ function approvedDecision(overrides: ReviewDecisionBody = {}): ReviewDecisionBod
     };
 }
 
-function decisionBrowserAfter(beforeDecision: () => Promise<void>, body: ReviewDecisionBody): BrowserPort {
+function decisionBrowserAfter(
+    beforeDecision: () => Promise<void>,
+    body: ReviewDecisionBody,
+    revisedText?: string,
+): BrowserPort {
     return {
         async open(url: string): Promise<boolean> {
-            const page = await fetch(url);
-            const html = await page.text();
-            const embedded = html.match(/<script[^>]*data-(?:code-)?review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1];
-            if (!embedded) throw new Error("Review page did not contain a payload.");
-            const { reviewRevision, documentRevision } = JSON.parse(embedded);
+            const original = await readReviewPagePayload(url);
             await beforeDecision();
             const reviewUrl = new URL(url);
             const token = reviewUrl.searchParams.get("token");
             if (!token) throw new Error("Review URL did not contain a token.");
-            const response = await fetch(
-                new URL(`/api/review/decision?token=${encodeURIComponent(token)}`, reviewUrl.origin),
-                {
+            const submit = ({ reviewRevision, documentRevision }: typeof original) =>
+                fetch(new URL(`/api/review/decision?token=${encodeURIComponent(token)}`, reviewUrl.origin), {
                     method: "POST",
                     headers: {
                         "content-type": "application/json",
                         "x-runwield-review-token": token,
                     },
                     body: JSON.stringify({ reviewRevision, documentRevision, ...body }),
-                },
-            );
+                });
+            assertEquals((await submit(original)).status, 409);
+            const refreshed = await readReviewPagePayload(url);
+            assertEquals(refreshed.documentRevision === original.documentRevision, false);
+            if (revisedText) assertStringIncludes(refreshed.plan, revisedText);
+            assertEquals((await submit(original)).status, 409);
+            const response = await submit(refreshed);
             if (!response.ok) throw new Error(`Review decision failed: ${response.status}: ${await response.text()}`);
             return true;
         },
@@ -119,7 +123,7 @@ test("grouped Sequence chat preserves intermediate-round intent with its decisio
             parentPlan: "sequence",
             order: 1,
         });
-        const documents = await prepareSequenceReview(dir, "sequence");
+        const documents = await prepareSequenceReviewPresentation(dir, "sequence");
         const scripted = createScriptedReviewBrowser("deny", {
             approved: false,
             feedback: "Revise the group.",
@@ -173,7 +177,7 @@ test("submitPlanForReview serves a real review and records approval metadata", a
     }
 });
 
-retainedReviewTest("submitPlanForReview accepts approval after a formatting-only Plan rewrite", async (root) => {
+retainedReviewTest("submitPlanForReview can approve a refreshed front matter rewrite", async (root) => {
     const { dir, planPath } = await makePlanFile(root);
     const browser = decisionBrowserAfter(async () => {
         const before = await fsReadFile(planPath, "utf8");
@@ -192,7 +196,7 @@ retainedReviewTest("submitPlanForReview accepts approval after a formatting-only
     }
 });
 
-retainedReviewTest("submitPlanForReview accepts approval after Markdown body formatting", async (root) => {
+retainedReviewTest("submitPlanForReview can approve refreshed Markdown formatting", async (root) => {
     const { dir, planPath } = await makePlanFile(root);
     const before = (await fsReadFile(planPath, "utf8")).replace(
         "Do the thing.",
@@ -232,18 +236,21 @@ retainedReviewTest("submitPlanForReview accepts approval after Markdown body for
     }
 });
 
-retainedReviewTest("submitPlanForReview still rejects a substantive Plan edit made during review", async (root) => {
+retainedReviewTest("submitPlanForReview displays and approves a substantive edit only after reload", async (root) => {
     const { dir, planPath } = await makePlanFile(root);
-    const browser = decisionBrowserAfter(async () => {
-        const before = await fsReadFile(planPath, "utf8");
-        await fsWriteFile(planPath, before.replace("Do the thing.", "Do a different thing."));
-    }, approvedDecision());
+    const browser = decisionBrowserAfter(
+        async () => {
+            const before = await fsReadFile(planPath, "utf8");
+            await fsWriteFile(planPath, before.replace("Do the thing.", "Do a different thing."));
+        },
+        approvedDecision(),
+        "Do a different thing.",
+    );
     try {
         const result = await submitPlanForReview({ cwd: dir, planName: "plan", planPath, browser });
 
-        assertEquals(result.approved, false);
-        assertEquals(result.cancellationReason, "stale_plan_review");
-        assertEquals((await loadPlan(dir, "plan"))?.attrs.status, "draft");
+        assertEquals(result.approved, true);
+        assertEquals((await loadPlan(dir, "plan"))?.attrs.status, "approved");
         assertStringIncludes(await fsReadFile(planPath, "utf8"), "Do a different thing.");
     } finally {
         await fsRm(dir, { recursive: true });

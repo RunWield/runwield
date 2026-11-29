@@ -75,7 +75,7 @@ test("ordinary authoring creates a first canonical draft and preserves identity 
 test("archive and restore use canonical metadata and preserve document identity without checkout copies", async () => {
     const fixture = await packageFixture();
     try {
-        const { archivePlan } = await import("../plan-store/index.ts");
+        const { archivePlan } = await import("./testing/plan-query-fixture.ts");
         const { listArchivedPlans, loadArchivedPlan, restoreArchivedPlan, resolvePlan, deleteArchivedPlanUnit } =
             await import("./testing/plan-query-fixture.ts");
         await seedPlan(fixture.root, "retained", "# Keep the bytes\n");
@@ -88,9 +88,9 @@ test("archive and restore use canonical metadata and preserve document identity 
         equal((await loadArchivedPlan(fixture.root, "retained"))?.body, "# Keep the bytes\n");
         equal((await loadArchivedPlan(fixture.root, "retained"))?.attrs.summary, "Archived definition updated");
         await rejects(deleteArchivedPlanUnit(fixture.root, "retained"), /requires a confirmed retention preview/);
-        await restoreArchivedPlan(fixture.root, "retained", { to: "restored" });
+        await restoreArchivedPlan(fixture.root, "retained");
         deepEqual(await listArchivedPlans(fixture.root), []);
-        const restored = await resolvePlan(fixture.root, "restored");
+        const restored = await resolvePlan(fixture.root, "retained");
         equal(restored.attrs.planId, first!.attrs.planId);
         equal(restored.markdown, first!.markdown);
         equal(await fs.stat(join(fixture.root, "docs/plans")).catch(() => null), null);

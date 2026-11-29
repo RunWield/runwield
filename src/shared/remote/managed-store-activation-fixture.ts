@@ -234,7 +234,7 @@ export async function qualifyManagedStoreActivation(
                 "managed-sequence",
                 "managed-sequence/first",
                 "managed-sequence/second",
-                "public-tool",
+                "renamed-public-tool",
                 "recovery",
                 "retained",
                 ...(recordParent ? ["retained-parent"] : []),

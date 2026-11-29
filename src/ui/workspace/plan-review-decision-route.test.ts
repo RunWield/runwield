@@ -89,7 +89,15 @@ async function withOpenReview(run) {
                             body: JSON.stringify({
                                 runwieldSessionId: fixture.session.runwieldSessionId,
                                 requestId,
-                                response,
+                                response: response._meta
+                                    ? {
+                                          ...response,
+                                          _meta: {
+                                              documentRevision: review.planReview.documentRevision,
+                                              ...response._meta,
+                                          },
+                                      }
+                                    : { documentRevision: review.planReview.documentRevision, ...response },
                             }),
                         }),
                     );
@@ -133,7 +141,7 @@ async function withOpenReview(run) {
 }
 
 test("Workspace rejects an approval if the reviewed Plan body changes while the review is open", async () => {
-    await withOpenReview(async ({ fixture, answer }) => {
+    await withOpenReview(async ({ fixture, answer, app, operationId, review }) => {
         const before = await loadPlan(fixture.projectRoot, "saved");
         await seedPlan(
             fixture.projectRoot,
@@ -153,6 +161,23 @@ test("Workspace rejects an approval if the reviewed Plan body changes while the 
         assert(response.status >= 400, await response.clone().text());
         assertStringIncludes((await loadPlan(fixture.projectRoot, "saved")).body, "New content not reviewed.");
         assertEquals(fixture.modelRequests.length, 0);
+        const latest = await app.sessionContinuation.getLivePlanReview({
+            projectId: fixture.project.projectId,
+            runwieldSessionId: fixture.session.runwieldSessionId,
+            operationId,
+            interactionId: review.id,
+            planId: before.attrs.planId,
+        });
+        const documentRevision = latest?.request.planReview?.documentRevision;
+        assert(documentRevision);
+        const refreshed = await answer("refreshed-approval", {
+            documentRevision,
+            approved: true,
+            approvalAction: "later",
+            executionAgent: "engineer",
+            collaborationRecommendation: "autonomous",
+        });
+        assertEquals(refreshed.status, 202, await refreshed.clone().text());
     });
 });
 

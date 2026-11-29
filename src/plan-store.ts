@@ -1,3 +1,4 @@
+import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
@@ -55,7 +56,12 @@ type ArchivePlanResult = {
     artifacts?: Pick<MoveEpicArtifactResult, "fileName" | "relativePath">[];
 };
 
-type RestoreArchivedPlanOptions = { to?: string; now?: string; byId?: boolean };
+type RestoreArchivedPlanOptions = {
+    now?: string;
+    byId?: boolean;
+    expectedRevision?: string;
+    expectedPlanId?: string;
+};
 
 type EnsurePlanIdentityLockedOptions = {
     idGenerator?: () => string;
@@ -237,6 +243,7 @@ export interface ArchivePlanOptions {
     /** Archive after the user confirmed abandonment in the active recovery flow. */
     abandonedWorktree?: boolean;
     expectedPlanId?: string;
+    expectedRevision?: string;
 }
 
 export interface ArchivedPlanEntry {
@@ -312,6 +319,7 @@ import {
     PLAN_FRONT_MATTER_KEY_ORDER,
     getDeclaredPlanStatus,
     resolvePlanExecutionPolicy,
+    isPlanId,
     normalizePlanId,
     injectFrontMatter,
     parsePlanFrontMatter,
@@ -360,9 +368,6 @@ import {
 } from "./plan-store/access.ts";
 
 import {
-    archivePlanPackage,
-    restorePlanPackage,
-    renamePlanPackage,
     listPlanPackages,
     listPlanPackageHeaders,
     readPlanPackage,
@@ -430,7 +435,7 @@ import {
 
 import { probeGitRepository } from "./shared/git.ts";
 
-import { prepareWorktreeRegistry, renameRestoredPlanEntry } from "./shared/worktree-registry.ts";
+import { prepareWorktreeRegistry } from "./shared/worktree-registry.ts";
 
 import { writePlanDocumentAndController } from "./plan-store/transitions.ts";
 
@@ -1663,6 +1668,17 @@ export async function updatePlanFrontMatter(
         );
     if (currentPackageProject())
         return await updatePackageWorkflowMetadata(planName, updates, options.expectedRevision);
+    return (await updateRetainedPlanFrontMatter(cwd, planName, updates, recoveryAttrs, options)).attrs;
+}
+
+/** The retained checkout event needs the revision written under its Plan lock. */
+export async function updateRetainedPlanFrontMatter(
+    cwd: string,
+    planName: string,
+    updates: Partial<PlanFrontMatter>,
+    recoveryAttrs: Partial<PlanFrontMatter>,
+    options: PlanWriteOptions,
+) {
     return await withPlanLock(cwd, planName, async () => {
         const result = await preparePlanFileStrict(getStoredPlanPath(cwd, planName));
         if (result.kind === "not_found") throw new Error(`Plan not found: ${planName}`);
@@ -1719,8 +1735,15 @@ export async function updatePlanFrontMatter(
         const withFm = planDocumentMarkdown(
             changesDocument ? mergeFrontMatterText(result.markdown, normalizedOverrides) : result.markdown,
         );
-        if (withFm !== result.markdown) await writePlanMarkdownWithRevision(result.path, withFm, result.revision);
-        return (await prepareControllerMetadata(result.path, parsePlanFrontMatter(withFm).attrs)).attrs;
+        const revision =
+            withFm === result.markdown
+                ? result.revision
+                : await writePlanMarkdownWithRevision(result.path, withFm, result.revision);
+        const { attrs: committedAttrs } = await prepareControllerMetadata(
+            result.path,
+            parsePlanFrontMatter(withFm).attrs,
+        );
+        return { attrs: committedAttrs, revision };
     });
 }
 
@@ -2351,40 +2374,40 @@ export async function archivePlan(
     options: ArchivePlanOptions = {},
 ): Promise<ArchivePlanResult> {
     if (!currentPackageProject() && (await inspectLocalHomeStore(cwd)).kind === "local")
-        return await withLocalPlanWorkflow(cwd, planNameOrId, () => archivePlan(cwd, planNameOrId, options));
+        return await withLocalPlanWorkflow(
+            cwd,
+            planNameOrId,
+            () => archivePlan(cwd, planNameOrId, options),
+            options.expectedPlanId,
+        );
     const owner = currentPackageProject();
-    if (owner)
-        return await packageWorkflowLocks([planNameOrId], async () => {
-            const selected = await selectedPackage(planNameOrId);
-            if (options.expectedPlanId !== undefined && selected.metadata.planId !== options.expectedPlanId)
-                throw new Error("Archive source changed Plan ID.");
-            const source = await loadPackageWorkflowPlan({ planId: selected.metadata.planId });
-            const worktreeStatus = options.abandonedWorktree ? "abandoned" : source.attrs.worktreeStatus;
-            if (isRecoverableWorktreeStatus(worktreeStatus))
-                throw new Error(
-                    `Cannot archive ${selected.metadata.name}: worktreeStatus ${worktreeStatus} is recoverable.`,
-                );
-            if (!isTerminalArchivableStatus(source.attrs.status) && !options.force)
-                throw new Error(
-                    `Cannot archive ${selected.metadata.name} with status ${source.attrs.status} without --force.`,
-                );
-            await archivePlanPackage(
-                owner,
-                selected.metadata.planId,
-                selected.metadata.revision,
-                options.reason || "",
-                options.now,
-            );
-            return {
-                name: selected.metadata.name,
-                fromPath: source.path,
-                toPath: source.path,
-                relativePath: projectRelativePath(cwd, source.path),
-                attrs: source.attrs,
-                artifacts: [],
-            };
+    if (owner) {
+        const selected = await selectedPackage(
+            options.expectedPlanId ? { planId: options.expectedPlanId } : planNameOrId,
+        );
+        const planId = selected.metadata.planId;
+        if (options.expectedPlanId !== undefined && selected.metadata.name !== planNameOrId && planId !== planNameOrId)
+            throw new Error("Archive source changed Plan ID.");
+        if (!isPlanId(planId)) throw new Error("Archive requires a durable Plan ID.");
+        const source = await projectPlanFiles.forOwner(owner).readResource({ planId }, undefined, true);
+        await (
+            await import("./plan-store/archiving.ts")
+        ).archiveProjectCatalogPlan(owner, planId, {
+            ...options,
+            expectedRevision: options.expectedRevision ?? source.revision,
         });
+        return {
+            name: source.name,
+            fromPath: source.path,
+            toPath: source.path,
+            relativePath: projectRelativePath(cwd, source.path),
+            attrs: source.attrs,
+            artifacts: [],
+        };
+    }
     const source = await resolveActivePlanNameOrId(cwd, planNameOrId);
+    if (options.expectedPlanId !== undefined && source.attrs.planId !== options.expectedPlanId)
+        throw new Error("Archive source changed Plan ID.");
     cwd = getPlanDocumentRoot(source.path);
     if (source.name.split("/")[0] === ARCHIVED_DIR_NAME) {
         throw new Error(`Cannot archive from ${ARCHIVED_DIR_NAME}/...; choose an active Plan name.`);
@@ -2783,11 +2806,7 @@ export async function updateArchivedPlanFrontMatter(
 }
 
 /**
- * Restore an archived Plan back under docs/plans/.
- * @param {string} cwd
- * @param {string} archivedPlanNameOrId
- * @param {{ to?: string, now?: string }} [options]
- * @returns {Promise<{ name: string, fromPath: string, toPath: string, relativePath: string, attrs: PlanFrontMatter, artifacts?: Array<{ fileName: string, relativePath: string }> }>}
+ * Restore an archived Plan with its saved name and ID.
  */
 export async function restoreArchivedPlan(
     cwd: string,
@@ -2800,31 +2819,38 @@ export async function restoreArchivedPlan(
     if (owner) {
         const archived = await loadArchivedPlan(cwd, archivedPlanNameOrId, options.byId);
         if (!archived) throw new Error(`Archived Plan not found: ${archivedPlanNameOrId}`);
-        return await packageWorkflowLocks(
-            [options.byId ? { planId: archivedPlanNameOrId } : archived.name],
-            async () => {
-                let selected = await selectedPackage(options.byId ? { planId: archivedPlanNameOrId } : archived.name);
-                if (options.to && options.to !== archived.name) {
-                    await renamePlanPackage(owner, selected.metadata.planId, selected.metadata.revision, options.to);
-                    selected = await selectedPackage({ planId: selected.metadata.planId });
-                }
-                await restorePlanPackage(owner, selected.metadata.planId, selected.metadata.revision);
-                const restored = await loadPackageWorkflowPlan({ planId: selected.metadata.planId });
-                return {
-                    name: selected.metadata.name,
-                    fromPath: archived.path,
-                    toPath: restored.path,
-                    relativePath: projectRelativePath(cwd, restored.path),
-                    attrs: restored.attrs,
-                    artifacts: [],
-                };
-            },
-        );
+        const planId = archived.attrs.planId;
+        if (!isPlanId(planId)) throw new Error("Restore requires a durable Plan ID.");
+        if (options.expectedPlanId !== undefined && options.expectedPlanId !== planId)
+            throw new Error("Restore source changed Plan ID.");
+        const committed = await catalogPlanLifecycle.restore(owner, planId, {
+            expectedRevision: options.expectedRevision ?? archived.revision,
+        });
+        const restored = await projectPlanFiles.forOwner(owner).readResource({ planId }, undefined, true);
+        if (restored.revision !== committed.revision)
+            throw new StalePlanWriteError(committed.revision, restored.revision);
+        return {
+            name: restored.name,
+            fromPath: archived.path,
+            toPath: restored.path,
+            relativePath: projectRelativePath(cwd, restored.path),
+            attrs: restored.attrs,
+            artifacts: [],
+        };
     }
     await prepareWorktreeRegistry(cwd);
-    const archived = await resolveArchivedPlanNameOrId(cwd, archivedPlanNameOrId);
+    const archived = options.byId
+        ? await loadArchivedPlan(cwd, archivedPlanNameOrId, true)
+        : await resolveArchivedPlanNameOrId(cwd, archivedPlanNameOrId);
+    if (!archived) throw new Error(`Archived Plan not found: ${archivedPlanNameOrId}`);
+    if (options.expectedPlanId !== undefined && archived.attrs.planId !== options.expectedPlanId)
+        throw new Error("Restore source changed Plan ID.");
+    if (options.expectedRevision !== undefined) {
+        const revision = await getPlanRevisionForText(archived.markdown);
+        if (revision !== options.expectedRevision) throw new StalePlanWriteError(options.expectedRevision, revision);
+    }
     cwd = getPlanDocumentRoot(archived.path);
-    const destination = getStoredPlanLocation(cwd, options.to || archived.name);
+    const destination = getStoredPlanLocation(cwd, archived.name);
     if (destination.segments[0] === ARCHIVED_DIR_NAME) {
         throw new Error("Restore destination must be an active Plan name, not archived/...");
     }
@@ -2849,21 +2875,6 @@ export async function restoreArchivedPlan(
         cwd,
         async () =>
             await withPlanLock(cwd, destination.name, async () => {
-                const renamedAttempt =
-                    destination.name !== archived.name
-                        ? (await listControllerDocumentWorktrees(cwd)).find(
-                              (entry) =>
-                                  entry.planName === archived.name &&
-                                  resolve(entry.path) === resolve(cwd) &&
-                                  entry.planId === archived.attrs.planId,
-                          )
-                        : undefined;
-                if (
-                    destination.name !== archived.name &&
-                    (await listPlans(projects.checkout.primaryRoot(cwd))).some((plan) => plan.name === destination.name)
-                ) {
-                    throw new Error(`Active Plan already exists: ${destination.name}`);
-                }
                 const lockedArchived = await resolveArchivedPlanNameOrId(cwd, archived.name);
                 if (
                     (await getPlanRevisionForText(lockedArchived.markdown)) !==
@@ -2881,7 +2892,6 @@ export async function restoreArchivedPlan(
                 await atomicWriteTextFileIfAbsent(destination.filePath, markdown);
                 /** @type {MoveEpicArtifactResult[]} */
                 let movedArtifacts: MoveEpicArtifactResult[] = [];
-                let renamed = false;
                 let sourceRemoved = false;
                 try {
                     movedArtifacts =
@@ -2889,10 +2899,6 @@ export async function restoreArchivedPlan(
                             ? await moveCheckoutEpicArtifacts(cwd, archived.name, false)
                             : [];
                     await syncDirectory(dirname(destination.filePath));
-                    if (renamedAttempt) {
-                        await renameRestoredPlanEntry(cwd, renamedAttempt.id, archived.name, destination.name);
-                        renamed = true;
-                    }
                     await fsRm(archived.path);
                     sourceRemoved = true;
                     await syncDirectory(dirname(archived.path));
@@ -2900,11 +2906,8 @@ export async function restoreArchivedPlan(
                     for (const artifact of movedArtifacts) await syncDirectory(dirname(artifact.toPath));
                 } catch (error) {
                     // Once the archive was removed, the destination is the only copy.
-                    // Keep it (and its registry address) even if directory syncing failed.
+                    // Keep it even if directory syncing failed.
                     if (sourceRemoved) throw error;
-                    if (renamed && renamedAttempt) {
-                        await renameRestoredPlanEntry(cwd, renamedAttempt.id, destination.name, archived.name);
-                    }
                     for (const artifact of movedArtifacts.toReversed()) {
                         await fs.rename(artifact.toPath, artifact.fromPath).catch(() => {});
                     }

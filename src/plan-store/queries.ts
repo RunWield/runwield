@@ -161,11 +161,12 @@ export async function archivePlan(
         : await (await import("../plan-store.ts")).archivePlan(...args);
 }
 export async function restoreArchivedPlan(
-    ...args: Parameters<typeof import("../plan-store.ts").restoreArchivedPlan>
+    ...[cwd, reference, options]: Parameters<typeof import("../plan-store.ts").restoreArchivedPlan>
 ): ReturnType<typeof import("../plan-store.ts").restoreArchivedPlan> {
-    return managedPlanStoreActive()
-        ? await (await import("./managed.ts")).restoreManagedPlan(args[0], args[1], args[2]?.to)
-        : await (await import("../plan-store.ts")).restoreArchivedPlan(...args);
+    if (!managedPlanStoreActive())
+        return await (await import("../plan-store.ts")).restoreArchivedPlan(cwd, reference, options);
+    const { restoreManagedPlan } = await import("./managed.ts");
+    return await restoreManagedPlan(cwd, reference, options?.expectedRevision, options?.byId);
 }
 export async function deleteArchivedPlanUnit(
     ...args: Parameters<typeof import("../plan-store.ts").deleteArchivedPlanUnit>

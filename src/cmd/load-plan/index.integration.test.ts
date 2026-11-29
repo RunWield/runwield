@@ -1,5 +1,10 @@
 import { create as createPlanPackageFixture, packageFixture } from "../../shared/testing/plan-package-fixture.ts";
-import { seedPlanState, seedPlan, seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
+import {
+    recordPlanEvent,
+    seedPlanState,
+    seedPlan,
+    seedPlanController,
+} from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
@@ -29,6 +34,7 @@ import {
     type TranscriptContext,
 } from "@earendil-works/pi-ai";
 
+import { plans } from "@runwield/plans";
 import { parsePlanFrontMatter, type PlanFrontMatterInput } from "@runwield/plans/format";
 import { resolveSiblingChildPlanDependencies } from "../../plan-store/index.ts";
 import { loadArchivedPlan, loadPlan } from "../../shared/testing/plan-query-fixture.ts";
@@ -43,12 +49,22 @@ import { discardWorktreeGitArtifacts } from "../../shared/worktree.ts";
 import { addEntry, findById, removeEntry, updateEntry } from "../../shared/worktree-registry.ts";
 import { setCustomSetting } from "../../shared/settings.ts";
 import { executePlanAction, loadPlanActionEvidence } from "../../shared/workflow/plan-actions.ts";
-import { importPlans, PlanAccessMismatchError, recordPlanEvent } from "../../plan-store/index.ts";
+import { importPlans, PlanAccessMismatchError } from "../../plan-store/index.ts";
 
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createTestWorktreeAttempt } from "../../shared/worktree-test-helpers.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
+import { putPlanOnHold } from "./plan-hold.ts";
+import {
+    openPlanLifecycleForCheckout,
+    openPlanStoreForCheckout,
+    openProjectPlanStore,
+    preparePlanReviewVersion,
+    prepareSequenceReviewPresentation,
+    prepareSequenceReviewVersion,
+} from "../../plan-store/index.ts";
+import { reopenSavedPlanReview } from "./reopen-plan-review.ts";
 import { runLoadPlanCommand } from "./index.ts";
 import { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
 import { AGENTS } from "../../shared/session/agent-registry.ts";
@@ -1072,6 +1088,34 @@ test("load-plan puts a draft Plan on hold through the lifecycle transaction", as
     });
 });
 
+test("putting a Plan on hold rejects a body edit made while the reason was open", async () => {
+    const fixture = await packageFixture();
+    try {
+        const store = openProjectPlanStore(fixture.identity.projectId, { admitted: fixture.identity });
+        const opened = await store.create({ planName: "paused", contextMarkdown: "Original plan.\n" });
+        const ui = makeUi([]);
+        ui.uiAPI.promptText = async () => {
+            await store.editBody(opened.planId, { body: "New plan.\n", expectedRevision: opened.revision });
+            return "Wait for review";
+        };
+        await assertRejects(
+            () =>
+                putPlanOnHold({
+                    projectRoot: fixture.root,
+                    plan: { planName: opened.name, attrs: opened.attrs, revision: opened.revision },
+                    uiAPI: ui.uiAPI,
+                }),
+            Error,
+            "changed",
+        );
+        const saved = await store.read(opened.planId);
+        assertEquals(saved.attrs.status, "draft");
+        assertEquals(saved.body, "New plan.\n");
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 test("load-plan resumes an on-hold Plan after the real non-Git Resume Check", async () => {
     await withRuntimeCommandFixture("runwield-load-plan-command-", async ({ projectRoot }) => {
         await writePlan(projectRoot, "paused", {
@@ -1375,6 +1419,203 @@ test("direct review from draft approves for later without a planning turn", asyn
                 ui.promptOptions[0].some((option) => option.value === "review" && option.label === "Review plan"),
                 true,
             );
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});
+
+test("direct review never starts work from a different revision after approval", async () => {
+    await withRuntimeCommandFixture("runwield-load-plan-command-", async ({ projectRoot }) => {
+        const planName = "direct-run-replaced";
+        await writePlan(projectRoot, planName, { status: "draft" });
+        const { runtime, sessionId } = await createRuntime(projectRoot);
+        runtime.setInteractionAdapter(sessionId, {
+            requestInteraction: async (request) => {
+                if (request.type !== "plan_review") return { outcome: "canceled" };
+                const displayedVersion = request._meta?.displayedVersion;
+                const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+                const store = openPlanStoreForCheckout(projectRoot);
+                if (!displayedVersion || !lifecycle || !store) throw new Error("Fixture Plan review is unavailable.");
+                const decision = await lifecycle.applyEvent(displayedVersion.planId, {
+                    displayedVersion,
+                    event: "review_approved",
+                    approvalAction: "run",
+                    executionAgent: "engineer",
+                    collaborationRecommendation: "autonomous",
+                });
+                if (!decision.approved || !decision.revision) throw new Error("Approval did not commit.");
+                await store.editBody(displayedVersion.planId, {
+                    expectedRevision: decision.revision,
+                    body: "# New edits after approval\n",
+                });
+                return { outcome: "accepted", _meta: { ...decision } };
+            },
+        });
+        const ui = makeUi(["review"]);
+        try {
+            await runLoadPlanCommand([planName], {
+                sessionRuntime: runtime,
+                sessionId,
+                uiAPI: ui.uiAPI,
+                editor: ui.editor,
+            });
+
+            assertStringIncludes(
+                ui.messages.join("\n"),
+                "Plan approval was saved. Its reviewed revision is unavailable.",
+            );
+            assertEquals((await loadPlan(projectRoot, planName))?.body, "# New edits after approval\n");
+            assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
+            assertEquals(runtime.getEffectiveAgentName(sessionId), "planner");
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});
+
+test("direct review Run keeps the readiness generation across affected-path confirmation", async () => {
+    await withRuntimeCommandFixture("runwield-load-plan-command-", async ({ projectRoot }) => {
+        const planName = "run-confirmation";
+        await git(projectRoot, ["init", "-b", "main"]);
+        await git(projectRoot, ["config", "user.email", "tests@example.com"]);
+        await git(projectRoot, ["config", "user.name", "RunWield Tests"]);
+        await fsWriteFile(join(projectRoot, "affected.ts"), "export {};\n");
+        await git(projectRoot, ["add", "affected.ts"]);
+        const commit = await captureForegroundProcess("git", {
+            cwd: projectRoot,
+            args: ["commit", "-m", "Edit the affected path"],
+            env: { GIT_COMMITTER_DATE: "2037-01-01T00:00:00Z", GIT_AUTHOR_DATE: "2037-01-01T00:00:00Z" },
+        });
+        assertEquals(commit.success, true);
+        await writePlan(projectRoot, planName, { status: "draft", affectedPaths: ["affected.ts"] });
+        const { runtime, sessionId } = await createRuntime(projectRoot);
+        const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+        const store = openPlanStoreForCheckout(projectRoot);
+        if (!lifecycle || !store) throw new Error("Fixture Plan Store is unavailable.");
+        const run = {
+            event: "review_approved" as const,
+            approvalAction: "run" as const,
+            executionAgent: "engineer" as const,
+            collaborationRecommendation: "autonomous" as const,
+        };
+        runtime.setInteractionAdapter(sessionId, {
+            requestInteraction: async (request) => {
+                const displayedVersion = request._meta?.displayedVersion;
+                if (!displayedVersion) return { outcome: "canceled" };
+                const decision = await lifecycle.applyEvent(displayedVersion.planId, { ...run, displayedVersion });
+                return { outcome: "accepted", _meta: { ...decision } };
+            },
+        });
+        const ui = makeUi(["review"]);
+        const savedPrompt = ui.uiAPI.promptSelect;
+        let confirmation = false;
+        ui.uiAPI.promptSelect = async (title, options) => {
+            if (!title.startsWith("Proceed with execution")) return await savedPrompt(title, options);
+            confirmation = true;
+            const ready = await loadPlan(projectRoot, planName);
+            const planId = plans.identity.parse(ready?.attrs.planId);
+            if (!ready || !planId) throw new Error("Fixture readiness was unavailable.");
+            assertEquals(ready.attrs.status, "ready_for_work");
+            await store.editBody(planId, { body: "# Independently reapproved\n", expectedRevision: ready.revision });
+            const { displayedVersion } = await preparePlanReviewVersion(projectRoot, planName, ready.path);
+            const approval = await lifecycle.applyEvent(planId, { ...run, displayedVersion });
+            if (!approval.revision) throw new Error("Fixture reapproval did not commit.");
+            const secondReady = await lifecycle.applyEvent(planId, {
+                event: "readiness_passed",
+                expectedRevision: approval.revision,
+            });
+            assertEquals(secondReady.revision === ready.revision, false);
+            return "proceed";
+        };
+        try {
+            await runLoadPlanCommand([planName], {
+                sessionRuntime: runtime,
+                sessionId,
+                uiAPI: ui.uiAPI,
+                editor: ui.editor,
+            });
+            assertEquals(confirmation, true);
+            assertStringIncludes(
+                ui.messages.join("\n"),
+                "Plan approval was saved. Its reviewed revision is unavailable.",
+            );
+            const saved = await loadPlan(projectRoot, planName);
+            assertEquals(saved?.body, "# Independently reapproved\n");
+            assertEquals(saved?.attrs.status, "ready_for_work");
+            assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});
+
+test("load-plan rejects a replayed Sequence Run after the first child is edited and approved again", async () => {
+    await withRuntimeCommandFixture("runwield-load-plan-command-", async ({ projectRoot }) => {
+        const planName = "direct-sequence-replaced";
+        await writePlan(projectRoot, planName, { classification: "PROJECT", type: "sequence", status: "draft" });
+        await writePlan(projectRoot, `${planName}/child`, { status: "draft", parentPlan: planName, order: 1 });
+        const { runtime, sessionId } = await createRuntime(projectRoot);
+        const newerBody = "# New child edits approved separately\n";
+        runtime.setInteractionAdapter(sessionId, {
+            requestInteraction: async (request) => {
+                if (request.type !== "plan_review") return { outcome: "canceled" };
+                const displayedVersion = request._meta?.displayedVersion;
+                const documents = request._meta?.sequenceDocuments;
+                const store = openPlanStoreForCheckout(projectRoot);
+                if (!displayedVersion || !documents || !store)
+                    throw new Error("Fixture Sequence review is unavailable.");
+                const sequenceDecision = {
+                    approved: true,
+                    approvalAction: "run" as const,
+                    documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
+                };
+                const childId = plans.identity.parse(documents[1].planId);
+                const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+                if (!lifecycle || !childId) throw new Error("Fixture Sequence child is unavailable.");
+                const original = await lifecycle.applyEvent(displayedVersion.planId, {
+                    ...sequenceDecision,
+                    event: "review_approved",
+                    displayedVersion,
+                });
+                assertEquals(original.approved, true);
+                const ready = await store.read(childId);
+                await store.editBody(childId, { body: newerBody, expectedRevision: ready.revision });
+                const revised = await prepareSequenceReviewPresentation(projectRoot, planName);
+                const version = await prepareSequenceReviewVersion(projectRoot, planName, revised);
+                const newer = await lifecycle.applyEvent(version.planId, {
+                    ...sequenceDecision,
+                    event: "review_approved",
+                    displayedVersion: version,
+                    documents: revised.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
+                });
+                assertEquals(newer.approved, true);
+                assertEquals((await store.read(childId)).revision === ready.revision, false);
+                return { outcome: "accepted", _meta: { sequenceDecision } };
+            },
+        });
+        const sequence = await loadPlan(projectRoot, planName);
+        if (!sequence?.attrs.planId) throw new Error("Fixture Sequence is unavailable.");
+        const messages: string[] = [];
+        try {
+            const result = await reopenSavedPlanReview(
+                runtime,
+                sessionId,
+                {
+                    planId: sequence.attrs.planId,
+                    planName,
+                    planningAgentName: "planner",
+                    requestedAt: new Date().toISOString(),
+                },
+                (message) => messages.push(message),
+            );
+            assertEquals(result.kind, "complete");
+            assertEquals(result.executionToStart, undefined);
+            assertStringIncludes(messages.join("\n"), "Plan approval was saved. Its reviewed revision is unavailable.");
+            const child = await loadPlan(projectRoot, `${planName}/child`);
+            assertEquals(child?.body, newerBody);
+            assertEquals(child?.attrs.status, "ready_for_work");
+            assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
         } finally {
             runtime.closeAllSessions();
         }

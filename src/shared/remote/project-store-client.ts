@@ -9,6 +9,7 @@ import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import type { ProjectStoreCommand, ProjectStoreReply } from "../../plan-store/index.ts";
 import {
     PROJECT_STORE_PLAN_REVISION_HEADER,
+    isProjectStoreLifecycleMutation,
     validateProjectStoreRequest,
     validateProjectStoreReply,
 } from "./project-store-protocol.ts";
@@ -25,7 +26,7 @@ export class ProjectStoreClient {
         const request = { binding: this.binding, command };
         validateProjectStoreRequest(request);
         const response = await this.request({ route: "/project-store", body: JSON.stringify(request) }, signal);
-        if (command.kind === "revise-plan") {
+        if (command.kind === "revise-plan" || isProjectStoreLifecycleMutation(command)) {
             const revision = response.headers.get(PROJECT_STORE_PLAN_REVISION_HEADER);
             if (response.status === 404 && revision === "missing") throw new PlanNotFoundError(command.planId);
             if (response.status === 412 && revision && /^[a-f0-9]{64}$/.test(revision))
@@ -51,6 +52,10 @@ export class ProjectStoreClient {
                     throw new ProjectStorePreconditionError("Epic family changed or has no reserved child attempt.");
                 case "restore-history":
                     throw new ProjectStorePreconditionError("Plan revision changed before restore.");
+                case "review-decision":
+                    throw new ProjectStorePreconditionError(
+                        "Plan review evidence changed before approval or feedback.",
+                    );
             }
         }
         if (!response.ok)

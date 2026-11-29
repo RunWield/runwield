@@ -1,3 +1,4 @@
+import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { readAttachedAction } from "./coordinator.ts";
 import { test } from "node:test";
 import type { AttachedJsonObject } from "./operations.ts";
@@ -18,7 +19,6 @@ import {
 import { conversation, pendingChat, reply, reviewApi, sendChat, status } from "./review-chat-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
 
 test("Plan page chat queues in order, replies through the saved source, and still accepts a structured decision", async () => {
     await withProject(async (root) => {
@@ -80,7 +80,7 @@ test("Plan page chat queues in order, replies through the saved source, and stil
             const approved = await fetch(reviewApi(hosted.url, "decision"), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: before.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
@@ -249,7 +249,7 @@ test("a Plan change from chat has no Feedback and opens the next round on the sa
             const approved = await fetch(reviewApi(next.url, "decision"), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: live.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",

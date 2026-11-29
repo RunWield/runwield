@@ -1,7 +1,13 @@
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { buildPlanConversationRequest } from "../../shared/workflow/plan-review-conversation.ts";
 import { isSequencePlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
-import { applySequenceReviewDecision, prepareSequenceReview } from "../../plan-store/index.ts";
+import {
+    applyObservedPlanEvent,
+    observeCheckoutPlan,
+    prepareSequenceReviewPresentation,
+    prepareSequenceReviewVersion,
+} from "../../plan-store/index.ts";
+import { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";
 /**
  * @module cmd/load-plan/plan-review-flow
  * Direct Plan Review handling for Plans loaded from disk.
@@ -13,13 +19,16 @@ import { applySequenceReviewDecision, prepareSequenceReview } from "../../plan-s
 
 import { AGENTS } from "../../shared/session/agent-registry.ts";
 import { CLI_BIN } from "../../constants.ts";
-import { type PlanFrontMatter } from "@runwield/plans";
+import { plans, type PlanFrontMatter } from "@runwield/plans";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
 import { isPlanReviewableWithoutReopen } from "@runwield/plans/lifecycle";
-import { recordPlanEvent } from "../../plan-store/index.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
-import { loadPlanActionEvidence } from "../../shared/workflow/plan-actions.ts";
+import {
+    loadPlanActionEvidence,
+    readApprovedExecutionEvidence,
+    SAVED_APPROVAL_CHANGED,
+} from "../../shared/workflow/plan-actions.ts";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "../../shared/workflow/plan-approval.ts";
 import {
     appendSessionCompleteGuidance,
@@ -42,6 +51,7 @@ import type { PlanSessionSurface } from "./plan-session-types.ts";
 
 interface ReviewableLoadedPlan {
     planName: string;
+    revision?: string;
     path: string;
     attrs: PlanFrontMatter;
     body?: string;
@@ -143,15 +153,28 @@ export async function reviewLoadedPlanDirectly({
             uiAPI,
         });
         if (!confirmed) return { keepPlanAgentActive: true };
-        const evidence = await loadPlanActionEvidence(projectRoot, location.plan.attrs.planId || "");
-        if (evidence.kind !== "success") throw new Error(evidence.message);
+        const approval = decision.payload.approval;
+        const evidence = approval
+            ? await readApprovedExecutionEvidence(projectRoot, planName, approval)
+            : await loadPlanActionEvidence(projectRoot, location.plan.attrs.planId || "").then((result) => {
+                  if (result.kind !== "success") throw new Error(result.message);
+                  return result.evidence;
+              });
+        if (
+            !evidence ||
+            (approval &&
+                (location.plan.revision !== approval.revision || location.plan.attrs.planId !== approval.planId))
+        ) {
+            uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
+            return { keepPlanAgentActive: true };
+        }
         return {
             keepPlanAgentActive: false,
             executionToStart: {
                 options: {
                     planName,
                     triageMeta: location.plan.attrs,
-                    approvalEvidence: evidence.evidence,
+                    approvalEvidence: evidence,
                     reviewFeedback: decision.payload.reviewFeedback,
                     reviewImages: decision.payload.reviewImages,
                 },
@@ -165,7 +188,13 @@ export async function reviewLoadedPlanDirectly({
     if (isSequencePlan(plan.attrs)) {
         // Freeze the complete saved set before presentation. No Planner turn is needed to open it.
         const { documentRoot } = await resolveWorkflowPlanLocation(projectRoot, plan.planName);
-        const documents = await prepareSequenceReview(documentRoot, plan.planName);
+        const documents = await prepareSequenceReviewPresentation(documentRoot, plan.planName);
+        const displayedVersion = await prepareSequenceReviewVersion(
+            documentRoot,
+            plan.planName,
+            documents,
+            session.managedRunwieldSessionId,
+        );
         const recovered = await requestRecoverablePlanReview({
             requestReview: () =>
                 session.reviewPlan({
@@ -175,6 +204,7 @@ export async function reviewLoadedPlanDirectly({
                     planningAgentName: agentName,
                     triageMeta: documents[0].frontmatter,
                     sequenceDocuments: documents,
+                    displayedVersion,
                 }),
             requestRetry: async ({ response }) => {
                 if (response?.cancellationReason === "runtime_cancel") {
@@ -202,24 +232,34 @@ export async function reviewLoadedPlanDirectly({
             );
             return { keepPlanAgentActive: true };
         }
-        const applied = await applySequenceReviewDecision({
-            cwd: documentRoot,
-            documents,
-            decision: response.sequenceDecision,
-        });
+        const applied = await applySequencePlanReviewForWorkflow(
+            documentRoot,
+            displayedVersion,
+            response.sequenceDecision,
+            response.documentRevision,
+        );
         if (applied.cancellationReason) {
             uiAPI.appendSystemMessage(applied.feedback || "Reopen the complete Sequence review.", true, "RunWield");
             return { keepPlanAgentActive: true };
         }
-        const outcome = applied.workflowOutcome!;
+        if (applied.approved && applied.approvalAction !== PLAN_APPROVAL_ACTIONS.RUN) {
+            uiAPI.appendSystemMessage(
+                appendSessionCompleteGuidance(`Plan saved. Resume later with: ${CLI_BIN} load-plan ${plan.planName}`),
+                false,
+                "RunWield",
+            );
+            return { keepPlanAgentActive: true };
+        }
+        const sequence = applied.sequence;
+        if (!sequence?.planAttrs) throw new Error("The lifecycle did not return the reviewed Sequence.");
         if (!applied.approved) {
             const planningResult = await runPlanningAgent({
                 agentName,
                 initialRequest: applied.conversationTurn
                     ? buildPlanConversationRequest({ planName: plan.planName, feedback: applied.feedback })
                     : buildReReviewRevisionRequest(plan.planName, applied.feedback),
-                triageMeta: applied.planAttrs || plan.attrs,
-                images: outcome.images,
+                triageMeta: sequence.planAttrs,
+                images: sequence.images,
                 planName: plan.planName,
                 associationPurpose: "review",
             }).catch((error: Error) => {
@@ -230,7 +270,7 @@ export async function reviewLoadedPlanDirectly({
             if (applied.conversationTurn && planningResult?.outcome === "no_call") return await rearm();
             const decision = decidePostPlanning(planningResult, {
                 planningAgentName: agentName,
-                fallbackTriageMeta: applied.planAttrs || plan.attrs,
+                fallbackTriageMeta: sequence.planAttrs,
             });
             const deferred = await deferredPlanningExecution(decision);
             if (deferred) return deferred;
@@ -245,42 +285,40 @@ export async function reviewLoadedPlanDirectly({
             });
             return { keepPlanAgentActive: shouldKeepPlanningAgentActive(decision) };
         }
-        if (applied.approvalAction !== PLAN_APPROVAL_ACTIONS.RUN) {
-            uiAPI.appendSystemMessage(
-                appendSessionCompleteGuidance(`Plan saved. Resume later with: ${CLI_BIN} load-plan ${plan.planName}`),
-                false,
-                "RunWield",
-            );
-            return { keepPlanAgentActive: true };
-        }
-        if (!outcome.planName) throw new Error("The Sequence has no first child to execute.");
-        const child = await planDocumentsForCheckout(documentRoot).load(outcome.planName);
-        if (!child || child.attrs.planId !== outcome.triageMeta?.planId) {
-            uiAPI.appendSystemMessage(
-                "The first Sequence child changed. Reopen its saved Plan before execution.",
-                true,
-                "RunWield",
-            );
+        const approval = sequence.approval;
+        const child =
+            approval &&
+            (await planDocumentsForCheckout(documentRoot)
+                .load(sequence.planName)
+                .catch(() => null));
+        if (
+            !approval ||
+            !child ||
+            sequence.planId !== approval.planId ||
+            child.attrs.planId !== approval.planId ||
+            child.revision !== approval.revision
+        ) {
+            uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
             return { keepPlanAgentActive: true };
         }
         const confirmed = await confirmAffectedPathChangesBeforeExecution({
             projectRoot,
-            planName: outcome.planName,
-            triageMeta: child.attrs,
+            planName: sequence.planName,
+            triageMeta: sequence.planAttrs,
             uiAPI,
         });
         if (!confirmed) return { keepPlanAgentActive: false };
-        const approvalEvidence = await loadPlanActionEvidence(documentRoot, child.attrs.planId || "");
-        if (approvalEvidence.kind !== "success") {
-            uiAPI.appendSystemMessage(approvalEvidence.message, true, "RunWield");
+        const approvalEvidence = await readApprovedExecutionEvidence(documentRoot, sequence.planName, approval);
+        if (!approvalEvidence) {
+            uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
             return { keepPlanAgentActive: true };
         }
         const executionOptions = {
-            planName: outcome.planName,
-            triageMeta: child.attrs,
-            approvalEvidence: approvalEvidence.evidence,
-            reviewFeedback: outcome.feedback,
-            reviewImages: outcome.images,
+            planName: sequence.planName,
+            triageMeta: sequence.planAttrs,
+            approvalEvidence,
+            reviewFeedback: applied.feedback,
+            reviewImages: sequence.images,
         };
         if (deferExecution) {
             return {
@@ -292,10 +330,10 @@ export async function reviewLoadedPlanDirectly({
             };
         }
         const execRes = await executePlan(executionOptions);
-        const policy = resolvePlanExecutionPolicy(child.attrs);
+        const policy = resolvePlanExecutionPolicy(sequence.planAttrs);
         const executionDecision = decidePostExecution(execRes, {
-            planName: outcome.planName,
-            triageMeta: child.attrs,
+            planName: sequence.planName,
+            triageMeta: sequence.planAttrs,
             executionAgentName: policy.ok ? policy.policy.executionAgent : AGENTS.ENGINEER,
         });
         await validatePostExecutionDecision({
@@ -362,41 +400,44 @@ export async function reviewLoadedPlanDirectly({
     }
 
     if (reviewResult.approved) {
-        let reloadedAfterReview = false;
-        try {
-            const { plan: latestPlan } = await resolveWorkflowPlanLocation(projectRoot, plan.planName, {
-                readOnly: true,
-            });
-            if (latestPlan) {
-                plan.attrs = reviewResult.planAttrs
-                    ? { ...latestPlan.attrs, ...reviewResult.planAttrs }
-                    : latestPlan.attrs;
-                plan.body = latestPlan.body;
-                plan.markdown = latestPlan.markdown || latestPlan.body || plan.markdown;
-                plan.path = latestPlan.path;
-                reloadedAfterReview = true;
-            }
-        } catch {
-            // Keep the in-memory Plan if a test fake does not support reloading after review.
-        }
-        if (!reloadedAfterReview && reviewResult.planAttrs) {
-            plan.attrs = { ...plan.attrs, ...reviewResult.planAttrs };
-        }
+        const approvedPlanId = reviewResult.planId ?? plan.attrs.planId;
+        const approvalAttrs = { ...reviewResult.planAttrs, ...(approvedPlanId && { planId: approvedPlanId }) };
+        plan.attrs = { ...plan.attrs, ...approvalAttrs };
         const approvalAction = normalizePlanApprovalAction({
             classification: plan.attrs.classification,
+            type: plan.attrs.type,
             action: reviewResult.approvalAction,
         });
+        const startingWork = approvalAction !== PLAN_APPROVAL_ACTIONS.LATER;
+        if (startingWork || !reviewResult.planAttrs?.status) {
+            // Starting work uses the edited body and approved affected paths from this generation.
+            const saved = await resolveWorkflowPlanLocation(projectRoot, plan.planName, { readOnly: true })
+                .then(({ plan }) => plan)
+                .catch(() => null);
+            if (
+                saved &&
+                saved.attrs.planId === approvedPlanId &&
+                (!reviewResult.revision || saved.revision === reviewResult.revision)
+            ) {
+                plan.attrs = { ...saved.attrs, ...approvalAttrs };
+                plan.body = saved.body;
+                plan.markdown = saved.markdown || saved.body || plan.markdown;
+                plan.path = saved.path;
+                plan.revision = saved.revision;
+            } else if (startingWork && reviewResult.revision) {
+                uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
+                return { keepPlanAgentActive: true };
+            }
+        }
         if (isProjectPlan(plan.attrs)) {
             if (!validatePlanExecutionPolicyForReadiness(plan, uiAPI)) {
                 return { keepPlanAgentActive: true };
             }
-            await recordPlanEvent({
-                cwd: projectRoot,
-                planName: plan.planName,
-                event: "epic_readiness_passed",
-                currentStatus: "approved",
-                details: { triageMeta: plan.attrs },
+            const observed = await observeCheckoutPlan(projectRoot, {
+                ...plan,
+                revision: reviewResult.revision || plan.revision,
             });
+            await applyObservedPlanEvent(projectRoot, observed, "epic_readiness_passed");
             plan.attrs.status = "ready_for_decomposition";
             uiAPI.appendSystemMessage(
                 `PROJECT Epic ready for decomposition or child plan selection: ${plan.planName}`,
@@ -422,6 +463,7 @@ export async function reviewLoadedPlanDirectly({
             return { keepPlanAgentActive: true };
         }
 
+        if (reviewResult.revision) plan.revision = reviewResult.revision;
         const ready = await prepareApprovedPlanForWork(projectRoot, plan, uiAPI);
         if (!ready) {
             return { keepPlanAgentActive: true };
@@ -435,15 +477,19 @@ export async function reviewLoadedPlanDirectly({
             });
             if (!confirmed) return { keepPlanAgentActive: false };
 
-            const approvalEvidence = await loadPlanActionEvidence(projectRoot, plan.attrs.planId || "");
-            if (approvalEvidence.kind !== "success") {
-                uiAPI.appendSystemMessage(approvalEvidence.message, true, "RunWield");
+            const planId = plans.identity.parse(plan.attrs.planId);
+            const approvalEvidence =
+                planId &&
+                plan.revision &&
+                (await readApprovedExecutionEvidence(projectRoot, plan.planName, { planId, revision: plan.revision }));
+            if (!approvalEvidence) {
+                uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
                 return { keepPlanAgentActive: true };
             }
             const executionOptions = {
                 planName: plan.planName,
                 triageMeta: plan.attrs,
-                approvalEvidence: approvalEvidence.evidence,
+                approvalEvidence,
                 reviewFeedback: reviewResult.feedback,
                 reviewImages: reviewResult.images,
             };

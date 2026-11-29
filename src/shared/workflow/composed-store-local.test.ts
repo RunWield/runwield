@@ -18,6 +18,7 @@ import { executionInput, completionInput } from "../attached/execution-test-fixt
 import { ensureReviewHosted, stopHostedAttachedReviews } from "../attached/review-host.ts";
 import { NO_OPEN_BROWSER_PORT } from "../browser-port.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Composed migration\n" });
 
@@ -71,18 +72,18 @@ test("imported Epic sibling edits survive execution and another host resumes the
         const hosted = await ensureReviewHosted(root, submitted.workflow, NO_OPEN_BROWSER_PORT);
         ok(hosted);
         const url = new URL(hosted.url);
-        const first = await loadPlan(root, "family/first");
-        ok(first);
+        const { documentRevision, reviewRevision } = await readReviewPagePayload(url);
+        ok(documentRevision);
         const stale = await fetch(new URL(`/api/review/decision${url.search}`, url), {
             method: "POST",
-            body: JSON.stringify({ documentRevision: "stale", reviewRevision: 0, approvalAction: "run" }),
+            body: JSON.stringify({ documentRevision: "stale", reviewRevision, approvalAction: "run" }),
         });
         equal(stale.status, 409, await stale.text());
         const approved = await fetch(new URL(`/api/review/decision${url.search}`, url), {
             method: "POST",
             body: JSON.stringify({
-                documentRevision: first.revision,
-                reviewRevision: 0,
+                documentRevision,
+                reviewRevision,
                 approvalAction: "run",
                 executionAgent: "engineer",
                 collaborationRecommendation: "autonomous",

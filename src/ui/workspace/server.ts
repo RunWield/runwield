@@ -31,7 +31,7 @@ import { workRecordNotices } from "../../shared/work-records/list.ts";
 import { isEpicArtifactPlanName } from "@runwield/plans/format";
 import { RUNWIELD_ROOT, RUNWIELD_SOURCE_ROOT } from "../../../runtime-root.ts";
 import { getCwd, PLAN_UI_TOKEN_HEADER, PLAN_UI_TOKEN_QUERY } from "../../constants.ts";
-import { getWorktreeReviewDiff, WorktreeReviewComparisonError } from "../../shared/workflow/git-snapshot.ts";
+import { getWorktreeReviewDiff } from "../../shared/workflow/git-snapshot.ts";
 import {
     boardApi,
     lifecycleActionApi,
@@ -203,6 +203,7 @@ interface CreateSessionQuestionWorkspaceAppOptions {
 }
 
 interface CurrentReviewPagePayloadOptions {
+    refreshPlanPresentation: boolean;
     cwd: string;
     reviewPayload: WorkspaceReviewPayload;
     reviewType: "plan" | "code";
@@ -689,6 +690,44 @@ function linkedDocumentKind(path: string) {
 export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) {
     const packageAccess = capturePlanReadContext();
     const { cwd = getCwd(), token, reviewPayload, reviewType, reviewConversation } = options;
+    let planRefreshRequests = 0;
+    let publishedPlanRefresh = 0;
+    const hasLiveCodeReviewPatch = () =>
+        reviewType === "code" && Boolean(options.readCodeReviewPatch || reviewPayload.targetBranch?.trim());
+    const readCodeReviewPatch = () =>
+        options.readCodeReviewPatch?.() ??
+        getWorktreeReviewDiff(cwd, reviewPayload.targetBranch ?? "", reviewPayload.targetBaseRef);
+    const refreshCodeReviewPage = async () => {
+        while (hasLiveCodeReviewPatch()) {
+            const revision = reviewPayload.reviewRevision;
+            const patch = await readCodeReviewPatch();
+            if (revision !== reviewPayload.reviewRevision) continue;
+            if (patch !== reviewPayload.rawPatch) {
+                reviewPayload.rawPatch = patch;
+                reviewPayload.reviewRevision = (revision ?? 0) + 1;
+            }
+            return;
+        }
+    };
+    const reviewDecisionSink = () => {
+        const onDecision = options.onDecision;
+        if (!hasLiveCodeReviewPatch()) return onDecision;
+        const revision = reviewPayload.reviewRevision;
+        const patch = reviewPayload.rawPatch;
+        return (async (decision) => {
+            if (!decision.exit && !decision.canceled) {
+                let current: string;
+                try {
+                    current = await readCodeReviewPatch();
+                } catch {
+                    throw new Error("The current diff is unavailable. Reload Code Review and try again.");
+                }
+                if (revision !== reviewPayload.reviewRevision || patch !== current)
+                    throw new Error("The diff changed. Reload Code Review and review the latest changes.");
+            }
+            return await onDecision?.(decision);
+        }) satisfies NonNullable<ReviewRequestState["onDecision"]>;
+    };
     const reviewAgentState =
         reviewType === "code"
             ? createReviewAgentState({ cwd, token, reviewPayload, runGuideCommand: getGuideRunner() })
@@ -806,6 +845,7 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                                 agentLabel: reviewConversation.agentLabel,
                                 revision: reviewConversation.revision,
                                 reviewRevision: reviewPayload.reviewRevision,
+                                documentRevision: reviewType === "plan" ? reviewPayload.documentRevision : undefined,
                                 ...(reviewConversation.turns && {
                                     turns: reviewConversation.turns,
                                     pending: reviewConversation.pending,
@@ -857,8 +897,8 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                                 cwd,
                                 reviewToken: token,
                                 reviewType,
-                                reviewPayload,
-                                onDecision: options.onDecision,
+                                reviewPayload: { ...reviewPayload },
+                                onDecision: reviewDecisionSink(),
                                 keepConversationTurns: Boolean(reviewConversation?.refresh),
                             },
                             url.pathname,
@@ -870,10 +910,43 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     if (url.pathname === expectedPath) {
                         const opened = await options.onReviewOpen?.();
                         if (opened instanceof Response) return opened;
-                        const payload = await currentReviewPagePayload({ cwd, reviewPayload, reviewType, token });
-                        const astroResponse = await renderAstroReviewPage(request, cwd, payload);
-                        if (astroResponse) return astroResponse;
-                        return renderStaticReviewFallback(reviewType, payload);
+                        const refreshPlan = options.refreshPlanReview;
+                        if (reviewType === "plan" && refreshPlan) {
+                            const refreshRequest = ++planRefreshRequests;
+                            const refreshed = await refreshPlan();
+                            if (refreshed instanceof Response) return refreshed;
+                            // Do not replace a newer round or a later successful reload.
+                            if (options.refreshPlanReview === refreshPlan && refreshRequest > publishedPlanRefresh) {
+                                publishedPlanRefresh = refreshRequest;
+                                if (
+                                    reviewPayload.reviewRevision !== undefined &&
+                                    reviewPayload.documentRevision !== refreshed.payload.documentRevision
+                                )
+                                    reviewPayload.reviewRevision += 1;
+                                Object.assign(reviewPayload, refreshed.payload);
+                                options.onDecision = refreshed.onDecision;
+                            }
+                        }
+                        try {
+                            await refreshCodeReviewPage();
+                        } catch {
+                            return new Response("The current diff is unavailable. Reload Code Review and try again.", {
+                                status: 500,
+                                headers: { "cache-control": "no-store" },
+                            });
+                        }
+                        const payload = await currentReviewPagePayload({
+                            cwd,
+                            reviewPayload,
+                            reviewType,
+                            token,
+                            refreshPlanPresentation: !refreshPlan,
+                        });
+                        const response =
+                            (await renderAstroReviewPage(request, cwd, payload)) ||
+                            renderStaticReviewFallback(reviewType, payload);
+                        response.headers.set("cache-control", "no-store");
+                        return response;
                     }
                     return new Response("Not found", { status: 404 });
                 });
@@ -881,12 +954,14 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
     };
 }
 
-/**
- * Refresh Code Review from the working tree on every document request. The
- * recorded target branch is resolved for each refresh.
- */
-async function currentReviewPagePayload({ cwd, reviewPayload, reviewType, token }: CurrentReviewPagePayloadOptions) {
-    if (reviewType === "plan" && typeof reviewPayload.planId === "string") {
+async function currentReviewPagePayload({
+    cwd,
+    reviewPayload,
+    reviewType,
+    token,
+    refreshPlanPresentation,
+}: CurrentReviewPagePayloadOptions) {
+    if (reviewType === "plan" && refreshPlanPresentation && typeof reviewPayload.planId === "string") {
         const presentation = await readPlanReviewPresentation(reviewPayload.planId);
         if (presentation) Object.assign(reviewPayload, presentation);
     }
@@ -900,18 +975,6 @@ async function currentReviewPagePayload({ cwd, reviewPayload, reviewType, token 
                 ...document,
                 planPath: relativePlanPath(document.planPath)!,
             }));
-        }
-    }
-    if (reviewType === "code" && typeof reviewPayload.targetBranch === "string") {
-        try {
-            payload.rawPatch = await getWorktreeReviewDiff(
-                cwd,
-                reviewPayload.targetBranch,
-                typeof reviewPayload.targetBaseRef === "string" ? reviewPayload.targetBaseRef : undefined,
-            );
-        } catch (error) {
-            if (error instanceof WorktreeReviewComparisonError) throw error;
-            // Keep the last complete patch if the checkout is temporarily unreadable.
         }
     }
     delete payload.targetBranch;
@@ -1735,8 +1798,15 @@ type WorkspaceReviewPayload = Pick<ReviewPayload, keyof ReviewPayload> &
 interface ReviewRoundOptions {
     reviewPayload: WorkspaceReviewPayload;
     reviewConversation?: ReviewConversation;
+    readCodeReviewPatch?(): Promise<string>;
     onDecision?: ReviewRequestState["onDecision"];
     onReviewOpen?: ReviewPageOpenListener;
+    refreshPlanReview?: () => Promise<RefreshedPlanReview | Response>;
+}
+
+interface RefreshedPlanReview {
+    payload: Partial<WorkspaceReviewPayload>;
+    onDecision?: ReviewRequestState["onDecision"];
 }
 
 export interface ReviewWorkspaceServerOptions extends ReviewRoundOptions {
@@ -1798,9 +1868,18 @@ export function startReviewWorkspaceServer(options: ReviewWorkspaceServerOptions
     return {
         url,
         waitForDecision: () => decision.promise,
-        beginReviewRound({ reviewPayload, reviewConversation, onDecision, onReviewOpen }: ReviewRoundOptions) {
+        beginReviewRound({
+            reviewPayload,
+            reviewConversation,
+            readCodeReviewPatch,
+            onDecision,
+            onReviewOpen,
+            refreshPlanReview,
+        }: ReviewRoundOptions) {
             appOptions.onDecision = onDecision;
             appOptions.onReviewOpen = onReviewOpen;
+            appOptions.readCodeReviewPatch = readCodeReviewPatch;
+            appOptions.refreshPlanReview = refreshPlanReview;
             const priorRevision = options.reviewPayload.reviewRevision;
             for (const key of Object.keys(options.reviewPayload))
                 delete options.reviewPayload[key as keyof WorkspaceReviewPayload];

@@ -15,8 +15,8 @@ import { resetTuiState as resetTuiStateFn } from "../command-helpers.ts";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { UiAPI } from "../../ui/tui/api.ts";
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { PlanApprovalAction } from "../../shared/workflow/plan-approval.ts";
+import { plans, type PlanFrontMatter } from "@runwield/plans";
+import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { SequenceReviewDecision } from "../../plan-store/index.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
@@ -31,6 +31,7 @@ interface RawReviewPayload {
     feedback?: unknown;
     cancellationReason?: unknown;
     approvalAction?: PlanApprovalAction;
+    planId?: string;
     planAttrs?: unknown;
     images?: unknown;
     remoteReview?: unknown;
@@ -38,6 +39,7 @@ interface RawReviewPayload {
     spaceId?: unknown;
     serverUrl?: unknown;
     revision?: unknown;
+    documentRevision?: string;
     reused?: unknown;
     sequenceDecision?: SequenceReviewDecision;
 }
@@ -87,6 +89,7 @@ export function createPlanSessionSurface(
     return {
         id: sessionId,
         cwd: snapshot.cwd,
+        managedRunwieldSessionId: snapshot.managed?.runwieldSessionId,
         getActiveAgentName: () => runtime.getRuntimeActiveAgentName(sessionId),
         getEffectiveAgentName: () => runtime.getEffectiveAgentName(sessionId),
         switchAgent: (agentName, options = {}) => runtime.switchAgent(sessionId, { agentName, ...options }),
@@ -140,9 +143,10 @@ export function createPlanSessionSurface(
                           ? review.sequenceDecision.feedback
                           : undefined,
                 approvalAction: review.approvalAction,
+                planId: plans.identity.parse(review.planId) ?? undefined,
                 planAttrs:
                     review.planAttrs && typeof review.planAttrs === "object"
-                        ? (review.planAttrs as PlanFrontMatter)
+                        ? (review.planAttrs as Partial<PlanFrontMatter>)
                         : undefined,
                 images: Array.isArray(review.images) ? review.images : undefined,
                 remoteReview: review.remoteReview === true,
@@ -150,6 +154,7 @@ export function createPlanSessionSurface(
                 spaceId: typeof review.spaceId === "string" ? review.spaceId : undefined,
                 serverUrl: typeof review.serverUrl === "string" ? review.serverUrl : undefined,
                 revision: typeof review.revision === "string" ? review.revision : undefined,
+                documentRevision: typeof review.documentRevision === "string" ? review.documentRevision : undefined,
                 reused: typeof review.reused === "boolean" ? review.reused : undefined,
                 sequenceDecision: review.sequenceDecision,
                 message: typeof response.message === "string" ? response.message : undefined,

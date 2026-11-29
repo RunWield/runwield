@@ -1,7 +1,7 @@
 import { projects } from "@runwield/projects";
 import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
-import { mergeFrontMatterText } from "@runwield/plans/format";
+import { getPlanRevisionForText, mergeFrontMatterText, planDocumentMarkdown } from "@runwield/plans/format";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { findActiveByPlanName } from "../worktree-registry.ts";
 import { executionWorktreePathExists, recoverMissingExecutionWorktree } from "./execution-worktree-rescue.ts";
@@ -13,7 +13,7 @@ import { needsSessionPlanningWorktree, resolveWorkflowPlanLocation } from "../..
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 
 /** Prepare the authoritative Plan document immediately before a workflow session starts. */
-export async function prepareSessionPlanningWorktree(projectRoot: string, planName: string) {
+export async function prepareSessionPlanningWorktree(projectRoot: string, planName: string, expectedRevision?: string) {
     if (hasCanonicalPlanAccess()) return await preparePlanWorkflow(projectRoot, planName);
     await preparePlanWorkflow(projectRoot, planName);
     const registryRoot = projects.checkout.primaryRoot(projectRoot);
@@ -26,6 +26,9 @@ export async function prepareSessionPlanningWorktree(projectRoot: string, planNa
         await recoverMissingExecutionWorktree(registryRoot, attempt);
     }
     const location = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+    const staleApproval = () =>
+        new Error("Plan revision changed after approval. Open the saved Plan before starting execution.");
+    if (expectedRevision && location.plan?.revision !== expectedRevision) throw staleApproval();
     if (
         !location.plan ||
         (!location.planningNotStarted && !needsSessionPlanningWorktree(location.plan.attrs)) ||
@@ -39,6 +42,9 @@ export async function prepareSessionPlanningWorktree(projectRoot: string, planNa
     const planning = await preparePlanningWorktreeForPlan(location.registryRoot, planName, location.plan.attrs);
     // Sequence review can save the approved child in its parent's worktree before the child has its own.
     if (location.parentDocument && !planning.reused) {
+        const markdown = planDocumentMarkdown(
+            mergeFrontMatterText(location.plan.markdown, { planId: planning.plan.attrs.planId }),
+        );
         const result = await ensureExecutionPlanFile({
             executionCwd: planning.entry.path,
             planName,
@@ -46,7 +52,7 @@ export async function prepareSessionPlanningWorktree(projectRoot: string, planNa
                 kind: "loaded",
                 ...location.plan,
                 attrs: { ...location.plan.attrs, planId: planning.plan.attrs.planId },
-                markdown: mergeFrontMatterText(location.plan.markdown, { planId: planning.plan.attrs.planId }),
+                markdown,
                 relativePath: `docs/plans/${planName}.md`,
             },
             replaceFromCanonical: true,
@@ -55,7 +61,10 @@ export async function prepareSessionPlanningWorktree(projectRoot: string, planNa
             throw new Error(result.reason || `Cannot prepare the saved child Plan ${planName}.`);
         }
         const plan = await planDocumentsForCheckout(planning.entry.path).load(planName);
+        if (expectedRevision) expectedRevision = await getPlanRevisionForText(markdown);
+        if (expectedRevision && plan?.revision !== expectedRevision) throw staleApproval();
         if (plan) planning.plan = plan;
     }
+    if (expectedRevision && planning.plan.revision !== expectedRevision) throw staleApproval();
     return { ...location, documentRoot: planning.entry.path, plan: planning.plan, planningNotStarted: false };
 }

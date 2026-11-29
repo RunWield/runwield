@@ -6,6 +6,7 @@
  * audit data only.
  */
 
+import type { ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
 import type { TriageOutcome } from "@runwield/tools";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -35,6 +36,7 @@ export interface PlanWrittenEventPayload {
         | "repair_required"
         | "no_call";
     planName?: string;
+    approval?: ProjectPlanLifecycleResult;
     triageMeta?: import("./state.ts").TriageMeta;
     feedback?: string;
     images?: { base64: string; mimeType: string }[];
