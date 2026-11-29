@@ -258,16 +258,17 @@ async function validateHomeAuthorities(
 }
 async function assertUntracked(roots: string[]): Promise<void> {
     for (const root of roots) {
-        if (!(await info(join(root, ".git")))) continue;
+        const gitLink = join(root, ".git");
+        if (!(await info(gitLink))) continue;
         const evidence = await observeGitEvidence(`home-runtime-index\0${root}`, await gitIndexEvidence(root));
         let tracked = reusedGitRead<string>(evidence);
         if (tracked === undefined) {
             try {
                 tracked = git(root, ["ls-files", "-z", "--", ".wld"]);
             } catch (error) {
-                // Publication can remove a linked checkout after its Git entry was observed.
-                // Identity inspection below leaves that stale root pending until the next read.
-                if (!(await info(root))) continue;
+                // Publication can remove .git before it removes the linked checkout directory.
+                // Identity inspection leaves the stale root pending until the next read.
+                if (!(await info(gitLink))) continue;
                 throw error;
             }
             await rememberGitRead(evidence, tracked);
