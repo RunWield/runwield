@@ -27,6 +27,7 @@ import type {
     LegacyImportEvidence,
     PackageDefinition,
     ImportMember,
+    PlanImportOptions,
     PlanPackageMetadata,
 } from "@runwield/plans/package-storage";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
@@ -37,7 +38,6 @@ interface SelectedImportSource {
     authority: ImportFileEvidence;
     authorityKind: LegacyImportEvidence["authorityKind"];
 }
-import type { PlanImportOptions } from "@runwield/plans/package-storage";
 
 class PlanImportSourceIssue extends Error {
     constructor(

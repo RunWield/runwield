@@ -20,6 +20,7 @@ import type { ArchiveProjectPlan, ProjectPlanLifecycleResult } from "@runwield/p
 import { projectPlanDocumentFields } from "@runwield/plans/project-plan-files";
 import type { PlanDocumentView, PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
+import type { PlanImportOptions } from "@runwield/plans/package-storage";
 import type {
     CreateProjectPlan,
     CreateProjectWorkRecord,
@@ -2152,11 +2153,7 @@ export async function appendManagedEpicQa(
     });
 }
 
-export async function importManagedPlans(
-    cwd: string,
-    selection: string,
-    options: import("@runwield/plans/package-storage").PlanImportOptions = {},
-) {
+export async function importManagedPlans(cwd: string, selection: string, options: PlanImportOptions = {}) {
     return await withManagedProjectConnection(async () => {
         const completed = await mutateManagedPlan(cwd, {
             kind: "import-plans",

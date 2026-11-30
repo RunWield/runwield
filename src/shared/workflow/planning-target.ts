@@ -1,4 +1,4 @@
-import { TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
+import { TargetBranchSnapshotUnavailableError } from "@runwield/plans";
 import { stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { resolvePublicationUpstream } from "../publication-target.ts";

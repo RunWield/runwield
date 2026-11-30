@@ -16,3 +16,13 @@ export class PlanNotFoundError extends Error {
         this.name = "PlanNotFoundError";
     }
 }
+
+export class TargetBranchSnapshotUnavailableError extends Error {
+    constructor(
+        targetBranch: string,
+        readonly reason: "missing_ref" | "unreadable" = "unreadable",
+    ) {
+        super(`Local target branch evidence is unavailable: ${targetBranch}.`);
+        this.name = "TargetBranchSnapshotUnavailableError";
+    }
+}

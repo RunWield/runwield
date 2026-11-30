@@ -17,12 +17,11 @@ import { rm as fsRm } from "node:fs/promises";
 
 import { join, relative } from "node:path";
 import { parsePlanFrontMatter, projectPlanType, isPlannedChangeClassification } from "@runwield/plans/format";
-import { ensurePlanIdentity, listSelectablePlanDocuments, planDocumentsForCheckout } from "../../plan-store/index.ts";
-import type { PlanFrontMatter } from "@runwield/plans";
+import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { TargetBranchSnapshotUnavailableError, type PlanFrontMatter } from "@runwield/plans";
 import { isGitRepository } from "../git.ts";
 import { prepareTargetBranchRef, resolveTargetBranchName } from "../worktree.ts";
 import { resolveExistingTargetSnapshot } from "./planning-target.ts";
-import { TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { listPlanExecutionDocuments } from "../../plan-store/index.ts";
 import { listEntries as listWorktreeRegistryEntries } from "../worktree-registry.ts";
@@ -339,7 +338,7 @@ export async function resolveChildEpicExecutionBranch(
     projectRoot: string,
     parentName: string,
 ): Promise<string | undefined> {
-    const plans = await listSelectablePlanDocuments(projectRoot);
+    const plans = await planDocumentsForCheckout(projectRoot).listSaved();
     const parent = plans.find((plan) => plan.name === parentName);
     if (!parent || !isProjectEpic(parent.attrs)) return;
     const namedBranch = epicTargetBranch(parent.attrs);

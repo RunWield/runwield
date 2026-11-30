@@ -287,6 +287,70 @@ export async function readEpicDeliveryState(
     };
 }
 
+async function reviewedEpicPublication(
+    primaryRoot: string,
+    { branch, ref, head }: Pick<EpicDeliveryState, "branch" | "ref" | "head">,
+    attrs: PlanFrontMatter,
+    epicPlanName: string,
+): Promise<"published" | "pending" | "stale"> {
+    const commit = attrs.validatedCommit;
+    if (!commit || !head) return "pending";
+    const unchanged =
+        head === commit ||
+        ((await isContained(primaryRoot, commit, ref)) &&
+            (
+                await runGitResult(primaryRoot, [
+                    "diff",
+                    "--quiet",
+                    commit,
+                    head,
+                    "--",
+                    ".",
+                    `:(exclude)docs/plans/${epicPlanName}.md`,
+                ])
+            ).success);
+    if (!unchanged) return "stale";
+    const target = attrs.epicDeliveryTargetBranch;
+    if (
+        target &&
+        target !== branch &&
+        (await isCommitPublishedToTarget({ projectRoot: primaryRoot, targetBranch: target, commit }))
+    )
+        return "published";
+    return "pending";
+}
+
+async function recordEpicPublication(primaryRoot: string, epicPlanName: string, attrs: PlanFrontMatter) {
+    return await applyWorkflowPlanEvent({
+        cwd: primaryRoot,
+        planName: epicPlanName,
+        event: "epic_publication_confirmed",
+        currentStatus: "reviewed",
+        details: { triageMeta: attrs },
+    });
+}
+
+/** A named reload can confirm delivery without preparing the branch or the children's worktrees. */
+export async function confirmReviewedEpicDelivery(projectRoot: string, epicPlanName: string, attrs: PlanFrontMatter) {
+    if (
+        attrs.classification !== "PROJECT" ||
+        attrs.type === "sequence" ||
+        attrs.status !== "reviewed" ||
+        attrs.epicCompletionMode === "done_enough" ||
+        !attrs.validatedCommit ||
+        !attrs.epicDeliveryTargetBranch
+    )
+        return;
+    const primaryRoot = projects.checkout.primaryRoot(projectRoot);
+    const branch = epicBranchOf(attrs) || (hasCanonicalPlanAccess() ? defaultEpicBranchName(epicPlanName) : "");
+    if (!branch) return;
+    const ref = await canonicalEpicRef(primaryRoot, branch);
+    const head = await refCommit(primaryRoot, ref);
+    if ((await reviewedEpicPublication(primaryRoot, { branch, ref, head }, attrs, epicPlanName)) !== "published")
+        return;
+    return await recordEpicPublication(primaryRoot, epicPlanName, attrs);
+}
+
 /**
  * Bring an Epic's status in line with its branch:
  *
@@ -332,41 +396,12 @@ export async function reconcileEpicDelivery(projectRoot: string, epicPlanName: s
         typeof epic.attrs.validatedCommit === "string" &&
         state.head
     ) {
-        const unchanged =
-            state.head === epic.attrs.validatedCommit ||
-            ((await isContained(primaryRoot, epic.attrs.validatedCommit, state.ref)) &&
-                (
-                    await runGitResult(primaryRoot, [
-                        "diff",
-                        "--quiet",
-                        epic.attrs.validatedCommit,
-                        state.head,
-                        "--",
-                        ".",
-                        `:(exclude)docs/plans/${epicPlanName}.md`,
-                    ])
-                ).success);
-        const target = epic.attrs.epicDeliveryTargetBranch;
-        if (
-            unchanged &&
-            target &&
-            target !== state.branch &&
-            (await isCommitPublishedToTarget({
-                projectRoot: primaryRoot,
-                targetBranch: target,
-                commit: epic.attrs.validatedCommit,
-            }))
-        ) {
-            const attrs = await applyWorkflowPlanEvent({
-                cwd: primaryRoot,
-                planName: epicPlanName,
-                event: "epic_publication_confirmed",
-                currentStatus: "reviewed",
-                details: { triageMeta: epic.attrs },
-            });
+        const proof = await reviewedEpicPublication(primaryRoot, state, epic.attrs, epicPlanName);
+        if (proof === "published") {
+            const attrs = await recordEpicPublication(primaryRoot, epicPlanName, epic.attrs);
             return { state, status: attrs.status, gateReady: false, gateRetryReady: false };
         }
-        if (unchanged) return { state, status, gateReady: false, gateRetryReady: false };
+        if (proof === "pending") return { state, status, gateReady: false, gateRetryReady: false };
         const attrs = await applyWorkflowPlanEvent({
             cwd: primaryRoot,
             planName: epicPlanName,

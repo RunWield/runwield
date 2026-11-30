@@ -20,6 +20,7 @@ import {
     updatePlanPackageMetadata,
     readPlanImportEvidence,
     renamePlanPackage,
+    type PlanImportResult,
 } from "@runwield/plans/package-storage";
 import { git } from "./shared/git-test-fixture.ts";
 import { resolveWorkflowPlanLocation, withLocalPlanWorkflow } from "./plan-store/index.ts";
@@ -416,21 +417,29 @@ test("explicitly linked clones share publication uniqueness without merging dist
         ok(linked.kind === "existing");
         equal(first.identity.projectId, linked.identity.projectId);
         ok(first.identity.repositoryId !== linked.identity.repositoryId);
-        const results = await Promise.all([
-            driver({ identity: first.identity, command: "import", selection: join(one, "docs/plans") }),
-            driver({ identity: linked.identity, command: "import", selection: join(two, "docs/plans") }),
-        ]);
-        equal(results.filter((result) => result.output.includes('"kind":"committed"')).length, 1);
-        const skipped = results.find((result) => result.output.includes('"kind":"existing"'));
-        ok(skipped, JSON.stringify(results));
-        const { result: reported }: { result: Awaited<ReturnType<typeof importPlanPackages>> } = JSON.parse(
-            skipped.output.trim().split("\n").at(-1)!,
+        const imports = await Promise.all(
+            [first.identity, linked.identity].map(async (identity, index) => {
+                const selection = join(index === 0 ? one : two, "docs/plans");
+                const response = await driver({ identity, command: "import", selection });
+                equal(response.code, 0, response.errors || response.output);
+                const { result }: { result: PlanImportResult } = JSON.parse(response.output.trim().split("\n").at(-1)!);
+                return { result, selection };
+            }),
         );
-        ok(reported.kind === "existing" && reported.skipped, skipped.output);
-        deepEqual(reported.skipped.map(({ path }) => path.split("/").at(-1)).sort(), ["a.md", "b.md"]);
-        ok(
-            reported.skipped.every(({ reason }) => /already|conflict|collid/i.test(reason)),
-            skipped.output,
+        const winner = imports.find(({ result }) => result.kind === "committed")?.result;
+        ok(winner?.kind === "committed", JSON.stringify(imports));
+        equal(winner.importedPlanIds.length, 2);
+        const loser = imports.find(({ result }) => result.kind === "existing");
+        ok(loser?.result.kind === "existing", JSON.stringify(imports));
+        deepEqual(loser.result.planIds, []);
+        deepEqual(loser.result.importedPlanIds, []);
+        deepEqual(loser.result.existingPlanIds, []);
+        deepEqual(
+            loser.result.skipped?.map(({ path, reason }) => ({ path, reason })),
+            ["a", "b"].map((name) => ({
+                path: join(loser.selection, `${name}.md`),
+                reason: `Plan name already exists: ${name}`,
+            })),
         );
         equal((await listPlanPackages(first.identity)).packages.length, 2);
     } finally {

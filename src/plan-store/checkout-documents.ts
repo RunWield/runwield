@@ -7,6 +7,7 @@ export function projectPlanDocuments(read: <Result>(query: (cwd: string) => Prom
         loadStrict: (name: string) => read((cwd) => queries.loadPlanStrict(cwd, name)),
         load: (name: string) => read((source) => queries.loadPlan(source, name)),
         list: () => read(queries.listPlans),
+        listSaved: () => read(queries.listPlanDocuments),
         evidenceById: (id: string) => read((source) => queries.findPlanEvidenceById(source, id)),
         byId: (id: string) => read((source) => queries.findPlanById(source, id)),
         catalog: () => read(queries.readPlanResourceCatalog),

@@ -19,7 +19,6 @@ import {
 import {
     planDocumentsForCheckout,
     hasCanonicalPlanAccess,
-    listSelectablePlanDocuments,
     applyObservedPlanEventAndRead,
     observeCheckoutPlan,
 } from "../../plan-store/index.ts";
@@ -32,8 +31,12 @@ import {
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../shared/work-records/mnemoteca-port.ts";
 import { defaultEpicBranchName, readLegacyEpicBranch } from "../../shared/workflow/epic-branch.ts";
 import { findTargetBranchPlansByParent } from "../../shared/workflow/planning-worktree.ts";
-import { TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
-import { isIntegrationRepairChild, reconcileEpicDelivery } from "../../shared/workflow/epic-integration.ts";
+import { TargetBranchSnapshotUnavailableError } from "@runwield/plans";
+import {
+    confirmReviewedEpicDelivery,
+    isIntegrationRepairChild,
+    reconcileEpicDelivery,
+} from "../../shared/workflow/epic-integration.ts";
 import { archiveEpicWithChildren } from "./plan-epic-archive.ts";
 import { readPlanMenuDocument, resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
@@ -115,7 +118,11 @@ export async function handleEpicPlan({
     ) {
         try {
             await runAction(async () => {
-                const { status } = await reconcileEpicDelivery(projectRoot, plan.planName);
+                const result =
+                    plan.attrs.status === "reviewed"
+                        ? await confirmReviewedEpicDelivery(projectRoot, plan.planName, plan.attrs)
+                        : await reconcileEpicDelivery(projectRoot, plan.planName);
+                const status = result?.status;
                 if (status) plan.attrs.status = status;
                 if (status === "verified") {
                     const record = await autoGenerateWorkRecordForCompletedPlan({
@@ -137,7 +144,7 @@ export async function handleEpicPlan({
     const familyChildren =
         savedChildren ??
         (canonical
-            ? (await listSelectablePlanDocuments(projectRoot)).filter(
+            ? (await planDocumentsForCheckout(projectRoot).listSaved()).filter(
                   (child) => child.attrs.parentPlan === plan.planName,
               )
             : legacyBranch

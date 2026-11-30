@@ -18,12 +18,11 @@ import { plans, type PlanId } from "@runwield/plans";
 import { isEpicArtifactName, normalizePlanServerUrl } from "@runwield/plans/format";
 import { openPlanStoreForCheckout, requirePlanId } from "./project-plans.ts";
 import { HISTORY_PAGE_CHARS, isProjectStoreLifecycleMutation } from "../shared/remote/project-store-protocol.ts";
-import { listPlanPackages } from "@runwield/plans/package-storage";
+import { listPlanPackages, type PlanImportOptions } from "@runwield/plans/package-storage";
 import { projectPlanAuthoring } from "@runwield/plans/project-plan-authoring";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { archiveProjectCatalogPlan } from "./archiving.ts";
-import type { PlanImportOptions } from "@runwield/plans/package-storage";
 import type { RetainedFamilyRequest, RetainedFamilyCheckpoint } from "./retained-family.ts";
 import { readPlanRecordingContext, type PlanRecordingContext } from "./recording.ts";
 import type {
