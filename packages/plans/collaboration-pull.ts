@@ -78,18 +78,14 @@ function normalizeCommentsResponse(value: JsonValue | undefined) {
 }
 
 /** Fetch the exact Shared Space and its latest revision, then decrypt the Plan and comments. */
-export async function readSharedPlanRevision(
-    source: PlanPullSource,
-    requireSelectedServer = false,
-    requestedRevision?: number,
-) {
+export async function readSharedPlanRevision(source: PlanPullSource, requestedRevision?: number) {
     const secrets = [source.contentKey, source.maintainerCapability];
     const client = createCollaborationClient({
         serverUrl: source.serverUrl,
         bearerCapability: source.maintainerCapability,
         fetch: SYSTEM_COLLABORATION_FETCH,
     });
-    const readOptions = requireSelectedServer ? ({ redirect: "error" } as const) : undefined;
+    const readOptions = { redirect: "error" } as const;
     let space: SharedSpaceMetadata;
     let revision: RevisionMetadata;
     let comments;

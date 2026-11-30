@@ -386,9 +386,10 @@ activity/audit feeds, Revision diffs, comment attachments, and closed-Space expo
   receiving maintainer secrets.
 - When the maintainer publishes a new review version or unshares, participants see that outcome, and repository
   documents stay free of sharing secrets.
-- Given a shared Plan in the selected Project, pulling it by ID returns its latest Revision and that Revision’s
-  comments. Opening its maintainer link again refreshes the same local Plan. Opening the link in a Project without a
-  matching Plan imports it and lets the maintainer choose its local name.
+- Given a shared Plan in the selected Project, pulling it by ID or name uses its saved server and returns its latest
+  Revision and that Revision’s comments, even after the default server changes. Opening its maintainer link again
+  refreshes the same local Plan. Opening the link in a Project without a matching Plan imports it and lets the
+  maintainer choose its local name.
 - Given comments on an earlier Revision, publishing a new one keeps the same review link and leaves each comment with
   its original Revision.
 - Given optional expiry, the maintainer sees the expiry time; restoring a Shared Space from backup restores access to

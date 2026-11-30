@@ -14,6 +14,7 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
@@ -52,6 +53,7 @@ import {
     writeSecretStore,
 } from "../../shared/collaboration/secrets.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
+import { getDefaultPlanServerUrl, setDefaultPlanServerUrl } from "../../shared/settings.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { withCollaborationServer, type CollaborationServerFixture } from "./collaboration-command-test-fixture.ts";
 import { pullPlanForRevision, runPlansPullCommand } from "./pull.ts";
@@ -78,6 +80,14 @@ async function captureConsole(run: () => Promise<void>): Promise<CapturedConsole
         console.log = originalLog;
     }
     return { errors, logs };
+}
+
+function invokePlansCli(cwd: string, args: string[]) {
+    const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
+    return captureForegroundProcess(process.execPath, {
+        cwd,
+        args: ["--no-env-file", "--no-install", cli, "plans", ...args],
+    });
 }
 
 async function seedPlan(projectRoot: string, name = "demo-plan"): Promise<void> {
@@ -124,6 +134,147 @@ test("Plan collaboration commands reject incomplete arguments without changing s
         await assertRejects(() => runPlansUnshareCommand([]), Error, "Missing Plan");
         assertEquals(await loadPlan(projectRoot, "demo-plan"), before);
         assertEquals(Object.keys((await readSecretStore(getGlobalSecretStoreLocation())).records), []);
+    });
+});
+
+test("plans pull uses the maintainer link and then the saved Plan Server after the default changes", async () => {
+    await withRuntimeCommandFixture("collaboration-pull-saved-server-", async (fixture) => {
+        const originalRequests: string[] = [];
+        let defaultRequests = 0;
+        let redirect: { pathname: string; location: string } | undefined;
+        await withCollaborationServer(
+            async ({ adapter, serverUrl }) => {
+                await seedPlan(fixture.projectRoot);
+                process.chdir(fixture.projectRoot);
+                await setDefaultPlanServerUrl(serverUrl, "global");
+                const shared = await captureConsole(() => runPlansShareCommand(["demo-plan"]));
+                const maintainerUrl = findRoleUrl(shared.logs, "maintainer");
+                const maintainer = parseCollaborationUrl(maintainerUrl);
+                const key = await importContentKey(maintainer.contentKey);
+                const initial = adapter.getRevision(maintainer.spaceId, 1);
+                const payload = normalizeEncryptedPlanPayload(await decryptJsonPayload(initial.payloadCiphertext, key));
+
+                await withCollaborationServer(
+                    async ({ serverUrl: nextDefault }) => {
+                        await setDefaultPlanServerUrl(nextDefault, "global");
+                        process.chdir(fixture.alternateRoot);
+                        assertEquals(getDefaultPlanServerUrl(), nextDefault);
+                        const help = await invokePlansCli(fixture.alternateRoot, ["pull", "--help"]);
+                        const pullUsage = new TextDecoder()
+                            .decode(help.stdout)
+                            .split("\n")
+                            .find((line) => line.includes("plans pull <"));
+                        assertEquals(help.success, true);
+                        assert(pullUsage);
+                        assertEquals(pullUsage.includes("--plan-server"), false);
+
+                        const before = originalRequests.length;
+                        for (const flags of [["--plan-server", nextDefault], [`--plan-server=${nextDefault}`]]) {
+                            const refused = await invokePlansCli(fixture.alternateRoot, [
+                                "pull",
+                                maintainerUrl,
+                                ...flags,
+                            ]);
+                            assertEquals(refused.success, false);
+                            const error = new TextDecoder().decode(refused.stderr);
+                            assertStringIncludes(error, "--plan-server");
+                            assert(!error.includes(maintainer.bearerCapability));
+                            assert(!error.includes(maintainer.contentKey));
+                        }
+                        assertEquals(originalRequests.length, before);
+                        assertEquals(defaultRequests, 0);
+
+                        fixture.setModelResponse("I reviewed the pulled Plan.");
+                        const runtime = createSessionRuntime();
+                        try {
+                            const { sessionId } = await runtime.createSession({
+                                cwd: fixture.alternateRoot,
+                                agentName: "router",
+                            });
+                            const options = { sessionRuntime: runtime, sessionId };
+                            await captureConsole(() =>
+                                runPlansPullCommand([maintainerUrl, "--to", "imported-demo"], options),
+                            );
+                            const imported = await loadPlan(fixture.alternateRoot, "imported-demo");
+                            assert(imported);
+                            assertEquals(imported.attrs.collaborationServerUrl, serverUrl);
+                            assertEquals(imported.attrs.collaborationRevision, 1);
+                            const refresh = () => runPlansPullCommand(["imported-demo"], options);
+
+                            const store = getGlobalSecretStoreLocation();
+                            const savedSecrets = await readSecretStore(store);
+                            const recordKey = `${imported.attrs.planId}:${maintainer.spaceId}`;
+                            const savedRecord = savedSecrets.records[recordKey];
+                            assert(savedRecord?.maintainerCapability);
+                            const mismatchedSecrets = {
+                                ...savedSecrets,
+                                records: {
+                                    ...savedSecrets.records,
+                                    [recordKey]: { ...savedRecord, serverUrl: nextDefault },
+                                },
+                            };
+                            await writeSecretStore(store, mismatchedSecrets);
+                            const requestsBeforeMismatch = originalRequests.length;
+                            try {
+                                await assertRejects(refresh, Error, "local maintainer secrets are missing");
+                                assertEquals(originalRequests.length, requestsBeforeMismatch);
+                                assertEquals(defaultRequests, 0);
+                                assertEquals(await loadPlan(fixture.alternateRoot, "imported-demo"), imported);
+                                assertEquals(await readSecretStore(store), mismatchedSecrets);
+                            } finally {
+                                await writeSecretStore(store, savedSecrets);
+                            }
+
+                            const body = "# Demo Plan\n\nRevised on the original Plan Server.\n";
+                            adapter.appendRevision(
+                                maintainer.spaceId,
+                                await encryptJsonPayload({ ...payload, body }, key),
+                                2,
+                            );
+                            const spacePath = `/api/spaces/${maintainer.spaceId}`;
+                            const revisionPath = `${spacePath}/revisions/2`;
+                            const paths = [spacePath, revisionPath, `${revisionPath}/comments`];
+                            try {
+                                for (const [index, pathname] of paths.entries()) {
+                                    redirect = { pathname, location: `${nextDefault}${pathname}` };
+                                    const requestsBeforeRedirect = originalRequests.length;
+                                    await assertRejects(refresh, Error, "Unable to fetch remote Shared Space");
+                                    assertEquals(
+                                        originalRequests.slice(requestsBeforeRedirect),
+                                        paths.slice(0, index + 1),
+                                    );
+                                    assertEquals(defaultRequests, 0);
+                                    assertEquals(await loadPlan(fixture.alternateRoot, "imported-demo"), imported);
+                                    assertEquals(await readSecretStore(store), savedSecrets);
+                                }
+                            } finally {
+                                redirect = undefined;
+                            }
+
+                            fixture.setModelResponse("I reviewed the revised Plan.");
+                            const refreshed = await captureConsole(refresh);
+                            assertStringIncludes(refreshed.logs.join("\n"), "revision 2");
+                            const updated = await loadPlan(fixture.alternateRoot, "imported-demo");
+                            assertEquals(updated?.body, body);
+                            assertEquals(updated?.attrs.collaborationServerUrl, serverUrl);
+                            assertEquals(updated?.attrs.collaborationRevision, 2);
+                            assertEquals(defaultRequests, 0);
+                        } finally {
+                            runtime.closeAllSessions();
+                        }
+                    },
+                    (request, serve) => {
+                        defaultRequests++;
+                        return serve(request);
+                    },
+                );
+            },
+            (request, serve) => {
+                const { pathname } = new URL(request.url);
+                originalRequests.push(pathname);
+                return redirect?.pathname === pathname ? Response.redirect(redirect.location) : serve(request);
+            },
+        );
     });
 });
 
@@ -1305,6 +1456,103 @@ test("declining the real unshare prompt preserves remote and local state", async
             assert(Object.keys((await readSecretStore(getGlobalSecretStoreLocation())).records).length > 0);
             await unsharePlan({ target: "keep-shared", cwd: projectRoot, force: true });
         });
+    });
+});
+
+test("unshare verifies the saved Plan Server and preserves state when either remote request redirects", async () => {
+    await withRuntimeCommandFixture("runwield-unshare-saved-server-", async ({ projectRoot }) => {
+        let otherRequests = 0;
+        const otherServer = Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            fetch() {
+                otherRequests++;
+                return new Response(null, { status: 404 });
+            },
+        });
+        const otherUrl = otherServer.url.origin;
+        let redirectMethod: "GET" | "POST" | undefined;
+        const methods: string[] = [];
+        try {
+            await withCollaborationServer(
+                async ({ adapter, serverUrl }) => {
+                    await seedPlan(projectRoot);
+                    process.chdir(projectRoot);
+                    const shared = await sharePlanForReview({
+                        target: "demo-plan",
+                        cwd: projectRoot,
+                        planServer: serverUrl,
+                    });
+                    const help = await invokePlansCli(projectRoot, ["unshare", "--help"]);
+                    assertEquals(help.success, true);
+                    const usage = new TextDecoder()
+                        .decode(help.stdout)
+                        .split("\n")
+                        .find((line) => line.includes("plans unshare <"));
+                    assert(usage);
+                    assertEquals(usage.includes("--plan-server"), false);
+
+                    const planBefore = await loadPlan(projectRoot, "demo-plan");
+                    const store = getGlobalSecretStoreLocation();
+                    const secretsBefore = await readSecretStore(store);
+                    const key = `${shared.planId}:${shared.spaceId}`;
+                    const credential = secretsBefore.records[key];
+                    assert(credential?.maintainerCapability);
+                    const command = ["demo-plan", "--force"];
+                    methods.length = 0;
+                    await assertRejects(
+                        () => runPlansUnshareCommand([...command, "--plan-server", otherUrl]),
+                        Error,
+                        "does not match",
+                    );
+                    await assertRejects(() => runPlansUnshareCommand([...command, "--plan-server="]), Error);
+                    assertEquals(methods, []);
+                    assertEquals(await readSecretStore(store), secretsBefore);
+
+                    const misplacedSecrets = {
+                        ...secretsBefore,
+                        records: { ...secretsBefore.records, [key]: { ...credential, serverUrl: otherUrl } },
+                    };
+                    await writeSecretStore(store, misplacedSecrets);
+                    await assertRejects(() => runPlansUnshareCommand(command), Error);
+                    assertEquals(methods, []);
+                    assertEquals(otherRequests, 0);
+                    assertEquals(await loadPlan(projectRoot, "demo-plan"), planBefore);
+                    assertEquals(await readSecretStore(store), misplacedSecrets);
+                    await writeSecretStore(store, secretsBefore);
+
+                    for (const method of ["GET", "POST"] as const) {
+                        methods.length = 0;
+                        redirectMethod = method;
+                        const failure = await assertRejects(() => runPlansUnshareCommand(command), Error);
+                        assert(!failure.message.includes(credential.contentKey));
+                        assert(!failure.message.includes(credential.maintainerCapability));
+                        assertEquals(methods, method === "GET" ? ["GET"] : ["GET", "POST"]);
+                        assertEquals(otherRequests, 0);
+                        assertEquals(await loadPlan(projectRoot, "demo-plan"), planBefore);
+                        assertEquals(await readSecretStore(store), secretsBefore);
+                        assertEquals(adapter.getSharedSpace(shared.spaceId).latestRevision, 1);
+                    }
+
+                    methods.length = 0;
+                    redirectMethod = undefined;
+                    const output = await captureConsole(() =>
+                        runPlansUnshareCommand([...command, `--plan-server=${serverUrl}/`]),
+                    );
+                    assertStringIncludes(output.logs.join("\n"), "Cleared local collaboration lock metadata");
+                    assertEquals(methods, ["GET", "POST"]);
+                    assertEquals(otherRequests, 0);
+                    assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.collaborationState, undefined);
+                    assertEquals((await readSecretStore(store)).records[key], undefined);
+                },
+                (request, serve) => {
+                    methods.push(request.method);
+                    return request.method === redirectMethod ? Response.redirect(otherUrl, 307) : serve(request);
+                },
+            );
+        } finally {
+            otherServer.stop(true);
+        }
     });
 });
 

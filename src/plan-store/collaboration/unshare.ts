@@ -93,7 +93,7 @@ export function parsePlansUnshareArgs(argv: string[]): PlansUnshareArgs {
 }
 
 function printUnshareHelp() {
-    console.log(`Usage: ${CLI_BIN} plans unshare <plan-name-or-id> [--plan-server <url>] [--project-secrets] [--force]
+    console.log(`Usage: ${CLI_BIN} plans unshare <plan-name-or-id> [--project-secrets] [--force]
 
 Deletes the remote Shared Space using maintainer secrets, then clears local collaboration secrets and lock metadata. This is destructive for all reviewer and maintainer links.`);
 }
@@ -191,17 +191,16 @@ async function inspectUnshareContext(unshareOptions: UnsharePlanOptions) {
     const localRevision = Number(attrs.collaborationRevision);
     if (!planId) throw new Error("Shared Plan is missing planId; cannot unshare.");
 
-    const serverUrl = unshareOptions.planServer
-        ? normalizePlanServerUrl(unshareOptions.planServer)
-        : String(attrs.collaborationServerUrl);
-    if (serverUrl !== attrs.collaborationServerUrl) {
+    const serverUrl = normalizePlanServerUrl(attrs.collaborationServerUrl);
+    // Older unshare requests may repeat the URL captured when they began.
+    if (unshareOptions.planServer !== undefined && normalizePlanServerUrl(unshareOptions.planServer) !== serverUrl) {
         throw new Error(
             "Plan Server override does not match the local Shared Plan collaborationServerUrl; refusing to unshare a different server.",
         );
     }
 
     const paths = await secretPaths(cwd, Boolean(unshareOptions.projectSecrets));
-    const found = await resolveCompatibleSecretRecord(paths, planId, spaceId);
+    const found = await resolveCompatibleSecretRecord(paths, planId, spaceId, serverUrl);
     if (!found?.record?.contentKey) {
         throw new Error("Shared Plan local content key is missing; pull with the maintainer URL to import secrets.");
     }
@@ -226,7 +225,7 @@ async function inspectUnshareContext(unshareOptions: UnsharePlanOptions) {
     let space: ReturnType<typeof normalizeSharedSpaceMetadata> | null = null;
     let alreadyDeleted = false;
     try {
-        space = normalizeSpaceResponse((await client.getSharedSpace(spaceId)) as WireValue);
+        space = normalizeSpaceResponse((await client.getSharedSpace(spaceId, { redirect: "error" })) as WireValue);
     } catch (error) {
         const cause = error instanceof Error ? error : new Error(String(error));
         if (isNotFoundError(cause)) {
@@ -324,7 +323,7 @@ export async function unsharePlan(unshareOptions: UnsharePlanOptions): Promise<P
     if (!alreadyDeleted) {
         try {
             markCollaborationNetworkEffect();
-            await client.updateSharedSpaceLifecycle(spaceId, { action: "delete" });
+            await client.deleteSharedSpace(spaceId);
         } catch (error) {
             const cause = error instanceof Error ? error : new Error(String(error));
             if (isNotFoundError(cause)) {
@@ -363,7 +362,7 @@ export async function unsharePlan(unshareOptions: UnsharePlanOptions): Promise<P
 
     let deletedSecrets;
     try {
-        deletedSecrets = await deleteCompatibleSecretRecords(paths, planId, spaceId);
+        deletedSecrets = await deleteCompatibleSecretRecords(paths, planId, spaceId, serverUrl);
     } catch (error) {
         const cause = error instanceof Error ? error : new Error(String(error));
         throw new Error(

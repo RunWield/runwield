@@ -307,10 +307,15 @@ test("deleteCompatibleSecretRecords clears pair and legacy records across stores
             spaceId: "other-space",
         });
 
+        await putSecretRecord(testSecretStore(projectPath), "plan-1:space-1", {
+            ...secretRecord(),
+            serverUrl: "https://other.example",
+        });
         const deleted = await deleteCompatibleSecretRecords(
             [testSecretStore(globalPath), testSecretStore(projectPath)],
             "plan-1",
             "space-1",
+            "https://saved.example",
         );
 
         assertEquals(
@@ -320,6 +325,10 @@ test("deleteCompatibleSecretRecords clears pair and legacy records across stores
         assertEquals(await getSecretRecord(testSecretStore(globalPath), "plan-1"), undefined);
         assertEquals(await getSecretRecord(testSecretStore(globalPath), "plan-1:space-1"), undefined);
         assertEquals(await getSecretRecord(testSecretStore(projectPath), "plan-1"), undefined);
+        assertEquals(
+            (await getSecretRecord(testSecretStore(projectPath), "plan-1:space-1"))?.serverUrl,
+            "https://other.example",
+        );
         assertEquals(
             (await getSecretRecord(testSecretStore(projectPath), "plan-1:other-space"))?.spaceId,
             "other-space",
@@ -333,7 +342,12 @@ test("deleteCompatibleSecretRecords tolerates missing stores", async () => {
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-secrets-unshare-missing-"));
     try {
         assertEquals(
-            await deleteCompatibleSecretRecords([testSecretStore(join(dir, "missing.json"))], "plan-1", "space-1"),
+            await deleteCompatibleSecretRecords(
+                [testSecretStore(join(dir, "missing.json"))],
+                "plan-1",
+                "space-1",
+                "https://saved.example",
+            ),
             [],
         );
     } finally {
@@ -347,7 +361,10 @@ test("deleteCompatibleSecretRecords preserves unrelated legacy space records", a
         const path = join(dir, "store.json");
         await putSecretRecord(testSecretStore(path), "plan-1", { ...secretRecord(), spaceId: "other-space" });
 
-        assertEquals(await deleteCompatibleSecretRecords([testSecretStore(path)], "plan-1", "space-1"), []);
+        assertEquals(
+            await deleteCompatibleSecretRecords([testSecretStore(path)], "plan-1", "space-1", "https://saved.example"),
+            [],
+        );
         assertEquals((await getSecretRecord(testSecretStore(path), "plan-1"))?.spaceId, "other-space");
     } finally {
         await fsRm(dir, { recursive: true });

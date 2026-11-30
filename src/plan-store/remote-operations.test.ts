@@ -2119,7 +2119,136 @@ test("an implicit managed checkpoint replays its original attempt after replacem
     });
 });
 
-test("managed link import retries its committed receipt after a lost owner response", async () => {
+test("managed CLI pull reuses the matching legacy checkout journal after a lost reply", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    let downloads = 0;
+    await withProcessGlobalTestLock(() =>
+        withCollaborationServer(
+            async ({ adapter, serverUrl }) => {
+                const fixture = await composedRemoteFixture();
+                const attempts: ProjectStoreRequest[] = [];
+                const proxy = observeOwnerResponse(fixture.endpoint, (_kind, response, _id, request) => {
+                    if (request.command.kind === "collaboration" && request.command.intent.action === "pull") {
+                        attempts.push(request);
+                        if (response.ok && attempts.length === 1) return new Response(null, { status: 503 });
+                    }
+                    return response;
+                });
+                let wrongServerRequests = 0;
+                const wrongServer = Bun.serve({
+                    hostname: "127.0.0.1",
+                    port: 0,
+                    fetch() {
+                        wrongServerRequests++;
+                        return new Response(null, { status: 404 });
+                    },
+                });
+                try {
+                    const planId = await fixture.run("managed-author");
+                    await fixture.run("managed-share", undefined, { planServer: serverUrl });
+                    const { binding, client } = await connectAuthoringOwner(fixture);
+                    const { result } = await client.execute({ kind: "resolve-plan", reference: "repeatable" });
+                    ok("plan" in result && result.plan?.attrs.collaborationSpaceId);
+                    const spaceId = result.plan.attrs.collaborationSpaceId;
+                    const directory = await fixture.run("managed-author-legacy-directory");
+                    const retain = async (target: string, planServer: string, owner = binding) => {
+                        const intent = {
+                            action: "pull" as const,
+                            options: { target, planServer, projectSecrets: false },
+                        };
+                        const command = { kind: "collaboration" as const, intent, operationId: randomUUID() };
+                        const key = operationDigest(
+                            JSON.stringify({ binding: owner, command: { kind: command.kind, intent } }),
+                        );
+                        const path = join(directory, `managed-operation-${key}.json`);
+                        const request = { binding: owner, command };
+                        await writeFile(path, JSON.stringify(request));
+                        return { path, request };
+                    };
+                    const original = await retain("repeatable", `${serverUrl}/`);
+                    const wrongPlan = await retain("another-plan", serverUrl);
+                    const wrongOwner = await retain("repeatable", serverUrl, { ...binding, ownerId: "another-owner" });
+                    const options = { planServer: wrongServer.url.origin };
+                    const interrupted = await fixture.runRaw("managed-pull", proxy.port, options);
+                    equal(interrupted.code, 1, new TextDecoder().decode(interrupted.stderr));
+                    deepEqual(attempts, [original.request]);
+                    const readsAtCommit = downloads;
+                    ok(readsAtCommit > 0);
+                    adapter.appendRevision(spaceId, adapter.getRevision(spaceId, 1).payloadCiphertext, 2);
+
+                    const replay: PulledPlanRevision = JSON.parse(
+                        await fixture.run("managed-pull", proxy.port, options),
+                    );
+                    equal(replay.planId, planId);
+                    equal(replay.serverUrl, serverUrl);
+                    equal(replay.revision, 1);
+                    equal(replay.action, "up-to-date");
+                    deepEqual(attempts, [original.request, original.request]);
+                    equal(downloads, readsAtCommit);
+                    equal(wrongServerRequests, 0);
+                    await rejects(stat(original.path), { code: "ENOENT" });
+                    deepEqual(
+                        JSON.parse(
+                            await readFile(
+                                join(directory, "completed", `${original.request.command.operationId}.json`),
+                                "utf8",
+                            ),
+                        ),
+                        original.request,
+                    );
+                    for (const unrelated of [wrongPlan, wrongOwner]) {
+                        deepEqual(JSON.parse(await readFile(unrelated.path, "utf8")), unrelated.request);
+                    }
+
+                    const wrongBinding = await retain("repeatable", wrongServer.url.origin);
+                    const fresh: PulledPlanRevision = JSON.parse(
+                        await fixture.run("managed-pull", proxy.port, options),
+                    );
+                    equal(fresh.planId, planId);
+                    equal(fresh.serverUrl, serverUrl);
+                    equal(fresh.revision, 2);
+                    equal(fresh.action, "updated");
+                    equal(attempts.length, 3);
+                    const newCommand = attempts[2].command;
+                    ok(newCommand.kind === "collaboration" && newCommand.intent.action === "pull");
+                    equal(newCommand.intent.options.planServer, undefined);
+                    ok(downloads > readsAtCommit);
+                    equal(wrongServerRequests, 0);
+                    deepEqual(JSON.parse(await readFile(wrongBinding.path, "utf8")), wrongBinding.request);
+
+                    const equivalent = [
+                        await retain("repeatable", serverUrl),
+                        await retain("repeatable", `${serverUrl}/`),
+                    ];
+                    const continued: PulledPlanRevision = JSON.parse(
+                        await fixture.run("managed-pull", proxy.port, options),
+                    );
+                    equal(continued.planId, planId);
+                    equal(continued.revision, 2);
+                    equal(attempts.length, 4);
+                    const continuedCommand = attempts[3].command;
+                    ok(continuedCommand.kind === "collaboration" && continuedCommand.intent.action === "pull");
+                    equal(continuedCommand.intent.options.planServer, undefined);
+                    for (const ambiguous of equivalent) {
+                        deepEqual(JSON.parse(await readFile(ambiguous.path, "utf8")), ambiguous.request);
+                    }
+                    equal(wrongServerRequests, 0);
+                } finally {
+                    wrongServer.stop(true);
+                    proxy.stop(true);
+                    await fixture.cleanup();
+                }
+            },
+            (request, serve) => {
+                if (request.method === "GET") downloads++;
+                return serve(request);
+            },
+        ),
+    );
+});
+
+test("managed pull rejects divergent legacy server hints and recovers a matching link import", async () => {
     const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
     const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
     const { buildCollaborationUrl, openPlanServerConnection, MAINTAINER_SCOPE } =
@@ -2146,6 +2275,15 @@ test("managed link import retries its committed receipt after a lost owner respo
                 });
                 const fixture = await composedRemoteFixture();
                 const attempts: string[] = [];
+                let wrongServerRequests = 0;
+                const wrongServer = Bun.serve({
+                    hostname: "127.0.0.1",
+                    port: 0,
+                    fetch() {
+                        wrongServerRequests++;
+                        return new Response(null, { status: 404 });
+                    },
+                });
                 const proxy = observeOwnerResponse(fixture.endpoint, (_kind, response, _id, { command }) => {
                     if (command.kind === "collaboration" && command.intent.action === "pull" && response.ok) {
                         attempts.push(command.operationId);
@@ -2155,6 +2293,19 @@ test("managed link import retries its committed receipt after a lost owner respo
                 });
                 try {
                     await fixture.run("managed-author");
+                    const { client } = await connectAuthoringOwner(fixture);
+                    // Older CLI requests carried a server override with no outer Plan ID or selection flag.
+                    const legacyCommand = (target: string, planServer: string) => ({
+                        kind: "collaboration" as const,
+                        operationId: randomUUID(),
+                        intent: { action: "pull" as const, options: { target, planServer } },
+                    });
+                    const wrongServerUrl = wrongServer.url.origin;
+                    const beforeImport = downloads;
+                    await rejects(client.execute(legacyCommand(maintainerUrl, wrongServerUrl)), /request refused/i);
+                    equal(downloads, beforeImport);
+                    equal(wrongServerRequests, 0);
+
                     const options = { planServer: serverUrl, maintainerUrl, preferredName: "link-import" };
                     const interrupted = await fixture.runRaw("managed-pull-link", proxy.port, options);
                     equal(interrupted.code, 1);
@@ -2174,7 +2325,20 @@ test("managed link import retries its committed receipt after a lost owner respo
                         readsAtCommit,
                         "Recovery must return the saved result without repeating the import",
                     );
+
+                    await rejects(client.execute(legacyCommand(replay.planName, wrongServerUrl)), /request refused/i);
+                    equal(downloads, readsAtCommit);
+                    equal(wrongServerRequests, 0);
+
+                    const command = legacyCommand(replay.planName, `${serverUrl}/`);
+                    const pulled = await client.execute(command);
+                    const readsAtRefresh = downloads;
+                    ok(readsAtRefresh > readsAtCommit);
+                    deepEqual(await client.execute(command), pulled);
+                    equal(downloads, readsAtRefresh);
+                    equal(wrongServerRequests, 0);
                 } finally {
+                    wrongServer.stop(true);
                     proxy.stop(true);
                     await fixture.cleanup();
                 }
