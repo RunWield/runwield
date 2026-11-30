@@ -188,9 +188,10 @@ uses the saved binding too. If you pass `--plan-server` to push, the URL must ma
     wld plans unshare my-plan
     ```
 
-    Unshare is destructive and CLI-only in v1. It requires maintainer secrets, deletes the remote Shared Space, removes
-    matching local collaboration secrets, and clears local Shared Plan Lock metadata. `--force` skips prompts but not
-    authorization or safety checks.
+    Unshare shows the saved server, Shared Space, and revision before deleting the shared copy. It requires
+    maintainer access. The Plan Server checks that the approved revision and status still match. Upgrade an older
+    Plan Server before running unshare with an updated client. After confirmed removal, the local Plan keeps its
+    content and becomes editable, and RunWield removes the matching sharing credentials. `--force` skips the prompt.
 
 ## Privacy model
 

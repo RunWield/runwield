@@ -905,8 +905,9 @@ async function executeManagedFixture() {
             (await artifacts.appendManualQaSection(epicId, childId, qa)).status !== "already_present"
         )
             throw new Error("Generated QA did not retain its exact family attempt.");
-        const { openPlanSharing, sharePlanForReview, pullPlanForRevision, pushPlanRevision, unsharePlan } =
+        const { openPlanSharing, sharePlanForReview, pullPlanForRevision, pushPlanRevision } =
             await import("../../plan-store/index.ts");
+        const { unsharePlan } = await import("../../cmd/plans/unshare.ts");
         const shared = await sharePlanForReview({
             cwd: input.cwd,
             target: "managed-epic/slice",

@@ -84,10 +84,17 @@ export interface CommentStateChangePayload {
     action: "resolve" | "reopen";
 }
 
-export interface SharedSpaceLifecyclePayload {
-    spaceId: string;
-    action: "close" | "delete";
+/** The Shared Space state the maintainer approved for deletion. */
+export interface SharedSpaceDeletePrecondition {
+    planId: string;
+    latestRevision: number;
+    status: NonNullable<SharedSpaceMetadata["status"]>;
 }
+
+export type SharedSpaceLifecycleAction =
+    { action: "close" | "delete" } | { action: "delete-if-current"; expected: SharedSpaceDeletePrecondition };
+
+export type SharedSpaceLifecyclePayload = SharedSpaceLifecycleAction & { spaceId: string };
 
 export interface ApiErrorPayload {
     error: string;
@@ -272,8 +279,22 @@ export function normalizeCommentStateChangePayload<Value>(value: Value): Comment
 
 export function normalizeSharedSpaceLifecyclePayload<Value>(value: Value): SharedSpaceLifecyclePayload {
     const record = assertRecord(value, "Shared space lifecycle payload");
+    if (record.action === "delete-if-current") {
+        const expected = assertRecord(record.expected, "Confirmed Shared Space");
+        if (expected.status !== "closed" && expected.status !== "open")
+            throw new Error("Confirmed Shared Space status must be open or closed.");
+        return {
+            spaceId: assertNonEmptyString(record.spaceId, "spaceId"),
+            action: record.action,
+            expected: {
+                planId: assertNonEmptyString(expected.planId, "planId"),
+                latestRevision: assertPositiveInteger(expected.latestRevision, "latestRevision"),
+                status: expected.status,
+            },
+        };
+    }
     if (record.action !== "close" && record.action !== "delete") {
-        throw new Error("Shared Space lifecycle action must be close or delete");
+        throw new Error("Shared Space lifecycle action must be close, delete, or delete-if-current");
     }
     return {
         spaceId: assertNonEmptyString(record.spaceId, "spaceId"),

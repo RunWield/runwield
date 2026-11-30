@@ -5,12 +5,12 @@ import { projects } from "@runwield/projects";
 import type { PlanShareIntent } from "./sharing.ts";
 import type { PlanPushIntent } from "./push.ts";
 import type { PlanPullIntent } from "./pull.ts";
-import type { UnsharePlanOptions } from "./unshare.ts";
+import type { PlanUnshareIntent } from "./unshare.ts";
 export type CollaborationIntent =
     | { action: "share"; options: PlanShareIntent }
     | { action: "push"; options: PlanPushIntent }
     | { action: "pull"; options: PlanPullIntent }
-    | { action: "unshare"; options: Omit<UnsharePlanOptions, "cwd"> };
+    | { action: "unshare"; options: PlanUnshareIntent };
 export async function executeCollaborationIntent(
     cwd: string,
     intent: CollaborationIntent,
@@ -39,7 +39,13 @@ export async function executeCollaborationIntent(
         };
     if (!intent.options.force && !intent.options.confirmation)
         throw new Error("Unshare requires the execution terminal's explicit confirmation.");
-    return { action: "unshare", value: await (await import("./unshare.ts")).unsharePlan({ ...intent.options, cwd }) };
+    const result = await (
+        await import("./unshare.ts")
+    ).executeOwnedPlanUnshare(cwd, intent.options, undefined, expectedPlanId);
+    if (result.action !== "removed")
+        throw new Error("Unshare requires the execution terminal's explicit confirmation.");
+    const { action: _action, ...value } = result;
+    return { action: "unshare", value };
 }
 
 /** Collaboration edits personal documents; only local execution-account sources need workflow preparation. */

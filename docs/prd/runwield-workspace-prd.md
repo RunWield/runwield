@@ -399,6 +399,10 @@ activity/audit feeds, Revision diffs, comment attachments, and closed-Space expo
   zero Revisions. If the managed owner accepted the push but its reply was lost, retrying returns that same Revision.
 - Given comments on an earlier Revision, publishing a new one keeps the same review link and leaves each comment with
   its original Revision.
+- When a client asks to unshare, the owner supplies the saved Plan and Shared Space details for confirmation.
+  Declining leaves the local and remote copies intact. Approval applies to the displayed server, space, revision
+  and status. Another publication or a different binding requires fresh approval. If the space is already gone,
+  the maintainer can confirm cleanup of the matching local binding and credentials. The local Plan keeps its content.
 - Given optional expiry, the maintainer sees the expiry time; restoring a Shared Space from backup restores access to
   its Revisions and comments.
 

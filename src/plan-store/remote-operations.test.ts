@@ -1,6 +1,6 @@
 import { authenticatedProjectStoreRequest } from "../shared/remote/project-store-request.ts";
 import { workRecords } from "@runwield/plans/work-records";
-import { plans } from "@runwield/plans";
+import { plans, type PlanFrontMatter } from "@runwield/plans";
 import { openNativeFileLock } from "@runwield/resources/fs";
 import {
     individualReviewDocumentRevision,
@@ -39,7 +39,13 @@ import {
     type ProjectStoreBinding,
 } from "@runwield/plans/project-store-wire";
 import { LaptopProjectStoreService } from "../shared/remote/project-store-service.ts";
-import type { PulledPlanRevision, PushedPlanRevision, SharedPlan } from "@runwield/plans/sharing";
+import type {
+    PulledPlanRevision,
+    PushedPlanRevision,
+    SharedPlan,
+    UnsharePlanConfirmation,
+    UnsharePlanResult,
+} from "@runwield/plans/sharing";
 import { PlanNotFoundError, StalePlanWriteError, type ProjectPlanDocument } from "@runwield/plans/store";
 import type { ProjectStoreRequest } from "../shared/remote/project-store-protocol.ts";
 import { ProjectStoreClient } from "../shared/remote/project-store-client.ts";
@@ -2721,6 +2727,478 @@ test("Desktop preserves the server of a managed CLI share interrupted before rea
                 await fixture.cleanup();
             }
         }),
+    );
+});
+
+function serveUnshareConfirmation(confirm: (details: UnsharePlanConfirmation) => boolean | Promise<boolean>) {
+    return Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        async fetch(request) {
+            equal(request.method, "POST");
+            const details: UnsharePlanConfirmation = await request.json();
+            return new Response((await confirm(details)) ? "approve" : "decline");
+        },
+    });
+}
+
+test("managed Project unshare confirms the saved binding and checks it again before deleting", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    const { readPlanPackage } = await import("@runwield/plans/package-storage");
+    let deletes = 0;
+    let failDelete: 404 | 502 | undefined;
+    let eraseSpace: (() => void) | undefined;
+    await withProcessGlobalTestLock(() =>
+        withCollaborationServer(
+            async ({ adapter, serverUrl }) => {
+                const fixture = await composedRemoteFixture();
+                const confirmations: UnsharePlanConfirmation[] = [];
+                let decide = (_details: UnsharePlanConfirmation): boolean | Promise<boolean> => false;
+                const confirmation = serveUnshareConfirmation((details) => {
+                    confirmations.push(details);
+                    return decide(details);
+                });
+                const confirmationUrl = confirmation.url.origin;
+                try {
+                    const planId = await fixture.run("managed-author");
+                    const { binding, client } = await connectAuthoringOwner(fixture);
+                    const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                    const share = async (): Promise<SharedPlan> =>
+                        JSON.parse(
+                            await fixture.run("managed-share-desktop", undefined, { planId, planServer: serverUrl }),
+                        );
+                    const shared = await share();
+                    eraseSpace = () => adapter.deleteSharedSpace(shared.spaceId);
+                    const before = await readPlanPackage(owner, { planId });
+                    const expected = {
+                        planId,
+                        planName: "repeatable",
+                        serverUrl,
+                        spaceId: shared.spaceId,
+                        revision: 1,
+                        status: "open",
+                        alreadyDeleted: false,
+                    };
+                    const options = {
+                        planId,
+                        confirmationUrl,
+                        defaultPlanServer: confirmationUrl,
+                    };
+                    const cancelled = await fixture.run("managed-unshare-desktop", undefined, options);
+                    deepEqual(JSON.parse(cancelled), { action: "cancelled", planId });
+                    deepEqual(confirmations.splice(0), [expected]);
+                    equal(deletes, 0);
+                    deepEqual(await readPlanPackage(owner, { planId }), before);
+
+                    decide = () => {
+                        const remote = adapter.getRevision(shared.spaceId, 1);
+                        adapter.appendRevision(shared.spaceId, remote.payloadCiphertext, 2);
+                        return true;
+                    };
+                    const stale = await fixture.runRaw("managed-unshare-desktop", undefined, options);
+                    equal(stale.code, 1);
+                    deepEqual(confirmations.splice(0), [expected]);
+                    equal(adapter.getSharedSpace(shared.spaceId).latestRevision, 2);
+                    equal(deletes, 0);
+                    deepEqual(await readPlanPackage(owner, { planId }), before);
+
+                    decide = () => true;
+                    failDelete = 502;
+                    const ambiguous = await fixture.runRaw("managed-unshare-desktop", undefined, options);
+                    equal(ambiguous.code, 1);
+                    deepEqual(confirmations.splice(0), [{ ...expected, revision: 2 }]);
+                    equal(adapter.getSharedSpace(shared.spaceId).latestRevision, 2);
+                    equal(deletes, 1);
+                    deepEqual(await readPlanPackage(owner, { planId }), before);
+
+                    failDelete = 404;
+                    decide = ({ alreadyDeleted }) => !alreadyDeleted;
+                    const cleanupCancelled = await fixture.run("managed-unshare-desktop", undefined, options);
+                    deepEqual(JSON.parse(cleanupCancelled), { action: "cancelled", planId });
+                    deepEqual(confirmations.splice(0), [{ ...expected, status: "deleted", alreadyDeleted: true }]);
+                    equal(deletes, 2);
+                    deepEqual(await readPlanPackage(owner, { planId }), before);
+
+                    failDelete = undefined;
+                    let replacement: SharedPlan | undefined;
+                    decide = async ({ alreadyDeleted }) => {
+                        equal(alreadyDeleted, true);
+                        const original = await client.execute({
+                            kind: "collaboration",
+                            operationId: randomUUID(),
+                            intent: { action: "unshare", options: { target: planId, force: true } },
+                        });
+                        ok("status" in original.result && original.result.status === "completed");
+                        replacement = await share();
+                        return true;
+                    };
+                    const replaced = await fixture.runRaw("managed-unshare-desktop", undefined, options);
+                    equal(replaced.code, 1);
+                    deepEqual(confirmations, [{ ...expected, status: "deleted", alreadyDeleted: true }]);
+                    ok(replacement && replacement.spaceId !== shared.spaceId);
+                    equal(adapter.getSharedSpace(replacement.spaceId).latestRevision, 1);
+                    equal(deletes, 2);
+                    const saved = await readPlanPackage(owner, { planId });
+                    ok(saved.kind === "loaded");
+                    equal(saved.metadata.controller.collaborationSpaceId, replacement.spaceId);
+                } finally {
+                    confirmation.stop(true);
+                    await fixture.cleanup();
+                }
+            },
+            (request, serve) => {
+                if (!new URL(request.url).pathname.endsWith("/lifecycle")) return serve(request);
+                deletes++;
+                if (failDelete === undefined) return serve(request);
+                if (failDelete === 404) eraseSpace?.();
+                return new Response("Shared Space has been deleted", { status: failDelete });
+            },
+        ),
+    );
+});
+
+interface RecordedUnshareMutation {
+    beforeAttrs: PlanFrontMatter;
+    updates: { updatedAt: string };
+    result: {
+        action: "unshare";
+        value: Omit<Extract<UnsharePlanResult, { action: "removed" }>, "action"> & {
+            deletedSecretCount: number;
+            localMetadataCleared: true;
+        };
+    };
+}
+
+for (const settlement of ["completed receipt", "retained mutation"] as const) {
+    test(`managed Project unshare recovers the original ${settlement} after the reply is lost`, async () => {
+        const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+        const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+        const { normalizeCollaborationFrontMatter } = await import("@runwield/plans/format");
+        const { readPlanPackage } = await import("@runwield/plans/package-storage");
+        let planServerRequests = 0;
+        await withProcessGlobalTestLock(() =>
+            withCollaborationServer(
+                async ({ adapter, serverUrl }) => {
+                    const fixture = await composedRemoteFixture();
+                    const commands: ProjectStoreRequest["command"][] = [];
+                    let inspectOwner: HomeProjectOwner | undefined;
+                    let queuedCleanup: string | undefined;
+                    const confirmations: UnsharePlanConfirmation[] = [];
+                    const confirmation = serveUnshareConfirmation((details) => {
+                        confirmations.push(details);
+                        return true;
+                    });
+                    const proxy = observeOwnerResponse(fixture.endpoint, async (_kind, response, _id, { command }) => {
+                        if (command.kind !== "collaboration" || command.intent.action !== "unshare") return response;
+                        commands.push(command);
+                        if (commands.length !== 1) return response;
+                        ok(response.ok);
+                        if (settlement === "retained mutation") {
+                            const { planId } = command;
+                            const confirmation = command.intent.options.confirmation;
+                            ok(inspectOwner && planId && confirmation);
+                            const directory = planOperationReceiptDirectory(inspectOwner);
+                            const { mutation: effect }: { mutation?: RecordedUnshareMutation } = JSON.parse(
+                                await readFile(
+                                    operationReceiptResultPath(directory, command.operationId, "collaboration-effects"),
+                                    "utf8",
+                                ),
+                            );
+                            ok(effect?.result.action === "unshare");
+                            const {
+                                deletedSecretCount: _count,
+                                localMetadataCleared: _cleared,
+                                ...result
+                            } = effect.result.value;
+                            queuedCleanup = operationReceiptResultPath(
+                                directory,
+                                hash(planId),
+                                "collaboration-unshare-cleanups",
+                            );
+                            await writeFile(
+                                queuedCleanup,
+                                JSON.stringify({
+                                    result,
+                                    binding: operationDigest(
+                                        JSON.stringify(normalizeCollaborationFrontMatter(effect.beforeAttrs)),
+                                    ),
+                                    confirmation,
+                                    updatedAt: effect.updates.updatedAt!,
+                                    secrets: [],
+                                }),
+                            );
+                            // Reopen the receipt at the point after clearing the metadata but before acknowledging the cleanup.
+                            const path = join(directory, "operations", `${command.operationId}.json`);
+                            const receipt = JSON.parse(await readFile(path, "utf8"));
+                            await writeFile(
+                                path,
+                                JSON.stringify({
+                                    ...receipt,
+                                    outcome: { operationId: command.operationId, status: "pending" },
+                                }),
+                            );
+                            await unlink(
+                                operationReceiptResultPath(directory, command.operationId, "collaboration-results"),
+                            );
+                        }
+                        return new Response("Owner unshare reply lost", { status: 503 });
+                    });
+                    try {
+                        const planId = await fixture.run("managed-author");
+                        const { binding } = await connectAuthoringOwner(fixture);
+                        const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                        inspectOwner = owner;
+                        const shared: SharedPlan = JSON.parse(
+                            await fixture.run("managed-share-desktop", undefined, { planId, planServer: serverUrl }),
+                        );
+                        const options = { planId, confirmationUrl: confirmation.url.origin };
+                        const interrupted = await fixture.runRaw("managed-unshare-desktop", proxy.port, options);
+                        equal(interrupted.code, 1);
+                        equal(confirmations.length, 1);
+                        equal(commands.length, 1);
+                        const [original] = commands;
+                        ok(original.kind === "collaboration" && original.intent.action === "unshare");
+                        equal(original.planId, planId);
+                        ok(original.intent.options.confirmation);
+                        deepEqual(original.intent.options, {
+                            planId,
+                            confirmation: original.intent.options.confirmation,
+                            approved: confirmations[0],
+                        });
+                        deepEqual(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
+                        const after = await readPlanPackage(owner, { planId });
+                        ok(after.kind === "loaded");
+                        equal(after.metadata.controller.collaborationState, undefined);
+                        const replacement: SharedPlan = JSON.parse(
+                            await fixture.run("managed-share-desktop", undefined, { planId, planServer: serverUrl }),
+                        );
+                        ok(replacement.spaceId !== shared.spaceId);
+                        const requestsAfterCommit = planServerRequests;
+                        const result: UnsharePlanResult = JSON.parse(
+                            await fixture.run("managed-unshare-desktop", proxy.port, options),
+                        );
+                        deepEqual(result, {
+                            action: "removed",
+                            planName: "repeatable",
+                            planId,
+                            serverUrl,
+                            spaceId: shared.spaceId,
+                            revision: 1,
+                            alreadyDeleted: false,
+                        });
+                        deepEqual(commands, [original, original]);
+                        equal(confirmations.length, 1);
+                        equal(planServerRequests, requestsAfterCommit);
+                        equal(adapter.getSharedSpace(replacement.spaceId).latestRevision, 1);
+                        const saved = await readPlanPackage(owner, { planId });
+                        ok(saved.kind === "loaded");
+                        equal(saved.metadata.controller.collaborationSpaceId, replacement.spaceId);
+                        if (settlement === "retained mutation") {
+                            ok(queuedCleanup);
+                            await rejects(() => stat(queuedCleanup!), { code: "ENOENT" });
+                        }
+                    } finally {
+                        proxy.stop(true);
+                        confirmation.stop(true);
+                        await fixture.cleanup();
+                    }
+                },
+                (request, serve) => {
+                    planServerRequests++;
+                    return serve(request);
+                },
+            ),
+        );
+    });
+}
+
+test("managed CLI unshare recovers a lost reply when retried by Plan name", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    const { parseCollaborationUrl } = await import("@runwield/plans/plan-server");
+    await withProcessGlobalTestLock(() =>
+        withCollaborationServer(async ({ adapter, serverUrl }) => {
+            const fixture = await composedRemoteFixture();
+            const commands: ProjectStoreRequest["command"][] = [];
+            const proxy = observeOwnerResponse(fixture.endpoint, (_kind, response, _id, { command }) => {
+                if (command.kind !== "collaboration" || command.intent.action !== "unshare") return response;
+                commands.push(command);
+                if (commands.length !== 1) return response;
+                ok(response.ok);
+                return new Response("Owner unshare reply lost", { status: 503 });
+            });
+            try {
+                const planId = await fixture.run("managed-author");
+                const shared: SharedPlan = JSON.parse(
+                    await fixture.run("managed-share-desktop", undefined, { planId, planServer: serverUrl }),
+                );
+                ok(shared.links?.maintainerUrl);
+                const { bearerCapability, contentKey } = parseCollaborationUrl(shared.links.maintainerUrl);
+                const interrupted = await fixture.runRaw("managed-unshare", proxy.port);
+                equal(interrupted.code, 1);
+                const prompt = new TextDecoder().decode(interrupted.stdout);
+                ok(prompt.includes("Type yes to continue"));
+                ok(prompt.includes(shared.spaceId));
+                ok(!prompt.includes(bearerCapability) && !prompt.includes(contentKey));
+                equal(commands.length, 1);
+                const [original] = commands;
+                ok(original.kind === "collaboration" && original.intent.action === "unshare");
+                equal(original.planId, planId);
+                equal(original.intent.options.planId, planId);
+                equal(original.intent.options.target, undefined);
+                equal(original.intent.options.force, undefined);
+                ok(original.intent.options.confirmation);
+                deepEqual(original.intent.options.approved, {
+                    planId,
+                    planName: "repeatable",
+                    serverUrl,
+                    spaceId: shared.spaceId,
+                    revision: 1,
+                    status: "open",
+                    alreadyDeleted: false,
+                });
+                deepEqual(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
+
+                const resumed = await fixture.run("managed-unshare", proxy.port);
+                ok(resumed.includes("Cleared local collaboration lock metadata"));
+                ok(resumed.includes("Removed 1 local collaboration secret record(s)"));
+                ok(!resumed.includes("Type yes to continue"));
+                deepEqual(commands, [original, original]);
+            } finally {
+                proxy.stop(true);
+                await fixture.cleanup();
+            }
+        }),
+    );
+});
+
+test("managed CLI unshare replays a completed legacy name request without deleting a replacement share", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    let planServerRequests = 0;
+    let refuseObservation = false;
+    await withProcessGlobalTestLock(() =>
+        withCollaborationServer(
+            async ({ adapter, serverUrl }) => {
+                const fixture = await composedRemoteFixture();
+                try {
+                    const planId = await fixture.run("managed-author");
+                    const { binding, client } = await connectAuthoringOwner(fixture);
+                    const share = async (): Promise<SharedPlan> =>
+                        JSON.parse(
+                            await fixture.run("managed-share-desktop", undefined, { planId, planServer: serverUrl }),
+                        );
+                    const original = await share();
+                    const intent = {
+                        action: "unshare" as const,
+                        options: { target: "repeatable", projectSecrets: false, force: true },
+                    };
+                    const effect = { kind: "collaboration" as const, intent };
+                    const command = { ...effect, operationId: randomUUID() };
+                    const directory = await fixture.run("managed-author-legacy-directory");
+                    const legacyKey = operationDigest(JSON.stringify({ binding, command: effect }));
+                    const journal = join(directory, `managed-operation-${legacyKey}.json`);
+                    // The old runner saved the command before send and lost the reply after owner completion.
+                    await writeFile(journal, JSON.stringify({ binding, command }));
+                    const { result } = await client.execute(command);
+                    ok("status" in result && result.status === "completed");
+                    ok(!("unshareResultDigest" in result));
+                    deepEqual(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
+                    const replacement = await share();
+                    ok(replacement.spaceId !== original.spaceId);
+                    const requestsAtReplay = planServerRequests;
+
+                    const resumed = await fixture.run("managed-unshare", undefined, { forceUnshare: true });
+                    ok(resumed.includes(`remote Shared Space ${original.spaceId} deleted`));
+                    ok(!resumed.includes("Type yes to continue"));
+                    equal(planServerRequests, requestsAtReplay);
+                    equal(adapter.getSharedSpace(replacement.spaceId).latestRevision, 1);
+
+                    const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                    const ownerDirectory = planOperationReceiptDirectory(owner);
+                    for (const registered of [false, true]) {
+                        const delayed = { ...command, operationId: randomUUID() };
+                        await writeFile(journal, JSON.stringify({ binding, command: delayed }));
+                        if (registered) {
+                            refuseObservation = true;
+                            await rejects(() => client.execute(delayed), /request refused/);
+                            refuseObservation = false;
+                            equal(
+                                inspectOperationReceipt(ownerDirectory, delayed.operationId, owner.projectId).status,
+                                "pending",
+                            );
+                            await rejects(
+                                () =>
+                                    stat(
+                                        operationReceiptResultPath(
+                                            ownerDirectory,
+                                            delayed.operationId,
+                                            "collaboration-effects",
+                                        ),
+                                    ),
+                                { code: "ENOENT" },
+                            );
+                        }
+                        const requestsBeforeRetirement = planServerRequests;
+                        const unstarted = await fixture.runRaw("managed-unshare", undefined, { forceUnshare: true });
+                        equal(unstarted.code, 1);
+                        ok(new TextDecoder().decode(unstarted.stderr).includes("earlier unshare approval was retired"));
+                        await rejects(() => stat(journal), { code: "ENOENT" });
+                        await client.execute(delayed);
+                        equal(planServerRequests, requestsBeforeRetirement);
+                        equal(adapter.getSharedSpace(replacement.spaceId).latestRevision, 1);
+                    }
+
+                    const accepted = { ...command, operationId: randomUUID() };
+                    await writeFile(journal, JSON.stringify({ binding, command: accepted }));
+                    await client.execute(accepted);
+                    const receiptPath = join(ownerDirectory, "operations", `${accepted.operationId}.json`);
+                    const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
+                    await writeFile(
+                        receiptPath,
+                        JSON.stringify({
+                            ...receipt,
+                            outcome: { operationId: accepted.operationId, status: "pending" },
+                        }),
+                    );
+                    await unlink(
+                        operationReceiptResultPath(ownerDirectory, accepted.operationId, "collaboration-results"),
+                    );
+                    const current = await share();
+                    const requestsBeforePublicRetry = planServerRequests;
+                    let confirmations = 0;
+                    const confirmation = serveUnshareConfirmation(() => {
+                        confirmations++;
+                        return false;
+                    });
+                    try {
+                        const recovered: UnsharePlanResult = JSON.parse(
+                            await fixture.run("managed-unshare-desktop", undefined, {
+                                planId,
+                                confirmationUrl: confirmation.url.origin,
+                            }),
+                        );
+                        equal(recovered.action, "removed");
+                        if (recovered.action !== "removed") throw new Error("Unshare recovery returned no removal.");
+                        equal(recovered.spaceId, replacement.spaceId);
+                        equal(confirmations, 0);
+                        equal(planServerRequests, requestsBeforePublicRetry);
+                        equal(adapter.getSharedSpace(current.spaceId).latestRevision, 1);
+                        await rejects(() => stat(journal), { code: "ENOENT" });
+                    } finally {
+                        confirmation.stop(true);
+                    }
+                } finally {
+                    await fixture.cleanup();
+                }
+            },
+            (request, serve) => {
+                planServerRequests++;
+                if (refuseObservation && request.method === "GET") return new Response(null, { status: 503 });
+                return serve(request);
+            },
+        ),
     );
 });
 

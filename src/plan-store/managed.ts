@@ -1,12 +1,19 @@
 import { SharedSpaceGoneError } from "@runwield/plans/plan-server";
 import { isMaintainerLinkTarget, parseMaintainerPullLink } from "@runwield/plans/collaboration-pull";
-import type { PushedPlanRevision, RetainedPulledPlanRevision } from "@runwield/plans/collaboration-operation-receipts";
+import type {
+    PushedPlanRevision,
+    RetainedPulledPlanRevision,
+    UnsharedPlan,
+} from "@runwield/plans/collaboration-operation-receipts";
 import {
     acknowledgeManagedMutation,
     executeRetainedManagedMutation,
     findRetainedManagedExecutionCheckpointAttempt,
+    findRetainedLegacyManagedUnshare,
     findRetainedManagedPush,
+    findRetainedManagedUnshare,
     type EpicArtifactRevisionSource,
+    type ManagedUnshareTarget,
 } from "@runwield/plans/managed-operation";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import type { ArchiveProjectPlan, ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
@@ -33,6 +40,7 @@ import {
 import {
     ProjectStorePreconditionError,
     PlanPushServerMismatchError,
+    PlanUnshareAlreadyDeletedError,
     sameProjectStoreBinding,
     type ProjectStoreBinding,
 } from "@runwield/plans/project-store-wire";
@@ -64,6 +72,7 @@ import type { ProjectStoreCommand, ProjectStoreReply } from "./project-service.t
 import type { ManagedExecutionRecreationContext } from "./recovery.ts";
 import type { PlanExecutionReservation } from "./workflows.ts";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
+import type { UnsharePlanConfirmation, UnsharePlanOptions, UnsharePlanResult } from "@runwield/plans/sharing";
 import type { WorkflowIdentity } from "@runwield/plans/retained-checkout";
 import {
     decodePackageMarkdown,
@@ -1482,22 +1491,6 @@ export async function recordManagedDeviation(
     });
 }
 
-async function managedCollaboration(
-    cwd: string,
-    intent: Extract<import("./collaboration/operations.ts").CollaborationIntent, { action: "unshare" }>,
-) {
-    return await withManagedProjectConnection(async () => {
-        const command = { kind: "collaboration", intent } as const;
-        const receipt = await mutateManagedPlan(cwd, { ...command, operationId: randomUUID() });
-        if (!("operationId" in receipt)) throw new Error("Collaboration operation receipt is unavailable.");
-        const { owner, checkout } = await clientAccess(cwd, true);
-        const result = (await owner.execute({ kind: "read-collaboration-result", operationId: receipt.operationId }))
-            .result;
-        if (!("collaborationResult" in result)) throw new Error("Owner returned another collaboration result.");
-        await acknowledgeManagedMutation(cwd, owner.binding, checkout, command, receipt.operationId);
-        return result.collaborationResult;
-    });
-}
 export async function shareManagedPlan(cwd: string, options: import("./collaboration/sharing.ts").PlanShareIntent) {
     return await withManagedProjectConnection(async () => {
         const { owner, checkout } = await clientAccess(cwd, true);
@@ -1758,43 +1751,212 @@ export async function pullManagedPlan(
         );
     });
 }
-export async function unshareManagedPlan(options: import("./collaboration/unshare.ts").UnsharePlanOptions) {
+interface ApprovedUnshare {
+    confirmation: string;
+    details: UnsharePlanConfirmation;
+}
+
+type ManagedUnsharePreferences = Pick<
+    import("./collaboration/unshare.ts").UnsharePlanOptions,
+    "force" | "planServer" | "projectSecrets" | "confirmation"
+>;
+
+type ManagedUnshareResult =
+    (UnsharedPlan & { action: "removed"; planId: PlanId }) | { action: "cancelled"; planId: PlanId };
+
+async function runManagedUnshare(
+    cwd: string,
+    target: ManagedUnshareTarget,
+    confirm: UnsharePlanOptions["confirm"] | undefined,
+    preferences: ManagedUnsharePreferences = {},
+): Promise<ManagedUnshareResult> {
     return await withManagedProjectConnection(async () => {
-        const { cwd = managedExecutionRoot(), ...intent } = options;
-        const owner = await client(cwd, true);
-        const preview = async () => {
-            const response = (await owner.execute({ kind: "unshare-preview", options: intent })).result;
-            if (!("unsharePreview" in response)) throw new Error("Owner returned another unshare preview.");
-            const answer = globalThis.prompt(`${response.unsharePreview.message}\nType yes to continue: `) || "";
-            if (!/^(?:y|yes)$/i.test(answer.trim()))
-                throw new Error(
-                    "Unshare cancelled; remote Shared Space and local collaboration metadata were not changed.",
-                );
-            return response.unsharePreview;
-        };
-        const confirmed = intent.force ? undefined : await preview();
-        const run = async (confirmation?: string) => {
-            const result = await managedCollaboration(cwd, {
-                action: "unshare",
-                options: { ...intent, ...(confirmation ? { confirmation } : {}) },
+        const { assertRetainedUnshareResult } = await import("./collaboration/operation-state.ts");
+        const { owner, checkout } = await clientAccess(cwd, true);
+        const legacy = await findRetainedLegacyManagedUnshare(cwd, owner.binding, checkout, target, async (command) => {
+            const { result } = await owner.execute({
+                kind: "recover-legacy-unshare",
+                operationId: command.operationId,
+                options: command.intent.options,
+                ...target,
             });
-            if (result.action !== "unshare") throw new Error("Collaboration action changed.");
-            return result.value;
+            if (!("legacyUnshare" in result)) throw new Error("Owner returned another unshare result.");
+            const recovery = result.legacyUnshare;
+            if (recovery.status !== "completed") return recovery;
+            const value = recovery.value;
+            const planId = plans.identity.parse(value.planId);
+            if (!planId || ![planId, value.planName].includes(command.intent.options.target))
+                throw new Error("The Plan owner returned a different unshare.");
+            assertRetainedUnshareResult(value, planId);
+            const savedServer = command.intent.options.planServer;
+            if (savedServer !== undefined && normalizePlanServerUrl(savedServer) !== value.serverUrl)
+                throw new Error("The retained unshare belongs to a different Plan Server.");
+            return recovery;
+        });
+        if (legacy) {
+            if (legacy.result.status === "uncertain")
+                throw new Error("An earlier approved unshare is pending for this Plan reference.");
+            if (legacy.result.status === "completed") {
+                const result = legacy.result.value;
+                if (
+                    preferences.planServer !== undefined &&
+                    normalizePlanServerUrl(preferences.planServer) !== result.serverUrl
+                )
+                    throw new Error("The retained unshare belongs to a different Plan Server.");
+                const planId = plans.identity.parse(result.planId);
+                if (!planId) throw new Error("The Plan owner returned a different unshare.");
+                await legacy.acknowledge();
+                return { ...result, action: "removed", planId };
+            }
+            await legacy.acknowledge();
+            if (preferences.force || preferences.confirmation !== undefined || !confirm)
+                throw new Error(
+                    "The earlier unshare approval was retired. Run unshare again to approve the current Shared Space.",
+                );
+        }
+        const pending = await findRetainedManagedUnshare(cwd, owner.binding, checkout, target);
+        let planId = pending?.planId ?? target.planId;
+        if (planId === undefined) {
+            const plansAtReference = (await listManagedPlans(cwd)).filter(
+                ({ name, attrs }) => name === target.reference || attrs.planId === target.reference,
+            );
+            if (plansAtReference.length > 1)
+                throw new Error(`Multiple Plans matched ${target.reference}; use a unique Plan name or planId.`);
+            planId = plans.identity.parse(plansAtReference[0]?.attrs.planId);
+        }
+        if (planId === undefined) throw new Error(`Active Plan not found: ${target.reference}`);
+        const boundPlanId = planId;
+        const retainedPreferences = pending?.intent.options;
+        const projectSecrets = retainedPreferences ? retainedPreferences.projectSecrets : preferences.projectSecrets;
+        const planServer = preferences.planServer ?? retainedPreferences?.planServer;
+        const sourcePreferences = {
+            ...(projectSecrets !== undefined && { projectSecrets }),
+            ...(planServer !== undefined && { planServer }),
         };
+        const approve = async ({ confirmation, details }: ApprovedUnshare) => {
+            if (preferences.confirmation !== undefined) {
+                if (preferences.confirmation !== confirmation)
+                    throw new ProjectStorePreconditionError("Shared Space changed after unshare confirmation.");
+                return true;
+            }
+            if (preferences.force) return true;
+            if (!confirm) throw new Error("Unshare requires the execution terminal's explicit confirmation.");
+            return (await confirm(Object.freeze({ ...details }))) === true;
+        };
+        const run = async (command: ProjectStoreCommand & { operationId: string }, shown: UnsharePlanConfirmation) =>
+            await executeRetainedManagedMutation(
+                { cwd, binding: owner.binding, checkout, command, artifactRevisionSource: "explicit" },
+                (binding, retained) => validateProjectStoreRequest({ binding, command: retained }),
+                async (retained) => {
+                    if (
+                        retained.kind !== "collaboration" ||
+                        retained.intent.action !== "unshare" ||
+                        retained.planId !== boundPlanId
+                    )
+                        throw new Error("Collaboration action changed.");
+                    if (retained.operationId !== command.operationId)
+                        throw new Error("A different unshare is pending for this Plan.");
+                    const { result: receipt } = await owner.execute(retained);
+                    if (
+                        !("operationId" in receipt) ||
+                        receipt.operationId !== retained.operationId ||
+                        !("status" in receipt) ||
+                        receipt.status !== "completed"
+                    )
+                        throw new Error("Collaboration operation receipt is unavailable.");
+                    const { result } = await owner.execute({
+                        kind: "read-collaboration-result",
+                        operationId: receipt.operationId,
+                    });
+                    if (
+                        !("collaborationResult" in result) ||
+                        result.collaborationResult.action !== "unshare" ||
+                        operationDigest(JSON.stringify(result.collaborationResult)) !== receipt.unshareResultDigest
+                    )
+                        throw new Error("The Plan owner returned a different unshare.");
+                    const value = result.collaborationResult.value;
+                    assertRetainedUnshareResult(value, boundPlanId);
+                    if (
+                        value.planName !== shown.planName ||
+                        value.serverUrl !== shown.serverUrl ||
+                        value.spaceId !== shown.spaceId ||
+                        value.revision !== shown.revision ||
+                        value.alreadyDeleted !== shown.alreadyDeleted
+                    )
+                        throw new Error("The Plan owner returned a different unshare.");
+                    return { ...value, action: "removed", planId: boundPlanId } as const;
+                },
+            );
+        const preview = async (): Promise<ApprovedUnshare> => {
+            const { result } = await owner.execute({
+                kind: "unshare-preview",
+                options: { planId: boundPlanId, ...sourcePreferences },
+            });
+            if (!("unsharePreview" in result) || !result.unsharePreview.details)
+                throw new Error("Owner returned another unshare preview.");
+            return { confirmation: result.unsharePreview.confirmation, details: result.unsharePreview.details };
+        };
+        const commandFor = ({ confirmation, details }: ApprovedUnshare) => ({
+            kind: "collaboration" as const,
+            operationId: randomUUID(),
+            planId: boundPlanId,
+            intent: {
+                action: "unshare" as const,
+                options: { planId: boundPlanId, confirmation, approved: details, ...sourcePreferences },
+            },
+        });
+        const first = pending
+            ? { confirmation: pending.intent.options.confirmation, details: pending.intent.options.approved }
+            : await preview();
+        if (pending && planServer !== undefined && normalizePlanServerUrl(planServer) !== first.details.serverUrl)
+            throw new Error(
+                "Plan Server override does not match the local Shared Plan collaborationServerUrl; refusing to unshare a different server.",
+            );
+        if (!pending && !(await approve(first))) return { action: "cancelled", planId: boundPlanId };
         try {
-            return await run(confirmed?.confirmation);
+            return await run(pending ?? commandFor(first), first.details);
         } catch (error) {
-            if (!confirmed || confirmed.alreadyDeleted) throw error;
-            const response = (await owner.execute({ kind: "unshare-preview", options: intent })).result;
+            if (!(error instanceof PlanUnshareAlreadyDeletedError) || first.details.alreadyDeleted) throw error;
+            const cleanup = await preview();
             if (
-                !("unsharePreview" in response) ||
-                !response.unsharePreview.alreadyDeleted ||
-                response.unsharePreview.confirmation === confirmed.confirmation
+                !cleanup.details.alreadyDeleted ||
+                cleanup.details.planName !== first.details.planName ||
+                cleanup.details.serverUrl !== first.details.serverUrl ||
+                cleanup.details.spaceId !== first.details.spaceId
             )
                 throw error;
-            return await run((await preview()).confirmation);
+            if (!(await approve(cleanup))) return { action: "cancelled", planId: boundPlanId };
+            return await run(commandFor(cleanup), cleanup.details);
         }
     });
+}
+
+export async function unshareManagedPlanById(
+    cwd: string,
+    planId: PlanId,
+    { confirm }: UnsharePlanOptions,
+): Promise<UnsharePlanResult> {
+    const result = await runManagedUnshare(cwd, { planId }, confirm);
+    if (result.action === "cancelled") return result;
+    const { deletedSecretCount: _count, localMetadataCleared: _cleared, ...removed } = result;
+    return removed;
+}
+
+export async function unshareManagedPlan(
+    { cwd = managedExecutionRoot(), target, ...preferences }: import("./collaboration/unshare.ts").UnsharePlanOptions,
+    confirm?: (message: string) => boolean | Promise<boolean>,
+): Promise<UnsharedPlan> {
+    const { unshareConfirmationMessage } = await import("./collaboration/unshare.ts");
+    const result = await runManagedUnshare(
+        cwd,
+        { reference: target },
+        confirm ? (details) => confirm(unshareConfirmationMessage(details)) : undefined,
+        preferences,
+    );
+    if (result.action === "cancelled")
+        throw new Error("Unshare cancelled; remote Shared Space and local collaboration metadata were not changed.");
+    const { action: _action, ...value } = result;
+    return value;
 }
 
 export async function reopenManagedPlanReview(

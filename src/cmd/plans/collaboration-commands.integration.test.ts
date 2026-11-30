@@ -9,6 +9,7 @@ import {
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
     cp as fsCp,
+    rename as fsRename,
     rm as fsRm,
     stat as fsStat,
     writeFile as fsWriteFile,
@@ -22,8 +23,10 @@ import { hashPlanBody, injectFrontMatter } from "@runwield/plans/format";
 import { projects } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { openPlanSharing, updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
-import { plans } from "@runwield/plans";
+import { plans, type PlanId } from "@runwield/plans";
+import type { PlanSharing, SharedPlan, UnsharePlanConfirmation } from "@runwield/plans/sharing";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+import { create, packageFixture, read } from "../../shared/testing/plan-package-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { PlanningNotStartedError } from "../../plan-store/index.ts";
@@ -1703,6 +1706,341 @@ test("declining the real unshare prompt preserves remote and local state", async
             await unsharePlan({ target: "keep-shared", cwd: projectRoot, force: true });
         });
     });
+});
+
+interface ProjectUnshareFixture extends CollaborationServerFixture {
+    project: Awaited<ReturnType<typeof packageFixture>>;
+    sharing: PlanSharing;
+    planId: PlanId;
+}
+
+async function withProjectUnshareFixture(
+    run: (fixture: ProjectUnshareFixture) => Promise<void>,
+    handle?: Parameters<typeof withCollaborationServer>[1],
+): Promise<void> {
+    await withRuntimeCommandFixture("project-unshare-", async () => {
+        const project = await packageFixture();
+        try {
+            await create(project.identity);
+            await create(project.identity, { name: "plan-one", planId: "name-collision" });
+            const registry = projects.registrations.open();
+            try {
+                registry.register({ root: project.root, displayName: "Plan unshare fixture" });
+            } finally {
+                registry.close();
+            }
+            const planId = plans.identity.parse("plan-one")!;
+            const sharing = openPlanSharing({ projectId: project.identity.projectId });
+            await withCollaborationServer((server) => run({ ...server, project, sharing, planId }), handle);
+        } finally {
+            await project.cleanup();
+        }
+    });
+}
+
+test("Project unshare confirms the exact saved binding and removes it only after approval", async () => {
+    let deleteRequests = 0;
+    await withProjectUnshareFixture(
+        async ({ adapter, serverUrl, project, sharing, planId }) => {
+            await withCollaborationServer(async ({ serverUrl: alternateUrl }) => {
+                const shared = await sharing.share(planId, { serverUrl });
+                const otherId = plans.identity.parse("name-collision")!;
+                const other = await sharing.share(otherId, { serverUrl: alternateUrl });
+                await setDefaultPlanServerUrl(alternateUrl);
+                const expected = {
+                    planId,
+                    planName: "one",
+                    serverUrl,
+                    spaceId: shared.spaceId,
+                    revision: 1,
+                    status: "open",
+                    alreadyDeleted: false,
+                };
+                const secretStore = getGlobalSecretStoreLocation();
+                const savedSecrets = await readSecretStore(secretStore);
+                const key = `${planId}:${shared.spaceId}`;
+                assert(savedSecrets.records[key]?.maintainerCapability);
+                const before = await read(project.identity);
+                await assertRejects(
+                    () =>
+                        sharing.unshare(plans.identity.parse("one")!, {
+                            confirm() {
+                                throw new Error("A Plan name reached the confirmation callback.");
+                            },
+                        }),
+                    Error,
+                    "Plan not found",
+                );
+                let confirmations = 0;
+                const cancelled = await sharing.unshare(planId, {
+                    confirm(details) {
+                        assertEquals(details, expected);
+                        assertEquals(adapter.getSharedSpace(shared.spaceId).latestRevision, 1);
+                        assertEquals(deleteRequests, 0);
+                        confirmations++;
+                        return Promise.resolve(false);
+                    },
+                });
+                assertEquals(cancelled, { action: "cancelled", planId });
+                assertEquals(confirmations, 1);
+                assertEquals(await read(project.identity), before);
+                assertEquals(await readSecretStore(secretStore), savedSecrets);
+                assertEquals(deleteRequests, 0);
+
+                const removed = await sharing.unshare(planId, {
+                    confirm(details) {
+                        assertEquals(details, expected);
+                        assertEquals(deleteRequests, 0);
+                        confirmations++;
+                        return true;
+                    },
+                });
+                assertEquals(removed, {
+                    action: "removed",
+                    planId,
+                    planName: "one",
+                    serverUrl,
+                    spaceId: shared.spaceId,
+                    revision: 1,
+                    alreadyDeleted: false,
+                });
+                assertEquals(confirmations, 2);
+                assertEquals(deleteRequests, 1);
+                assertEquals(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
+                const after = await read(project.identity);
+                assertEquals(after.metadata.controller.collaborationState, undefined);
+                assertEquals(after.documents, before.documents);
+                const { records } = await readSecretStore(secretStore);
+                assertEquals(records[key], undefined);
+                const otherKey = `${otherId}:${other.spaceId}`;
+                assertEquals(records[otherKey], savedSecrets.records[otherKey]);
+                assertEquals(
+                    (await read(project.identity, otherId)).metadata.controller.collaborationSpaceId,
+                    other.spaceId,
+                );
+            });
+        },
+        (request, serve) => {
+            if (new URL(request.url).pathname.endsWith("/lifecycle")) deleteRequests++;
+            return serve(request);
+        },
+    );
+});
+
+for (const change of ["revision during confirmation", "status during confirmation", "revision at deletion"] as const) {
+    test(`Project unshare preserves the share when the remote ${change} changes`, async () => {
+        let advanceRevision: () => void;
+        await withProjectUnshareFixture(
+            async ({ adapter, serverUrl, project, sharing, planId }) => {
+                const shared = await sharing.share(planId, { serverUrl });
+                advanceRevision = () => {
+                    const revision = adapter.getRevision(shared.spaceId, 1);
+                    adapter.appendRevision(shared.spaceId, revision.payloadCiphertext, 2);
+                };
+                const before = await read(project.identity);
+                const secretStore = getGlobalSecretStoreLocation();
+                const savedSecrets = await readSecretStore(secretStore);
+                let confirmations = 0;
+                await assertRejects(
+                    () =>
+                        sharing.unshare(planId, {
+                            confirm() {
+                                confirmations++;
+                                if (change === "revision during confirmation") advanceRevision();
+                                if (change === "status during confirmation") adapter.closeSharedSpace(shared.spaceId);
+                                return true;
+                            },
+                        }),
+                    Error,
+                    "changed after unshare confirmation",
+                );
+                assertEquals(confirmations, 1);
+                const remote = adapter.getSharedSpace(shared.spaceId);
+                assertEquals(remote.latestRevision, change === "status during confirmation" ? 1 : 2);
+                assertEquals(remote.status, change === "status during confirmation" ? "closed" : "open");
+                assertEquals(await read(project.identity), before);
+                assertEquals(await readSecretStore(secretStore), savedSecrets);
+            },
+            (request, serve) => {
+                if (change === "revision at deletion" && new URL(request.url).pathname.endsWith("/lifecycle"))
+                    advanceRevision();
+                return serve(request);
+            },
+        );
+    });
+}
+
+test("Project unshare approval cannot remove a replacement share created while confirmation is open", async () => {
+    await withProjectUnshareFixture(async ({ adapter, serverUrl, project, sharing, planId }) => {
+        const original = await sharing.share(planId, { serverUrl });
+        let replacement: SharedPlan | undefined;
+        await assertRejects(
+            () =>
+                sharing.unshare(planId, {
+                    async confirm(details) {
+                        assertEquals(details.spaceId, original.spaceId);
+                        const cleanup = await sharing.unshare(planId, { confirm: () => true });
+                        assertEquals(cleanup.action, "removed");
+                        replacement = await sharing.share(planId, { serverUrl });
+                        return true;
+                    },
+                }),
+            Error,
+            "changed after unshare confirmation",
+        );
+        assert(replacement);
+        assert(replacement.spaceId !== original.spaceId);
+        assertEquals(adapter.getSharedSpace(replacement.spaceId).latestRevision, 1);
+        assertEquals((await read(project.identity)).metadata.controller.collaborationSpaceId, replacement.spaceId);
+        const { records } = await readSecretStore(getGlobalSecretStoreLocation());
+        assert(records[`${planId}:${replacement.spaceId}`]?.maintainerCapability);
+        assertEquals(records[`${planId}:${original.spaceId}`], undefined);
+    });
+});
+
+test("Project unshare distinguishes a delete-time 404 from ambiguous failure and reconfirms cleanup", async () => {
+    let deleteFailure: 404 | 502 = 502;
+    let deleteRequests = 0;
+    let eraseSpace: () => void;
+    await withProjectUnshareFixture(
+        async ({ adapter, serverUrl, project, sharing, planId }) => {
+            const { spaceId } = await sharing.share(planId, { serverUrl });
+            eraseSpace = () => adapter.deleteSharedSpace(spaceId);
+            const before = await read(project.identity);
+            const secretStore = getGlobalSecretStoreLocation();
+            const savedSecrets = await readSecretStore(secretStore);
+            const confirmations: UnsharePlanConfirmation[] = [];
+            await assertRejects(
+                () =>
+                    sharing.unshare(planId, {
+                        confirm(details) {
+                            confirmations.push(details);
+                            return true;
+                        },
+                    }),
+                Error,
+                "ambiguous",
+            );
+            assertEquals(
+                confirmations.map(({ alreadyDeleted }) => alreadyDeleted),
+                [false],
+            );
+            assertEquals(deleteRequests, 1);
+            assertEquals(adapter.getSharedSpace(spaceId).latestRevision, 1);
+            assertEquals(await read(project.identity), before);
+            assertEquals(await readSecretStore(secretStore), savedSecrets);
+
+            deleteFailure = 404;
+            confirmations.length = 0;
+            const declined = await sharing.unshare(planId, {
+                confirm(details) {
+                    confirmations.push(details);
+                    return !details.alreadyDeleted;
+                },
+            });
+            assertEquals(declined, { action: "cancelled", planId });
+            assertEquals(
+                confirmations.map(({ alreadyDeleted }) => alreadyDeleted),
+                [false, true],
+            );
+            assertEquals(deleteRequests, 2);
+            assertEquals(await read(project.identity), before);
+            assertEquals(await readSecretStore(secretStore), savedSecrets);
+
+            const cleanedUp = await sharing.unshare(planId, {
+                confirm(details) {
+                    assertEquals(details, {
+                        planId,
+                        planName: "one",
+                        serverUrl,
+                        spaceId,
+                        revision: 1,
+                        status: "deleted",
+                        alreadyDeleted: true,
+                    });
+                    return true;
+                },
+            });
+            assertEquals(cleanedUp.action, "removed");
+            assert(cleanedUp.action === "removed" && cleanedUp.alreadyDeleted);
+            assertEquals(deleteRequests, 2);
+            assertEquals((await read(project.identity)).metadata.controller.collaborationState, undefined);
+            assertEquals((await readSecretStore(secretStore)).records[`${planId}:${spaceId}`], undefined);
+        },
+        (request, serve) => {
+            if (!new URL(request.url).pathname.endsWith("/lifecycle")) return serve(request);
+            deleteRequests++;
+            if (deleteFailure === 404) eraseSpace();
+            return new Response("Shared Space has been deleted", { status: deleteFailure });
+        },
+    );
+});
+
+test("Project unshare resumes local cleanup after the server accepted deletion", async () => {
+    let requests = 0;
+    await withProjectUnshareFixture(
+        async ({ adapter, serverUrl, project, sharing, planId }) => {
+            const { spaceId } = await sharing.share(planId, { serverUrl });
+            const secretStore = getGlobalSecretStorePath();
+            const hiddenStore = `${secretStore}.held`;
+            const before = await read(project.identity);
+            let confirmations = 0;
+            try {
+                await assertRejects(
+                    () =>
+                        sharing.unshare(planId, {
+                            confirm() {
+                                confirmations++;
+                                return true;
+                            },
+                        }),
+                    Error,
+                    "local collaboration secret cleanup failed",
+                );
+                assertEquals(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
+                assertEquals(await read(project.identity), before);
+            } finally {
+                if ((await fsStat(secretStore)).isDirectory()) {
+                    await fsRm(secretStore, { recursive: true });
+                    await fsRename(hiddenStore, secretStore);
+                }
+            }
+            const requestsAfterDelete = requests;
+            const removed = await sharing.unshare(planId, {
+                confirm() {
+                    throw new Error("The owner already recorded this approval and deletion.");
+                },
+            });
+            assertEquals(removed, {
+                action: "removed",
+                planId,
+                planName: "one",
+                serverUrl,
+                spaceId,
+                revision: 1,
+                alreadyDeleted: false,
+            });
+            assertEquals(confirmations, 1);
+            assertEquals(requests, requestsAfterDelete);
+            const saved = await read(project.identity);
+            assertEquals(saved.metadata.controller.collaborationState, undefined);
+            assertEquals(saved.documents, before.documents);
+            assertEquals(
+                (await readSecretStore(getGlobalSecretStoreLocation())).records[`${planId}:${spaceId}`],
+                undefined,
+            );
+        },
+        async (request, serve) => {
+            requests++;
+            const response = await serve(request);
+            if (response.ok && new URL(request.url).pathname.endsWith("/lifecycle")) {
+                const secretStore = getGlobalSecretStorePath();
+                await fsRename(secretStore, `${secretStore}.held`);
+                await fsMkdir(secretStore);
+            }
+            return response;
+        },
+    );
 });
 
 test("unshare verifies the saved Plan Server and preserves state when either remote request redirects", async () => {

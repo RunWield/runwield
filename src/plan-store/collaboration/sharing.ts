@@ -14,6 +14,7 @@ import { ensurePlanIdentity, listPlans } from "../queries.ts";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
 import { assertOwnedPlanPullResult, bindPlanPull, type OwnedPlanPullResult } from "./pull.ts";
 import { assertOwnedPlanPushResult, bindPlanPush } from "./push.ts";
+import { bindPlanUnshare } from "./unshare.ts";
 import {
     assertShareServerMatches,
     sharePreparedPlan,
@@ -38,6 +39,7 @@ export function openPlanSharing({ projectId }: OpenPlanSharingOptions): PlanShar
     const share = bindPlanSharing(run);
     const pull = bindPlanPull(run);
     const push = bindPlanPush(run);
+    const unshare = bindPlanUnshare(run);
     return {
         async share(planId, { serverUrl: override } = {}) {
             if (!plans.identity.isValid(planId)) throw new Error("Plan sharing requires a durable Plan ID.");
@@ -81,6 +83,11 @@ export function openPlanSharing({ projectId }: OpenPlanSharingOptions): PlanShar
             assertOwnedPlanPushResult(result, planId);
             const { planName, serverUrl, spaceId, previousRevision, revision } = result;
             return { planName, planId, serverUrl, spaceId, previousRevision, revision };
+        },
+        async unshare(planId, options) {
+            if (!plans.identity.isValid(planId)) throw new Error("Plan unshare requires a durable Plan ID.");
+            if (typeof options?.confirm !== "function") throw new Error("Unshare requires explicit confirmation.");
+            return await unshare(planId, options);
         },
     };
 }

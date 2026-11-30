@@ -16,6 +16,8 @@ import {
 import type { CreateProjectPlan, CreateProjectWorkRecord, PackageWorkflowInput, ReviseProjectPlan } from "./store.ts";
 import { operationDigest } from "./operation-receipts.ts";
 import type { PlanEventDetails } from "./lifecycle.ts";
+import type { UnsharePlanConfirmation } from "./sharing.ts";
+import type { LegacyUnshareRecovery } from "./collaboration-operation-receipts.ts";
 import { normalizePlanServerUrl } from "./format.ts";
 import { isPlanId, type PlanId } from "@runwield/plan-storage-format";
 
@@ -158,6 +160,7 @@ function managedOperationKey(
             return command;
         if (command.kind === "restore-history")
             return { kind: command.kind, planId: command.planId, version: command.version };
+        if (isBoundUnshare(command)) return boundUnshareIntent(command.planId);
         // Use the previous creation key and lock so an upgrade keeps any pending request's exact IDs.
         if (isManagedPlanCreation(command)) return { kind: "author-plan", input: command.input };
         if (command.kind === "append-epic-qa")
@@ -249,6 +252,77 @@ function isCollaboration(
     action: "share" | "push",
 ): command is ManagedPlanCollaborationCommand {
     return command.kind === "collaboration" && command.intent?.action === action;
+}
+
+interface BoundUnshare extends ManagedMutation {
+    kind: "collaboration";
+    planId: PlanId;
+    intent: { action: "unshare" };
+}
+
+interface ManagedUnshareCommand extends BoundUnshare {
+    intent: {
+        action: "unshare";
+        options: {
+            planId: PlanId;
+            confirmation: string;
+            approved: UnsharePlanConfirmation;
+            projectSecrets?: boolean;
+            planServer?: string;
+        };
+    };
+}
+
+function isBoundUnshare(command: ManagedMutation): command is BoundUnshare {
+    return command.kind === "collaboration" && command.intent?.action === "unshare" && isPlanId(command.planId);
+}
+
+function boundUnshareIntent(planId: PlanId) {
+    return { kind: "collaboration", action: "unshare", planId };
+}
+
+export type ManagedUnshareTarget = { planId: PlanId; reference?: never } | { reference: string; planId?: never };
+
+/** Read an approved unshare before consulting the current Plan catalog or asking for a preview. */
+export async function findRetainedManagedUnshare(
+    cwd: string,
+    binding: ProjectStoreBinding,
+    checkout: ProjectIdentity,
+    target: ManagedUnshareTarget,
+): Promise<ManagedUnshareCommand | undefined> {
+    const layout = await managedOperationLayout(cwd, binding, checkout);
+    const directory = join(dirname(layout.primary.worktreeRegistryPath), "managed-operations");
+    const pathFor = (planId: PlanId) => {
+        const key = operationDigest(JSON.stringify({ binding, command: boundUnshareIntent(planId) }));
+        return join(directory, `managed-operation-${key}.json`);
+    };
+    const paths = target.planId ? [pathFor(target.planId)] : await pendingOperationFiles(directory);
+    let match: ManagedUnshareCommand | undefined;
+    for (const path of paths) {
+        const retained = await readRetainedManagedCommand<ManagedUnshareCommand>(path).catch((error) => {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+            throw error;
+        });
+        assertManagedProjectConnection();
+        if (!retained) continue;
+        const { command } = retained;
+        if (
+            !isBoundUnshare(command) ||
+            !sameProjectStoreBinding(retained.binding, binding) ||
+            path !== pathFor(command.planId)
+        ) {
+            if (target.planId) throw new Error("Managed operation owner or intent changed.");
+            continue;
+        }
+        if (
+            target.reference !== undefined &&
+            ![command.planId, command.intent.options?.approved?.planName].includes(target.reference)
+        )
+            continue;
+        if (match) throw new Error(`Multiple pending unshares matched ${target.reference}; use a unique Plan ID.`);
+        match = command;
+    }
+    return match;
 }
 
 interface ManagedPullCommand extends ManagedMutation {
@@ -392,6 +466,79 @@ async function legacyCollaborationJournals(executionDirectory: string, journalFo
     return checkouts
         .filter((entry) => entry.isDirectory())
         .map(({ name }) => join(checkoutDirectory, name, journalFolder, "managed-operations"));
+}
+
+interface LegacyManagedUnshareCommand extends ManagedMutation {
+    kind: "collaboration";
+    planId?: never;
+    intent: {
+        action: "unshare";
+        options: {
+            target: string;
+            force?: boolean;
+            confirmation?: string;
+            planServer?: string;
+            projectSecrets?: boolean;
+        };
+    };
+}
+
+interface RetainedLegacyUnshare {
+    result: LegacyUnshareRecovery;
+    acknowledge(): Promise<void>;
+}
+
+/** An older name-based approval can recover only from the exact owner's completed receipt. */
+export async function findRetainedLegacyManagedUnshare(
+    cwd: string,
+    binding: ProjectStoreBinding,
+    checkout: ProjectIdentity,
+    target: ManagedUnshareTarget,
+    inspect: (command: LegacyManagedUnshareCommand) => Promise<LegacyUnshareRecovery>,
+): Promise<RetainedLegacyUnshare | undefined> {
+    const layout = await managedOperationLayout(cwd, binding, checkout);
+    const executionDirectory = dirname(layout.primary.worktreeRegistryPath);
+    const directories = new Set([
+        join(layout.selected.transitionJournalsDir, "managed-operations"),
+        ...(await legacyCollaborationJournals(executionDirectory, basename(layout.selected.transitionJournalsDir))),
+    ]);
+    let match: RetainedLegacyUnshare | undefined;
+    for (const directory of directories) {
+        for (const path of await pendingOperationFiles(directory)) {
+            const prior = await readRetainedManagedCommand<LegacyManagedUnshareCommand>(path).catch((error) => {
+                if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+                throw error;
+            });
+            if (
+                !prior ||
+                prior.acknowledged ||
+                !sameProjectStoreBinding(prior.binding, binding) ||
+                prior.command.kind !== "collaboration" ||
+                prior.command.intent?.action !== "unshare" ||
+                prior.command.planId !== undefined
+            )
+                continue;
+            const { command } = prior;
+            const key = managedOperationKey(binding, command, "explicit");
+            if (basename(path) !== `managed-operation-${key}.json`)
+                throw new Error("Managed operation intent changed.");
+            assertManagedProjectConnection();
+            const result = await inspect(command);
+            const known = result.status === "completed" ? result.value : undefined;
+            const matches =
+                target.planId !== undefined
+                    ? known?.planId === target.planId
+                    : [command.intent.options.target, known?.planId, known?.planName].includes(target.reference);
+            if (!matches) continue;
+            if (match) throw new Error("Multiple pending legacy unshares matched this Plan.");
+            match = {
+                result,
+                acknowledge: () =>
+                    acknowledgeManagedOperation(directory, path, binding, key, command.operationId, true),
+            };
+        }
+    }
+    return match;
 }
 
 async function readPendingCollaboration(path: string, binding: ProjectStoreBinding, action: "share" | "push") {
@@ -583,6 +730,7 @@ export async function executeRetainedManagedMutation<Command extends ManagedMuta
     validate(binding, command);
     const action = share ? "share" : "push";
     const collaboration = share ?? push;
+    const unshare = isBoundUnshare(command);
     const journalKey = collaborationJournalKey(action);
     if (collaboration && (!isCollaboration(command, action) || command.planId !== collaboration.planId))
         throw new Error(`Managed ${action} requires a bound Plan.`);
@@ -595,7 +743,7 @@ export async function executeRetainedManagedMutation<Command extends ManagedMuta
     const layout = await managedOperationLayout(cwd, binding, checkout);
     const executionDirectory = dirname(layout.primary.worktreeRegistryPath);
     const directory = join(
-        collaboration ? executionDirectory : layout.selected.transitionJournalsDir,
+        collaboration || unshare ? executionDirectory : layout.selected.transitionJournalsDir,
         "managed-operations",
     );
     assertManagedProjectConnection();
@@ -701,7 +849,7 @@ export async function executeRetainedManagedMutation<Command extends ManagedMuta
         const executed = retained;
         const result = await execute(executed.command).catch((error) => {
             if (
-                (push || (share && executed.command.planId === share.planId)) &&
+                (push || unshare || (share && executed.command.planId === share.planId)) &&
                 error instanceof ProjectStorePreconditionError
             ) {
                 assertManagedProjectConnection();
@@ -718,7 +866,8 @@ export async function executeRetainedManagedMutation<Command extends ManagedMuta
         });
         // The document batch's validated receipt is enough to settle its prepared source files.
         if (command.kind !== "edit-documents") assertManagedProjectConnection();
-        if (collaboration || pull) completeManagedJournal(directory, legacyPath ?? path, executed.command.operationId);
+        if (collaboration || pull || unshare)
+            completeManagedJournal(directory, legacyPath ?? path, executed.command.operationId);
         if ((command.kind === "restore-history" || repeatableCreation || artifactMutation) && !retained.acknowledged)
             writeJsonAtomically(path, { ...retained, acknowledged: true });
         return result;
@@ -741,12 +890,23 @@ export async function acknowledgeManagedMutation<Intent extends { kind: "collabo
     const directory = join(layout.selected.transitionJournalsDir, "managed-operations");
     assertManagedProjectConnection();
     const path = join(directory, `managed-operation-${key}.json`);
+    await acknowledgeManagedOperation(directory, path, binding, key, operationId, intent.kind === "collaboration");
+}
+
+async function acknowledgeManagedOperation(
+    directory: string,
+    path: string,
+    binding: ProjectStoreBinding,
+    key: string,
+    operationId: string,
+    missingAllowed: boolean,
+): Promise<void> {
     const lock = openNativeFileLock(`${path}.lock`);
     try {
         await lock.lock(true);
         assertManagedProjectConnection();
         const pending = await readRetainedManagedCommand(path).catch((error) => {
-            if (intent.kind === "collaboration" && error instanceof Error && "code" in error && error.code === "ENOENT")
+            if (missingAllowed && error instanceof Error && "code" in error && error.code === "ENOENT")
                 return undefined;
             throw error;
         });

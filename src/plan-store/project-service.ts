@@ -326,10 +326,15 @@ export interface ProjectStoreReopenReview {
 }
 export interface ProjectStoreUnsharePreview {
     kind: "unshare-preview";
-    options: Omit<import("./collaboration/unshare.ts").UnsharePlanOptions, "cwd">;
+    options: import("./collaboration/unshare.ts").PlanUnshareIntent;
 }
 export interface ProjectStoreUnsharePreviewResult {
-    unsharePreview: import("./collaboration/unshare.ts").UnsharePreview;
+    unsharePreview: {
+        confirmation: string;
+        message: string;
+        alreadyDeleted: boolean;
+        details?: import("@runwield/plans/sharing").UnsharePlanConfirmation;
+    };
 }
 interface ExecuteProjectStoreOptions {
     retainReviewAnswer?: boolean;
@@ -345,6 +350,14 @@ export interface ProjectStoreCollaborationCommand {
 export interface ProjectStoreCollaborationResultRead {
     kind: "read-collaboration-result";
     operationId: string;
+}
+export type ProjectStoreLegacyUnshareRecovery = {
+    kind: "recover-legacy-unshare";
+    operationId: string;
+    options: Omit<import("./collaboration/unshare.ts").UnsharePlanOptions, "cwd">;
+} & ({ planId: PlanId; reference?: never } | { reference: string; planId?: never });
+export interface ProjectStoreLegacyUnshareResult {
+    legacyUnshare: import("@runwield/plans/collaboration-operation-receipts").LegacyUnshareRecovery;
 }
 export interface ProjectStoreCollaborationResult {
     collaborationResult: ReturnType<
@@ -698,6 +711,7 @@ export type ProjectStoreCommand =
     | ProjectStoreUnsharePreview
     | ProjectStoreCollaborationCommand
     | ProjectStoreCollaborationResultRead
+    | ProjectStoreLegacyUnshareRecovery
     | ProjectStoreShareIdentityRead
     | ProjectStorePushIdentityRead
     | ProjectStoreEpicArtifact
@@ -790,6 +804,7 @@ export interface ProjectStoreReply {
         | (OperationOutcome & {
               reviewResult?: SharedPlanReviewActionResult;
               pushResultDigest?: string;
+              unshareResultDigest?: string;
           })
         | ProjectStoreRecordingContext
         | ProjectStoreDeliverySources
@@ -797,6 +812,7 @@ export interface ProjectStoreReply {
         | ProjectStoreRetained
         | ProjectStoreUnsharePreviewResult
         | ProjectStoreCollaborationResult
+        | ProjectStoreLegacyUnshareResult
         | ProjectStoreShareIdentity
         | ProjectStorePushIdentity
         | ProjectStoreSequenceDocuments
@@ -1050,8 +1066,105 @@ export class PreparedProjectStore {
                     return {
                         unsharePreview: await (
                             await import("./collaboration/unshare.ts")
-                        ).previewUnsharePlan({ ...command.options, cwd: this.cwd }),
+                        ).previewOwnedPlanUnshare(this.cwd, command.options, command.options.planId),
                     };
+                if (command.kind === "recover-legacy-unshare")
+                    return await withPlanPackageCatalogDiscovery(owner, async () => {
+                        const receipts = await import("@runwield/plans/collaboration-operation-receipts");
+                        const { operationId, options, planId: requestedPlanId, reference } = command;
+                        const original = {
+                            kind: "collaboration",
+                            operationId,
+                            intent: { action: "unshare", options },
+                        } as const satisfies ProjectStoreCollaborationCommand;
+                        const digest = operationDigest(JSON.stringify({ binding: this.binding, command: original }));
+                        const retirement = operationDigest(JSON.stringify({ retiredLegacyUnshare: digest }));
+                        const originalReceipt = inspectOperationReceipt(
+                            directory,
+                            operationId,
+                            owner.projectId,
+                            digest,
+                        );
+                        const uncertain = { legacyUnshare: { status: "uncertain" } } as const;
+                        const retired = { legacyUnshare: { status: "retired" } } as const;
+                        const retained = receipts.inspectCollaborationOperationResult(directory, operationId);
+                        const mutation = receipts.inspectCollaborationMutation(directory, operationId);
+                        const evidence = retained ?? mutation?.result;
+                        if (evidence) {
+                            if (evidence.action !== "unshare") throw new Error("Collaboration action changed.");
+                            const value = evidence.value;
+                            const planId = plans.identity.parse(value.planId);
+                            if (!planId || ![planId, value.planName].includes(options.target))
+                                throw new Error("Retained unshare belongs to a different Plan.");
+                            if (
+                                options.planServer !== undefined &&
+                                normalizePlanServerUrl(options.planServer) !== value.serverUrl
+                            )
+                                throw new Error("Retained unshare belongs to a different Plan Server.");
+                            const matches =
+                                requestedPlanId !== undefined
+                                    ? requestedPlanId === planId
+                                    : [options.target, planId, value.planName].includes(reference);
+                            if (!matches) return uncertain;
+                            if (originalReceipt.status === "completed") {
+                                const result = receipts.readCollaborationOperationResult(
+                                    directory,
+                                    operationId,
+                                    owner.projectId,
+                                    digest,
+                                );
+                                if (result.action !== "unshare") throw new Error("Collaboration action changed.");
+                                return {
+                                    legacyUnshare: { status: "completed", value: result.value },
+                                } satisfies ProjectStoreLegacyUnshareResult;
+                            }
+                            if (originalReceipt.status !== "pending") return uncertain;
+                            const outcome = await runReceiptedOperation(
+                                directory,
+                                operationId,
+                                digest,
+                                owner.projectId,
+                                async () => {
+                                    if (!retained) {
+                                        const recovered = await (
+                                            await import("./collaboration/operation-state.ts")
+                                        ).recoverCollaborationMutation(
+                                            this.cwd,
+                                            directory,
+                                            operationId,
+                                            original.intent,
+                                            planId,
+                                        );
+                                        if (recovered?.action !== "unshare")
+                                            throw new Error("Unshare recovery evidence is unavailable.");
+                                    }
+                                    return { revision: operationDigest(JSON.stringify(evidence)) };
+                                },
+                                true,
+                            );
+                            if (outcome.status !== "completed") return uncertain;
+                            return {
+                                legacyUnshare: { status: "completed", value },
+                            } satisfies ProjectStoreLegacyUnshareResult;
+                        }
+                        const retireIfUnstarted = reference !== undefined && reference === options.target;
+                        if (!retireIfUnstarted) return uncertain;
+                        if (originalReceipt.status === "completed")
+                            return originalReceipt.revision === retirement ? retired : uncertain;
+                        if (receipts.collaborationNetworkEffectStarted(directory, operationId)) return uncertain;
+                        // Retire stale approval under the catalog lock even when registration preceded the interruption.
+                        const outcome = await runReceiptedOperation(
+                            directory,
+                            operationId,
+                            digest,
+                            owner.projectId,
+                            () => Promise.resolve({ revision: retirement }),
+                            true,
+                        );
+                        if (outcome.status !== "completed" || outcome.revision !== retirement)
+                            throw new Error("Legacy unshare retirement is unavailable.");
+                        return retired;
+                    });
                 if (command.kind === "read-collaboration-result") {
                     const receipts = await import("@runwield/plans/collaboration-operation-receipts");
                     const collaborationResult = receipts.readCollaborationOperationResult(
@@ -1155,6 +1268,12 @@ export class PreparedProjectStore {
                                         command.operationId,
                                     );
                                     if (retained) {
+                                        if (
+                                            command.intent.action === "unshare" &&
+                                            expectedPlanId !== undefined &&
+                                            (retained.action !== "unshare" || retained.value.planId !== expectedPlanId)
+                                        )
+                                            throw new Error("The Plan owner returned a different unshare.");
                                         if (command.intent.action === "pull") {
                                             if (retained.action !== "pull")
                                                 throw new Error("Collaboration action changed.");
@@ -1224,7 +1343,13 @@ export class PreparedProjectStore {
                                         shareAssertion?.serverUrl,
                                     );
                                     if (recovered) return { revision: operationDigest(JSON.stringify(recovered)) };
-                                    if (receipts.collaborationNetworkEffectBlocksRetry(directory, command.operationId))
+                                    // Current unshare rechecks the original approval before an atomic conditional delete.
+                                    const guardedUnshare =
+                                        command.intent.action === "unshare" && expectedPlanId !== undefined;
+                                    if (
+                                        !guardedUnshare &&
+                                        receipts.collaborationNetworkEffectBlocksRetry(directory, command.operationId)
+                                    )
                                         throw new Error(
                                             "Collaboration has an ambiguous external request; repeating it could create another remote effect.",
                                         );
@@ -1257,6 +1382,14 @@ export class PreparedProjectStore {
                                             );
                                         if (error instanceof PlanPushServerMismatchError) throw error;
                                         if (
+                                            command.intent.action === "unshare" &&
+                                            expectedPlanId !== undefined &&
+                                            error instanceof PlanNotFoundError
+                                        )
+                                            throw new ProjectStorePreconditionError(
+                                                "The approved Plan is no longer active.",
+                                            );
+                                        if (
                                             command.intent.action === "push" &&
                                             pushUsesCurrentWire &&
                                             !receipts.collaborationNetworkEffectStarted(directory, command.operationId)
@@ -1271,15 +1404,20 @@ export class PreparedProjectStore {
                             },
                             true,
                         );
-                        if (command.intent.action !== "push" || !pushUsesCurrentWire || outcome.status !== "completed")
-                            return outcome;
+                        if (outcome.status !== "completed") return outcome;
+                        const push = command.intent.action === "push" && pushUsesCurrentWire;
+                        const unshare = command.intent.action === "unshare" && command.planId !== undefined;
+                        if (!push && !unshare) return outcome;
                         const result = receipts.readCollaborationOperationResult(
                             directory,
                             command.operationId,
                             owner.projectId,
                         );
-                        if (result.action !== "push") throw new Error("Collaboration action changed.");
-                        return { ...outcome, pushResultDigest: operationDigest(JSON.stringify(result)) };
+                        if (result.action !== command.intent.action) throw new Error("Collaboration action changed.");
+                        const digest = operationDigest(JSON.stringify(result));
+                        return push
+                            ? { ...outcome, pushResultDigest: digest }
+                            : { ...outcome, unshareResultDigest: digest };
                     });
                 if (
                     command.kind === "create-plan" ||

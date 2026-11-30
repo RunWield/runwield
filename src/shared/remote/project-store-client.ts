@@ -2,6 +2,7 @@ import { PlanServerUpgradeRequiredError } from "@runwield/plans/plan-server";
 import {
     PlanShareServerMismatchError,
     PlanPushServerMismatchError,
+    PlanUnshareAlreadyDeletedError,
     ProjectStorePreconditionError,
     readProjectStoreBody,
     type PlanShareReplayAssertion,
@@ -63,6 +64,13 @@ export class ProjectStoreClient {
             throw new PlanServerUpgradeRequiredError();
         if (response.status === 422 && shareAssertion) throw new PlanShareServerMismatchError();
         if (response.status === 422 && pushAssertion) throw new PlanPushServerMismatchError();
+        if (
+            response.status === 410 &&
+            command.kind === "collaboration" &&
+            command.intent.action === "unshare" &&
+            command.planId !== undefined
+        )
+            throw new PlanUnshareAlreadyDeletedError();
         if (response.status === 412) {
             switch (command.kind) {
                 case "collaboration":
@@ -70,6 +78,8 @@ export class ProjectStoreClient {
                         throw new ProjectStorePreconditionError("Plan sharing was refused before publication.");
                     if (command.intent.action === "push" && (command.planId !== undefined || pushAssertion))
                         throw new ProjectStorePreconditionError("Plan push was refused before publication.");
+                    if (command.intent.action === "unshare" && command.planId !== undefined)
+                        throw new ProjectStorePreconditionError("Shared Space changed after unshare confirmation.");
                     break;
                 case "author-plan":
                 case "create-plan":
