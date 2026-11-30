@@ -325,7 +325,14 @@ pending share attempts keep their original server. An explicit override must mat
 `pullFromLink(maintainerUrl, { preferredName? })` uses the link’s server and Shared Space to import a Plan or refresh
 the matching local binding. A caller can choose a local name on first import. Both pull methods return the local
 Plan identity, synced revision, and review comments. The CLI also accepts Plan names and starts Planner or Architect after a pull.
-Desktop can use the result directly. The Projects and SSH bindings still run
+Desktop can use the result directly.
+
+`push(planId)` publishes the edited body to the Plan’s saved Shared Space. The result contains `planId`, `planName`,
+`serverUrl`, `spaceId`, `previousRevision`, and the accepted `revision`. Apps can use `share(planId)` when they need
+access links. A fresh push requires an edited body and the current remote revision. If the managed owner accepted a
+push and its reply was lost, retrying returns the accepted revision.
+
+The Projects and SSH bindings still run
 in the host alongside the Plan store opener. Plans owns the portable connection, encryption, and link protocol.
 The Plan store records the remote space and revision. Plans owns the shared write lock and its redacted errors.
 The existing share, pull, push, and unshare handlers keep their lock bypasses.

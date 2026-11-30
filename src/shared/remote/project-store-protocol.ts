@@ -5,6 +5,7 @@ import {
     PROJECT_STORE_MAX_BYTES,
     sameProjectStoreBinding,
     validateProjectStoreBinding,
+    type PlanPushReplayAssertion,
     type PlanShareReplayAssertion,
     type ProjectStoreBinding,
 } from "@runwield/plans/project-store-wire";
@@ -23,6 +24,8 @@ export interface ProjectStoreRequest {
     command: ProjectStoreCommand;
     /** A current caller can assert a server without changing the retained command digest. */
     shareAssertion?: PlanShareReplayAssertion;
+    /** Pin a legacy push without changing the saved command digest. */
+    pushAssertion?: PlanPushReplayAssertion;
 }
 type ProjectStoreLifecycleMutation = Extract<
     ProjectStoreCommand,
@@ -52,9 +55,14 @@ function fields(value: ProjectStoreRequest, allowed: string[]) {
         throw new Error("Unsupported request fields.");
 }
 export function validateProjectStoreRequest(request: ProjectStoreRequest): void {
-    fields(request, ["binding", "command", ...(request?.shareAssertion !== undefined ? ["shareAssertion"] : [])]);
+    fields(request, [
+        "binding",
+        "command",
+        ...(request?.shareAssertion !== undefined ? ["shareAssertion"] : []),
+        ...(request?.pushAssertion !== undefined ? ["pushAssertion"] : []),
+    ]);
     validateProjectStoreBinding(request.binding);
-    const { command, shareAssertion } = request;
+    const { command, shareAssertion, pushAssertion } = request;
     if (!command) throw new Error("Invalid Plan identity.");
     if (
         shareAssertion !== undefined &&
@@ -67,6 +75,17 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             Object.keys(shareAssertion).length !== 2)
     )
         throw new Error("Invalid managed Plan share assertion.");
+    if (
+        pushAssertion !== undefined &&
+        (command.kind !== "collaboration" ||
+            command.intent?.action !== "push" ||
+            !plans.identity.isValid(pushAssertion?.planId) ||
+            (command.planId !== undefined && command.planId !== pushAssertion.planId) ||
+            (pushAssertion.serverUrl !== undefined &&
+                (typeof pushAssertion.serverUrl !== "string" || !pushAssertion.serverUrl)) ||
+            Object.keys(pushAssertion).some((key) => key !== "planId" && key !== "serverUrl"))
+    )
+        throw new Error("Invalid managed Plan push assertion.");
     if ("planId" in command) {
         const durablePlanId =
             command.kind === "list-history" ||
@@ -126,6 +145,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         ],
         "read-collaboration-result": ["kind", "operationId"],
         "inspect-share-identity": ["kind", "operationId"],
+        "inspect-push-identity": ["kind", "operationId"],
         "save-epic-artifact": [...common, "resource", "body"],
         "append-epic-qa": [...common, "childPlanId", "childRevision", "childHeading", "checklistMarkdown"],
         "epic-projection": [...common, "childPlanId", "childRevision", "projection", "notes"],
@@ -222,7 +242,26 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
     const exact = Object.hasOwn(commandFields, command.kind) ? commandFields[command.kind] : [];
     if (!exact.length || Object.keys(command).sort().join(",") !== exact.sort().join(","))
         throw new Error("Unsupported store operation or fields.");
-    if (command.kind === "collaboration" && command.planId !== undefined) {
+    if (command.kind === "collaboration" && command.intent?.action === "push") {
+        const { options } = command.intent;
+        if (!options) throw new Error("Invalid managed Plan push intent.");
+        if (options.planId !== undefined) {
+            if (
+                !plans.identity.isValid(options.planId) ||
+                options.planId !== command.planId ||
+                Object.keys(options).some((key) => key !== "planId")
+            )
+                throw new Error("Invalid managed Plan push intent.");
+        } else if (
+            typeof options.target !== "string" ||
+            !options.target ||
+            (command.planId !== undefined && !plans.identity.isValid(command.planId)) ||
+            Object.keys(options).some((key) => !["target", "planServer", "projectSecrets"].includes(key)) ||
+            (options.planServer !== undefined && (typeof options.planServer !== "string" || !options.planServer)) ||
+            (options.projectSecrets !== undefined && typeof options.projectSecrets !== "boolean")
+        )
+            throw new Error("Invalid managed Plan push intent.");
+    } else if (command.kind === "collaboration" && command.planId !== undefined) {
         const { intent, planId } = command;
         // Legacy share retries may carry the exact ID only in the outer command.
         if (intent?.action === "share") {
@@ -609,12 +648,23 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
                                       "recordId",
                                       "planId",
                                   ];
+    if (
+        request.command.kind === "collaboration" &&
+        request.command.intent.action === "push" &&
+        (request.command.planId !== undefined || request.pushAssertion !== undefined) &&
+        "status" in result &&
+        result.status === "completed"
+    ) {
+        allowed.push("pushResultDigest");
+        if (!/^[a-f0-9]{64}$/.test(result.pushResultDigest ?? "")) throw new Error("Invalid push result digest.");
+    }
     if ("ownerDiagnostics" in result) allowed = ["ownerDiagnostics"];
     if ("importResult" in result) allowed = ["importResult"];
     if ("familyController" in result) allowed = ["familyController"];
     if ("unsharePreview" in result) allowed = ["unsharePreview"];
     if ("collaborationResult" in result) allowed = ["collaborationResult"];
     if ("sharePlanId" in result) allowed = ["sharePlanId", "shareEffectStarted"];
+    if ("pushPlanId" in result) allowed = ["pushPlanId", "pushEffectStarted"];
     if ("sequenceDocuments" in result) allowed = ["sequenceDocuments"];
     if ("sequenceResult" in result) allowed = ["sequenceResult"];
     if ("sequenceReview" in result) allowed = ["sequenceReview"];
@@ -689,6 +739,13 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
             typeof result.shareEffectStarted !== "boolean"
         )
             throw new Error("Invalid retained share identity.");
+    } else if (request.command.kind === "inspect-push-identity") {
+        if (
+            !("pushPlanId" in result) ||
+            (result.pushPlanId !== null && !plans.identity.isValid(result.pushPlanId)) ||
+            typeof result.pushEffectStarted !== "boolean"
+        )
+            throw new Error("Invalid retained push identity.");
     } else if (request.command.kind === "lookup-review-decision") {
         if (!("reviewCommitted" in result) || typeof result.reviewCommitted !== "boolean")
             throw new Error("Invalid Plan review lookup result.");

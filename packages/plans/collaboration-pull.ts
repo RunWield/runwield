@@ -8,14 +8,13 @@ import {
     normalizeDecryptedReviewCommentPayload,
     normalizeEncryptedCommentRecord,
     normalizeEncryptedPlanPayload,
-    normalizeRevisionMetadata,
-    normalizeSharedSpaceMetadata,
     parseCollaborationUrl,
     redactSecrets,
     SYSTEM_COLLABORATION_FETCH,
     type RevisionMetadata,
     type SharedSpaceMetadata,
 } from "./plan-server.ts";
+import { normalizeSpaceResponse, normalizeRevisionResponse } from "./plan-server/protocol.ts";
 import type { PullReviewComment } from "./sharing.ts";
 
 export interface PlanPullSource {
@@ -52,20 +51,6 @@ export function parseMaintainerPullLink(maintainerUrl: string, selectedServer?: 
         contentKey: parsed.contentKey,
         maintainerCapability: parsed.bearerCapability,
     };
-}
-
-function normalizeSpaceResponse(value: JsonValue | undefined): ReturnType<typeof normalizeSharedSpaceMetadata> {
-    if (value && typeof value === "object" && !Array.isArray(value) && "space" in value) {
-        return normalizeSpaceResponse(value.space);
-    }
-    return normalizeSharedSpaceMetadata(value);
-}
-
-function normalizeRevisionResponse(value: JsonValue | undefined): ReturnType<typeof normalizeRevisionMetadata> {
-    if (value && typeof value === "object" && !Array.isArray(value) && typeof value.revision === "object") {
-        return normalizeRevisionResponse(value.revision);
-    }
-    return normalizeRevisionMetadata(value);
 }
 
 function normalizeCommentsResponse(value: JsonValue | undefined) {

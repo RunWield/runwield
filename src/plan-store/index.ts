@@ -289,13 +289,7 @@ export { settleRetainedExecutionRecording } from "./managed.ts";
 
 export { openPlanSharing, sharePlanForReview, type SharePlanForReviewOptions } from "./collaboration/sharing.ts";
 export type { SharedPlanReviewLink } from "./collaboration/share.ts";
-export {
-    pushPlanRevision,
-    parsePlansPushArgs,
-    runPlansPushCommand,
-    type PushPlanRevisionOptions,
-    type PushedPlanRevision,
-} from "./collaboration/push.ts";
+export { pushPlanRevision, type PushPlanRevisionOptions } from "./collaboration/push.ts";
 export {
     pullPlanForRevision,
     type PullPlanForRevisionOptions,

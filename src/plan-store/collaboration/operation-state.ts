@@ -1,15 +1,84 @@
 /** Private recovery for local collaboration effects after an external response has been accepted. */
 import { plans, type PlanId } from "@runwield/plans";
 import type { CollaborationIntent } from "./operations.ts";
-import { normalizeCollaborationFrontMatter } from "@runwield/plans/format";
+import { hashPlanBody, normalizeCollaborationFrontMatter, normalizePlanServerUrl } from "@runwield/plans/format";
+import { StalePlanWriteError } from "@runwield/plans/store";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 import { findPlanEvidenceById, loadPlan } from "../queries.ts";
 import { operationDigest } from "@runwield/plans/operation-receipts";
 import {
     inspectCollaborationMutation,
     retainCollaborationOperationResult,
+    type CollaborationMutation,
     type CollaborationResult,
+    type PushedPlanRevision,
 } from "@runwield/plans/collaboration-operation-receipts";
+export async function assertRetainedPushResult(
+    value: PushedPlanRevision,
+    expectedPlanId: PlanId | undefined,
+    pending: CollaborationMutation | undefined,
+    expectedServer?: string,
+): Promise<PlanId> {
+    const { assertOwnedPlanPushResult } = await import("./push.ts");
+    const planId = plans.identity.parse(value?.planId);
+    if (!planId) throw new Error("Plan push requires a durable Plan ID.");
+    if (pending) {
+        const { collaborationServerUrl: serverUrl, collaborationSpaceId: spaceId } = pending.beforeAttrs;
+        if (
+            pending.action !== "push" ||
+            pending.result.action !== "push" ||
+            pending.planId !== planId ||
+            operationDigest(JSON.stringify(pending.result.value)) !== operationDigest(JSON.stringify(value)) ||
+            !serverUrl ||
+            !spaceId ||
+            Number(pending.beforeAttrs.collaborationRevision) !== value.previousRevision ||
+            Number(pending.updates.collaborationRevision) !== value.revision ||
+            pending.updates.collaborationSpaceId !== spaceId ||
+            !pending.updates.collaborationServerUrl ||
+            normalizePlanServerUrl(pending.updates.collaborationServerUrl) !== normalizePlanServerUrl(serverUrl)
+        )
+            throw new Error("Retained push does not match the saved Shared Space.");
+        assertOwnedPlanPushResult(value, expectedPlanId ?? planId, { serverUrl, spaceId });
+    } else {
+        assertOwnedPlanPushResult(value, expectedPlanId ?? planId);
+    }
+    if (expectedServer !== undefined && normalizePlanServerUrl(expectedServer) !== value.serverUrl)
+        throw new Error("Retained push belongs to a different Plan Server.");
+    return planId;
+}
+
+/** Record the uploaded snapshot while keeping the owner's current Plan body. */
+export async function settleOwnedPushMutation(cwd: string, pending: CollaborationMutation): Promise<void> {
+    if (pending.action !== "push" || pending.result.action !== "push") throw new Error("Collaboration action changed.");
+    await assertRetainedPushResult(pending.result.value, undefined, pending);
+    const updates = normalizeCollaborationFrontMatter(pending.updates);
+    if (updates.collaborationBodyHash !== (await hashPlanBody(pending.body ?? pending.beforeBody)))
+        throw new Error("Retained push does not match the uploaded Plan body.");
+    const before = operationDigest(JSON.stringify(normalizeCollaborationFrontMatter(pending.beforeAttrs)));
+    const desired = operationDigest(JSON.stringify(updates));
+    const { updatePlanCollaborationMetadata } = await import("../../plan-store.ts");
+    for (let retry = 0; ; retry++) {
+        const current = await findPlanEvidenceById(cwd, pending.planId);
+        if (current.planId !== pending.planId || current.attrs.planId !== pending.planId)
+            throw new Error("Collaboration recovery Plan changed ownership.");
+        const observed = operationDigest(JSON.stringify(normalizeCollaborationFrontMatter(current.attrs)));
+        if (observed === desired) return;
+        if (observed !== before) throw new Error("The saved Shared Space changed after the push was accepted.");
+        try {
+            await updatePlanCollaborationMetadata(
+                cwd,
+                current.name,
+                { ...updates, updatedAt: pending.updates.updatedAt },
+                COLLABORATION_LOCK_BYPASS.push,
+                { expectedPlanId: pending.planId, expectedRevision: current.revision },
+            );
+            return;
+        } catch (error) {
+            if (!(error instanceof StalePlanWriteError) || retry >= 2) throw error;
+        }
+    }
+}
+
 export async function recoverCollaborationMutation(
     cwd: string,
     directory: string,
@@ -34,8 +103,21 @@ export async function recoverCollaborationMutation(
             replayShareServer ?? (intent.options.planId === undefined ? undefined : intent.options.planServer),
         );
     }
-    const share = pending.action === "share" ? await findPlanEvidenceById(cwd, pending.planId) : undefined;
-    const current = share ?? (await loadPlan(cwd, pending.planName));
+    if (intent.action === "push" && pending.result.action === "push") {
+        const planId = expectedPlanId ?? intent.options.planId;
+        if (planId !== undefined && pending.planId !== planId)
+            throw new Error("Collaboration recovery Plan changed ownership.");
+        if (
+            intent.options.planServer !== undefined &&
+            normalizePlanServerUrl(intent.options.planServer) !== pending.result.value.serverUrl
+        )
+            throw new Error("Retained push belongs to a different Plan Server.");
+        await settleOwnedPushMutation(cwd, pending);
+        retainCollaborationOperationResult(pending.result);
+        return pending.result;
+    }
+    const byId = pending.action === "share" ? await findPlanEvidenceById(cwd, pending.planId) : undefined;
+    const current = byId ?? (await loadPlan(cwd, pending.planName));
     if (!current || current.attrs.planId !== pending.planId)
         throw new Error("Collaboration recovery Plan changed ownership.");
     const before = operationDigest(JSON.stringify(normalizeCollaborationFrontMatter(pending.beforeAttrs)));
@@ -57,10 +139,10 @@ export async function recoverCollaborationMutation(
         else
             await updatePlanCollaborationMetadata(
                 cwd,
-                share?.name ?? pending.planName,
+                byId?.name ?? pending.planName,
                 pending.updates,
                 COLLABORATION_LOCK_BYPASS[pending.action],
-                { body: pending.body, expectedPlanId: share?.planId },
+                { body: pending.body, expectedPlanId: byId?.planId },
             );
     }
     retainCollaborationOperationResult(pending.result);

@@ -427,6 +427,151 @@ test("the Project sharing opener selects the server on publication and keeps the
     });
 });
 
+test("Project push appends the exact Plan using its saved server and maintainer credentials", async () => {
+    await withRuntimeCommandFixture("collaboration-push-project-", async ({ alternateRoot }) => {
+        const { packageFixture, create, read } = await import("../../shared/testing/plan-package-fixture.ts");
+        const fixture = await packageFixture();
+        const foreign = await packageFixture();
+        try {
+            await create(fixture.identity);
+            await create(fixture.identity, { planId: "name-collision", name: "plan-one" });
+            await create(foreign.identity, { planId: "foreign-id", name: "one" });
+            const registry = projects.registrations.open();
+            try {
+                registry.register({ root: fixture.root, displayName: "Saved push Project" });
+                registry.register({ root: foreign.root, displayName: "Other push Project" });
+            } finally {
+                registry.close();
+            }
+            const requests: Request[] = [];
+            let redirect: { pathname: string; to: string } | undefined;
+            await withCollaborationServer(
+                async ({ adapter, serverUrl }) => {
+                    process.chdir(alternateRoot);
+                    const sharing = openPlanSharing({ projectId: fixture.identity.projectId });
+                    const planId = plans.identity.parse("plan-one")!;
+                    const shared = await sharing.share(planId, { serverUrl });
+                    assert(shared.links?.maintainerUrl);
+                    const maintainer = parseCollaborationUrl(shared.links.maintainerUrl);
+                    const spacePath = `/api/spaces/${shared.spaceId}`;
+                    const appendPath = `${spacePath}/revisions`;
+                    const store = getGlobalSecretStoreLocation();
+                    const secrets = await readSecretStore(store);
+                    const recordKey = `${planId}:${shared.spaceId}`;
+                    const record = secrets.records[recordKey];
+                    assert(record);
+                    let otherRequests = 0;
+                    await withCollaborationServer(
+                        async ({ serverUrl: otherUrl }) => {
+                            await setDefaultPlanServerUrl(otherUrl, "global");
+                            await setCustomSetting(PLAN_SERVER_URL_SETTING_KEY, otherUrl, "project", fixture.root);
+
+                            const afterShare = requests.length;
+                            const foreignSharing = openPlanSharing({ projectId: foreign.identity.projectId });
+                            await assertRejects(() => foreignSharing.push(planId), Error, "Plan not found");
+                            for (const id of ["one", "foreign-id"]) {
+                                await assertRejects(
+                                    () => sharing.push(plans.identity.parse(id)!),
+                                    Error,
+                                    "Plan not found",
+                                );
+                            }
+                            assertEquals(requests.length, afterShare);
+                            const collision = await read(fixture.identity, "name-collision");
+                            const original = await read(fixture.identity);
+                            await assertRejects(() => sharing.push(planId), Error, "unchanged");
+                            assertEquals(await read(fixture.identity), original);
+                            assertEquals(adapter.getSharedSpace(shared.spaceId).latestRevision, 1);
+
+                            const body = "# An edited Plan\n\nPublished from its bound Project.\n";
+                            await fsWriteFile(join(original.path, "context.md"), body);
+                            const edited = await read(fixture.identity);
+                            const beforeWrongCredentials = requests.length;
+                            try {
+                                await writeSecretStore(store, {
+                                    ...secrets,
+                                    records: { ...secrets.records, [recordKey]: { ...record, serverUrl: otherUrl } },
+                                });
+                                await assertRejects(() => sharing.push(planId), Error);
+                                assertEquals(requests.length, beforeWrongCredentials);
+                            } finally {
+                                await writeSecretStore(store, secrets);
+                            }
+
+                            for (const pathname of [spacePath, appendPath]) {
+                                redirect = { pathname, to: `${otherUrl}${pathname}` };
+                                await assertRejects(() => sharing.push(planId), Error);
+                                assertEquals(otherRequests, 0);
+                                assertEquals(await read(fixture.identity), edited);
+                                assertEquals(adapter.getSharedSpace(shared.spaceId).latestRevision, 1);
+                            }
+                            redirect = undefined;
+
+                            const beforePush = requests.length;
+                            const pushed = await sharing.push(planId);
+                            assertEquals(pushed, {
+                                planId,
+                                planName: "one",
+                                serverUrl,
+                                spaceId: shared.spaceId,
+                                previousRevision: 1,
+                                revision: 2,
+                            });
+                            assertEquals(
+                                requests
+                                    .slice(beforePush)
+                                    .map((request) => [
+                                        request.method,
+                                        new URL(request.url).pathname,
+                                        request.headers.get("Authorization") ===
+                                            `Bearer ${maintainer.bearerCapability}`,
+                                    ]),
+                                [
+                                    ["GET", spacePath, true],
+                                    ["POST", appendPath, true],
+                                ],
+                            );
+                            const revision = adapter.getRevision(shared.spaceId, 2);
+                            const ciphertextKey = await importContentKey(maintainer.contentKey);
+                            const published = normalizeEncryptedPlanPayload(
+                                await decryptJsonPayload(revision.payloadCiphertext, ciphertextKey),
+                            );
+                            assertEquals(published.planId, planId);
+                            assertEquals(published.body, body);
+                            const synced = await read(fixture.identity);
+                            assertEquals(synced.metadata.controller.collaborationRevision, 2);
+                            assertEquals(synced.metadata.controller.collaborationBodyHash, await hashPlanBody(body));
+
+                            adapter.appendRevision(shared.spaceId, revision.payloadCiphertext, 3);
+                            await fsWriteFile(join(original.path, "context.md"), "# A stale local edit\n");
+                            const stale = await read(fixture.identity);
+                            await assertRejects(() => sharing.push(planId), Error, "before pushing");
+                            assertEquals(adapter.getSharedSpace(shared.spaceId).latestRevision, 3);
+                            assertEquals(await read(fixture.identity), stale);
+                            assertEquals(await read(fixture.identity, "name-collision"), collision);
+                            assertEquals(await readSecretStore(store), secrets);
+                            assertEquals(otherRequests, 0);
+                        },
+                        (request, serve) => {
+                            otherRequests++;
+                            return serve(request);
+                        },
+                    );
+                },
+                (request, serve) => {
+                    requests.push(request);
+                    return redirect?.pathname === new URL(request.url).pathname
+                        ? Response.redirect(redirect.to, 307)
+                        : serve(request);
+                },
+            );
+        } finally {
+            await foreign.cleanup();
+            await fixture.cleanup();
+        }
+    });
+});
+
 test("the Project sharing opener pulls and refreshes a maintainer link by the remote Plan ID", async () => {
     const { packageFixture, create, read } = await import("../../shared/testing/plan-package-fixture.ts");
     const source = await packageFixture();

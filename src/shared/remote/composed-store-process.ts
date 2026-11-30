@@ -15,6 +15,7 @@ interface ComposedRemoteInput extends Pick<RemoteInteractiveConfig, "cwd" | "res
     maintainerUrl?: string;
     preferredName?: string;
     planId?: string;
+    projectId?: string;
     revision?: string;
 }
 const input: ComposedRemoteInput = JSON.parse(json);
@@ -706,13 +707,17 @@ try {
         const { target, projectSecrets, to } = parsePlansPullArgs(["repeatable"]);
         ok(target);
         console.log(JSON.stringify(await pullPlanForRevision({ target, projectSecrets, to, cwd: input.cwd })));
+    } else if (command === "managed-push") {
+        const { runPlansPushCommand } = await import("../../cmd/plans/push.ts");
+        await runPlansPushCommand(["repeatable", ...(input.planServer ? ["--plan-server", input.planServer] : [])]);
     } else if (
         command === "managed-pull-link" ||
         command === "managed-pull-desktop" ||
+        command === "managed-push-desktop" ||
         command === "managed-share-desktop"
     ) {
         const { plans } = await import("@runwield/plans");
-        const { projects } = await import("@runwield/projects");
+        const { parseProjectId, projects } = await import("@runwield/projects");
         const { openPlanSharing } = await import("../../plan-store/index.ts");
         const { getDefaultPlanServerUrl, setDefaultPlanServerUrl } = await import("../settings.ts");
         const checkout = projects.checkout.inspect(input.cwd);
@@ -721,7 +726,9 @@ try {
             await setDefaultPlanServerUrl(input.defaultPlanServer);
             equal(getDefaultPlanServerUrl(), input.defaultPlanServer);
         }
-        const sharing = openPlanSharing({ projectId: checkout.identity.projectId });
+        const projectId = input.projectId === undefined ? checkout.identity.projectId : parseProjectId(input.projectId);
+        ok(projectId);
+        const sharing = openPlanSharing({ projectId });
         if (command === "managed-pull-link") {
             ok(input.maintainerUrl);
             console.log(
@@ -730,11 +737,17 @@ try {
         } else {
             const planId = plans.identity.parse(input.planId);
             ok(planId);
-            const result =
-                command === "managed-pull-desktop"
-                    ? await sharing.pull(planId)
-                    : await sharing.share(planId, input.planServer ? { serverUrl: input.planServer } : undefined);
-            console.log(JSON.stringify(result));
+            if (command === "managed-pull-desktop") {
+                console.log(JSON.stringify(await sharing.pull(planId)));
+            } else if (command === "managed-push-desktop") {
+                console.log(JSON.stringify(await sharing.push(planId)));
+            } else {
+                console.log(
+                    JSON.stringify(
+                        await sharing.share(planId, input.planServer ? { serverUrl: input.planServer } : undefined),
+                    ),
+                );
+            }
         }
     } else if (command === "managed-lifecycle-implicit-checkpoint") {
         const { plans } = await import("@runwield/plans");

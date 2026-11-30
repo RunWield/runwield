@@ -3,12 +3,12 @@ import type { CollaborationResult } from "@runwield/plans/collaboration-operatio
 import type { PlanId } from "@runwield/plans";
 import { projects } from "@runwield/projects";
 import type { PlanShareIntent } from "./sharing.ts";
-import type { PushPlanRevisionOptions } from "./push.ts";
+import type { PlanPushIntent } from "./push.ts";
 import type { PlanPullIntent } from "./pull.ts";
 import type { UnsharePlanOptions } from "./unshare.ts";
 export type CollaborationIntent =
     | { action: "share"; options: PlanShareIntent }
-    | { action: "push"; options: Omit<PushPlanRevisionOptions, "cwd"> }
+    | { action: "push"; options: PlanPushIntent }
     | { action: "pull"; options: PlanPullIntent }
     | { action: "unshare"; options: Omit<UnsharePlanOptions, "cwd"> };
 export async function executeCollaborationIntent(
@@ -16,6 +16,7 @@ export async function executeCollaborationIntent(
     intent: CollaborationIntent,
     expectedPlanId?: PlanId,
     replayShareServer?: string,
+    replayPushServer?: string,
 ): Promise<CollaborationResult> {
     if (intent.action === "share")
         return {
@@ -27,7 +28,9 @@ export async function executeCollaborationIntent(
     if (intent.action === "push")
         return {
             action: "push",
-            value: await (await import("./push.ts")).pushPlanRevision({ ...intent.options, cwd }),
+            value: await (
+                await import("./push.ts")
+            ).executeOwnedPlanPush(cwd, intent.options, expectedPlanId, replayPushServer),
         };
     if (intent.action === "pull")
         return {

@@ -1,4 +1,5 @@
 import { StalePlanWriteError } from "@runwield/plans/store";
+import { ProjectStorePreconditionError } from "@runwield/plans/project-store-wire";
 import { openWorkflow } from "@runwield/workflow";
 /** Separate execution process exercising production bootstrap and the public Plan owner. */
 import { projects } from "@runwield/projects";
@@ -937,8 +938,7 @@ async function executeManagedFixture() {
         try {
             await pushPlanRevision(collaborationOptions);
         } catch (error) {
-            if (!(error instanceof Error) || !error.message.includes("Project store request refused (409)"))
-                throw error;
+            if (!(error instanceof ProjectStorePreconditionError)) throw error;
             rejectedDuplicate = true;
         }
         if (!rejectedDuplicate || (await pullPlanForRevision(collaborationOptions)).revision !== 1)

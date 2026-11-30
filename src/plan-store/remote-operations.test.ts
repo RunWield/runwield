@@ -4,6 +4,7 @@ import { plans } from "@runwield/plans";
 import { openNativeFileLock } from "@runwield/resources/fs";
 import {
     individualReviewDocumentRevision,
+    inspectOperationReceipt,
     operationDigest,
     operationReceiptResultPath,
     planOperationReceiptDirectory,
@@ -38,7 +39,7 @@ import {
     type ProjectStoreBinding,
 } from "@runwield/plans/project-store-wire";
 import { LaptopProjectStoreService } from "../shared/remote/project-store-service.ts";
-import type { PulledPlanRevision, SharedPlan } from "@runwield/plans/sharing";
+import type { PulledPlanRevision, PushedPlanRevision, SharedPlan } from "@runwield/plans/sharing";
 import { PlanNotFoundError, StalePlanWriteError, type ProjectPlanDocument } from "@runwield/plans/store";
 import type { ProjectStoreRequest } from "../shared/remote/project-store-protocol.ts";
 import { ProjectStoreClient } from "../shared/remote/project-store-client.ts";
@@ -3178,6 +3179,434 @@ test("managed Plan revision requires an exact ID and revision and replays after 
     });
 });
 
+test("managed Project push retries an accepted revision and keeps the CLI reviewer link", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    const { readPlanPackage } = await import("@runwield/plans/package-storage");
+    const { decryptJsonPayload, importContentKey, normalizeEncryptedPlanPayload, parseCollaborationUrl } =
+        await import("@runwield/plans/plan-server");
+    let requestsToSavedServer = 0;
+    await withProcessGlobalTestLock(() =>
+        withCollaborationServer(
+            async ({ adapter, serverUrl }) => {
+                const fixture = await composedRemoteFixture();
+                const accepted: ProjectStoreRequest[] = [];
+                const proxy = observeOwnerResponse(fixture.endpoint, (_kind, response, _id, request) => {
+                    const { command } = request;
+                    if (command.kind === "collaboration" && command.intent.action === "push" && response.ok) {
+                        accepted.push(request);
+                        if (accepted.length === 1) return new Response(null, { status: 503 });
+                    }
+                    return response;
+                });
+                try {
+                    const planId = await fixture.run("managed-author");
+                    const { binding } = await connectAuthoringOwner(fixture);
+                    const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                    const shared: SharedPlan = JSON.parse(
+                        await fixture.run("managed-share-desktop", undefined, { planId, planServer: serverUrl }),
+                    );
+                    ok(shared.links?.maintainerUrl);
+                    const { maintainerUrl, reviewerUrl } = shared.links;
+                    const maintainer = parseCollaborationUrl(maintainerUrl);
+                    const saved = await readPlanPackage(owner, { planId });
+                    ok(saved.kind === "loaded");
+                    const body = "# On the personal owner\n\nPublished from the managed application.\n";
+                    const context = join(saved.path, "context.md");
+                    await writeFile(context, body);
+
+                    let wrongServerRequests = 0;
+                    await withCollaborationServer(
+                        ({ serverUrl: wrongUrl }) =>
+                            withOwnerPlanServer(wrongUrl, async () => {
+                                const options = { planId, defaultPlanServer: wrongUrl };
+                                const beforePush = requestsToSavedServer;
+                                for (const foreign of [{ planId: randomUUID() }, { projectId: randomUUID() }]) {
+                                    const failure = await fixture.runRaw("managed-push-desktop", proxy.port, {
+                                        ...options,
+                                        ...foreign,
+                                    });
+                                    equal(failure.code, 1);
+                                }
+                                equal(requestsToSavedServer, beforePush);
+                                const first = await fixture.runRaw("managed-push-desktop", proxy.port, options);
+                                equal(first.code, 1, new TextDecoder().decode(first.stderr));
+                                equal(accepted.length, 1, new TextDecoder().decode(first.stderr));
+                                const [{ command }] = accepted;
+                                ok(command.kind === "collaboration");
+                                deepEqual(command, {
+                                    kind: "collaboration",
+                                    operationId: command.operationId,
+                                    planId,
+                                    intent: { action: "push", options: { planId } },
+                                });
+                                equal(adapter.getSharedSpace(shared.spaceId).latestRevision, 2);
+                                const afterCommit = requestsToSavedServer;
+                                ok(afterCommit > beforePush);
+                                const pushed: PushedPlanRevision = JSON.parse(
+                                    await fixture.run("managed-push-desktop", proxy.port, options),
+                                );
+                                deepEqual(pushed, {
+                                    planId,
+                                    planName: "repeatable",
+                                    serverUrl,
+                                    spaceId: shared.spaceId,
+                                    previousRevision: 1,
+                                    revision: 2,
+                                });
+                                deepEqual(accepted, [accepted[0], accepted[0]]);
+                                equal(requestsToSavedServer, afterCommit);
+                                const key = await importContentKey(maintainer.contentKey);
+                                const revision = adapter.getRevision(shared.spaceId, 2);
+                                const payload = normalizeEncryptedPlanPayload(
+                                    await decryptJsonPayload(revision.payloadCiphertext, key),
+                                );
+                                equal(payload.planId, planId);
+                                equal(payload.body, body);
+                                const synced = await readPlanPackage(owner, { planId });
+                                ok(synced.kind === "loaded");
+                                equal(synced.metadata.controller.collaborationRevision, 2);
+
+                                const unchanged = await fixture.runRaw("managed-push-desktop", proxy.port, options);
+                                equal(unchanged.code, 1);
+                                equal(adapter.getSharedSpace(shared.spaceId).latestRevision, 2);
+                                await writeFile(context, "# A fresh application push\n");
+                                const next: PushedPlanRevision = JSON.parse(
+                                    await fixture.run("managed-push-desktop", proxy.port, options),
+                                );
+                                deepEqual(next, { ...pushed, previousRevision: 2, revision: 3 });
+                                equal(accepted.length, 3);
+                                const fresh = accepted[2].command;
+                                ok(fresh.kind === "collaboration");
+                                ok(fresh.operationId !== command.operationId);
+
+                                await writeFile(context, "# A newer edit for the CLI\n");
+                                const wrongCliServer = await fixture.runRaw("managed-push", undefined, {
+                                    planServer: wrongUrl,
+                                });
+                                equal(wrongCliServer.code, 1);
+                                equal(adapter.getSharedSpace(shared.spaceId).latestRevision, 3);
+                                const cli = await fixture.run("managed-push", undefined, { planServer: serverUrl });
+                                ok(cli.includes("revision 4"));
+                                ok(cli.includes(reviewerUrl));
+                                ok(!cli.includes(maintainer.bearerCapability));
+                                equal(adapter.getSharedSpace(shared.spaceId).latestRevision, 4);
+                                equal(wrongServerRequests, 0);
+                            }),
+                        (request, serve) => {
+                            wrongServerRequests++;
+                            return serve(request);
+                        },
+                    );
+                } finally {
+                    proxy.stop(true);
+                    await fixture.cleanup();
+                }
+            },
+            (request, serve) => {
+                requestsToSavedServer++;
+                return serve(request);
+            },
+        ),
+    );
+});
+
+interface RecordedPushEffect {
+    started: boolean;
+    mutation?: { action: string; beforeBody: string };
+}
+
+test("managed Project push recovers sync fields without overwriting edits made after the append", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    const { readPlanPackage } = await import("@runwield/plans/package-storage");
+    const { hashPlanBody } = await import("@runwield/plans/format");
+    const { decryptJsonPayload, importContentKey, normalizeEncryptedPlanPayload, parseCollaborationUrl } =
+        await import("@runwield/plans/plan-server");
+    let afterAppend: (() => Promise<void>) | undefined;
+    let requestsToPlanServer = 0;
+    await withProcessGlobalTestLock(() =>
+        withCollaborationServer(
+            async ({ adapter, serverUrl }) => {
+                const fixture = await composedRemoteFixture();
+                const commands: ProjectStoreRequest["command"][] = [];
+                const proxy = observeOwnerResponse(fixture.endpoint, (_kind, response, _id, { command }) => {
+                    if (command.kind === "collaboration" && command.intent.action === "push") commands.push(command);
+                    return response;
+                });
+                try {
+                    const planId = await fixture.run("managed-author");
+                    const { binding } = await connectAuthoringOwner(fixture);
+                    const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                    const shared: SharedPlan = JSON.parse(
+                        await fixture.run("managed-share-desktop", undefined, { planId, planServer: serverUrl }),
+                    );
+                    ok(shared.links?.maintainerUrl);
+                    const saved = await readPlanPackage(owner, { planId });
+                    ok(saved.kind === "loaded");
+                    const context = join(saved.path, "context.md");
+                    const packageMetadata = join(saved.path, "plan.wld.json");
+                    const heldMetadata = join(saved.path, "plan.wld.json.held");
+                    const publishedBody = "# This version was sent to the Plan Server\n";
+                    const laterBody = "# This edit arrived before local synchronization\n";
+                    await writeFile(context, publishedBody);
+                    afterAppend = async () => {
+                        await writeFile(context, laterBody);
+                        // Hold the metadata file until the owner has recorded the accepted append and failed to settle.
+                        await rename(packageMetadata, heldMetadata);
+                    };
+
+                    const first = await fixture.runRaw("managed-push-desktop", proxy.port, { planId });
+                    equal(first.code, 1, new TextDecoder().decode(first.stderr));
+                    equal(afterAppend, undefined);
+                    await rename(heldMetadata, packageMetadata);
+                    equal(commands.length, 1);
+                    const [command] = commands;
+                    ok(command.kind === "collaboration");
+                    const directory = planOperationReceiptDirectory(owner);
+                    const effect = operationReceiptResultPath(directory, command.operationId, "collaboration-effects");
+                    const accepted: RecordedPushEffect = JSON.parse(await readFile(effect, "utf8"));
+                    equal(accepted.started, true);
+                    equal(accepted.mutation?.action, "push");
+                    equal(accepted.mutation?.beforeBody, publishedBody);
+                    equal(inspectOperationReceipt(directory, command.operationId, owner.projectId).status, "pending");
+                    const beforeRetry = await readPlanPackage(owner, { planId });
+                    ok(beforeRetry.kind === "loaded");
+                    equal(beforeRetry.metadata.controller.collaborationRevision, 1);
+                    equal(
+                        beforeRetry.metadata.controller.collaborationBodyHash,
+                        saved.metadata.controller.collaborationBodyHash,
+                    );
+                    equal(await readFile(context, "utf8"), laterBody);
+                    equal(adapter.getSharedSpace(shared.spaceId).latestRevision, 2);
+                    const revision = adapter.getRevision(shared.spaceId, 2);
+                    const { contentKey } = parseCollaborationUrl(shared.links.maintainerUrl);
+                    const payload = normalizeEncryptedPlanPayload(
+                        await decryptJsonPayload(revision.payloadCiphertext, await importContentKey(contentKey)),
+                    );
+                    equal(payload.body, publishedBody);
+                    const requestsAtCommit = requestsToPlanServer;
+
+                    const pushed: PushedPlanRevision = JSON.parse(
+                        await fixture.run("managed-push-desktop", proxy.port, { planId }),
+                    );
+                    deepEqual(pushed, {
+                        planId,
+                        planName: "repeatable",
+                        serverUrl,
+                        spaceId: shared.spaceId,
+                        previousRevision: 1,
+                        revision: 2,
+                    });
+                    deepEqual(commands, [command, command]);
+                    equal(requestsToPlanServer, requestsAtCommit);
+                    equal(await readFile(context, "utf8"), laterBody);
+                    const synced = await readPlanPackage(owner, { planId });
+                    ok(synced.kind === "loaded");
+                    equal(synced.metadata.controller.collaborationRevision, 2);
+                    equal(synced.metadata.controller.collaborationBodyHash, await hashPlanBody(publishedBody));
+                    equal(adapter.getSharedSpace(shared.spaceId).latestRevision, 2);
+                } finally {
+                    proxy.stop(true);
+                    await fixture.cleanup();
+                }
+            },
+            async (request, serve) => {
+                requestsToPlanServer++;
+                const response = await serve(request);
+                if (
+                    afterAppend &&
+                    response.ok &&
+                    request.method === "POST" &&
+                    new URL(request.url).pathname.endsWith("/revisions")
+                ) {
+                    const edit = afterAppend;
+                    afterAppend = undefined;
+                    await edit();
+                }
+                return response;
+            },
+        ),
+    );
+});
+
+async function retainLegacyPush(
+    fixture: Awaited<ReturnType<typeof composedRemoteFixture>>,
+    binding: ProjectStoreBinding,
+    serverUrl: string,
+) {
+    const directory = await fixture.run("managed-author-legacy-directory");
+    const { ownerId, projectId, repositoryId } = binding;
+    const intent = { action: "push" as const, options: { planServer: serverUrl, target: "repeatable" } };
+    const command = { kind: "collaboration" as const, operationId: randomUUID(), intent };
+    const digest = hash(
+        JSON.stringify({ binding: { ownerId, projectId, repositoryId }, command: { intent, kind: "collaboration" } }),
+    );
+    const path = join(directory, `managed-operation-${digest}.json`);
+    await writeFile(path, JSON.stringify({ binding, command }));
+    return { path, command };
+}
+
+test("managed Project push recovers a completed push retained by the older CLI", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    const { readPlanPackage } = await import("@runwield/plans/package-storage");
+    let appends = 0;
+    await withProcessGlobalTestLock(() =>
+        withCollaborationServer(
+            async ({ adapter, serverUrl }) => {
+                const fixture = await composedRemoteFixture();
+                const replays: ProjectStoreRequest["command"][] = [];
+                const proxy = observeOwnerResponse(fixture.endpoint, (_kind, response, _id, { command }) => {
+                    if (command.kind === "collaboration" && command.intent.action === "push") replays.push(command);
+                    return response;
+                });
+                try {
+                    const planId = await fixture.run("managed-author");
+                    const { binding, client } = await connectAuthoringOwner(fixture);
+                    const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                    const shared: SharedPlan = JSON.parse(
+                        await fixture.run("managed-share-desktop", undefined, { planId, planServer: serverUrl }),
+                    );
+                    const saved = await readPlanPackage(owner, { planId });
+                    ok(saved.kind === "loaded");
+                    const context = join(saved.path, "context.md");
+                    const { command, path: retained } = await retainLegacyPush(fixture, binding, serverUrl);
+                    // A CLI that does not send a Plan ID uses the historical refusal status and result shape.
+                    await rejects(client.execute({ ...command, operationId: randomUUID() }), /request refused \(409\)/);
+                    equal(appends, 0);
+                    await writeFile(context, "# Edited before the old CLI push\n");
+                    const { result } = await client.execute(command);
+                    ok("status" in result && result.status === "completed");
+                    ok(!("pushResultDigest" in result));
+                    equal(appends, 1);
+                    equal(adapter.getSharedSpace(shared.spaceId).latestRevision, 2);
+                    const laterBody = "# Edited after the older push was accepted\n";
+                    await writeFile(context, laterBody);
+                    const laterPackage = await readPlanPackage(owner, { planId });
+
+                    const pushed: PushedPlanRevision = JSON.parse(
+                        await fixture.run("managed-push-desktop", proxy.port, { planId }),
+                    );
+                    deepEqual(pushed, {
+                        planId,
+                        planName: "repeatable",
+                        serverUrl,
+                        spaceId: shared.spaceId,
+                        previousRevision: 1,
+                        revision: 2,
+                    });
+                    deepEqual(replays, [command]);
+                    equal(appends, 1);
+                    equal(await readFile(context, "utf8"), laterBody);
+                    deepEqual(await readPlanPackage(owner, { planId }), laterPackage);
+                    await rejects(stat(retained), { code: "ENOENT" });
+                } finally {
+                    proxy.stop(true);
+                    await fixture.cleanup();
+                }
+            },
+            (request, serve) => {
+                if (request.method === "POST" && new URL(request.url).pathname.endsWith("/revisions")) appends++;
+                return serve(request);
+            },
+        ),
+    );
+});
+
+for (const legacy of [false, true]) {
+    test(`managed Project push can retry the original ${legacy ? "legacy " : ""}CLI name after the owner renames the Plan`, async () => {
+        const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+        const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+        const { readPlanPackage, renamePlanPackage } = await import("@runwield/plans/package-storage");
+        let requestsToSavedServer = 0;
+        await withProcessGlobalTestLock(() =>
+            withCollaborationServer(
+                async ({ adapter, serverUrl }) => {
+                    const fixture = await composedRemoteFixture();
+                    const accepted: ProjectStoreRequest["command"][] = [];
+                    const proxy = observeOwnerResponse(fixture.endpoint, (_kind, response, _id, { command }) => {
+                        if (command.kind === "collaboration" && command.intent.action === "push" && response.ok) {
+                            accepted.push(command);
+                            if (accepted.length === 1) return new Response(null, { status: 503 });
+                        }
+                        return response;
+                    });
+                    try {
+                        const planId = await fixture.run("managed-author");
+                        const { binding } = await connectAuthoringOwner(fixture);
+                        const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                        const shared: SharedPlan = JSON.parse(
+                            await fixture.run("managed-share-desktop", undefined, { planId, planServer: serverUrl }),
+                        );
+                        ok(shared.links);
+                        const { reviewerUrl } = shared.links;
+                        const saved = await readPlanPackage(owner, { planId });
+                        ok(saved.kind === "loaded");
+                        await writeFile(join(saved.path, "context.md"), "# Edited before the CLI push\n");
+
+                        const options = { planServer: serverUrl };
+                        const retained = legacy ? await retainLegacyPush(fixture, binding, serverUrl) : undefined;
+                        if (retained) {
+                            const oldClient = new ProjectStoreClient(
+                                authenticatedProjectStoreRequest(proxy.url.origin, fixture.input.connection.credential),
+                                binding,
+                            );
+                            await rejects(oldClient.execute(retained.command), /request refused \(503\)/);
+                            deepEqual(accepted, [retained.command]);
+                        } else {
+                            const lost = await fixture.runRaw("managed-push", proxy.port, options);
+                            equal(lost.code, 1);
+                            equal(accepted.length, 1, new TextDecoder().decode(lost.stderr));
+                        }
+                        equal(adapter.getSharedSpace(shared.spaceId).latestRevision, 2);
+                        const requestsAtCommit = requestsToSavedServer;
+                        const committed = await readPlanPackage(owner, { planId });
+                        ok(committed.kind === "loaded");
+                        await renamePlanPackage(owner, planId, committed.metadata.revision, "renamed-after-push");
+                        equal((await readPlanPackage(owner, { name: "repeatable" })).kind, "missing");
+                        const renamed = await readPlanPackage(owner, { planId });
+                        ok(renamed.kind === "loaded");
+                        equal(renamed.metadata.name, "renamed-after-push");
+
+                        let wrongServerRequests = 0;
+                        await withCollaborationServer(
+                            async ({ serverUrl: wrongUrl }) => {
+                                const wrong = await fixture.runRaw("managed-push", proxy.port, {
+                                    planServer: wrongUrl,
+                                });
+                                equal(wrong.code, 1);
+                                equal(requestsToSavedServer, requestsAtCommit);
+                                equal(accepted.length, 1);
+                                const cli = await fixture.run("managed-push", proxy.port, options);
+                                ok(cli.includes("revision 2"));
+                                ok(cli.includes(reviewerUrl));
+                                deepEqual(accepted, [accepted[0], accepted[0]]);
+                                equal(requestsToSavedServer, requestsAtCommit);
+                                equal(wrongServerRequests, 0);
+                                deepEqual(await readPlanPackage(owner, { planId }), renamed);
+                                equal(adapter.getSharedSpace(shared.spaceId).latestRevision, 2);
+                                if (retained) await rejects(stat(retained.path), { code: "ENOENT" });
+                            },
+                            (request, serve) => {
+                                wrongServerRequests++;
+                                return serve(request);
+                            },
+                        );
+                    } finally {
+                        proxy.stop(true);
+                        await fixture.cleanup();
+                    }
+                },
+                (request, serve) => {
+                    requestsToSavedServer++;
+                    return serve(request);
+                },
+            ),
+        );
+    });
+}
+
 test("managed legacy share retries use retained owner evidence and refuse a reused Plan label", async () => {
     const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
     const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
@@ -4134,3 +4563,112 @@ test(
         }
     },
 );
+
+for (const lostAt of ["owner reply", "Plan Server reply"] as const)
+    test(`managed CLI push retry after a lost ${lostAt} keeps the original Plan when its name is reused`, async () => {
+        const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+        const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+        const { readPlanPackage, renamePlanPackage } = await import("@runwield/plans/package-storage");
+        let lostAppend = false;
+        await withProcessGlobalTestLock(() =>
+            withCollaborationServer(
+                async ({ adapter, serverUrl }) => {
+                    const fixture = await composedRemoteFixture();
+                    const accepted: ProjectStoreRequest["command"][] = [];
+                    const proxy = observeOwnerResponse(fixture.endpoint, (_kind, response, _id, { command }) => {
+                        if (command.kind === "collaboration" && command.intent.action === "push" && response.ok) {
+                            accepted.push(command);
+                            if (lostAt === "owner reply" && accepted.length === 1)
+                                return new Response(null, { status: 503 });
+                        }
+                        return response;
+                    });
+                    try {
+                        const planId = await fixture.run("managed-author");
+                        const { binding, client } = await connectAuthoringOwner(fixture);
+                        const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                        const share = async (planId: string): Promise<SharedPlan> =>
+                            JSON.parse(
+                                await fixture.run("managed-share-desktop", undefined, {
+                                    planId,
+                                    planServer: serverUrl,
+                                }),
+                            );
+                        const original = await share(planId);
+                        const saved = await readPlanPackage(owner, { planId });
+                        ok(saved.kind === "loaded");
+                        await writeFile(join(saved.path, "context.md"), "# Original Plan edit\n");
+
+                        const options = { planServer: serverUrl };
+                        const lost = await fixture.runRaw("managed-push", proxy.port, options);
+                        equal(lost.code, 1);
+                        equal(accepted.length, lostAt === "owner reply" ? 1 : 0);
+                        equal(adapter.getSharedSpace(original.spaceId).latestRevision, 2);
+                        const committed = await readPlanPackage(owner, { planId });
+                        ok(committed.kind === "loaded");
+                        await renamePlanPackage(owner, planId, committed.metadata.revision, "renamed-after-push");
+
+                        const { planId: replacementId } = completedAuthoring(
+                            await client.execute({
+                                kind: "create-plan",
+                                operationId: randomUUID(),
+                                input: { planName: "repeatable", contextMarkdown: "# Replacement Plan\n" },
+                            }),
+                        );
+                        const replacement = await share(replacementId);
+                        const replacementPackage = await readPlanPackage(owner, { planId: replacementId });
+                        ok(replacementPackage.kind === "loaded");
+                        await writeFile(join(replacementPackage.path, "context.md"), "# Replacement Plan edit\n");
+                        const replacementBeforeRetry = await readPlanPackage(owner, { planId: replacementId });
+                        const assertRetryPreservedPlans = async () => {
+                            equal(adapter.getSharedSpace(original.spaceId).latestRevision, 2);
+                            equal(adapter.getSharedSpace(replacement.spaceId).latestRevision, 1);
+                            deepEqual(await readPlanPackage(owner, { planId: replacementId }), replacementBeforeRetry);
+                        };
+
+                        if (lostAt === "owner reply") {
+                            const cli = await fixture.run("managed-push", proxy.port, options);
+                            ok(cli.includes("revision 2"));
+                            ok(original.links && cli.includes(original.links.reviewerUrl));
+                            deepEqual(accepted, [accepted[0], accepted[0]]);
+                            await assertRetryPreservedPlans();
+                        } else {
+                            for (let attempt = 0; attempt < 2; attempt++) {
+                                const ambiguous = await fixture.runRaw("managed-push", proxy.port, options);
+                                const diagnostic = new TextDecoder().decode(ambiguous.stderr);
+                                equal(ambiguous.code, 1, diagnostic);
+                                ok(diagnostic.includes("may have published"), diagnostic);
+                                equal(accepted.length, 0);
+                                await assertRetryPreservedPlans();
+                            }
+                        }
+                        if (lostAt === "Plan Server reply") {
+                            const pushed: PushedPlanRevision = JSON.parse(
+                                await fixture.run("managed-push-desktop", proxy.port, { planId: replacementId }),
+                            );
+                            equal(pushed.planId, replacementId);
+                            equal(pushed.revision, 2);
+                            equal(adapter.getSharedSpace(original.spaceId).latestRevision, 2);
+                        }
+                    } finally {
+                        proxy.stop(true);
+                        await fixture.cleanup();
+                    }
+                },
+                async (request, serve) => {
+                    const response = await serve(request);
+                    if (
+                        lostAt === "Plan Server reply" &&
+                        !lostAppend &&
+                        response.ok &&
+                        request.method === "POST" &&
+                        new URL(request.url).pathname.endsWith("/revisions")
+                    ) {
+                        lostAppend = true;
+                        return new Response(null, { status: 503 });
+                    }
+                    return response;
+                },
+            ),
+        );
+    });

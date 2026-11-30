@@ -126,6 +126,20 @@ export function assertIsoDateTimeString<Value>(value: Value, name: string): stri
     return text;
 }
 
+export function normalizeSpaceResponse(value: JsonValue | undefined): ReturnType<typeof normalizeSharedSpaceMetadata> {
+    if (value && typeof value === "object" && !Array.isArray(value) && "space" in value) {
+        return normalizeSpaceResponse(value.space);
+    }
+    return normalizeSharedSpaceMetadata(value);
+}
+
+export function normalizeRevisionResponse(value: JsonValue | undefined): ReturnType<typeof normalizeRevisionMetadata> {
+    if (value && typeof value === "object" && !Array.isArray(value) && typeof value.revision === "object") {
+        return normalizeRevisionResponse(value.revision);
+    }
+    return normalizeRevisionMetadata(value);
+}
+
 export function normalizeSharedSpaceMetadata<Value>(value: Value): SharedSpaceMetadata {
     const record = assertRecord(value, "Shared space metadata");
     const normalized: SharedSpaceMetadata = {

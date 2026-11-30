@@ -152,6 +152,18 @@ export class PlanShareServerMismatchError extends Error {
     }
 }
 
+/** Check a current CLI assertion without changing a retained push request. */
+export interface PlanPushReplayAssertion {
+    planId: PlanId;
+    serverUrl?: string;
+}
+
+export class PlanPushServerMismatchError extends Error {
+    constructor() {
+        super("Retained push belongs to a different Plan Server.");
+    }
+}
+
 /** Send a Plan store request with the host's authentication and connection lifetime. */
 export type RequestManagedPlanStore = (request: ManagedPlanStoreRequest, signal?: AbortSignal) => Promise<Response>;
 

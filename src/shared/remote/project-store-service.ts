@@ -4,6 +4,7 @@ import {
     PROJECT_STORE_REVIEW_ANSWER_HEADER,
     ProjectStorePreconditionError,
     PlanShareServerMismatchError,
+    PlanPushServerMismatchError,
     readProjectStoreBody,
     sameProjectStoreBinding,
 } from "@runwield/plans/project-store-wire";
@@ -55,7 +56,11 @@ export class LaptopProjectStoreService {
         try {
             const retainReviewAnswer = request.headers.get(PROJECT_STORE_REVIEW_ANSWER_HEADER) === "1";
             const result = JSON.stringify(
-                await this.owner.execute(input.command, { retainReviewAnswer, shareAssertion: input.shareAssertion }),
+                await this.owner.execute(input.command, {
+                    retainReviewAnswer,
+                    shareAssertion: input.shareAssertion,
+                    pushAssertion: input.pushAssertion,
+                }),
             );
             if (new TextEncoder().encode(result).length > PROJECT_STORE_MAX_BYTES)
                 return new Response(null, { status: 413 });
@@ -63,6 +68,8 @@ export class LaptopProjectStoreService {
         } catch (error) {
             if (input.command.kind === "collaboration") {
                 if (error instanceof PlanShareServerMismatchError && input.shareAssertion)
+                    return new Response(null, { status: 422 });
+                if (error instanceof PlanPushServerMismatchError && input.pushAssertion)
                     return new Response(null, { status: 422 });
                 if (error instanceof PlanServerUpgradeRequiredError) return new Response(null, { status: 426 });
                 if (error instanceof ProjectStorePreconditionError) return new Response(null, { status: 412 });

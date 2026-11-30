@@ -184,6 +184,7 @@ export class CollaborationClient {
     async appendRevision(spaceId: string, payload: AppendRevisionPayload) {
         return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}/revisions`, {
             method: "POST",
+            redirect: "error",
             body: normalizeAppendRevisionPayload(payload),
         });
     }
