@@ -769,7 +769,7 @@ ${outcome.feedback || ""}`,
             const { createReviewDiffTool, buildDiffInspectionSection } =
                 await import("../../../src/shared/workflow/review-diff-tool.ts");
             const { acknowledgeTaskCompletion, claimPendingTaskCompletion } =
-                await import("../../../src/shared/session/task-completion-session.ts");
+                await import("@runwield/workflow/completion-outbox");
             const diffText =
                 workflow.executionMode === "non_git_in_place" || workflow.nonGitInPlace
                     ? continuation.repair.diffText

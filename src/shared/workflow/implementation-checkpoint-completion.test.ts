@@ -1,11 +1,11 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
 import { type ExtensionToolContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { createTaskCompletedTool } from "../../tools/task-completed.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { listPendingTaskCompletions } from "../session/task-completion-session.ts";
+import { listPendingTaskCompletions } from "@runwield/workflow/completion-outbox";
 import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
 
 const EXTENSION_CONTEXT = {} as ExtensionToolContext;
@@ -56,7 +56,9 @@ test("implementation checkpoint acknowledges its accepted task_completed JSONL e
     assertEquals(listPendingTaskCompletions(hostedSession).length, 1);
 
     await (
-        await openWorkflow({ cwd: projectRoot, planName: "p" }).resumeAttempt({
+        await (
+            await openCheckoutWorkflow({ cwd: projectRoot, planName: "p" })
+        ).resumeAttempt({
             attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
             hostedSession,
         })

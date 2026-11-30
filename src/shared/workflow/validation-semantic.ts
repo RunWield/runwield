@@ -66,6 +66,7 @@ import { sameHostIdentity, ValidationHostRejected, ValidationHostWait } from "@r
 import { normalizeReviewOutcome, reviewCompletionMetricDetails } from "./review-outcome.ts";
 import {
     hostReviewerIdentity,
+    hostReviewPlanHash,
     hostSemanticRepairPrompt,
     requestHostRepair,
     saveHostCheckpoint,
@@ -685,6 +686,10 @@ export async function runReviewerRound(
             let sessionOutcome: Extract<IsolatedAgentSessionOutcome, { kind: "reviewer" }>;
             if (args.hostTurn) {
                 const checkpoint = args.validationCheckpoint!;
+                const resume = args.hostTurn.resume;
+                const receivingReport = resume?.kind === "reviewer" && !args.hostTurn.consumed;
+                const planTextHash = await hostReviewPlanHash(args.planContent);
+                const retryCount = receivingReport ? checkpoint.hostReview?.retryCount : checkpoint.operationalAttempts;
                 const identity = await hostReviewerIdentity(
                     checkpoint,
                     state.semanticRound,
@@ -692,9 +697,10 @@ export async function runReviewerRound(
                     attempt - 1,
                     diffText,
                     repairDiffText,
+                    receivingReport && !checkpoint.hostReview?.planTextHash ? undefined : planTextHash,
+                    retryCount,
                 );
-                const resume = args.hostTurn.resume;
-                if (resume?.kind === "reviewer" && !args.hostTurn.consumed) {
+                if (receivingReport) {
                     if (!sameHostIdentity(identity, resume.identity)) throw new ValidationHostRejected();
                     try {
                         inspection = ReviewInspection.fromRecorded(
@@ -752,6 +758,8 @@ export async function runReviewerRound(
                             semanticRound: state.semanticRound,
                             correctionCount: attempt - 1,
                             correction,
+                            planTextHash,
+                            retryCount,
                         },
                     });
                     throw new ValidationHostWait({

@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import type { ReviseProjectPlan } from "@runwield/plans/store";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { mkdir, stat, writeFile, readFile, mkdtemp, rename, symlink, unlink, link, readdir } from "node:fs/promises";
@@ -1150,7 +1150,9 @@ try {
         await authorLocalPlan(input.cwd, { planName, contextMarkdown: "# Canonical recovery\n" });
         await recordPlanEvent({ cwd: input.cwd, planName, event: "review_approved", currentStatus: "draft" });
         await recordPlanEvent({ cwd: input.cwd, planName, event: "readiness_passed", currentStatus: "approved" });
-        const { state } = await openWorkflow({ cwd: input.cwd, planName }).startOrResume();
+        const { state } = await (
+            await openCheckoutWorkflow({ cwd: input.cwd, planName })
+        ).startOrResume({ executionCheckout: input.cwd });
         const plan = await loadPlan(input.cwd, planName);
         const checkout = projects.checkout.inspect(input.cwd);
         ok(plan && plans.identity.isValid(plan.attrs.planId) && state.worktreeId && checkout.kind === "existing");
@@ -1287,11 +1289,13 @@ try {
                 });
                 const plan = await loadPlan(input.cwd, "family/first");
                 ok(plan);
-                const attempt = await openWorkflow({
-                    cwd: input.cwd,
-                    planName: "family/first",
-                    planId: plan.attrs.planId,
-                }).startOrResume();
+                const attempt = await (
+                    await openCheckoutWorkflow({
+                        cwd: input.cwd,
+                        planName: "family/first",
+                        planId: plan.attrs.planId,
+                    })
+                ).startOrResume({ executionCheckout: input.cwd });
                 const execution = attempt.state;
                 ok(execution.executionCwd && execution.worktreeId);
                 await writeFile(

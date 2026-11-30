@@ -16,6 +16,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { executePlan } from "../../shared/workflow/plan-executor.ts";
+import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts";
 import { join } from "node:path";
 import { defineGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
@@ -197,6 +198,14 @@ test("Approve & Run executes the first Sequence child saved only in its planning
                 assertEquals(result.executionToStart?.options.approvalEvidence?.planId, "first-id");
                 assertEquals((await loadPlan(planning.entry.path, "sequence/first"))?.attrs.status, "ready_for_work");
                 assertEquals(await loadPlan(repo, "sequence/first"), null);
+                const childWorkflow = await openCheckoutWorkflow({
+                    cwd: repo,
+                    planName: "sequence/first",
+                    planId: "first-id",
+                });
+                const progress = await childWorkflow.readProgress();
+                assertEquals(progress?.status, "ready_for_work");
+                assertEquals(progress?.attemptId, undefined);
 
                 setModelMessages([
                     fauxAssistantMessage(fauxToolCall("task_completed", { message: "- Child implemented." })),

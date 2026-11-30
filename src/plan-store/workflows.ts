@@ -514,7 +514,7 @@ export async function reservePlanExecution(planName: string, request: PlanExecut
 export async function readPlanExecutionAttemptId(cwd: string, planId: string): Promise<string | undefined> {
     if (managedPlanStoreActive()) {
         const { readManagedExecution } = await import("./managed.ts");
-        return (await readManagedExecution(cwd, planId))?.attemptId;
+        return (await readManagedExecution(cwd, planId, "inspect"))?.attemptId;
     }
     const { inspectLocalHomeStore } = await import("./access.ts");
     const store = inspectLocalHomeStore(cwd);

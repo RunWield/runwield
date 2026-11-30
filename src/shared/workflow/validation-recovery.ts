@@ -4,25 +4,8 @@ import type { JsonValue } from "@runwield/parsing/jsonc";
 import { getCustomSetting } from "../settings.ts";
 import { recordMetric } from "./validation-context.ts";
 import type { ValidationLoopArgs } from "./validation-types.ts";
-import type { ValidationOperationalFailure, ValidationRecoveryClass } from "./validation-operational-errors.ts";
-
-export type ValidationRecoveryKind =
-    "reconcile_and_retry" | "retry_later" | "agent_correction" | "user_action" | "terminal";
-
-export type ValidationRecoveryAction = "retry_now" | "retry_later" | "correct_agent_output" | "choose" | "none";
-
-export type ValidationRecoveryResult = {
-    kind: ValidationRecoveryKind;
-    code: string;
-    message: string;
-    action: ValidationRecoveryAction;
-    nextPhase?: "mechanical" | "semantic" | "delivery";
-    operation?: string;
-    recoveryClass?: ValidationRecoveryClass;
-    attempt?: number;
-    maxAttempts?: number;
-    delayMs?: number;
-};
+import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
+import type { ValidationRecoveryResult } from "@runwield/plans/controller-state";
 
 export type ValidationRetryPolicy = {
     enabled: boolean;

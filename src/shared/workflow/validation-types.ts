@@ -12,7 +12,7 @@ import type { ReviewLedger } from "@runwield/plans/controller-state";
 import type { ResolvedValidationContext } from "./execution-context.ts";
 import type { ValidationLocalCIPort, ValidationSessionPort, ValidationWorkflowState } from "./validation-ports.ts";
 import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
-import type { ValidationRecoveryResult } from "./validation-recovery.ts";
+import type { ValidationRecoveryResult } from "@runwield/plans/controller-state";
 
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
 type GitPort = import("../git-port.ts").GitPort;

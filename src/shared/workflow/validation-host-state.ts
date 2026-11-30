@@ -16,11 +16,23 @@ import type { ValidationHostRequest } from "@runwield/workflow/host-contract";
 export async function saveHostCheckpoint(
     args: ValidationLoopArgs,
     patch: Partial<ValidationCheckpoint>,
+    expectedPlanContent?: string,
 ): Promise<void> {
     const cwd = args.session.getActiveWorkflow()?.executionCwd || args.session.cwd;
     const plan = await planDocumentsForCheckout(cwd).load(args.planName);
-    if (!plan?.attrs.validationCheckpoint) throw new Error("Validation checkpoint is missing.");
-    const checkpoint = { ...plan.attrs.validationCheckpoint, ...patch };
+    const saved = plan?.attrs.validationCheckpoint;
+    if (!plan || !saved) throw new Error("Validation checkpoint is missing.");
+    const expected = args.validationCheckpoint;
+    if (
+        (expected &&
+            (saved.attemptId !== expected.attemptId ||
+                saved.generation !== expected.generation ||
+                saved.ownerPid !== expected.ownerPid ||
+                saved.ownerHostname !== expected.ownerHostname)) ||
+        (expectedPlanContent !== undefined && plan.markdown !== expectedPlanContent)
+    )
+        rejectHostResume();
+    const checkpoint = { ...saved, ...patch };
     await savePlanValidationCheckpoint(cwd, args.planName, checkpoint, {
         expectedRevision: plan.revision,
         expectedControllerRevision: plan.controllerRevision,
@@ -102,6 +114,7 @@ export async function validateHostReviewerResume(args: ValidationLoopArgs): Prom
         baseRef: workflow.worktreeBaseRef,
         checkpoint,
         triageMeta: args.triageMeta,
+        planContent: args.planContent,
         resume,
     });
 }
@@ -112,6 +125,7 @@ export interface HostReviewerCandidateArgs {
     baseRef?: string;
     checkpoint: ValidationCheckpoint;
     triageMeta: TriageMeta;
+    planContent: string;
     resume: Extract<ValidationHostResume, { kind: "reviewer" }>;
 }
 
@@ -130,7 +144,16 @@ export async function assertHostReviewerCandidate(args: HostReviewerCandidateArg
     const round = (durableReview?.semanticRound || readSemanticRound(args.triageMeta)) + 1;
     const mode = semanticReviewMode(round);
     const count = checkpoint.hostReview?.semanticRound === round ? checkpoint.hostReview.correctionCount : 0;
-    const identity = await hostReviewerIdentity(checkpoint, round, mode, count, fullDiff, repairDiff);
+    const identity = await hostReviewerIdentity(
+        checkpoint,
+        round,
+        mode,
+        count,
+        fullDiff,
+        repairDiff,
+        checkpoint.hostReview?.planTextHash ? await hostReviewPlanHash(args.planContent) : undefined,
+        checkpoint.hostReview?.retryCount,
+    );
     if (!sameHostIdentity(identity, resume.identity)) rejectHostResume();
     const scope = mode === "discovery" ? "full" : "repair";
     try {
@@ -157,20 +180,28 @@ export async function hostReviewerIdentity(
     correctionCount: number,
     fullDiff: string,
     repairDiff: string,
+    planTextHash?: string,
+    retryCount?: number,
 ) {
-    const bytes = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(JSON.stringify([fullDiff, repairDiff])),
+    const diffHash = await hashReviewCandidate(
+        JSON.stringify(planTextHash === undefined ? [fullDiff, repairDiff] : [fullDiff, repairDiff, planTextHash]),
     );
-    const diffHash = Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
     return {
         attemptId: checkpoint.attemptId,
         generation: checkpoint.generation,
         semanticRound,
         reviewMode,
         correctionCount,
+        ...(retryCount && { retryCount }),
         diffHash,
     };
+}
+
+export const hostReviewPlanHash = (planContent: string) => hashReviewCandidate(planContent);
+
+async function hashReviewCandidate(candidate: string): Promise<string> {
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(candidate));
+    return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** The existing semantic handoff's repair prompt, for both a new and a reclaimed wait. */

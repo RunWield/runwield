@@ -1,3 +1,4 @@
+import { validationCheckpointCanResume, validationPhaseForStatus } from "@runwield/workflow/state";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
 import { planControllerRoot } from "../../plan-store/index.ts";
@@ -19,13 +20,12 @@ import { findActiveByPlanName as findWorktreeByPlanName } from "../worktree-regi
 import { hostSemanticRepairPrompt, requestHostRepair } from "./validation-host-state.ts";
 import { runValidationLoop } from "./validation-engine.ts";
 import { type ValidationLoopArgs, type WorkflowValidationResult } from "./validation-types.ts";
-import { isValidationCheckpoint, type ValidationCheckpoint } from "@runwield/plans/controller-state";
 import {
-    makeValidationCheckpoint,
-    readValidationReviewState,
-    validationCheckpointCanResume,
-    validationPhaseForStatus,
-} from "./validation-checkpoint.ts";
+    isValidationCheckpoint,
+    type ValidationCheckpoint,
+    type ValidationHostReportReceipt,
+} from "@runwield/plans/controller-state";
+import { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";
 import { retryValidationLater } from "./validation-recovery.ts";
 import { logValidationFailure, ValidationStateError } from "./validation-state-errors.ts";
 import { validationUserMessage } from "./validation-user-messages.ts";
@@ -35,12 +35,15 @@ import { claimReviewFixes, renderOpenItems } from "./review-ledger.ts";
 import { PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import {
+    hostReportReceipt,
+    hostValidationPause,
     sameHostIdentity,
     ValidationHostRejected,
     ValidationHostShutdown,
     ValidationHostWait,
     type ValidationHostResume,
 } from "@runwield/workflow/host-contract";
+import { hostDecisionResponseDigest } from "@runwield/workflow/interactions";
 import process from "node:process";
 /**
  * @module shared/workflow/validation-supervisor
@@ -73,6 +76,8 @@ export type RunValidationAttemptArgs = {
     hostResume?: ValidationHostResume;
     projectRoot: string;
     planName: string;
+    expectedPlanId?: string;
+    expectedWorktreeId?: string;
     trigger?: ValidationTrigger;
     taskCompletionId?: string;
     runtime: ValidationRuntime;
@@ -103,6 +108,8 @@ async function validationPlanCwd(args: RunValidationAttemptArgs): Promise<string
     // Plan IDs. Select its registered directory here without rejecting those
     // repairable IDs first, and never substitute a cached Session directory.
     const attempt = await findWorktreeByPlanName(projectRoot, args.planName);
+    if (args.expectedWorktreeId && attempt?.id !== args.expectedWorktreeId)
+        throw new ValidationHostRejected("The recorded execution attempt changed.");
     if (attempt) return attempt.path;
     return (await resolveWorkflowPlanLocation(projectRoot, args.planName)).documentRoot;
 }
@@ -116,6 +123,12 @@ async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimRes
     for (let attempt = 0; attempt < 3; attempt += 1) {
         const plan = await planDocumentsForCheckout(planCwd).load(args.planName);
         if (!plan) throw new ValidationStateError("plan_missing");
+        if (
+            (args.expectedPlanId && plan.attrs.planId !== args.expectedPlanId) ||
+            (args.expectedWorktreeId && plan.attrs.worktreeId !== args.expectedWorktreeId)
+        ) {
+            throw new ValidationHostRejected("The recorded execution attempt changed.");
+        }
         let phase = validationPhaseForStatus(plan.attrs.status, plan.attrs.validationPhase);
         if (!phase && plan.attrs.status === "validated" && planCwd !== projectRoot) {
             const pendingPublication = await findWorktreeByPlanName(projectRoot, args.planName);
@@ -185,10 +198,19 @@ async function settleValidation(
     checkpoint: ValidationCheckpoint,
     result: WorkflowValidationResult,
     planCwd: string,
+    hostReport?: ValidationHostReportReceipt,
 ): Promise<void> {
     // Publication can remove the execution checkout before controller settlement.
     // Canonical controller state remains owned by the admitted Project.
     planCwd = planControllerRoot(result.kind === "verified" ? args.projectRoot : planCwd);
+    const decision =
+        args.hostResume?.kind === "decision" && (result.kind === "paused" || result.kind === "failed")
+            ? {
+                  ...args.hostResume,
+                  digest: await hostDecisionResponseDigest(args.hostResume.answer),
+                  outcome: hostValidationPause(result.kind, result.reason, result.recovery),
+              }
+            : undefined;
     for (let attempt = 0; attempt < 3; attempt += 1) {
         const plan = await planDocumentsForCheckout(planCwd).load(args.planName);
         if (!plan) return;
@@ -200,6 +222,11 @@ async function settleValidation(
         )
             return;
         const phase = validationPhaseForStatus(plan.attrs.status, plan.attrs.validationPhase);
+        const acceptedDecision =
+            decision &&
+            current.attemptId === decision.identity.attemptId &&
+            current.generation === decision.identity.generation &&
+            current.hostDecisionResponses?.[decision.identity.key] === decision.digest;
         const validationCheckpoint =
             result.kind === "verified" || !phase
                 ? null
@@ -226,6 +253,13 @@ async function settleValidation(
                           ? current.lastSettledOperationId
                           : args.taskCompletionId || current.lastSettledOperationId,
                       reviewState: current.reviewState,
+                      lastHostReport: hostReport ?? current.lastHostReport,
+                      ...(acceptedDecision && {
+                          hostDecisionOutcomes: {
+                              ...current.hostDecisionOutcomes,
+                              [decision.identity.key]: decision.outcome,
+                          },
+                      }),
                   });
         try {
             if (args.runtime.kind === "core")
@@ -445,7 +479,12 @@ function pausedResult(
 /** Reconcile canonical Plan state, claim one owner, run, and durably settle. */
 export async function runValidationAttempt(args: RunValidationAttemptArgs): Promise<WorkflowValidationResult> {
     if (requiresPlanWorkflow(args.projectRoot))
-        return await withLocalPlanWorkflow(args.projectRoot, args.planName, () => runValidationAttempt(args));
+        return await withLocalPlanWorkflow(
+            args.projectRoot,
+            args.planName,
+            () => runValidationAttempt(args),
+            args.expectedPlanId,
+        );
     await preparePlanValidationInput(args.projectRoot, args.planName);
     return await continueValidationAttempt(
         { ...args, projectRoot: projects.checkout.primaryRoot(args.projectRoot) },
@@ -662,7 +701,13 @@ async function continueValidationAttempt(
                 result = { kind: "failed", planName: args.planName, projectRoot, reason: error.message };
             } else throw error;
         }
-        await settleValidation(args, claim.checkpoint, result, claim.planCwd);
+        const report = engineArgs.hostTurn?.consumed ? args.hostResume : undefined;
+        const receipt =
+            report?.kind === "reviewer" || report?.kind === "recorder" ? await hostReportReceipt(report) : undefined;
+        if (receipt && (result.kind === "paused" || result.kind === "failed")) {
+            receipt.outcome = hostValidationPause(result.kind, result.reason, result.recovery);
+        }
+        await settleValidation(args, claim.checkpoint, result, claim.planCwd, receipt);
         return result;
     } catch (error) {
         if (args.runtime.kind === "core")

@@ -1,5 +1,6 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
+import { parseProjectId } from "@runwield/projects";
 import type { PostExecutionReport } from "@runwield/workflow/decisions";
 import { readFrozenPlanExecutionDocuments } from "../../plan-store/index.ts";
 import { type PlanAccess } from "../../plan-store/index.ts";
@@ -504,7 +505,13 @@ async function executePlanInScope({
 
     const executionContext = result.executionContext || hostedSession?.getActiveExecutionWorkflow?.();
     try {
-        const attempt = await openWorkflow({ cwd: projectRoot, planName, planId: effectiveMeta.planId }).resumeAttempt({
+        const workflow = await openCheckoutWorkflow({
+            cwd: projectRoot,
+            planName,
+            planId: executionContext?.triageMeta.planId ?? effectiveMeta.planId,
+            projectId: parseProjectId(hostedSession.getManagedMetadata?.()?.projectId),
+        });
+        const attempt = await workflow.resumeAttempt({
             attemptId: executionContext?.packageAttemptId || executionContext?.worktreeId,
             hostedSession,
         });
@@ -599,12 +606,15 @@ export async function executeSingleEngineerPlan({
     }
     let executionContext;
     try {
+        const workflow = await openCheckoutWorkflow({
+            cwd: hostedSession.cwd,
+            planName,
+            planId: approvalSnapshot?.planId || triageMeta?.planId,
+            projectId: parseProjectId(hostedSession.getManagedMetadata?.()?.projectId),
+        });
         executionContext = (
-            await openWorkflow({
-                cwd: hostedSession.cwd,
-                planName,
-                planId: approvalSnapshot?.planId || triageMeta?.planId,
-            }).startOrResume({
+            await workflow.startOrResume({
+                executionCheckout: hostedSession.cwd,
                 hostedSession,
                 expectedRevision: approvalEvidence?.status === "ready_for_work" ? approvalEvidence.revision : undefined,
                 collaborationStyle,
@@ -831,11 +841,16 @@ export async function executePreparedPlanSegmentHandoff({
         };
     }
     try {
-        const attempt = await openWorkflow({
+        const planWorkflow = await openCheckoutWorkflow({
             cwd: workflow.projectRoot || hostedSession.cwd,
             planName: continuation.plan.planName,
             planId: continuation.plan.planId,
-        }).resumeAttempt({ attemptId: workflow.packageAttemptId || workflow.worktreeId, hostedSession });
+            projectId: parseProjectId(hostedSession.getManagedMetadata?.()?.projectId),
+        });
+        const attempt = await planWorkflow.resumeAttempt({
+            attemptId: workflow.packageAttemptId || workflow.worktreeId,
+            hostedSession,
+        });
         await attempt.acceptCompletion({ executionReport: engineerResult.completionReport });
     } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);

@@ -1,4 +1,5 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { parseProjectId } from "@runwield/projects";
 /**
  * @module shared/session/agent-handler
  * Workflow-aware handler for the active Agent. It runs one Agent turn, then
@@ -33,7 +34,7 @@ import {
     acknowledgeTaskCompletion,
     claimPendingTaskCompletion,
     type PendingTaskCompletionClaim,
-} from "./task-completion-session.ts";
+} from "@runwield/workflow/completion-outbox";
 import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { resolvePlanExecutionRuntimeAgent } from "../workflow/execution-agent.ts";
@@ -44,7 +45,7 @@ import {
 } from "../workflow/plan-actions.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
-import { validationCheckpointCanResume } from "../workflow/validation-checkpoint.ts";
+import { validationCheckpointCanResume } from "@runwield/workflow/state";
 import { hasPausedReviewer } from "../workflow/validation-session-adapter.ts";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { TriageOutcome } from "@runwield/tools";
@@ -686,11 +687,13 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     if (!workflow.validationContinuation) {
                         while (true) {
                             try {
-                                const attempt = await openWorkflow({
+                                const planWorkflow = await openCheckoutWorkflow({
                                     cwd: projectRoot,
                                     planName: workflow.planName,
                                     planId: workflow.triageMeta.planId,
-                                }).resumeAttempt({
+                                    projectId: parseProjectId(hostedSession.getManagedMetadata?.()?.projectId),
+                                });
+                                const attempt = await planWorkflow.resumeAttempt({
                                     attemptId: workflow.packageAttemptId || workflow.worktreeId,
                                     hostedSession,
                                 });

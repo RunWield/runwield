@@ -174,6 +174,7 @@ for (const operation of ["review_complete", "task_completed"] as const) {
                     : { actionId: action.actionId, message: "- Fixed CI by adding the required marker." };
             const location = locateAttachedWorkflows(fixture.root);
             let originalReceipt: AttachedWorkflowRecord["acceptedOperations"][string] | undefined;
+            let originalResume: NonNullable<AttachedWorkflowRecord["validation"]>["resume"];
             let expectedAction = started.workflow.nextAction;
             let lastToken = "";
             const recover = async (operationId: string) => {
@@ -214,7 +215,9 @@ for (const operation of ["review_complete", "task_completed"] as const) {
                 assert(completed.ok, JSON.stringify(completed));
                 assert(completed.workflow.nextAction.kind === "validation");
                 expectedAction = completed.workflow.nextAction;
-                if (loss === 1) assertEquals(durableClaim.validation?.resume, undefined);
+                if (loss === 0) originalResume = durableClaim.validation?.resume;
+                assert(originalResume);
+                assertEquals(durableClaim.validation?.resume, originalResume);
                 const after = await loadAttachedWorkflowRecord(location, fixture.workflowId);
                 assert(after.status === "found");
                 if (loss === 0) originalReceipt = after.record.acceptedOperations["original-outcome"];

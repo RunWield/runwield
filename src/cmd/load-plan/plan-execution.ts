@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts";
 /**
  * @module cmd/load-plan/plan-execution
  * Driving a Plan from approved through execution to validation.
@@ -277,11 +277,12 @@ export async function validateCompletedExecution(
         await session.activateForPlan(planName);
         await session.setActiveExecutionWorkflow(initialWorkflow);
         try {
-            const attempt = await openWorkflow({
+            const workflow = await openCheckoutWorkflow({
                 cwd: projectRoot,
                 planName,
                 planId: effectiveMeta.planId,
-            }).resumeAttempt({ attemptId: initialWorkflow.worktreeId });
+            });
+            const attempt = await workflow.resumeAttempt({ attemptId: initialWorkflow.worktreeId });
             await attempt.acceptCompletion({
                 executionReport: typeof completionReport === "string" ? completionReport : undefined,
             });

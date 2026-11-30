@@ -10,7 +10,7 @@ import { EVIDENCE, readRecordBytes, spawnAttachedCli } from "./attached-test-fix
 import { conversation, pendingChat, reply, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { toDelivery } from "./delivery-test-fixture.ts";
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 test("Code page chat queues and replies without a decision, survives a fresh process, and permits later approval", async () => {
@@ -203,7 +203,9 @@ test("an external Core decision closes the saved code chat without retaining tex
                 })
             ).ok,
         );
-        const advanced = await openWorkflow({ cwd: fixture.root, planName: "p" }).answerInteraction({
+        const workflow = await openCheckoutWorkflow({ cwd: fixture.root, planName: "p" });
+        const attempt = await workflow.resumeAttempt();
+        const advanced = await attempt.answerInteraction({
             kind: "decision",
             identity: started.workflow.nextAction.request.identity,
             answer: { outcome: "approved" },

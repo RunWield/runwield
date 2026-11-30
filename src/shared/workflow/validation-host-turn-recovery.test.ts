@@ -85,13 +85,14 @@ test("host operational retries pause without sleeping and retain their budget ac
         });
         for (let attempt = 1; attempt <= 3; attempt++) {
             timers.mockClear();
-            const result = await fixture.turn({
-                kind: "reviewer",
+            const report = {
+                kind: "reviewer" as const,
                 identity: reviewer.identity,
                 outcome: null,
                 coverage: [],
                 failure,
-            });
+            };
+            const result = await fixture.turn(report);
             assertEquals(
                 timers.mock.calls.some(([, delay]) => delay === 53_000),
                 false,
@@ -108,7 +109,11 @@ test("host operational retries pause without sleeping and retain their budget ac
             assertEquals(result.recovery, policyDecision.result);
             assertEquals(result.reason, policyDecision.result.message);
             assertEquals(await fixture.ciCount(), 1);
-            if (attempt < 3) reviewer = hostRequest(await fixture.processTurn(), "reviewer");
+            assertEquals(await fixture.turn(report), result);
+            if (attempt < 3) {
+                reviewer = hostRequest(await fixture.processTurn(), "reviewer");
+                assertEquals(reviewer.identity.retryCount, attempt);
+            }
         }
     } finally {
         timers.mockRestore();

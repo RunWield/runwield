@@ -1,14 +1,16 @@
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { realpath as fsRealpath } from "node:fs/promises";
+import { parseProjectId } from "@runwield/projects";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+import { isAcceptedRootTaskCompletionEntry } from "@runwield/workflow/completion-outbox";
 import { readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import { readPersistedActiveAgentName } from "./active-agent-session.ts";
 import { readPersistedWorkflowContext } from "./workflow-context-session.ts";
 import { readPlanAssociations } from "./plan-association.ts";
 import { listEntries } from "../worktree-registry.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { resolveActiveWorkflowRuntimeAgent, resolvePlanExecutionRuntimeAgent } from "../workflow/execution-agent.ts";
 import {
     formatPairCheckpointContext,
@@ -36,6 +38,7 @@ export async function restoreExecutionWorkflow(
     const manager = session.getRootSessionManager();
     const snapshot = readExecutionWorkflowSnapshot(manager);
     if (snapshot) {
+        // Restore the Session's saved Agent context. Workflow operations separately reopen its bound attempt.
         const workflow = snapshot.workflow;
         if (workflow?.executionCwd) {
             try {
@@ -82,7 +85,7 @@ export async function restoreExecutionWorkflow(
     );
     for (const entry of lifecycleEntries.slice(associationIndex + 1)) {
         if (entry.type !== "custom") continue;
-        if (entry.customType === "runwield.task_completion" && entry.data?.state === "accepted") return;
+        if (isAcceptedRootTaskCompletionEntry(entry)) return;
         if (
             entry.customType === "runwield.pair_checkpoint" &&
             (entry.data?.decision === "stop" || (entry.data?.state === "cleared" && entry.data.reason !== "superseded"))
@@ -115,34 +118,35 @@ export async function restoreExecutionWorkflow(
                 attachedCount++;
         }
         if (attachedCount !== 1) return;
-        const plan = await planDocumentsForCheckout(entry.path).load(association.planName);
+        const planWorkflow = await openCheckoutWorkflow({
+            cwd: session.cwd,
+            planName: association.planName,
+            planId: association.planId,
+            projectId: parseProjectId(session.getManagedMetadata()?.projectId),
+        });
+        const attempt = await planWorkflow.resumeAttempt({ attemptId: entry.id });
+        const workflow = attempt.state;
+        const attrs = workflow.triageMeta;
         if (
-            !plan ||
-            plan.attrs.planId !== association.planId ||
-            !["in_progress", "implemented"].includes(String(plan.attrs.status))
+            workflow.worktreeId !== entry.id ||
+            workflow.planName !== association.planName ||
+            !workflow.executionCwd ||
+            (await fsRealpath(workflow.executionCwd)) !== expectedPath ||
+            attrs.planId !== association.planId ||
+            !["in_progress", "implemented"].includes(String(attrs.status))
         )
             return;
-        const executionAgent = plan.attrs.executionAgent;
+        const executionAgent = attrs.executionAgent;
         if (executionAgent !== "engineer" && executionAgent !== "frontend-engineer") return;
         if (resolvePlanExecutionRuntimeAgent(executionAgent) !== owner) return;
-        const workflow: ActiveExecutionWorkflow = {
-            planName: association.planName,
-            triageMeta: plan.attrs,
+        const collaboration = attrs.collaborationRecommendation === "pair" ? "pair" : "autonomous";
+        recoveredWorkflow = {
+            ...workflow,
             executionAgent,
             executionStarted: true,
-            executionMode: "worktree",
-            projectRoot: session.cwd,
-            executionCwd: entry.path,
-            worktreeId: entry.id,
-            worktreeBranch: entry.branch,
-            worktreeBaseBranch: entry.baseBranch,
-            worktreeBaseRef: entry.baseRef,
-            worktreeBaseCommit: entry.baseCommit,
-            baselineTree: entry.executionBaselineTree || entry.baseTree,
-            collaborationStyle: plan.attrs.collaborationRecommendation === "pair" ? "pair" : "autonomous",
-            collaborationRecommendation: plan.attrs.collaborationRecommendation === "pair" ? "pair" : "autonomous",
+            collaborationStyle: collaboration,
+            collaborationRecommendation: collaboration,
         };
-        recoveredWorkflow = workflow;
     } catch {
         // Missing, conflicting, or inaccessible evidence is not writable ownership.
         return;

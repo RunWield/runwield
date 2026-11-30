@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import type { ReviewerSubAgentMode } from "@runwield/agents";
 import type { HostValidationMetric } from "./testing/validation-host-fixture.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
@@ -140,7 +140,9 @@ async function makeValidatedCiRun(
         for (const [path, text] of Object.entries(implementationFiles))
             await fsWriteFile(`${active.executionCwd}/${path}`, text);
         await (
-            await openWorkflow({ cwd: root, planName: "p" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: root, planName: "p" })
+            ).resumeAttempt({
                 attemptId: active.packageAttemptId || active.worktreeId,
             })
         ).acceptCompletion({});

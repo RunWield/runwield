@@ -1,5 +1,5 @@
 import type { PackageWorkflowInput } from "@runwield/plans/store";
-import type { ReviewLedger } from "@runwield/plans/controller-state";
+import type { ReviewLedger, ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
 import type { PlanAccess } from "../../src/plan-store/index.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { PlanClassification } from "@runwield/plans/format";
@@ -49,4 +49,55 @@ export interface ActiveExecutionWorkflow {
     repairBaselineTree?: string;
     lastRepairReport?: string;
     humanReviewCycle?: number;
+}
+
+/** Progress evidence from a stored attempt or a live Session. */
+export interface WorkflowProgressFact {
+    kind: "validation_checkpoint" | "publication" | "registry" | "session";
+    phase?: string | null;
+    state?: string | null;
+    status?: string | null;
+    repairKind?: string | null;
+    updatedAt?: string | null;
+    failure?: boolean | null;
+    message?: string | null;
+}
+
+/** Select the next validation phase for the Plan’s recorded status. */
+export function validationPhaseForStatus(
+    status: string | undefined,
+    passedPhase?: ValidationCheckpointPhase,
+): ValidationCheckpointPhase | null {
+    if (status === "implemented") return passedPhase === "semantic" ? "semantic" : "mechanical";
+    if (status === "validated_ci") return "semantic";
+    if (status === "reviewed") return "delivery";
+    return null;
+}
+
+const VALIDATION_PHASE_ORDER: readonly ValidationCheckpointPhase[] = ["mechanical", "semantic", "delivery"];
+
+/**
+ * Whether a durable checkpoint can still own continuation for this attempt.
+ * An earlier checkpoint keeps the attempt's identity — its generation, repair
+ * receipt, and Review Issues — when the same attempt's Plan has moved ahead without
+ * that phase settling. It does not move the Plan back: the engine runs the phase the
+ * canonical status asks for, because that status is the durable proof that the
+ * earlier phase's checks passed.
+ */
+export function validationCheckpointCanResume(
+    checkpoint: ValidationCheckpoint | undefined,
+    attemptId: string,
+    currentStatus: string,
+    currentPassedPhase?: ValidationCheckpointPhase,
+): checkpoint is ValidationCheckpoint {
+    if (!checkpoint || checkpoint.attemptId !== attemptId) return false;
+    const currentPhase = validationPhaseForStatus(currentStatus, currentPassedPhase);
+    const expectedPhase = validationPhaseForStatus(
+        checkpoint.expectedStatus,
+        checkpoint.expectedStatus === "implemented" ? checkpoint.nextPhase : undefined,
+    );
+    if (!currentPhase || expectedPhase !== checkpoint.nextPhase) return false;
+    const rememberedIndex = VALIDATION_PHASE_ORDER.indexOf(checkpoint.nextPhase);
+    const currentIndex = VALIDATION_PHASE_ORDER.indexOf(currentPhase);
+    return rememberedIndex <= currentIndex;
 }

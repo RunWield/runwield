@@ -391,10 +391,13 @@ try {
                     });
                     break;
                 }
-                const { openWorkflow } = await import("@runwield/workflow");
+                const { plans } = await import("@runwield/plans");
+                const { openHostProjectWorkflows } = await import("@runwield/workflow/project-host");
                 const { withPackageWorkflow, loadPackageWorkflowPlan } = await import("../../plan-store/workflows.ts");
                 const { recordPlanEvent } = await import("./plan-state-fixture.ts");
                 const { preparePlanWorkflow } = await import("../../plan-store/index.ts");
+                const savedPlanId = plans.identity.parse(current.metadata.planId);
+                if (!savedPlanId) throw new Error("Missing package Plan identity.");
                 result = await withPackageWorkflow(
                     request.identity.checkoutRoot,
                     { identity: request.identity, planId, expectedRevision: current.metadata.revision },
@@ -405,10 +408,11 @@ try {
                                 fs.readFileSync(request.executionContextPath!, "utf8"),
                             );
                             return await (
-                                await openWorkflow({
-                                    cwd: request.identity.checkoutRoot,
-                                    planName: current.metadata.name,
-                                }).resumeAttempt({ attemptId: workflow?.packageAttemptId || workflow?.worktreeId })
+                                await openHostProjectWorkflows(request.identity.projectId, {
+                                    admitted: request.identity,
+                                })
+                                    .forPlan(savedPlanId)
+                                    .resumeAttempt({ attemptId: workflow?.packageAttemptId || workflow?.worktreeId })
                             ).acceptCompletion({});
                         }
                         if (request.command === "review-race" || request.command === "review") {
@@ -461,11 +465,11 @@ try {
                         if (request.command === "recover-lifecycle")
                             return await loadPackageWorkflowPlan(current.metadata.name);
                         if (request.command === "execution" || request.command === "finalize") {
-                            const attempt = await openWorkflow({
-                                cwd: request.identity.checkoutRoot,
-                                planName: current.metadata.name,
-                                planId,
-                            }).startOrResume();
+                            const attempt = await openHostProjectWorkflows(request.identity.projectId, {
+                                admitted: request.identity,
+                            })
+                                .forPlan(savedPlanId)
+                                .startOrResume({ executionCheckout: request.identity.checkoutRoot });
                             const workflow = attempt.state;
                             if (request.command === "finalize") {
                                 fs.writeFileSync(request.executionContextPath!, JSON.stringify(workflow));

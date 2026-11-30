@@ -68,7 +68,7 @@ import {
     type SequenceReviewResult,
     type SharedPlanReviewActionResult,
 } from "@runwield/plans/operation-receipts";
-import type { ProjectStoreCommand, ProjectStoreReply } from "./project-service.ts";
+import type { ProjectStoreCommand, ProjectStoreReply, ProjectStoreWorkflowAttempt } from "./project-service.ts";
 import type { ManagedExecutionRecreationContext } from "./recovery.ts";
 import type { PlanExecutionReservation } from "./workflows.ts";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
@@ -363,11 +363,41 @@ export async function reserveManagedExecution(
     });
 }
 
-export async function readManagedExecution(cwd: string, planId: string) {
-    const owner = await client(cwd, true);
+export async function readManagedExecution(cwd: string, planId: string, mode: "admit" | "inspect" = "admit") {
+    const owner = mode === "inspect" ? await client(cwd) : await client(cwd, true);
+    if (!owner) return null;
     const result = (await owner.execute({ kind: "read-execution", planId })).result;
     if (!("execution" in result)) throw new Error("Managed execution context is unavailable.");
     return result.execution;
+}
+
+/** Read attempt identities for the entire requested dashboard selection in one owner request. */
+export async function inspectManagedWorkflowAttempts(
+    cwd: string,
+    planIds: readonly PlanId[],
+): Promise<ProjectStoreWorkflowAttempt[]> {
+    if (!planIds.length) return [];
+    const owner = await client(cwd);
+    if (!owner) return [];
+    try {
+        const result = (await owner.execute({ kind: "read-workflow-attempts", planIds: [...planIds] })).result;
+        if (!("workflowAttempts" in result)) throw new Error("Managed Workflow attempt snapshot is unavailable.");
+        return result.workflowAttempts;
+    } catch (error) {
+        // Older owners reject the batch command before executing it.
+        if (!(error instanceof ProjectStoreRequestRefusedError) || error.status !== 400) throw error;
+    }
+    const active = new Set((await listManagedPlans(cwd, true)).map((item) => item.attrs.planId));
+    const attempts: ProjectStoreWorkflowAttempt[] = [];
+    for (const planId of planIds) {
+        const retained = await readManagedRetainedExecution(cwd, planId);
+        if (retained?.planId === planId && !retained.cleanupComplete && !retained.abandonmentComplete) {
+            attempts.push({ planId, attemptId: retained.attempt.id, retainedCheckoutId: retained.checkoutId });
+        } else if (active.has(planId)) {
+            attempts.push({ planId, attemptId: (await readManagedExecution(cwd, planId, "inspect"))?.attemptId });
+        }
+    }
+    return attempts;
 }
 export async function readManagedExecutionDocuments(planName: string, input: PackageWorkflowInput | undefined) {
     const selected = currentManagedPlanSelection();

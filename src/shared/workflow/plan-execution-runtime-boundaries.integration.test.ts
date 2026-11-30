@@ -1,5 +1,5 @@
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
 
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
@@ -205,11 +205,13 @@ test("a legacy segment handoff announces Plan Engineer before resuming", async (
                 }),
             );
             try {
-                const attempt = await openWorkflow({
-                    cwd: projectRoot,
-                    planName: "legacy-handoff",
-                    planId,
-                }).startOrResume();
+                const attempt = await (
+                    await openCheckoutWorkflow({
+                        cwd: projectRoot,
+                        planName: "legacy-handoff",
+                        planId,
+                    })
+                ).startOrResume({ executionCheckout: projectRoot });
                 const prepared = await loadPlanActionEvidence(projectRoot, planId);
                 if (prepared.kind !== "success") throw new Error(prepared.message);
                 const continuation = {

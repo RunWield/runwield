@@ -1,8 +1,9 @@
 import { parseProjectId, projects, type ProjectId, type ProjectStoreIdentity } from "@runwield/projects";
 import type { ProjectPlanStoreOptions } from "./store.ts";
 
-function registeredRoot(projectId: ProjectId, registry: ProjectPlanStoreOptions["registry"]): string {
+function registeredRoot(projectId: ProjectId, registry: ProjectPlanStoreOptions["registry"], passive: boolean): string {
     if (registry) return projects.registrations.requireActiveRoot(registry, projectId);
+    if (passive) return projects.registrations.inspectActiveRoot(projectId);
     const opened = projects.registrations.open();
     try {
         return projects.registrations.requireActiveRoot(opened, projectId);
@@ -19,7 +20,11 @@ function checkoutIdentity(projectId: ProjectId, root: string) {
 }
 
 /** Capture the inputs shared by each Plan owner without admitting a checkout. */
-export function projectPlanStoreBinding(projectId: ProjectId, options: ProjectPlanStoreOptions) {
+export function projectPlanStoreBinding(
+    projectId: ProjectId,
+    options: ProjectPlanStoreOptions,
+    registration: "passive-registration" | "default" = "default",
+) {
     if (!parseProjectId(projectId)) throw new Error("Invalid Project ID.");
     const admitted = options.admitted && structuredClone(options.admitted);
     if (admitted && admitted.projectId !== projectId) throw new Error("Plan access belongs to a different Project.");
@@ -30,7 +35,10 @@ export function projectPlanStoreBinding(projectId: ProjectId, options: ProjectPl
             projects.home.assertStoreIdentity(admitted);
             if (projects.home.isOwner(admitted)) return admitted;
         }
-        const current = checkoutIdentity(projectId, admitted?.checkoutRoot ?? registeredRoot(projectId, registry));
+        const current = checkoutIdentity(
+            projectId,
+            admitted?.checkoutRoot ?? registeredRoot(projectId, registry, registration === "passive-registration"),
+        );
         if (current.personalOwner.kind !== "execution-account") throw new Error("Managed Plan owner is unavailable.");
         if (
             admitted &&

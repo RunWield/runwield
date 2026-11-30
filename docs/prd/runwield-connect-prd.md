@@ -684,6 +684,7 @@ QUICK_FIX, and safe-handoff fallback beyond non-Git consent remain targets.
 
 **Acceptance scenarios:**
 
+- After the user stops validation or closes Code Review, losing the host acknowledgement and resubmitting the same answer returns the saved pause. Running validation again requires a fresh request.
 - Given an approved ready Plan, Claude automatically starts execution, reports the isolation disclosure, and dispatches
   a fresh host worker with its role and Plan path. The invoking checkout stays intact except the managed ignore block.
 - Given a non-Git project without remembered consent, a fresh conversation retrieves the same question. Proceed uses

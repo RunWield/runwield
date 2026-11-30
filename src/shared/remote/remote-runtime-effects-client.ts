@@ -1,4 +1,5 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { parseProjectId } from "@runwield/projects";
 /** Separate process. Exercise workflow boundaries with a real remote managed operation. */
 import type { ExtensionToolContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -110,9 +111,16 @@ async function runScenario() {
                             if (!manager) throw new Error("Missing root manager");
                             let plan = await planDocumentsForCheckout(input.cwd).load("effect-gate");
                             if (!plan) throw new Error("Missing fixture Plan");
+                            const planWorkflow = await openCheckoutWorkflow({
+                                cwd: session.cwd,
+                                planName: "effect-gate",
+                                planId: plan.attrs.planId,
+                                projectId: parseProjectId(session.getManagedMetadata()?.projectId),
+                            });
                             let executionCwd = input.cwd;
                             if (input.scenario !== "handoff") {
-                                await openWorkflow({ cwd: session.cwd, planName: "effect-gate" }).startOrResume({
+                                await planWorkflow.startOrResume({
+                                    executionCheckout: session.cwd,
                                     hostedSession: session,
                                 });
                                 const workflow = session.getActiveExecutionWorkflow();
@@ -121,7 +129,7 @@ async function runScenario() {
                                 executionCwd = workflow.executionCwd;
                                 await writeFile(join(executionCwd, "sentinel.txt"), "remote implementation\n");
                                 await (
-                                    await openWorkflow({ cwd: input.cwd, planName: "effect-gate" }).resumeAttempt({
+                                    await planWorkflow.resumeAttempt({
                                         attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
                                         hostedSession: session,
                                     })
@@ -176,7 +184,8 @@ async function runScenario() {
                             let boundaryError = "";
                             try {
                                 if (input.scenario === "handoff") {
-                                    await openWorkflow({ cwd: session.cwd, planName: "effect-gate" }).startOrResume({
+                                    await planWorkflow.startOrResume({
+                                        executionCheckout: session.cwd,
                                         hostedSession: session,
                                     });
                                 } else if (input.scenario === "supervisor") {

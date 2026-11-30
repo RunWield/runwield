@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 import { join } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -215,7 +215,9 @@ export async function makeValidationProjectRoot(
             await recordPlanEvent({ cwd: root, planName, event: "readiness_passed", currentStatus: "approved" });
             const ready = await loadPlan(root, planName);
             if (!ready) throw new Error("Validation fixture Plan was not saved.");
-            const attempt = await openWorkflow({ cwd: root, planName, planId: ready.attrs.planId }).startOrResume();
+            const attempt = await (
+                await openCheckoutWorkflow({ cwd: root, planName, planId: ready.attrs.planId })
+            ).startOrResume({ executionCheckout: root });
             await attempt.acceptCompletion({});
         });
     }

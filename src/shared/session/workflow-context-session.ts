@@ -9,7 +9,7 @@ import { toolRegistry } from "@runwield/tools";
 
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { SegmentHandoffPayload } from "../workflow/execution-segment-handoff.ts";
-import type { WorkflowProgressFact } from "../workflow/workflow-presentation.ts";
+import type { WorkflowProgressFact } from "@runwield/workflow/state";
 import type { SessionSegmentLineageEvidence } from "./file-session-store-types.ts";
 
 export interface LineageSessionManager {

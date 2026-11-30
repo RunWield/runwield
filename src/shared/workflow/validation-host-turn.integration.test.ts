@@ -293,13 +293,19 @@ test("fresh network-denied host turns validate real work without a Session or hi
         });
         assertEquals(result.kind, "failed");
         if (result.kind === "failed") assertStringIncludes(result.reason, "incomplete");
-        result = await turn({
-            kind: "reviewer",
+        const report = {
+            kind: "reviewer" as const,
             identity: reviewer.identity,
             outcome: verifyOutcome,
             coverage: coverage(reviewer),
-        });
-        assertEquals(result.kind, "host_request");
+        };
+        result = await turn(report);
+        assert(result.kind === "host_request");
+        const replayed = await turn({ ...report, outcome: { findings: verifyOutcome.findings, approved: true } });
+        assert(replayed.kind === "host_request");
+        assertEquals(replayed.request.identity, result.request.identity);
+        const { kind: conflicting } = await turn({ ...report, outcome: { approved: false } });
+        assertEquals(conflicting, "failed");
         const reviewed = await fixture.plan();
         assertEquals(reviewed.attrs.status, "reviewed");
         assertEquals(reviewed.attrs.validationCheckpoint?.reviewState?.reviewLedger.items[0].status, "fix_confirmed");

@@ -1,5 +1,5 @@
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
@@ -71,11 +71,15 @@ for (const remote of [false, true])
                         });
                         execution = workflow.executionCwd!;
                         await fs.writeFile(join(execution, "result.txt"), "delivered implementation\n");
-                        await (
-                            await openWorkflow({ cwd: f.root, planName: "one" }).resumeAttempt({
-                                attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
-                            })
-                        ).acceptCompletion({});
+                        const planWorkflow = await openCheckoutWorkflow({
+                            cwd: f.root,
+                            planName: "one",
+                            planId: p.metadata.planId,
+                        });
+                        const attempt = await planWorkflow.resumeAttempt({
+                            attemptId: workflow.packageAttemptId || workflow.worktreeId,
+                        });
+                        await attempt.acceptCompletion({});
                         await rejects(fs.access(join(execution, "docs/plans")));
                         let resume: ValidationHostResume | undefined;
                         let reviews = 0;
@@ -119,6 +123,12 @@ for (const remote of [false, true])
                         ok(settled.metadata.workflow?.delivery);
                         equal((await inspectWorktreeRegistry(f.root)).entries.length, 0);
                         const receipt = settled.metadata.workflow.delivery;
+                        const progress = await attempt.readProgress({ confirmDelivery: true });
+                        equal(progress.attemptId, receipt.source.attemptId);
+                        equal(progress.publication, "confirmed");
+                        equal(progress.confirmedDelivery?.completionMode, "publication");
+                        const reopened = await planWorkflow.resumeAttempt({ attemptId: receipt.source.attemptId });
+                        equal((await reopened.readProgress()).attemptId, receipt.source.attemptId);
                         const manifest = await readPlanPackagePublication(f.identity, receipt.source);
                         equal(manifest.planCopies, plans);
                         const target = remote ? remotePath : f.root;
@@ -197,11 +207,13 @@ for (const child of [false, true]) {
                 });
                 equal(workflow.executionMode, "non_git_in_place");
                 await fs.writeFile(join(root, "result.txt"), "in-place work\n");
-                await (
-                    await openWorkflow({ cwd: root, planName: "one" }).resumeAttempt({
-                        attemptId: workflow.packageAttemptId || workflow.worktreeId,
-                    })
-                ).acceptCompletion({});
+                const planWorkflow = await openCheckoutWorkflow({
+                    cwd: root,
+                    planName: "one",
+                    planId: p.metadata.planId,
+                });
+                const attempt = await planWorkflow.resumeAttempt({ attemptId: workflow.packageAttemptId });
+                await attempt.acceptCompletion({});
                 let result = await runValidationAttempt({
                     projectRoot: root,
                     planName: "one",
@@ -227,6 +239,10 @@ for (const child of [false, true]) {
                 equal(settled.metadata.workflow?.delivery?.mode, "non_git_in_place");
                 equal(settled.metadata.workflow?.delivery?.publishedCommit, "");
                 equal(settled.metadata.definition.status, "verified");
+                ok(workflow.packageAttemptId);
+                equal((await attempt.readProgress()).attemptId, workflow.packageAttemptId);
+                const reopened = await planWorkflow.resumeAttempt({ attemptId: workflow.packageAttemptId });
+                equal((await reopened.readProgress()).status, "verified");
                 if (child) {
                     const parent = await readPlanPackage(identity, { planId: "parent" });
                     ok(parent.kind === "loaded");

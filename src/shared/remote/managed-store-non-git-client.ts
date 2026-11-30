@@ -1,7 +1,7 @@
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanWrittenTool } from "../../tools/plan-written.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
@@ -13,12 +13,14 @@ import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { activateRemoteProjectOwner } from "./managed-project-owner.ts";
 import type { RemoteInteractiveConfig } from "./entry.ts";
-import { withLocalPlanWorkflow,
+import {
+    withLocalPlanWorkflow,
     loadPublishedWorkRecordSource,
     openPlanStoreForCheckout,
     readPlanRecordingContext,
     readRecordingPublication,
-    planDocumentsForCheckout, } from "../../plan-store/index.ts";
+    planDocumentsForCheckout,
+} from "../../plan-store/index.ts";
 import { ProjectStoreClient } from "./project-store-client.ts";
 import { runValidationAttempt } from "../workflow/validation-supervisor.ts";
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
@@ -76,20 +78,19 @@ try {
             await recordPlanEvent({ cwd: input.cwd, planName: "in-place", event, currentStatus });
         const ready = await planDocumentsForCheckout(input.cwd).load("in-place");
         ok(ready);
-        const attempt = await openWorkflow({
+        const workflow = await openCheckoutWorkflow({
             cwd: input.cwd,
             planName: "in-place",
             planId: ready.attrs.planId,
-        }).startOrResume();
+        });
+        const attempt = await workflow.startOrResume({ executionCheckout: input.cwd });
         const execution = attempt.state;
         equal(execution.executionMode, "non_git_in_place");
-        const progress = await openWorkflow({
-            cwd: input.cwd,
-            planName: "in-place",
-            planId: ready.attrs.planId,
-        }).readProgress();
+        const progress = await workflow.readProgress();
         ok(execution.packageAttemptId);
         equal(progress?.attemptId, execution.packageAttemptId);
+        equal((await attempt.readProgress()).attemptId, execution.packageAttemptId);
+        await rejects(workflow.readProgress({ attemptId: "another-attempt" }), /recorded execution attempt changed/i);
         equal(progress?.validation, undefined);
         await rejects(
             recordPlanEvent({

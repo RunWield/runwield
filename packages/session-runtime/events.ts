@@ -8,7 +8,7 @@ import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { DeliveryReport } from "../../src/shared/workflow/delivery-report.ts";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import type { RuntimeInteractionOutcome, RuntimeInteractionType } from "./interactions.ts";
-import type { WorkflowProgressFact } from "../../src/shared/workflow/workflow-presentation.ts";
+import type { WorkflowProgressFact } from "@runwield/workflow/state";
 
 /** An image carried by a user message or queued input, with optional persisted reference. */
 export type ImageAttachment = {

@@ -15,7 +15,7 @@ import { ensureRootAgentSession } from "./session.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { setCustomSetting } from "../settings.ts";
 import { workflowEvents } from "@runwield/workflow/events";
-import { listPendingTaskCompletions } from "./task-completion-session.ts";
+import { listPendingTaskCompletions } from "@runwield/workflow/completion-outbox";
 
 const EXTENSION_CONTEXT = {} as ExtensionToolContext;
 type HostedSessionManager = NonNullable<ConstructorParameters<typeof HostedSession>[0]["sessionManager"]>;

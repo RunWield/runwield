@@ -341,12 +341,12 @@ export function buildSemanticRepairCiState(
 
 /**
  * @param {SemanticWorkflowMeta} activeWorkflowMeta
- * @returns {Array<import('../../../src/shared/workflow/workflow-presentation.ts').WorkflowProgressFact>}
+ * @returns {Array<import("@runwield/workflow/state").WorkflowProgressFact>}
  */
 export function workflowProgressFactsFromActiveMeta(
     activeWorkflowMeta: Partial<import("@runwield/plans").PlanFrontMatter> & SemanticWorkflowMeta,
-): import("../../../src/shared/workflow/workflow-presentation.ts").WorkflowProgressFact[] {
-    const facts: import("../../../src/shared/workflow/workflow-presentation.ts").WorkflowProgressFact[] = [];
+): import("@runwield/workflow/state").WorkflowProgressFact[] {
+    const facts: import("@runwield/workflow/state").WorkflowProgressFact[] = [];
     const checkpoint = activeWorkflowMeta.validationCheckpoint;
     if (checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint)) {
         const source = checkpoint;

@@ -10,7 +10,7 @@ import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { AGENTS } from "../shared/session/agent-registry.ts";
-import { recordAcceptedTaskCompletion } from "../shared/session/task-completion-session.ts";
+import { recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { readRequestAttemptEntries } from "../shared/session/request-dispatch.ts";
 import {
     clearPairCheckpoint,

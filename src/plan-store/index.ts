@@ -38,6 +38,8 @@ export { authorPackageChildren, saveChildFeaturePlans, type SavedChildFeaturePla
 export { readLocalHomeStore, withLocalPlanWorkflow, withLocalProjectAction } from "./access.ts";
 export { continueMissingPlanExecution } from "./access.ts";
 export { planDocumentReference } from "./access.ts";
+export { resolveCheckoutWorkflowReference, type CheckoutWorkflowReference } from "./checkout-workflow-reference.ts";
+export { bindProjectWorkflowPlans } from "./project-binding.ts";
 export { recoverSealedPlanFormatting } from "./formatting-recovery.ts";
 export {
     loadEpicReviewContext,
@@ -262,6 +264,7 @@ export {
     type ProjectStoreCommand,
     type ProjectStoreReply,
     type ProjectStoreDocument,
+    type ProjectStoreWorkflowAttempt,
 } from "./project-service.ts";
 
 export { receiveManagedRuntimeTransfer, acknowledgeManagedRuntimeRetirement } from "./runtime-adoption.ts";
@@ -367,3 +370,10 @@ export {
     replayManagedWorktreeRecreation,
     type ManagedRecreateResult,
 } from "./managed-execution-recreate.ts";
+
+export {
+    readWorkflowPlanEvidence,
+    workflowActivityRoots,
+    type WorkflowActivitySource,
+    type WorkflowPlanEvidence,
+} from "./workflow-evidence.ts";

@@ -1,13 +1,70 @@
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { ProjectStorePreconditionError } from "@runwield/plans/project-store-wire";
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 /** Separate execution process exercising production bootstrap and the public Plan owner. */
 import { projects } from "@runwield/projects";
-import { plans } from "@runwield/plans";
+import { plans, type PlanId } from "@runwield/plans";
+import type { ProjectWorkflows } from "@runwield/workflow";
+import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
+import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { activateRemoteProjectOwner } from "./managed-project-owner.ts";
 import type { RemoteInteractiveConfig } from "./entry.ts";
+async function assertManagedBatchActivity(
+    project: ProjectWorkflows,
+    activePlanId: PlanId,
+    idlePlanId: PlanId,
+    activeAttemptId: string,
+    cwd: string,
+) {
+    const fetchOwner = globalThis.fetch;
+    const commands: string[] = [];
+    const routes: string[] = [];
+    globalThis.fetch = Object.assign(
+        (request: Parameters<typeof fetchOwner>[0], init?: Parameters<typeof fetchOwner>[1]) => {
+            if (request instanceof URL && request.pathname.startsWith("/project-store")) routes.push(request.pathname);
+            if (request instanceof URL && request.pathname === "/project-store" && typeof init?.body === "string") {
+                const message: { command: { kind: string } } = JSON.parse(init.body);
+                commands.push(message.command.kind);
+            }
+            return fetchOwner(request, init);
+        },
+        { preconnect: fetchOwner.preconnect },
+    );
+    try {
+        const activity = await project.readActivity([idlePlanId, activePlanId]);
+        equal(activity.get(activePlanId)?.attemptId, activeAttemptId);
+        equal(activity.get(activePlanId)?.status, "active");
+        equal(activity.has(idlePlanId), false);
+        deepEqual(routes, ["/project-store"]);
+        deepEqual(commands, ["read-workflow-attempts"]);
+    } finally {
+        globalThis.fetch = fetchOwner;
+    }
+    const { readFile, writeFile } = await import("node:fs/promises");
+    const { getWorktreeRegistryPath } = await import("../worktree-registry.ts");
+    const path = getWorktreeRegistryPath(cwd);
+    const original = await readFile(path, "utf8");
+    const registry: { version: number; entries: WorktreeRegistryEntry[] } = JSON.parse(original);
+    const active = registry.entries.find((entry) => entry.id === activeAttemptId);
+    ok(active);
+    const absent = plans.identity.parse("absent-activity-plan");
+    ok(absent);
+    try {
+        const orphanedAttempt = { ...active, id: "orphaned-idle-attempt-1", planId: idlePlanId };
+        registry.entries.push(orphanedAttempt);
+        await writeFile(path, JSON.stringify(registry));
+        equal((await project.readActivity([idlePlanId])).size, 0);
+        registry.entries.push({ ...orphanedAttempt, id: "orphaned-idle-attempt-2" });
+        await writeFile(path, JSON.stringify(registry));
+        equal((await project.readActivity([absent])).size, 0);
+        await rejects(project.readActivity([idlePlanId]), /more than one unfinished worktree attempt/);
+    } finally {
+        await writeFile(path, original);
+    }
+}
 async function executeManagedFixture() {
     const lines = processLines(stdinStream());
     const input: Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> & {
@@ -482,11 +539,14 @@ async function executeManagedFixture() {
         const ready = await loadPlan(input.cwd, "public-tool");
         if (!ready || !ready.markdown.includes("Accepted browser edit.") || ready.attrs.status !== "ready_for_work")
             throw new Error("Approved browser edits and readiness must share the canonical Plan.");
-        const attempt = await openWorkflow({
-            cwd: input.cwd,
-            planName: "public-tool",
-            planId: ready.attrs.planId,
-        }).startOrResume();
+        const attempt = await (
+            await openCheckoutWorkflow({
+                cwd: input.cwd,
+                planName: "public-tool",
+                planId: ready.attrs.planId,
+                projectId: inspectedIdentity.identity.projectId,
+            })
+        ).startOrResume({ executionCheckout: input.cwd });
         const execution = attempt.state;
         const { writeFile } = await import("node:fs/promises");
         const { join } = await import("node:path");
@@ -1081,13 +1141,31 @@ async function executeManagedFixture() {
         const recoveryAttempt = await withLocalPlanWorkflow(input.cwd, "recovery", () =>
             reservePlanExecution("recovery", { targetBranch: "main" }),
         );
-        await openWorkflow({ cwd: input.cwd, planName: "recovery" }).startOrResume();
+        const recoveryWorkflow = await openCheckoutWorkflow({
+            cwd: input.cwd,
+            planName: "recovery",
+            projectId: inspectedIdentity.identity.projectId,
+        });
+        const recoveryExecution = (await recoveryWorkflow.startOrResume({ executionCheckout: input.cwd })).state;
         const { reconcilePlanExecutionBinding, resetPlanExecutionMetadata, restoreNonGitPlanExecution } =
             await import("../../plan-store/index.ts");
         if ((await reconcilePlanExecutionBinding(input.cwd, "recovery", recoveryAttempt)).legacyExecutionMode)
             throw new Error("Managed execution repair lost its Git mode.");
         const recreateSource = await loadPlan(input.cwd, "recovery");
         if (!recreateSource) throw new Error("Recreation source is unavailable.");
+        const recoveryPlanId = plans.identity.parse(recreateSource.attrs.planId);
+        if (!recoveryPlanId) throw new Error("The recovery Plan is missing its identity.");
+        const executionCheckout =
+            recoveryExecution.executionCwd && projects.checkout.inspect(recoveryExecution.executionCwd);
+        if (!executionCheckout || executionCheckout.kind !== "existing")
+            throw new Error("The execution worktree is missing its Project identity.");
+        await assertManagedBatchActivity(
+            openHostProjectWorkflows(inspectedIdentity.identity.projectId, { admitted: executionCheckout.identity }),
+            recoveryPlanId,
+            childId,
+            recoveryAttempt,
+            input.cwd,
+        );
         let nonGitRefused = false;
         try {
             await restoreNonGitPlanExecution(input.cwd, "recovery", recreateSource.revision);
@@ -1115,7 +1193,7 @@ async function executeManagedFixture() {
             (await loadPlan(input.cwd, "recovery"))?.attrs.status !== "ready_for_work"
         )
             throw new Error(`Managed recreation failed: ${JSON.stringify(recreated)}`);
-        await openWorkflow({ cwd: input.cwd, planName: "recovery" }).startOrResume();
+        await recoveryWorkflow.startOrResume({ executionCheckout: input.cwd });
         const recoveryBefore = await loadPlan(input.cwd, "recovery");
         if (!recoveryBefore) throw new Error("Recovery Plan is unavailable.");
         const { reopenPlanReview, detachPlanExecution } = await import("../../plan-store/index.ts");
@@ -1167,7 +1245,7 @@ async function executeManagedFixture() {
             reservePlanExecution("recovery", { targetBranch: "main" }),
         );
         if (replacement === next.id) throw new Error("Proven abandonment did not release the recreated attempt.");
-        await openWorkflow({ cwd: input.cwd, planName: "recovery" }).startOrResume();
+        await recoveryWorkflow.startOrResume({ executionCheckout: input.cwd });
         await updateEntry(input.cwd, replacement, { status: "abandoned" });
         const beforeReset = await loadPlan(input.cwd, "recovery");
         await resetPlanExecutionMetadata(input.cwd, "recovery", "stop", beforeReset!.revision);
@@ -1178,7 +1256,7 @@ async function executeManagedFixture() {
             reservePlanExecution("recovery", { targetBranch: "main" }),
         );
         if (replacement === resetAttempt) throw new Error("Managed reset retained the abandoned reservation.");
-        await openWorkflow({ cwd: input.cwd, planName: "recovery" }).startOrResume();
+        await recoveryWorkflow.startOrResume({ executionCheckout: input.cwd });
         await recordPlanEvent({
             cwd: input.cwd,
             planName: "recovery",
