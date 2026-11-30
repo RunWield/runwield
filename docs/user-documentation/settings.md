@@ -510,8 +510,9 @@ URL only:
 
 RunWield normalizes trailing slashes and rejects full share URLs, query strings, and fragments. Do not store reviewer or
 maintainer URLs here; those contain secret `#key=...` and capability material. For one-off local testing, pass
-`--plan-server http://127.0.0.1:8080` instead of editing settings. Pull, push, and unshare use the Plan's stored
-`collaborationServerUrl` and reject overrides that point at a different Plan Server.
+`--plan-server http://127.0.0.1:8080` to `wld plans share`. RunWield saves the chosen server with the Plan.
+Changing the default affects future shares. Existing Plans continue to pull, push, and unshare on their saved server.
+A maintainer link supplies its own server on import.
 
 See [Self-hosted collaborative planning](collaboration.md) for Podman/OCI setup and the collaboration privacy model.
 

@@ -144,7 +144,9 @@ export async function runRemoteWorkspaceServer(
         log(`[RunWield] SQLite database: ${config.dbPath}`);
         log(`[RunWield] Request body limit: ${config.maxRequestBytes} bytes`);
         log(`[RunWield] Inactivity retention: ${config.retentionDays ? `${config.retentionDays} day(s)` : "disabled"}`);
-        log("[RunWield] Configure planServerUrl or pass --plan-server with the externally reachable Plan Server URL.");
+        log(
+            "[RunWield] Set planServerUrl to the externally reachable Plan Server URL or pass it to wld plans share with --plan-server.",
+        );
         await server.finished;
     } finally {
         if (cleanupTimer !== undefined) clock.clearInterval(cleanupTimer);

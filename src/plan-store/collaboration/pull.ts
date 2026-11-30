@@ -14,6 +14,7 @@ import { listPlanPackages, withPlanPackageCatalogDiscovery } from "@runwield/pla
 import {
     openPendingPullImport,
     retainCollaborationOperationResult,
+    type RetainedPulledPlanRevision,
 } from "@runwield/plans/collaboration-operation-receipts";
 import {
     assertPullServerMatches,
@@ -40,7 +41,6 @@ import {
     getProjectSecretStoreLocation,
     putCompatibleSecretRecord,
     resolveCompatibleSecretRecord,
-    resolvePullSecretRecord,
     secretRecordKey,
 } from "../../shared/collaboration/secrets.ts";
 import { getCwd } from "../../constants.ts";
@@ -58,13 +58,13 @@ type PlanAttrs = PlanResource["attrs"];
 export interface PullPlanForRevisionOptions {
     cwd?: string;
     target: string;
-    planServer?: string;
     projectSecrets?: boolean;
     to?: string;
 }
 
-/** The legacy managed options keep their wire shape for pending operation receipts. */
+/** The managed wire keeps the historical server hint as a binding assertion for retries. */
 export interface PlanPullIntent extends Omit<PullPlanForRevisionOptions, "cwd"> {
+    planServer?: string;
     requireSelectedServer?: true;
 }
 
@@ -136,6 +136,35 @@ function hasCompleteRemoteCanonicalMetadata(attrs: PlanAttrs): boolean {
     );
 }
 
+/** Check the identity and source carried by an owner's retained pull result. */
+export function assertOwnedPlanPullResult(
+    options: PlanPullIntent,
+    result: RetainedPulledPlanRevision,
+    expectedPlanId?: PlanId,
+): PlanId {
+    const planId = plans.identity.parse(result.attrs.planId);
+    if (
+        !planId ||
+        (result.planId !== undefined && result.planId !== planId) ||
+        (expectedPlanId && expectedPlanId !== planId)
+    )
+        throw new Error("The Plan owner returned a different Plan.");
+    const serverUrl = normalizePlanServerUrl(result.serverUrl);
+    assertPullServerMatches(serverUrl, normalizePlanServerUrl(result.attrs.collaborationServerUrl));
+    if (options.planServer !== undefined)
+        assertPullServerMatches(normalizePlanServerUrl(options.planServer), serverUrl);
+    const link =
+        expectedPlanId === undefined && (options.requireSelectedServer || isMaintainerLinkTarget(options.target))
+            ? parseMaintainerPullLink(options.target, options.planServer)
+            : undefined;
+    if (link) assertPullServerMatches(link.serverUrl, serverUrl);
+    else if (options.target !== planId && options.target !== result.planName)
+        throw new Error("The Plan owner returned a different Plan.");
+    if (result.spaceId !== result.attrs.collaborationSpaceId || (link && result.spaceId !== link.spaceId))
+        throw new Error("The Plan owner returned a different Shared Space.");
+    return planId;
+}
+
 export async function executeOwnedPlanPull(
     cwd: string,
     pullOptions: PlanPullIntent,
@@ -149,14 +178,9 @@ export async function executeOwnedPlanPull(
         throw new Error("Managed pull belongs to a different Plan.");
     if (!isUrl && pullOptions.to) throw new Error("--to is only supported when pulling from a maintainer URL.");
 
-    const requireSelectedServer = pullOptions.requireSelectedServer || expectedPlanId !== undefined;
     let resolved: PlanPullSource;
     if (isUrl) {
-        const link = parseMaintainerPullLink(target, requireSelectedServer ? pullOptions.planServer : undefined);
-        resolved = {
-            ...link,
-            serverUrl: pullOptions.planServer ? normalizePlanServerUrl(pullOptions.planServer) : link.serverUrl,
-        };
+        resolved = parseMaintainerPullLink(target, pullOptions.planServer);
     } else {
         const findResource = expectedPlanId !== undefined ? findResourceByPlanId : findResourceByNameOrId;
         const selected = findResource(await listPlanResources(cwd), target);
@@ -174,13 +198,12 @@ export async function executeOwnedPlanPull(
         if (!planId || !spaceId || !resource.attrs.collaborationServerUrl) {
             throw new Error("Shared Plan is missing collaboration metadata; cannot pull.");
         }
-        const bindingServer = normalizePlanServerUrl(resource.attrs.collaborationServerUrl);
-        const serverUrl = pullOptions.planServer ? normalizePlanServerUrl(pullOptions.planServer) : bindingServer;
-        if (requireSelectedServer) assertPullServerMatches(serverUrl, bindingServer);
+        const serverUrl = normalizePlanServerUrl(resource.attrs.collaborationServerUrl);
+        if (pullOptions.planServer !== undefined) {
+            assertPullServerMatches(normalizePlanServerUrl(pullOptions.planServer), serverUrl);
+        }
         const paths = await secretPaths(cwd, Boolean(pullOptions.projectSecrets));
-        const found = requireSelectedServer
-            ? await resolveCompatibleSecretRecord(paths, planId, spaceId, serverUrl)
-            : await resolvePullSecretRecord(paths, planId, spaceId);
+        const found = await resolveCompatibleSecretRecord(paths, planId, spaceId, serverUrl);
         if (!found?.record?.contentKey || !found.record.maintainerCapability) {
             throw new Error(
                 "Shared Plan local maintainer secrets are missing; pull with the maintainer URL to import them.",
@@ -195,9 +218,9 @@ export async function executeOwnedPlanPull(
         };
     }
 
-    const download = await readSharedPlanRevision(resolved, requireSelectedServer);
+    const download = await readSharedPlanRevision(resolved);
     return await withPlanPackageCatalogDiscovery(owner, () =>
-        applyPulledRevision(cwd, owner, pullOptions, resolved, download, isUrl, requireSelectedServer),
+        applyPulledRevision(cwd, owner, pullOptions, resolved, download, isUrl),
     );
 }
 
@@ -208,7 +231,6 @@ async function applyPulledRevision(
     resolved: PlanPullSource,
     download: Awaited<ReturnType<typeof readSharedPlanRevision>>,
     fromLink: boolean,
-    requireSelectedServer: boolean,
 ): Promise<OwnedPlanPullResult> {
     const now = new Date().toISOString();
     const { revision, planPayload } = download;
@@ -313,11 +335,7 @@ async function applyPulledRevision(
             const recovered =
                 revision.revision === resumingImport.revision
                     ? download
-                    : await readSharedPlanRevision(
-                          { ...resolved, expectedPlanId: planId },
-                          requireSelectedServer,
-                          resumingImport.revision,
-                      );
+                    : await readSharedPlanRevision({ ...resolved, expectedPlanId: planId }, resumingImport.revision);
             if (
                 recovered.planPayload.planId !== planId ||
                 (await hashPlanBody(recovered.planPayload.body)) !== currentHash

@@ -348,16 +348,12 @@ export async function deleteSecretRecord(path: SecretStoreLocation, key: string)
     await updateSecretStore(path, (records) => Object.hasOwn(records, key) && delete records[key]);
 }
 
-/**
- * Delete local secret records for the given Plan/Shared Space pair from all
- * provided stores. Legacy planId-only records are deleted only when they are
- * not bound to a different Shared Space.
- *
- */
+/** Remove matching credentials for the saved server and space, including compatible legacy records. */
 export async function deleteCompatibleSecretRecords(
     paths: SecretStoreLocation[],
     planId: string,
     spaceId: string,
+    serverUrl: string,
 ): Promise<DeletedSecretRecord[]> {
     const keys = [secretRecordKey(planId, spaceId), planId];
     const deleted: DeletedSecretRecord[] = [];
@@ -367,6 +363,7 @@ export async function deleteCompatibleSecretRecords(
             for (const key of keys) {
                 const record = Object.hasOwn(records, key) ? records[key] : undefined;
                 if (!record || !isCompatibleSecretRecord(record, planId, spaceId)) continue;
+                if (record.serverUrl && record.serverUrl !== serverUrl) continue;
                 delete records[key];
                 deleted.push({ path: path.path, key });
                 changed = true;

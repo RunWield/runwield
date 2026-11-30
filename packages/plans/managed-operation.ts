@@ -16,6 +16,7 @@ import {
 import type { CreateProjectPlan, CreateProjectWorkRecord, PackageWorkflowInput, ReviseProjectPlan } from "./store.ts";
 import { operationDigest } from "./operation-receipts.ts";
 import type { PlanEventDetails } from "./lifecycle.ts";
+import { normalizePlanServerUrl } from "./format.ts";
 import { isPlanId, type PlanId } from "@runwield/plan-storage-format";
 
 /** The server admits the launch target. The local journal may use another checkout of that repository. */
@@ -97,6 +98,7 @@ interface RetainedMutation<Command extends ManagedMutation> {
     command: Command;
     artifactRevisionSource: EpicArtifactRevisionSource;
     share?: ManagedShareRetry;
+    pull?: ManagedPullRetry;
 }
 
 type ManagedCommandReplay<Command extends ManagedMutation> = Command | LegacyManagedPlanAuthoring;
@@ -235,6 +237,77 @@ interface ManagedShareCommand extends ManagedMutation {
 
 function isShare(command: ManagedMutation): command is ManagedShareCommand {
     return command.kind === "collaboration" && command.intent?.action === "share";
+}
+
+interface ManagedPullCommand extends ManagedMutation {
+    intent: {
+        action: "pull";
+        options: { target: string; planServer?: string };
+    };
+}
+
+function isPull(command: ManagedMutation): command is ManagedPullCommand {
+    return command.kind === "collaboration" && command.intent?.action === "pull";
+}
+
+function pullKeyWithoutServer(binding: ProjectStoreBinding, command: ManagedPullCommand): string {
+    const { planServer: _server, ...options } = command.intent.options;
+    const withoutServer: ManagedPullCommand = { ...command, intent: { ...command.intent, options } };
+    return managedOperationKey(binding, withoutServer, "explicit");
+}
+
+interface ManagedPullRetry {
+    readSourceServer(): Promise<string | undefined>;
+    readCompletedServer(operationId: string): Promise<string>;
+}
+
+/** Older CLI pulls included an optional server hint in the operation key. */
+async function findLegacyPullJournal(
+    directory: string,
+    binding: ProjectStoreBinding,
+    key: string,
+    pull: ManagedPullRetry,
+) {
+    let match: string | undefined;
+    let sourceServer: Promise<string | undefined> | undefined;
+    for (const path of await pendingOperationFiles(directory)) {
+        const prior: RetainedManagedCommand<ManagedMutation> | undefined = await readFile(path, "utf8")
+            .then((contents) => JSON.parse(contents))
+            .catch((error) => {
+                if (
+                    error instanceof SyntaxError ||
+                    (error instanceof Error && "code" in error && error.code === "ENOENT")
+                )
+                    return undefined;
+                throw error;
+            });
+        if (
+            !prior?.binding ||
+            !prior.command ||
+            !isPull(prior.command) ||
+            !prior.command.intent.options?.planServer ||
+            !sameProjectStoreBinding(prior.binding, binding) ||
+            pullKeyWithoutServer(binding, prior.command) !== key
+        )
+            continue;
+        validateRetainedManagedCommand(prior);
+        if (basename(path) !== `managed-operation-${managedOperationKey(binding, prior.command, "explicit")}.json`)
+            throw new Error("Managed operation intent changed.");
+        let hint: string;
+        try {
+            hint = normalizePlanServerUrl(prior.command.intent.options.planServer);
+        } catch {
+            continue;
+        }
+        sourceServer ??= pull.readSourceServer();
+        // A saved result can still be recovered after the original Plan name or binding has changed.
+        const serverUrl = (await sourceServer) ?? (await pull.readCompletedServer(prior.command.operationId));
+        if (hint !== normalizePlanServerUrl(serverUrl)) continue;
+        // Preserve ambiguous requests and allow a fresh pull from the saved source.
+        if (match) return undefined;
+        match = path;
+    }
+    return match;
 }
 
 async function pendingOperationFiles(directory: string) {
@@ -406,10 +479,11 @@ export async function executeRetainedManagedMutation<Command extends ManagedMuta
     validate: (binding: ProjectStoreBinding, command: ManagedCommandReplay<Command>) => void,
     execute: (command: ManagedCommandReplay<Command>) => Promise<Result>,
 ): Promise<Result> {
-    const { cwd, binding, checkout, command, artifactRevisionSource, share } = mutation;
+    const { cwd, binding, checkout, command, artifactRevisionSource, share, pull } = mutation;
     validate(binding, command);
     if (share && (!isShare(command) || command.planId !== share.planId))
         throw new Error("Managed sharing requires a bound Plan.");
+    if (pull && !isPull(command)) throw new Error("Managed pull requires a pull command.");
     const repeatableCreation = command.kind === "create-project-work-record" || isManagedPlanCreation(command);
     const artifactMutation = command.kind === "save-epic-artifact" || command.kind === "append-epic-qa";
     const key = share
@@ -427,7 +501,7 @@ export async function executeRetainedManagedMutation<Command extends ManagedMuta
     try {
         await lock.lock(true);
         assertManagedProjectConnection();
-        let retained: RetainedManagedCommand<ManagedCommandReplay<Command>>;
+        let retained: RetainedManagedCommand<ManagedCommandReplay<Command>> | undefined;
         try {
             retained = await readRetainedManagedCommand<ManagedCommandReplay<Command>>(path);
         } catch (error) {
@@ -449,11 +523,22 @@ export async function executeRetainedManagedMutation<Command extends ManagedMuta
             } else {
                 if (command.kind === "revise-plan")
                     legacyPath = await findLegacyRevisionJournal(directory, binding, key);
+                if (pull && isPull(command) && command.intent.options.planServer === undefined)
+                    legacyPath = await findLegacyPullJournal(directory, binding, key, pull);
                 if (legacyPath) {
                     legacyLock = openNativeFileLock(`${legacyPath}.lock`);
                     await legacyLock.lock(true);
-                    retained = await readRetainedManagedCommand<LegacyManagedPlanAuthoring>(legacyPath);
-                } else {
+                    const prior = await readRetainedManagedCommand<ManagedCommandReplay<Command>>(legacyPath).catch(
+                        (error) => {
+                            if (pull && error instanceof Error && "code" in error && error.code === "ENOENT")
+                                return undefined;
+                            throw error;
+                        },
+                    );
+                    if (prior) retained = prior;
+                    else legacyPath = undefined;
+                }
+                if (!legacyPath) {
                     assertManagedProjectConnection();
                     retained = { binding, command };
                     writeJsonAtomically(path, retained);
@@ -461,6 +546,7 @@ export async function executeRetainedManagedMutation<Command extends ManagedMuta
             }
         }
         assertManagedProjectConnection();
+        if (!retained) throw new Error("Managed operation journal is unavailable.");
         if (!sameProjectStoreBinding(retained.binding, binding)) throw new Error("Managed operation owner changed.");
         validate(retained.binding, retained.command);
         const matched = share
@@ -468,7 +554,9 @@ export async function executeRetainedManagedMutation<Command extends ManagedMuta
               retained.sharePlanId === share.planId &&
               (retained.command.planId === undefined || retained.command.planId === share.planId)
             : legacyPath
-              ? legacyRevisionKey(retained.binding, retained.command) === key &&
+              ? (pull && isPull(retained.command)
+                    ? pullKeyWithoutServer(retained.binding, retained.command) === key
+                    : legacyRevisionKey(retained.binding, retained.command) === key) &&
                 legacyPath ===
                     join(
                         directory,
@@ -490,23 +578,24 @@ export async function executeRetainedManagedMutation<Command extends ManagedMuta
             retained = { binding, command };
             writeJsonAtomically(path, retained);
         }
-        const result = await execute(retained.command).catch((error) => {
-            if (share && retained.command.planId === share.planId && error instanceof ProjectStorePreconditionError) {
+        const executed = retained;
+        const result = await execute(executed.command).catch((error) => {
+            if (share && executed.command.planId === share.planId && error instanceof ProjectStorePreconditionError) {
                 assertManagedProjectConnection();
-                completeManagedJournal(directory, path, retained.command.operationId);
+                completeManagedJournal(directory, path, executed.command.operationId);
             }
             if (
                 error instanceof ProjectStorePreconditionError &&
                 (command.kind === "restore-history" || artifactMutation || isManagedPlanCreation(command))
             ) {
                 assertManagedProjectConnection();
-                writeJsonAtomically(path, { ...retained, acknowledged: true });
+                writeJsonAtomically(path, { ...executed, acknowledged: true });
             }
             throw error;
         });
         // The document batch's validated receipt is enough to settle its prepared source files.
         if (command.kind !== "edit-documents") assertManagedProjectConnection();
-        if (share) completeManagedJournal(directory, path, retained.command.operationId);
+        if (share || pull) completeManagedJournal(directory, legacyPath ?? path, executed.command.operationId);
         if ((command.kind === "restore-history" || repeatableCreation || artifactMutation) && !retained.acknowledged)
             writeJsonAtomically(path, { ...retained, acknowledged: true });
         return result;

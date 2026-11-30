@@ -1,5 +1,6 @@
 import { SharedSpaceGoneError } from "@runwield/plans/plan-server";
-import { parseMaintainerPullLink } from "@runwield/plans/collaboration-pull";
+import { isMaintainerLinkTarget, parseMaintainerPullLink } from "@runwield/plans/collaboration-pull";
+import type { RetainedPulledPlanRevision } from "@runwield/plans/collaboration-operation-receipts";
 import {
     acknowledgeManagedMutation,
     executeRetainedManagedMutation,
@@ -61,7 +62,12 @@ import type { ManagedExecutionRecreationContext } from "./recovery.ts";
 import type { PlanExecutionReservation } from "./workflows.ts";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import type { WorkflowIdentity } from "@runwield/plans/retained-checkout";
-import { decodePackageMarkdown, planArtifactReference, type EpicArtifactName } from "@runwield/plans/format";
+import {
+    decodePackageMarkdown,
+    normalizePlanServerUrl,
+    planArtifactReference,
+    type EpicArtifactName,
+} from "@runwield/plans/format";
 
 export interface ManagedPlanSelection {
     kind: "managed-plan";
@@ -1475,36 +1481,16 @@ export async function recordManagedDeviation(
 
 async function managedCollaboration(
     cwd: string,
-    intent: import("./collaboration/operations.ts").CollaborationIntent,
-    planId?: PlanId,
+    intent: Extract<import("./collaboration/operations.ts").CollaborationIntent, { action: "push" | "unshare" }>,
 ) {
     return await withManagedProjectConnection(async () => {
-        const command = { kind: "collaboration", intent, ...(planId ? { planId } : {}) } as const;
+        const command = { kind: "collaboration", intent } as const;
         const receipt = await mutateManagedPlan(cwd, { ...command, operationId: randomUUID() });
         if (!("operationId" in receipt)) throw new Error("Collaboration operation receipt is unavailable.");
         const { owner, checkout } = await clientAccess(cwd, true);
         const result = (await owner.execute({ kind: "read-collaboration-result", operationId: receipt.operationId }))
             .result;
         if (!("collaborationResult" in result)) throw new Error("Owner returned another collaboration result.");
-        if (intent.action === "pull") {
-            const { collaborationResult } = result;
-            if (collaborationResult.action !== "pull") throw new Error("Collaboration action changed.");
-            const { value } = collaborationResult;
-            const resolvedPlanId = plans.identity.parse(value.attrs.planId);
-            if (
-                !resolvedPlanId ||
-                (value.planId !== undefined && value.planId !== resolvedPlanId) ||
-                (planId !== undefined && planId !== resolvedPlanId)
-            )
-                throw new Error("The Plan owner returned a different Plan.");
-            if ((planId || intent.options.requireSelectedServer) && value.serverUrl !== intent.options.planServer)
-                throw new Error("The Plan owner returned a different Plan Server.");
-            if (intent.options.requireSelectedServer && !planId) {
-                const link = parseMaintainerPullLink(intent.options.target, intent.options.planServer);
-                if (value.spaceId !== link.spaceId)
-                    throw new Error("The Plan owner returned a different Shared Space.");
-            }
-        }
         await acknowledgeManagedMutation(cwd, owner.binding, checkout, command, receipt.operationId);
         return result.collaborationResult;
     });
@@ -1579,16 +1565,73 @@ export async function pullManagedPlan(
     intent: import("./collaboration/pull.ts").PlanPullIntent,
     expectedPlanId?: PlanId,
 ): Promise<import("./collaboration/pull.ts").OwnedPlanPullResult> {
-    const result = await managedCollaboration(cwd, { action: "pull", options: intent }, expectedPlanId);
-    if (result.action !== "pull") throw new Error("Collaboration action changed.");
-    const planId = plans.identity.parse(result.value.attrs.planId);
-    if (!planId || (result.value.planId !== undefined && result.value.planId !== planId))
-        throw new Error("The Plan owner returned an invalid pull identity.");
-    return {
-        ...result.value,
-        planId,
-        ...(result.value.planPath ? { planPath: managedLocator(cwd, result.value.planPath) } : {}),
-    };
+    return await withManagedProjectConnection(async () => {
+        const { assertOwnedPlanPullResult } = await import("./collaboration/pull.ts");
+        const { owner, checkout } = await clientAccess(cwd, true);
+        const command: ProjectStoreCommand = {
+            kind: "collaboration",
+            intent: { action: "pull", options: intent },
+            ...(expectedPlanId ? { planId: expectedPlanId } : {}),
+            operationId: randomUUID(),
+        };
+        const readResult = async (operationId: string) => {
+            const { result } = await owner.execute({ kind: "read-collaboration-result", operationId });
+            if (!("collaborationResult" in result) || result.collaborationResult.action !== "pull")
+                throw new Error("Collaboration action changed.");
+            return result.collaborationResult.value;
+        };
+        const completed = new Map<string, RetainedPulledPlanRevision>();
+        const legacySourceUrl = async () => {
+            if (isMaintainerLinkTarget(intent.target)) return parseMaintainerPullLink(intent.target).serverUrl;
+            const plan = await readManagedPlan(cwd, intent.target);
+            return plan?.attrs.collaborationServerUrl;
+        };
+        return await executeRetainedManagedMutation(
+            {
+                cwd,
+                binding: owner.binding,
+                checkout,
+                command,
+                artifactRevisionSource: "explicit",
+                pull: {
+                    readSourceServer: legacySourceUrl,
+                    async readCompletedServer(operationId) {
+                        const value = await readResult(operationId);
+                        completed.set(operationId, value);
+                        return value.serverUrl;
+                    },
+                },
+            },
+            (binding, retained) => validateProjectStoreRequest({ binding, command: retained }),
+            async (retained) => {
+                if (retained.kind !== "collaboration" || retained.intent.action !== "pull")
+                    throw new Error("Collaboration action changed.");
+                const options = retained.intent.options;
+                let value = completed.get(retained.operationId);
+                if (!value) {
+                    if (intent.planServer === undefined && options.planServer !== undefined) {
+                        // Old owners treated this hint as a destination. Recheck the binding before a wire replay.
+                        const serverUrl = await legacySourceUrl();
+                        if (
+                            !serverUrl ||
+                            normalizePlanServerUrl(options.planServer) !== normalizePlanServerUrl(serverUrl)
+                        )
+                            throw new Error("Pull belongs to a different Plan Server.");
+                    }
+                    const { result: receipt } = await owner.execute(retained);
+                    if (!("operationId" in receipt) || !("status" in receipt) || receipt.status !== "completed")
+                        throw new Error("Collaboration operation receipt is unavailable.");
+                    value = await readResult(receipt.operationId);
+                }
+                const planId = assertOwnedPlanPullResult(options, value, expectedPlanId);
+                return {
+                    ...value,
+                    planId,
+                    ...(value.planPath ? { planPath: managedLocator(cwd, value.planPath) } : {}),
+                };
+            },
+        );
+    });
 }
 export async function unshareManagedPlan(options: import("./collaboration/unshare.ts").UnsharePlanOptions) {
     return await withManagedProjectConnection(async () => {

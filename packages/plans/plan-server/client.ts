@@ -216,6 +216,7 @@ export class CollaborationClient {
         return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}/lifecycle`, {
             method: "POST",
             body: payload,
+            ...(payload.action === "delete" && { redirect: "error" }),
         });
     }
 

@@ -31,8 +31,9 @@ authorizes API requests with an access token. The authenticated server associate
 The account key stays private to the account. The caller supplies neither a destination flag nor credentials to
 the share operation.
 
-A Project-bound pull uses the Plan's stored server and space when addressed by ID. A maintainer link identifies
-the server and space on first import. The selected server must match before either operation sends a credential.
+The Plan store records the server URL and space when a Plan is shared. Pull by name or ID and unshare use that
+binding. The configured default can change between publications. Pulling a maintainer link uses the server and space
+in the link. A client that opens a server-specific sharing handle must match the binding before sending a credential.
 New credential records include the server URL. Existing records without a URL can still serve their saved Plan
 binding when there is no conflicting space or server evidence.
 

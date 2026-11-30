@@ -1072,6 +1072,17 @@ export class PreparedProjectStore {
                                         command.operationId,
                                     );
                                     if (retained) {
+                                        if (command.intent.action === "pull") {
+                                            if (retained.action !== "pull")
+                                                throw new Error("Collaboration action changed.");
+                                            const { assertOwnedPlanPullResult } =
+                                                await import("./collaboration/pull.ts");
+                                            assertOwnedPlanPullResult(
+                                                command.intent.options,
+                                                retained.value,
+                                                command.planId,
+                                            );
+                                        }
                                         if (retained.action === "share" || retained.action === "share-gone") {
                                             const { planId } = retained.value;
                                             if (!plans.identity.isValid(planId))

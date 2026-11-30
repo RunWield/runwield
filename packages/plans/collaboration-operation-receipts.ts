@@ -38,7 +38,7 @@ export interface PushedPlanRevision {
 }
 
 /** The retained pull result also has fields used by the CLI and preexisting receipts. */
-interface RetainedPulledPlanRevision extends Omit<PulledPlanRevision, "planId"> {
+export interface RetainedPulledPlanRevision extends Omit<PulledPlanRevision, "planId"> {
     planId?: PulledPlanRevision["planId"];
     attrs: PlanFrontMatter;
     planPath?: string;

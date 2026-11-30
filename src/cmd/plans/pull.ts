@@ -16,7 +16,6 @@ export type { OwnedPlanPullResult as PulledPlanRevision } from "../../plan-store
 
 interface PlansPullArgs {
     target?: string;
-    planServer?: string;
     projectSecrets: boolean;
     to?: string;
     help: boolean;
@@ -31,16 +30,20 @@ export interface RunPlansPullOptions {
 export function parsePlansPullArgs(argv: string[]): PlansPullArgs {
     const parsed = parseArgs(argv, {
         boolean: ["help", "project-secrets"],
-        string: ["plan-server", "to"],
+        string: ["to"],
         alias: { h: "help" },
     });
+    if (Object.hasOwn(parsed, "plan-server")) {
+        throw new Error(
+            "--plan-server is unavailable for `wld plans pull`. Pull uses the saved Plan Server or the server in the maintainer URL.",
+        );
+    }
     const positionals = parsed._.map(String);
     if (parsed.help) return { help: true, projectSecrets: Boolean(parsed["project-secrets"]) };
     if (positionals.length === 0) throw new Error("Missing maintainer URL or Plan name/id for pull.");
     if (positionals.length > 1) throw new Error(`Unexpected pull argument: ${positionals[1]}`);
     return {
         target: positionals[0],
-        planServer: typeof parsed["plan-server"] === "string" ? parsed["plan-server"] : undefined,
         projectSecrets: Boolean(parsed["project-secrets"]),
         to: typeof parsed.to === "string" ? parsed.to : undefined,
         help: false,
@@ -49,9 +52,9 @@ export function parsePlansPullArgs(argv: string[]): PlansPullArgs {
 
 function printPullHelp() {
     console.log(
-        `Usage: ${CLI_BIN} plans pull <maintainer-url-or-plan-name-or-id> [--plan-server <url>] [--project-secrets] [--to <plan-name>]
+        `Usage: ${CLI_BIN} plans pull <maintainer-url-or-plan-name-or-id> [--project-secrets] [--to <plan-name>]
 
-Pulls a remote Shared Space revision and encrypted review comments, updates/creates a locked local Plan, then launches Planner or Architect with redacted review context.`,
+Pulls a revision and encrypted review comments from the saved Plan Server or the server in a maintainer URL. Updates or creates a locked local Plan, then launches Planner or Architect with redacted review context.`,
     );
 }
 
@@ -108,7 +111,6 @@ export async function runPlansPullCommand(argv: string[], options: RunPlansPullO
     const pulled = await pullPlanForRevision({
         target: parsed.target as string,
         cwd,
-        planServer: parsed.planServer,
         projectSecrets: parsed.projectSecrets,
         to: parsed.to,
     });

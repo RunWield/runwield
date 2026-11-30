@@ -696,6 +696,15 @@ try {
         const { runPlansShareCommand } = await import("../../cmd/plans/share.ts");
         ok(input.planServer);
         await runPlansShareCommand(["repeatable", "--plan-server", input.planServer]);
+    } else if (command === "managed-pull") {
+        const { parsePlansPullArgs, pullPlanForRevision } = await import("../../cmd/plans/pull.ts");
+        const { getDefaultPlanServerUrl, setDefaultPlanServerUrl } = await import("../settings.ts");
+        ok(input.planServer);
+        await setDefaultPlanServerUrl(input.planServer);
+        equal(getDefaultPlanServerUrl(), input.planServer);
+        const { target, projectSecrets, to } = parsePlansPullArgs(["repeatable"]);
+        ok(target);
+        console.log(JSON.stringify(await pullPlanForRevision({ target, projectSecrets, to, cwd: input.cwd })));
     } else if (command === "managed-pull-link") {
         const { projects } = await import("@runwield/projects");
         const { openPlanSharing } = await import("../../plan-store/index.ts");

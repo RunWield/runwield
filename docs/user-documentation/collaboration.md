@@ -134,14 +134,15 @@ Global setting example in `~/.wld/settings.json`:
 }
 ```
 
-For one command, pass `--plan-server` instead of editing settings:
+To choose a server when first publishing a Plan, pass `--plan-server`:
 
 ```bash
 wld plans share my-plan --plan-server http://127.0.0.1:8080
 ```
 
-Pull, push, and unshare refuse a `--plan-server` override that does not match the Plan's stored
-`collaborationServerUrl`, so a maintainer cannot accidentally mutate a different Plan Server.
+RunWield saves the server and Shared Space with the Plan. Pull by name or ID and unshare use that saved binding,
+even after the default server changes. Pulling a maintainer link uses the server in the link. Pushing a later revision
+uses the saved binding too. If you pass `--plan-server` to push, the URL must match the saved server.
 
 ## Collaboration workflow
 
