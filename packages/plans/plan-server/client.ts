@@ -42,6 +42,8 @@ export interface CollaborationRequestOptions<Body> {
     redirect?: RequestRedirect;
 }
 
+type CollaborationReadOptions = Pick<CollaborationRequestOptions<never>, "redirect">;
+
 export type CollaborationCommentStatePayload = Pick<CommentStateChangePayload, "action">;
 export type CollaborationLifecyclePayload = Pick<SharedSpaceLifecyclePayload, "action">;
 
@@ -171,12 +173,12 @@ export class CollaborationClient {
         }
     }
 
-    async getSharedSpace(spaceId: string) {
-        return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}`);
+    async getSharedSpace(spaceId: string, options?: CollaborationReadOptions) {
+        return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}`, options);
     }
 
-    async getRevision(spaceId: string, revision: number) {
-        return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}/revisions/${revision}`);
+    async getRevision(spaceId: string, revision: number, options?: CollaborationReadOptions) {
+        return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}/revisions/${revision}`, options);
     }
 
     async appendRevision(spaceId: string, payload: AppendRevisionPayload) {
@@ -186,8 +188,11 @@ export class CollaborationClient {
         });
     }
 
-    async listComments(spaceId: string, revision: number) {
-        return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}/revisions/${revision}/comments`);
+    async listComments(spaceId: string, revision: number, options?: CollaborationReadOptions) {
+        return await this.requestJson(
+            `/api/spaces/${encodeURIComponent(spaceId)}/revisions/${revision}/comments`,
+            options,
+        );
     }
 
     async appendComment(spaceId: string, revision: number, payload: AppendCommentPayload) {

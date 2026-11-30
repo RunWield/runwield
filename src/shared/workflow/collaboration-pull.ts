@@ -6,9 +6,7 @@ import { CLI_BIN } from "../../constants.ts";
 import { redactSecrets } from "@runwield/plans/plan-server";
 
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { pullPlanForRevision } from "../../plan-store/index.ts";
-
-export type PullReviewComment = Awaited<ReturnType<typeof pullPlanForRevision>>["comments"][number];
+import type { PullReviewComment } from "@runwield/plans/sharing";
 
 export interface PullPlanMetadata {
     classification?: string;

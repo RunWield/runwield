@@ -1,5 +1,6 @@
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { PlanFrontMatter } from "../document.ts";
+import { normalizePlanServerUrl } from "../format/collaboration.ts";
 import { assertCapabilityScope, type CapabilityScope } from "./capabilities.ts";
 
 export const SHARED_SPACE_IDEMPOTENCY_HEADER = "Idempotency-Key";
@@ -57,6 +58,7 @@ export interface EncryptedPlanPayload<Metadata extends ProtocolRecord | PlanFron
 export interface EncryptedCommentRecord {
     id: string;
     spaceId: string;
+    revision?: number;
     ciphertext: string;
     createdAt: string;
     resolved: boolean;
@@ -95,6 +97,8 @@ export interface ApiErrorPayload {
 
 export interface LocalSecretRecord {
     planId: string;
+    /** Present when the personal owner knows which Plan Server issued the credential. */
+    serverUrl?: string;
     spaceId?: string;
     contentKey: string;
     reviewerCapability?: string;
@@ -211,6 +215,7 @@ export function normalizeEncryptedCommentRecord<Value>(value: Value): EncryptedC
     return {
         id: assertNonEmptyString(record.id, "id"),
         spaceId: assertNonEmptyString(record.spaceId, "spaceId"),
+        ...(record.revision === undefined ? {} : { revision: assertPositiveInteger(record.revision, "revision") }),
         ciphertext: assertNonEmptyString(record.ciphertext, "ciphertext"),
         createdAt: assertNonEmptyString(record.createdAt, "createdAt"),
         resolved: record.resolved,
@@ -279,6 +284,7 @@ export function normalizeLocalSecretRecord<Value>(value: Value): LocalSecretReco
         contentKey: assertNonEmptyString(record.contentKey, "contentKey"),
         updatedAt: assertNonEmptyString(record.updatedAt, "updatedAt"),
     };
+    if (record.serverUrl !== undefined) normalized.serverUrl = normalizePlanServerUrl(record.serverUrl);
     if (record.spaceId !== undefined) normalized.spaceId = assertNonEmptyString(record.spaceId, "spaceId");
     if (record.reviewerCapability !== undefined) {
         normalized.reviewerCapability = assertNonEmptyString(record.reviewerCapability, "reviewerCapability");

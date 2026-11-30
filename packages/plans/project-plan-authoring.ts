@@ -6,7 +6,12 @@ import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { remoteProjectOwner } from "@runwield/resources/personal";
 import { assertSharedPlanWriteAllowed } from "./collaboration-lock.ts";
 import type { PlanFrontMatter, PlanFrontMatterInput } from "./document.ts";
-import { injectFrontMatter, parsePlanFrontMatter } from "./format.ts";
+import {
+    injectFrontMatter,
+    normalizeCollaborationFrontMatter,
+    parsePlanFrontMatter,
+    type CollaborationFrontMatter,
+} from "./format.ts";
 import {
     operationDigest,
     operationHash,
@@ -17,6 +22,7 @@ import {
 import { packageDocumentText } from "./package-data.ts";
 import {
     commitPlanPackageBatch,
+    commitPulledPlanPackage,
     listPlanPackages,
     packageDefinitionStrings,
     packageWorkflowRevision,
@@ -25,6 +31,7 @@ import {
     withPlanPackageCatalogDiscovery,
     withPlanPackageLocks,
     type PackageDefinition,
+    type PlanPackageBatchWrite,
 } from "./package-storage.ts";
 import { projectPlanFiles } from "./project-plan-files.ts";
 import type {
@@ -43,6 +50,7 @@ interface CanonicalPlanWriteOptions {
     definition?: PlanAuthoringDefinition;
     expectedRevision?: string;
     validationMarkdown?: string;
+    pulledCollaboration?: CollaborationFrontMatter;
 }
 
 /** Trusted local adapters can still save legacy Markdown and front-matter fields to the canonical package. */
@@ -152,6 +160,7 @@ export async function saveCanonicalPlan(
         if (!existing && options.expectedRevision !== undefined)
             throw new StalePlanWriteError(options.expectedRevision, "missing");
         const planId = existing?.metadata.planId || options.authoredPlanId || parsed.attrs.planId || randomUUID();
+        if (existing && options.pulledCollaboration) throw new Error(`Plan already exists: ${name}`);
         if (existing && options.authoredPlanId && options.expectedRevision === undefined)
             throw new StalePlanWriteError("absent", packageWorkflowRevision(existing));
         if (options.authoredPlanId && options.authoredPlanId !== planId) throw new Error("Authoring identity changed.");
@@ -210,32 +219,32 @@ export async function saveCanonicalPlan(
                         { previous: documents["validation.md"], next: nextValidation },
                     ],
                 }));
-            await commitPlanPackageBatch(identity, [
-                {
-                    before: current ? { metadata: current.metadata, documents } : null,
-                    metadata: {
-                        ...(current?.metadata || {
-                            version: 1,
-                            createdAt: new Date().toISOString(),
-                            controller: {},
-                            references: { sessionIds: [] },
-                            archive: null,
-                        }),
-                        name,
-                        planId,
-                        revision: (current?.metadata.revision || 0) + 1,
-                        ...review,
-                        definition: review ? { ...definition, status: review.definition.status } : definition,
-                        parentPlanId,
-                        dependencyPlanIds,
-                    },
-                    documents: {
-                        ...documents,
-                        "context.md": parsed.body,
-                        "validation.md": nextValidation,
-                    },
+            const write: PlanPackageBatchWrite = {
+                before: current ? { metadata: current.metadata, documents } : null,
+                metadata: {
+                    ...(current?.metadata || {
+                        version: 1,
+                        createdAt: new Date().toISOString(),
+                        controller: normalizeCollaborationFrontMatter(options.pulledCollaboration),
+                        references: { sessionIds: [] },
+                        archive: null,
+                    }),
+                    name,
+                    planId,
+                    revision: (current?.metadata.revision || 0) + 1,
+                    ...review,
+                    definition: review ? { ...definition, status: review.definition.status } : definition,
+                    parentPlanId,
+                    dependencyPlanIds,
                 },
-            ]);
+                documents: {
+                    ...documents,
+                    "context.md": parsed.body,
+                    "validation.md": nextValidation,
+                },
+            };
+            if (options.pulledCollaboration) await commitPulledPlanPackage(identity, write);
+            else await commitPlanPackageBatch(identity, [write]);
             const saved = await readPlanPackage(identity, { planId });
             if (saved.kind !== "loaded") throw new Error(saved.message);
             return { contextPath: join(saved.path, "context.md"), revision: packageWorkflowRevision(saved) };

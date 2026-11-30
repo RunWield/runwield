@@ -168,7 +168,9 @@ Pull, push, and unshare refuse a `--plan-server` override that does not match th
     ```
 
     Pull decrypts the latest Revision and its comments locally, updates or creates a locked local Plan, reports current
-    expiry when present, and launches Planner or Architect with decrypted review context for incorporation.
+    expiry when present, and launches Planner or Architect with decrypted review context for incorporation. Use
+    `--to` on the first import to choose the local name. On later pulls, use that name, the Plan ID, or the original
+    maintainer link to refresh the same Plan.
 
 4. After accepting the local Plan revision, publish it:
 

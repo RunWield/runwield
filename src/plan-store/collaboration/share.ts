@@ -187,6 +187,7 @@ export async function sharePreparedPlan(
                 await putSharedPlanSecretRecord(store, {
                     planId: resource.planId,
                     spaceId: created.spaceId,
+                    serverUrl,
                     contentKey,
                     reviewerCapability,
                     maintainerCapability,
