@@ -14,6 +14,7 @@ import {
     acknowledgeTaskCompletion,
     claimPendingTaskCompletion,
     listPendingTaskCompletions,
+    openTaskCompletionTurn,
     recordAcceptedTaskCompletion,
     TASK_COMPLETION_CUSTOM_TYPE,
 } from "@runwield/workflow/completion-outbox";
@@ -234,6 +235,40 @@ test("isolated task completion remains outside the root JSONL outbox", async () 
     });
     assertEquals(claimPendingTaskCompletion(hostedSession, isolated), null);
     assertEquals(claimPendingTaskCompletion(hostedSession, root)?.completionId, "legacy-root-completion");
+});
+
+test("a fresh turn can claim a new legacy receipt without consuming a previous one", () => {
+    const manager = SessionManager.inMemory(TASK_COMPLETION_PROJECT_ROOT);
+    const session = new HostedSession({
+        cwd: TASK_COMPLETION_PROJECT_ROOT,
+        sessionManager: hostedSessionManager(manager),
+    });
+    const workflow = executionWorkflow("legacy-turn");
+    session.setActiveExecutionWorkflow(workflow);
+    const append = (completionId: string) =>
+        manager.appendCustomEntry(TASK_COMPLETION_CUSTOM_TYPE, {
+            version: 1,
+            state: "accepted",
+            completionId,
+            agentName: "plan-engineer",
+            report: "Completed legacy work.",
+            timestampMs: 100,
+            owner: "root",
+            workflow,
+        });
+    append("previous-legacy-receipt");
+    const turn = openTaskCompletionTurn(session, null);
+    assertEquals(turn.claim(), null);
+    append("fresh-legacy-receipt");
+    const completion = turn.claim();
+    assertExists(completion);
+    assertEquals(completion.completionId, "fresh-legacy-receipt");
+    acknowledgeTaskCompletion(session, completion);
+    assertEquals(turn.claim(), null);
+    assertEquals(
+        listPendingTaskCompletions(session).map(({ completionId }) => completionId),
+        ["previous-legacy-receipt"],
+    );
 });
 
 test("durable completion does not cross into a different active workflow", async () => {

@@ -25,7 +25,7 @@ export function projectWorkflowActivity(entry: WorktreeRegistryEntry, planId: st
     return { attemptId: entry.id, status: entry.status, updatedAt: entry.updatedAt, publication };
 }
 
-/** Read the active attempts for a set of Plan IDs in a single registry snapshot. */
+/** Read one registry snapshot, checking integrity for unreserved Plans too. */
 export async function readWorkflowActivity(
     projectRoot: string,
     sources: readonly WorkflowActivitySource[],
@@ -36,10 +36,11 @@ export async function readWorkflowActivity(
         sources.map(({ planId }) => planId),
     );
     const activity = new Map<PlanId, WorkflowActivity>();
-    for (const { planId, attemptId } of sources) {
-        const entry = entries.get(planId);
-        if (entry && (!attemptId || entry.id === attemptId))
-            activity.set(planId, projectWorkflowActivity(entry, planId));
+    for (const source of sources) {
+        if (source.kind === "unreserved") continue;
+        const entry = entries.get(source.planId);
+        if (entry && (source.kind === "retained" || entry.id === source.attemptId))
+            activity.set(source.planId, projectWorkflowActivity(entry, source.planId));
     }
     return activity;
 }

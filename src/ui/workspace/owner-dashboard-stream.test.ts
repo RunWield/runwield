@@ -1,6 +1,6 @@
 import process from "node:process";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals, assertExists } from "../../testing/assertions.ts";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { join, dirname } from "node:path";
@@ -13,6 +13,8 @@ import { getWorktreeRegistryPath, withWorktreeRegistryLock } from "../../shared/
 import { makeManagedSessionFixture, readTranscriptEvidence } from "../../testing/managed-session-fixture.ts";
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
+import { plans } from "@runwield/plans";
+import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
@@ -342,7 +344,7 @@ test("unreadable publication registry fails the finished card before unrelated P
     const store = openOwnerCoordinationStore({ dbPath: `${dir}/owner.sqlite3` });
     const gate = Promise.withResolvers<void>();
     try {
-        store.projects.register({ root: first, displayName: "Publication" });
+        const project = store.projects.register({ root: first, displayName: "Publication" });
         const other = store.projects.register({ root: second, displayName: "Other" });
         await seedPlan(first, "validated", "# Validated\n", {
             planId: "validated-plan",
@@ -365,6 +367,11 @@ test("unreadable publication registry fails the finished card before unrelated P
             createdAt: "2026-01-01T00:00:00.000Z",
             updatedAt: "2026-01-01T00:00:00.000Z",
         });
+        const planId = plans.identity.parse("validated-plan");
+        assertExists(planId);
+        const workflow = openHostProjectWorkflows(project.projectId, { registry: store.projects });
+        await fsWriteFile(path, JSON.stringify({ version: 2, entries: [attempt("a")] }));
+        assertEquals((await workflow.readActivity([planId])).size, 0);
         await fsWriteFile(path, JSON.stringify({ version: 2, entries: [attempt("a"), attempt("b")] }));
         const continuation = {
             operations: new Map(),

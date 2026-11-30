@@ -270,11 +270,27 @@ export function claimPendingTaskCompletion(
     hostedSession: WorkflowTaskCompletionHost,
     owningSession: OwningSession,
 ): PendingTaskCompletionClaim | null {
+    return claimTaskCompletion(hostedSession, owningSession);
+}
+
+interface TaskCompletionTurnScope {
+    turnId?: string;
+    excludeEventIds: string[];
+    previousLegacyIds: ReadonlySet<string>;
+}
+
+function claimTaskCompletion(
+    hostedSession: WorkflowTaskCompletionHost,
+    owningSession: OwningSession,
+    scope?: TaskCompletionTurnScope,
+): PendingTaskCompletionClaim | null {
     const activeWorkflow = hostedSession.getActiveExecutionWorkflow();
     const workflowPlanName = hostedSession.getWorkflowContext()?.planName || "";
     const workflowEvent = workflowEvents(hostedSession).claim({
         kinds: ["task_completed"],
         owningSession,
+        turnId: scope?.turnId,
+        excludeEventIds: scope?.excludeEventIds,
         ...(activeWorkflow?.validationGeneration ? { validationGeneration: activeWorkflow.validationGeneration } : {}),
     });
     if (workflowEvent?.kind === "task_completed") {
@@ -295,6 +311,7 @@ export function claimPendingTaskCompletion(
         : undefined;
     const receipts = legacy ? rootTaskCompletionReceipts(hostedSession) : [];
     const accepted = legacy?.accepted.findLast((event) => {
+        if (scope?.previousLegacyIds.has(event.completionId)) return false;
         if (legacy.consumed.has(event.completionId) || linkedReceipt(event, receipts)) return false;
         if (activeWorkflow) return matchesActiveWorkflow(event, activeWorkflow);
         return !workflowPlanName || event.workflow.planName === workflowPlanName;
@@ -315,7 +332,8 @@ export function claimPendingTaskCompletion(
         };
     }
 
-    const volatile = hostedSession.consumePendingTaskCompletion(owningSession);
+    // A volatile mirror has no call or turn identity for a fresh dispatch to verify.
+    const volatile = scope ? null : hostedSession.consumePendingTaskCompletion(owningSession);
     if (!volatile) return null;
     return {
         completionId: null,
@@ -326,6 +344,38 @@ export function claimPendingTaskCompletion(
         workflow: activeWorkflow ? { ...activeWorkflow } : null,
         durable: false,
         validationGeneration: activeWorkflow?.validationGeneration,
+    };
+}
+
+/** Listen only for reports accepted during a fresh Agent turn. */
+export function openTaskCompletionTurn(
+    hostedSession: WorkflowTaskCompletionHost,
+    owningSession: OwningSession,
+    turnId?: string,
+) {
+    const events = workflowEvents(hostedSession);
+    const scope: TaskCompletionTurnScope = {
+        turnId,
+        excludeEventIds: events.pending().map((event) => event.eventId),
+        previousLegacyIds: new Set(
+            readCompletionJournal(hostedSession.getWorkflowEventJournalReader()).accepted.map(
+                (event) => event.completionId,
+            ),
+        ),
+    };
+    return {
+        async wait(signal: AbortSignal): Promise<PendingTaskCompletionClaim> {
+            const event = await events.wait({
+                kinds: ["task_completed"],
+                owningSession,
+                turnId,
+                excludeEventIds: scope.excludeEventIds,
+                signal,
+            });
+            hostedSession.consumePendingTaskCompletion(owningSession);
+            return completionClaim(event, owningSession);
+        },
+        claim: () => claimTaskCompletion(hostedSession, owningSession, scope),
     };
 }
 

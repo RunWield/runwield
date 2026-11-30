@@ -1,4 +1,5 @@
 import type { PlanFrontMatter, PlanId } from "@runwield/plans";
+import { isSequencePlan } from "@runwield/plans/format";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { listPlanPackageHeaders, type PlanPackageMetadata } from "@runwield/plans/package-storage";
@@ -18,9 +19,12 @@ import {
 } from "./managed.ts";
 import { currentPackageProject } from "./workflows.ts";
 import { findByPlanId } from "../shared/worktree-registry.ts";
-import { findPlanById } from "./queries.ts";
+import { findPlanById, listPlanDocuments } from "./queries.ts";
 import { planDocumentsForCheckout } from "./project-plans.ts";
 import { loadPlan as loadCheckoutPlan } from "../plan-store.ts";
+import { listControllerDocumentWorktrees } from "./controllers.ts";
+import { resolveWorkflowPlanLocation } from "./location.ts";
+import { dirname } from "node:path";
 
 /** The Plan owner’s saved facts for Workflow inspection and recovery. */
 export interface WorkflowPlanEvidence {
@@ -89,10 +93,10 @@ export async function readWorkflowPlanEvidence(cwd: string, planId: PlanId): Pro
 }
 
 /** Group Plans by saved execution checkout before Workflow snapshots their registries. */
-export interface WorkflowActivitySource {
-    planId: PlanId;
-    attemptId?: string;
-}
+export type WorkflowActivitySource =
+    | { kind: "reserved"; planId: PlanId; attemptId: string }
+    | { kind: "retained"; planId: PlanId }
+    | { kind: "unreserved"; planId: PlanId };
 
 async function workflowPlanHeaders(owner: ProjectStoreIdentity, planIds: readonly PlanId[]) {
     if (!planIds.length) return new Map<string, PlanPackageMetadata>();
@@ -163,17 +167,20 @@ export async function workflowActivityRoots(
         const sources: WorkflowActivitySource[] = [];
         for (const attempt of await inspectManagedWorkflowAttempts(cwd, ids)) {
             if (
-                !attempt.attemptId ||
                 (attempt.repositoryRoot && attempt.repositoryRoot !== repositoryRoot) ||
                 (attempt.retainedCheckoutId && attempt.retainedCheckoutId !== checkoutId)
             )
                 continue;
-            sources.push({ planId: attempt.planId, attemptId: attempt.attemptId });
+            sources.push(
+                attempt.attemptId
+                    ? { kind: "reserved", planId: attempt.planId, attemptId: attempt.attemptId }
+                    : { kind: "unreserved", planId: attempt.planId },
+            );
         }
         return sources.length ? new Map([[repositoryRoot, sources]]) : new Map();
     }
     if (validatedRetainedCheckoutSource(cwd))
-        return new Map([[projects.checkout.primaryRoot(cwd), ids.map((planId) => ({ planId }))]]);
+        return new Map([[projects.checkout.primaryRoot(cwd), ids.map((planId) => ({ kind: "retained", planId }))]]);
 
     const owner = currentPackageProject();
     if (!owner || projects.home.isOwner(owner)) return new Map();
@@ -183,7 +190,6 @@ export async function workflowActivityRoots(
         const plan = plans.get(planId);
         if (!plan || (plan.archive && !plan.archive.restoredAt)) continue;
         const attempt = ownedReservation(owner, plan);
-        if (!attempt && !plan.references.legacyImport) continue;
         const root = attempt?.repositoryRoot ?? owner.checkoutRoot;
         if (attempt) {
             const checkout = projects.checkout.inspect(root, { context: owner });
@@ -195,7 +201,9 @@ export async function workflowActivityRoots(
             )
                 throw new Error("Package attempt repository or personal owner changed.");
         }
-        const source = { planId, attemptId: attempt?.attemptId };
+        const source: WorkflowActivitySource = attempt
+            ? { kind: "reserved", planId, attemptId: attempt.attemptId }
+            : { kind: plan.references.legacyImport ? "retained" : "unreserved", planId };
         const group = scopes.get(root);
         if (group) group.push(source);
         else scopes.set(root, [source]);
@@ -245,17 +253,43 @@ async function readRetainedCheckoutEvidence(cwd: string, planId: PlanId): Promis
             attemptId: entry.id,
         };
     }
-    const plan = await findPlanById(cwd, planId).catch((error) => {
+    const listed = await findPlanById(cwd, planId).catch((error) => {
         if (error instanceof PlanNotFoundError) return undefined;
         throw error;
     });
+    if (listed && listed.planId !== planId) throw new Error("Workflow belongs to a different Plan.");
+    const name = listed?.name ?? (await findRetainedSequenceChild(executionRoot, planId));
+    if (!name) return;
+    const { plan } = await resolveWorkflowPlanLocation(cwd, name, { readOnly: true });
     if (!plan || plan.attrs.archivedAt) return;
-    if (plan.planId !== planId) throw new Error("Workflow belongs to a different Plan.");
+    if (plan.attrs.planId !== planId) throw new Error("Workflow belongs to a different Plan.");
     return {
-        name: plan.name,
+        name,
         attrs: plan.attrs,
-        readAvailability: plan.readAvailability,
+        readAvailability: plan.readAvailability ?? listed?.readAvailability,
         executionRoot,
         attemptId: plan.attrs.worktreeId ?? undefined,
     };
+}
+
+/** A registered Sequence worktree can own its children's drafts before they have individual attempts. */
+async function findRetainedSequenceChild(executionRoot: string, planId: PlanId): Promise<string | undefined> {
+    let name: string | undefined;
+    for (const entry of await listControllerDocumentWorktrees(executionRoot)) {
+        if (entry.documentUnavailable) continue;
+        const parent = await planDocumentsForCheckout(entry.path).load(entry.planName);
+        if (!parent || !isSequencePlan(parent.attrs) || (entry.planId && parent.attrs.planId !== entry.planId))
+            continue;
+        for (const child of await listPlanDocuments(entry.path)) {
+            if (
+                child.attrs.planId !== planId ||
+                child.attrs.parentPlan !== entry.planName ||
+                dirname(child.name) !== entry.planName
+            )
+                continue;
+            if (name) throw new Error(`Duplicate Plan ID ${planId} in registered Sequence worktrees.`);
+            name = child.name;
+        }
+    }
+    return name;
 }

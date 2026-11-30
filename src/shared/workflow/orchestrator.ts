@@ -57,8 +57,8 @@ import { runWorkflowValidationToStableBoundary } from "./validation.ts";
 import type { LocalCIPort } from "./validation-local-ci.ts";
 import { createGitPort } from "../git-port.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
-import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "@runwield/workflow/completion-outbox";
-import { workflowEvents, WorkflowStepCompleted } from "@runwield/workflow/events";
+import { acknowledgeTaskCompletion, openTaskCompletionTurn } from "@runwield/workflow/completion-outbox";
+import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import type { DeferredPlanExecution } from "@runwield/session-runtime/services";
 import { loadPlanActionEvidence, readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";
 
@@ -138,7 +138,10 @@ async function runRootTurnUntilTaskCompletion(args: {
     images?: import("@runwield/session-runtime/events").ImageAttachment[];
     dispatchKind?: import("../session/request-dispatch.ts").RequestDispatchKind;
     signal?: AbortSignal;
-}): Promise<AgentMessage[]> {
+}) {
+    const turnId = args.hostedSession.getActiveTurnId?.() || undefined;
+    const owner = args.hostedSession.getRootAgentSession() || null;
+    const completions = openTaskCompletionTurn(args.hostedSession, owner, turnId);
     const waitController = new AbortController();
     const turnController = new AbortController();
     const abortBoth = () => {
@@ -148,13 +151,7 @@ async function runRootTurnUntilTaskCompletion(args: {
     };
     if (args.signal?.aborted) abortBoth();
     args.signal?.addEventListener("abort", abortBoth, { once: true });
-    const turnId = args.hostedSession.getActiveTurnId?.() || undefined;
-    const eventPromise = workflowEvents(args.hostedSession).wait({
-        kinds: ["task_completed"],
-        owningSession: args.hostedSession.getRootAgentSession() || null,
-        ...(turnId ? { turnId } : {}),
-        signal: waitController.signal,
-    });
+    const completionPromise = completions.wait(waitController.signal);
     const turnPromise = runRootTurn({
         hostedSession: args.hostedSession,
         agentName: args.agentName,
@@ -165,21 +162,22 @@ async function runRootTurnUntilTaskCompletion(args: {
     });
     try {
         const first = await Promise.race([
-            eventPromise.then(() => ({ kind: "event" as const })),
+            completionPromise.then((completion) => ({ kind: "completion" as const, completion })),
             turnPromise.then((messages) => ({ kind: "turn" as const, messages })),
         ]);
-        if (first.kind === "event") {
+        if (first.kind === "completion") {
             // Completion stops provider work, but the turn still has metrics and
             // request-attempt writes to finish before the Session can checkpoint.
             turnController.abort(new WorkflowStepCompleted());
             await turnPromise.catch(() => undefined);
-            return [];
+            return { messages: [], completion: first.completion };
         }
         waitController.abort(new DOMException("Agent turn finished without workflow event.", "AbortError"));
-        return first.messages;
+        const completion = (await completionPromise.catch(() => null)) ?? completions.claim();
+        return { messages: first.messages, completion };
     } finally {
         waitController.abort();
-        await eventPromise.catch(() => undefined);
+        await completionPromise.catch(() => undefined);
         args.signal?.removeEventListener("abort", abortBoth);
     }
 }
@@ -356,17 +354,13 @@ export async function dispatchPostTriage({
         const operatorDisplay = agentRegistry.displayName(route.agentName, projectRoot);
         await activateAgent(route.agentName);
 
-        await runRootTurnUntilTaskCompletion({
+        const { completion: acceptedCompletion } = await runRootTurnUntilTaskCompletion({
             hostedSession,
             agentName: route.agentName,
             userRequest: decoratedRequest,
             images,
             signal,
         });
-        const acceptedCompletion = claimPendingTaskCompletion(
-            hostedSession,
-            hostedSession.getRootAgentSession() || null,
-        );
         const completed = Boolean(acceptedCompletion);
         if (acceptedCompletion) acknowledgeTaskCompletion(hostedSession, acceptedCompletion);
         await recordMetric({
@@ -414,7 +408,7 @@ export async function dispatchPostTriage({
             createQuickFixWorkflow(normalizedTriage, projectRoot, manualQaName, initialManualQaContext),
         );
 
-        const messages = await runRootTurnUntilTaskCompletion({
+        const { messages, completion: acceptedCompletion } = await runRootTurnUntilTaskCompletion({
             hostedSession,
             agentName: route.agentName,
             userRequest: decoratedRequest,
@@ -422,12 +416,7 @@ export async function dispatchPostTriage({
             dispatchKind: "quick_fix",
             signal,
         });
-        const acceptedCompletion = claimPendingTaskCompletion(
-            hostedSession,
-            hostedSession.getRootAgentSession() || null,
-        );
-        const completed = Boolean(acceptedCompletion);
-        if (!completed) {
+        if (!acceptedCompletion) {
             await recordMetric({
                 category: "execution",
                 event: "quick_fix_completed_observed",
@@ -454,9 +443,7 @@ export async function dispatchPostTriage({
             },
             localCI,
         );
-        if (acceptedCompletion) {
-            acknowledgeTaskCompletion(hostedSession, acceptedCompletion);
-        }
+        acknowledgeTaskCompletion(hostedSession, acceptedCompletion);
         if (quickFixWorkflow) {
             hostedSession.setActiveExecutionWorkflow(refreshedQuickFixWorkflow(quickFixWorkflow));
         }

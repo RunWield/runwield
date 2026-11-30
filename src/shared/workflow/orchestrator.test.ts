@@ -2,7 +2,7 @@ import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import {
     fauxAssistantMessage,
     fauxText,
@@ -23,7 +23,7 @@ import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { dispatchPostTriage, type DispatchPostTriageArgs, readLatestTriageOutcome } from "./orchestrator.ts";
 import { getWorkflowMetricsFilePath } from "./metrics.ts";
-import { workflowEvents } from "@runwield/workflow/events";
+import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, workflowEvents } from "@runwield/workflow/events";
 import type { LocalCIPort, LocalCIResult } from "./validation-local-ci.ts";
 
 interface SessionFixture {
@@ -243,6 +243,18 @@ test("OPERATION completion stays with Operator without validation", async () => 
 
         assertEquals(fixture.hostedSession.getRootAgentName(), "operator");
         assertEquals(ci.calls, []);
+        const records = fixture.hostedSession.getWorkflowEventJournalReader()?.read(WORKFLOW_TOOL_EVENT_CUSTOM_TYPE);
+        assertExists(records);
+        const accepted = records.find(
+            (entry) => entry.state === "accepted" && "kind" in entry && entry.kind === "task_completed",
+        );
+        assertExists(accepted);
+        const completionId = "eventId" in accepted ? accepted.eventId : undefined;
+        assertEquals(typeof completionId, "string");
+        assertEquals(
+            records.some((entry) => entry.state === "settled" && "eventId" in entry && entry.eventId === completionId),
+            true,
+        );
         fixture.hostedSession.dispose();
     });
 });
@@ -288,6 +300,42 @@ test("QUICK_FIX completion runs real Mechanical Validation around the CI port", 
         fixture.hostedSession.dispose();
     });
 });
+
+for (const routingIntent of ["OPERATION", "QUICK_FIX"] as const) {
+    test(`${routingIntent} does not claim an earlier completion when the fresh turn stops without a report`, async () => {
+        await withRuntimeCommandFixture("orchestrator-stale-completion-", async ({ projectRoot, setModelMessages }) => {
+            await initializeGitProject(projectRoot);
+            setModelMessages([fauxAssistantMessage(fauxText("I did not complete the new request."))]);
+            const fixture = createSessionFixture(projectRoot);
+            const ci = defineLocalCIFixture();
+            if (routingIntent === "QUICK_FIX") fixture.hostedSession.beginTurn("shared-runtime-turn");
+            const existing = workflowEvents(fixture.hostedSession).publish({
+                toolCallId: "earlier-call",
+                kind: "task_completed",
+                payload: {
+                    outcome: "task_completed",
+                    agentName: routingIntent === "OPERATION" ? "operator" : "engineer",
+                    message: "The earlier request was completed.",
+                },
+            });
+
+            await dispatchPostTriage({
+                hostedSession: fixture.hostedSession,
+                triage: { routingIntent, complexity: "LOW", summary: "distinct request" },
+                userRequest: "Handle a different request.",
+                images: [],
+                sessionManager: fixture.sessionManager,
+                localCI: ci.port,
+            });
+
+            const [pending] = workflowEvents(fixture.hostedSession).pending();
+            assertEquals(pending?.eventId, existing.eventId);
+            assertEquals(pending?.claimed, false);
+            assertEquals(ci.calls, []);
+            fixture.hostedSession.dispose();
+        });
+    });
+}
 
 test("QUICK_FIX keeps its real workflow when Engineer stops before task_completed", async () => {
     await withRuntimeCommandFixture("orchestrator-quick-fix-paused-", async ({ projectRoot, setModelMessages }) => {

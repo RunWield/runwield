@@ -6,7 +6,8 @@ import { projects } from "@runwield/projects";
 import { plans, type PlanId } from "@runwield/plans";
 import type { ProjectWorkflows } from "@runwield/workflow";
 import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
-import { deepEqual, equal } from "node:assert/strict";
+import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { activateRemoteProjectOwner } from "./managed-project-owner.ts";
@@ -16,6 +17,7 @@ async function assertManagedBatchActivity(
     activePlanId: PlanId,
     idlePlanId: PlanId,
     activeAttemptId: string,
+    cwd: string,
 ) {
     const fetchOwner = globalThis.fetch;
     const commands: string[] = [];
@@ -40,6 +42,27 @@ async function assertManagedBatchActivity(
         deepEqual(commands, ["read-workflow-attempts"]);
     } finally {
         globalThis.fetch = fetchOwner;
+    }
+    const { readFile, writeFile } = await import("node:fs/promises");
+    const { getWorktreeRegistryPath } = await import("../worktree-registry.ts");
+    const path = getWorktreeRegistryPath(cwd);
+    const original = await readFile(path, "utf8");
+    const registry: { version: number; entries: WorktreeRegistryEntry[] } = JSON.parse(original);
+    const active = registry.entries.find((entry) => entry.id === activeAttemptId);
+    ok(active);
+    const absent = plans.identity.parse("absent-activity-plan");
+    ok(absent);
+    try {
+        const orphanedAttempt = { ...active, id: "orphaned-idle-attempt-1", planId: idlePlanId };
+        registry.entries.push(orphanedAttempt);
+        await writeFile(path, JSON.stringify(registry));
+        equal((await project.readActivity([idlePlanId])).size, 0);
+        registry.entries.push({ ...orphanedAttempt, id: "orphaned-idle-attempt-2" });
+        await writeFile(path, JSON.stringify(registry));
+        equal((await project.readActivity([absent])).size, 0);
+        await rejects(project.readActivity([idlePlanId]), /more than one unfinished worktree attempt/);
+    } finally {
+        await writeFile(path, original);
     }
 }
 async function executeManagedFixture() {
@@ -1141,6 +1164,7 @@ async function executeManagedFixture() {
             recoveryPlanId,
             childId,
             recoveryAttempt,
+            input.cwd,
         );
         let nonGitRefused = false;
         try {
