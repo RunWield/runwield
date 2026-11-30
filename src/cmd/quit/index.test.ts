@@ -24,6 +24,11 @@ async function runQuitChild(): Promise<CapturedProcessOutput> {
     const moduleUrl = import.meta.resolve("./index.ts");
     const source = [
         `import { runQuitCommand } from ${JSON.stringify(moduleUrl)};`,
+        `import { initTUIWithPair, RunWieldTui } from ${JSON.stringify(import.meta.resolve("../../ui/tui/tui.ts"))};`,
+        `import { VirtualTerminal } from ${JSON.stringify(import.meta.resolve("../../ui/tui/testing/virtual-terminal.ts"))};`,
+        "const terminal = new VirtualTerminal();",
+        "initTUIWithPair({ terminal, tui: new RunWieldTui(terminal) });",
+        "process.on('exit', () => console.log(`terminalStopped:${terminal.stopped}`));",
         // A missed quit exits unsuccessfully instead of letting the child finish naturally.
         "setTimeout(() => process.exit(1), 5000);",
         "await runQuitCommand([], {",
@@ -52,5 +57,7 @@ test("quit command clears external UI surfaces and performs real delayed TUI shu
     assertEquals(result.code, 0);
     assertStringIncludes(stdout, 'editor:""');
     assertStringIncludes(stdout, "rendered");
+    assertStringIncludes(stdout, "\x1b]0;\x07");
+    assertStringIncludes(stdout, "terminalStopped:true");
     assertEquals(removeDenoLockNotice(decoder.decode(result.stderr)), "");
 });

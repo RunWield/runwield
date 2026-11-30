@@ -339,7 +339,8 @@ async function createChatViewInternal(options: ChatViewOptions): Promise<ChatVie
         render: (w: number) => renderClipboardImageNoticeLines(clipboardImageMissing, w),
     };
     composerContainer.addChild(clipboardImageNotice);
-    const editor = new Editor(tui, getEditorTheme());
+    // Rex extends the first cell's background into the terminal margin.
+    const editor = new Editor(tui, getEditorTheme(), { paddingX: 1 });
     composerContainer.addChild(editor);
     const footerContainer = new Container();
     const snapshotWindow = options.sessionRuntime
