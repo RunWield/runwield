@@ -40,7 +40,7 @@ export function parseMaintainerPullLink(maintainerUrl: string, selectedServer?: 
     try {
         parsed = parseCollaborationUrl(maintainerUrl);
     } catch (error) {
-        throw new Error(redactSecrets(error));
+        throw new Error(redactSecrets(error, [maintainerUrl]));
     }
     if (parsed.role !== MAINTAINER_SCOPE) {
         throw new Error("wld plans pull requires a maintainer URL, not a reviewer URL.");

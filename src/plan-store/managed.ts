@@ -1498,7 +1498,9 @@ async function managedCollaboration(
 export async function shareManagedPlan(cwd: string, options: import("./collaboration/sharing.ts").PlanShareIntent) {
     return await withManagedProjectConnection(async () => {
         const { owner, checkout } = await clientAccess(cwd, true);
-        const { resolveActivePlanName } = await import("./collaboration/sharing.ts");
+        const { assertOwnedPlanShareResult, resolveActivePlanName } = await import("./collaboration/sharing.ts");
+        const { assertShareServerMatches } = await import("./collaboration/share.ts");
+        const selectedServer = options.planId === undefined ? undefined : options.planServer;
         const planId =
             options.planId ??
             plans.identity.parse(
@@ -1533,7 +1535,17 @@ export async function shareManagedPlan(cwd: string, options: import("./collabora
             },
             (binding, retained) => validateProjectStoreRequest({ binding, command: retained }),
             async (retained) => {
-                const { result: receipt } = await owner.execute(retained);
+                if (retained.kind !== "collaboration" || retained.intent.action !== "share")
+                    throw new Error("Collaboration action changed.");
+                const prior = retained.intent.options;
+                const priorServer = prior.planId === undefined ? undefined : prior.planServer;
+                if (selectedServer !== undefined && priorServer !== undefined)
+                    assertShareServerMatches(priorServer, selectedServer);
+                const shareAssertion =
+                    selectedServer !== undefined && priorServer === undefined
+                        ? { planId, serverUrl: selectedServer }
+                        : undefined;
+                const { result: receipt } = await owner.execute(retained, undefined, shareAssertion);
                 if (!("operationId" in receipt) || !("status" in receipt) || receipt.status !== "completed")
                     throw new Error("Collaboration operation receipt is unavailable.");
                 const { result } = await owner.execute({
@@ -1547,6 +1559,8 @@ export async function shareManagedPlan(cwd: string, options: import("./collabora
                     result.collaborationResult.value.planId !== planId
                 )
                     throw new Error("The Plan owner returned a different share.");
+                if (result.collaborationResult.action === "share")
+                    assertOwnedPlanShareResult(result.collaborationResult.value, planId, selectedServer);
                 return result.collaborationResult;
             },
         );
@@ -1583,7 +1597,10 @@ export async function pullManagedPlan(
         const completed = new Map<string, RetainedPulledPlanRevision>();
         const legacySourceUrl = async () => {
             if (isMaintainerLinkTarget(intent.target)) return parseMaintainerPullLink(intent.target).serverUrl;
-            const plan = await readManagedPlan(cwd, intent.target);
+            const plan =
+                expectedPlanId === undefined
+                    ? await readManagedPlan(cwd, intent.target)
+                    : (await listManagedPlans(cwd)).find(({ attrs }) => attrs.planId === expectedPlanId);
             return plan?.attrs.collaborationServerUrl;
         };
         return await executeRetainedManagedMutation(

@@ -1,8 +1,9 @@
 import { plans, type PlanId } from "@runwield/plans";
 import { normalizePlanServerUrl } from "@runwield/plans/format";
+import { MAINTAINER_SCOPE, parseCollaborationUrl, REVIEWER_SCOPE } from "@runwield/plans/plan-server";
 import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
 import type { OpenPlanSharingOptions, PlanSharing, PulledPlanRevision } from "@runwield/plans/sharing";
-import { parseMaintainerPullLink, assertPullServerMatches } from "@runwield/plans/collaboration-pull";
+import { parseMaintainerPullLink } from "@runwield/plans/collaboration-pull";
 import { PlanNotFoundError, type ProjectPlanStoreOptions } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
 import { CLI_BIN, getCwd } from "../../constants.ts";
@@ -11,8 +12,13 @@ import { admitManagedPlanCheckout, shareManagedPlan } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "../project-binding.ts";
 import { ensurePlanIdentity, listPlans } from "../queries.ts";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
-import { bindPlanPull, type OwnedPlanPullResult } from "./pull.ts";
-import { sharePreparedPlan, type PlanSharePreferences, type SharedPlanReviewLink } from "./share.ts";
+import { assertOwnedPlanPullResult, bindPlanPull, type OwnedPlanPullResult } from "./pull.ts";
+import {
+    assertShareServerMatches,
+    sharePreparedPlan,
+    type PlanSharePreferences,
+    type SharedPlanReviewLink,
+} from "./share.ts";
 
 type LegacySharePreferences = Pick<PlanSharePreferences, "planServer" | "projectSecrets" | "allowExisting">;
 
@@ -23,19 +29,19 @@ export interface SharePlanForReviewOptions extends LegacySharePreferences {
 
 export type PlanShareIntent =
     | (LegacySharePreferences & { target: string; planId?: never })
-    | { target?: never; planId: PlanId; planServer: string };
+    | { target?: never; planId: PlanId; planServer?: string };
 
-/** Open sharing against an admitted Project and the selected Plan Server. */
-export function openPlanSharing({ projectId, serverUrl }: OpenPlanSharingOptions): PlanSharing {
-    const planServer = normalizePlanServerUrl(serverUrl);
+/** Open sharing against an admitted Project. */
+export function openPlanSharing({ projectId }: OpenPlanSharingOptions): PlanSharing {
     const run = bindProjectPlanStore(projectId, {});
     const share = bindPlanSharing(run);
     const pull = bindPlanPull(run);
     return {
-        async share(planId) {
+        async share(planId, { serverUrl: override } = {}) {
             if (!plans.identity.isValid(planId)) throw new Error("Plan sharing requires a durable Plan ID.");
-            const result = await share({ planId, planServer });
-            if (result.planId !== planId) throw new Error("The Plan owner returned a different Plan.");
+            const planServer = override === undefined ? undefined : normalizeShareOverride(override);
+            const result = await share({ planId, ...(planServer === undefined ? {} : { planServer }) });
+            assertOwnedPlanShareResult(result, planId, planServer);
             const { planName, serverUrl, spaceId, revision, expiresAt, reviewerUrl, maintainerUrl } = result;
             return {
                 planName,
@@ -49,24 +55,34 @@ export function openPlanSharing({ projectId, serverUrl }: OpenPlanSharingOptions
         },
         async pull(planId) {
             if (!plans.identity.isValid(planId)) throw new Error("Plan pull requires a durable Plan ID.");
-            const result = await pull({ target: planId, planServer }, planId);
-            if (result.planId !== planId) throw new Error("The Plan owner returned a different Plan.");
-            assertPullServerMatches(planServer, result.serverUrl);
+            const intent = { target: planId };
+            const result = await pull(intent, planId);
+            assertOwnedPlanPullResult(intent, result, planId);
             return publicPullResult(result);
         },
         async pullFromLink(maintainerUrl, { preferredName } = {}) {
-            const link = parseMaintainerPullLink(maintainerUrl, planServer);
-            const result = await pull({
+            const link = parseMaintainerPullLink(maintainerUrl);
+            // Keep the original wire assertion so already journaled link pulls can replay.
+            const intent = {
                 target: maintainerUrl,
-                planServer,
+                planServer: link.serverUrl,
                 requireSelectedServer: true,
                 to: preferredName,
-            });
-            assertPullServerMatches(planServer, result.serverUrl);
-            if (result.spaceId !== link.spaceId) throw new Error("The Plan owner returned a different Shared Space.");
+            } as const;
+            const result = await pull(intent);
+            assertOwnedPlanPullResult(intent, result);
             return publicPullResult(result);
         },
     };
+}
+
+function normalizeShareOverride(serverUrl: string): string {
+    try {
+        return normalizePlanServerUrl(serverUrl);
+    } catch (error) {
+        if (error instanceof TypeError) throw new Error("Invalid Plan Server URL.");
+        throw error;
+    }
 }
 
 function publicPullResult({
@@ -104,32 +120,54 @@ export async function executeOwnedPlanShare(
     cwd: string,
     intent: PlanShareIntent,
     expectedPlanId?: PlanId,
+    replayServer?: string,
 ): Promise<SharedPlanReviewLink> {
-    const { planId, target, ...preferences } = intent;
+    const { planId, target } = intent;
+    const legacy: LegacySharePreferences = intent.planId === undefined ? intent : {};
     const project = checkoutPlanIdentity(cwd);
     if (!project) throw new Error("Plan sharing requires an admitted Project.");
     if (planId !== undefined && (!plans.identity.isValid(planId) || target !== undefined))
         throw new Error("Plan sharing requires a durable Plan ID.");
     if (planId !== undefined && expectedPlanId !== undefined && planId !== expectedPlanId)
         throw new Error("Managed share belongs to a different Plan.");
+    if (planId !== undefined && replayServer !== undefined && intent.planServer !== undefined)
+        assertShareServerMatches(intent.planServer, replayServer);
     const boundId = expectedPlanId ?? planId;
     const name = boundId === undefined ? await resolveActivePlanName(cwd, target!) : await nameForPlanId(cwd, boundId);
     await prepareCollaborationPlan(cwd, name, boundId);
     const location = await collaborationPlanLocation(cwd, name);
     const resource = await ensurePlanIdentity(location.documentRoot, name);
     if (boundId !== undefined && resource.planId !== boundId) throw new PlanNotFoundError(boundId);
-    return await sharePreparedPlan(
-        cwd,
-        project,
-        resource,
-        planId === undefined
-            ? preferences
-            : {
-                  planServer: normalizePlanServerUrl(intent.planServer),
-                  allowExisting: true,
-                  requireSelectedServer: true,
-              },
-    );
+    return await sharePreparedPlan(cwd, project, resource, {
+        projectSecrets: legacy.projectSecrets,
+        planServer: intent.planServer ?? replayServer,
+        allowExisting: planId !== undefined || replayServer !== undefined || legacy.allowExisting,
+        assertedServer: replayServer ?? (planId === undefined ? undefined : intent.planServer),
+    });
+}
+
+/** Validate the identity and binding returned by the owner before exposing capability links. */
+export function assertOwnedPlanShareResult(
+    result: SharedPlanReviewLink,
+    planId: PlanId,
+    expectedServer?: string,
+): void {
+    if (result.planId !== planId) throw new Error("The Plan owner returned a different Plan.");
+    const serverUrl = normalizePlanServerUrl(result.serverUrl);
+    if (expectedServer !== undefined) assertShareServerMatches(serverUrl, expectedServer);
+    for (const [url, role] of [
+        [result.reviewerUrl, REVIEWER_SCOPE],
+        [result.maintainerUrl, MAINTAINER_SCOPE],
+    ] as const) {
+        if (!url) continue;
+        try {
+            const parsed = parseCollaborationUrl(url);
+            if (parsed.serverUrl === serverUrl && parsed.spaceId === result.spaceId && parsed.role === role) continue;
+        } catch {
+            // The supplied URL is secret. Report only that its binding does not match.
+        }
+        throw new Error("The Plan owner returned a review link for a different binding.");
+    }
 }
 
 async function nameForPlanId(cwd: string, planId: PlanId): Promise<string> {

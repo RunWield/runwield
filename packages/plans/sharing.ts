@@ -2,10 +2,9 @@ import type { ProjectId } from "@runwield/projects";
 import type { PlanId } from "@runwield/plan-storage-format";
 import type { DecryptedReviewCommentPayload, SharedSpaceMetadata } from "./plan-server.ts";
 
-/** The admitted Project and the Plan Server chosen by the client. */
+/** The admitted Project whose owner publishes and synchronizes Plans. */
 export interface OpenPlanSharingOptions {
     projectId: ProjectId;
-    serverUrl: string;
 }
 
 /** The remote binding recorded by the Plan owner after sharing. */
@@ -60,12 +59,17 @@ export interface PullPlanFromLinkOptions {
     preferredName?: string;
 }
 
-/** Publish and synchronize shared Plans in the bound Project and Plan Server. */
+/** Choose a Plan Server for the initial share. */
+export interface SharePlanOptions {
+    serverUrl?: string;
+}
+
+/** Publish and synchronize shared Plans in the bound Project. */
 export interface PlanSharing {
-    /** Publish the Plan or return its existing binding on the selected server. */
-    share(planId: PlanId): Promise<SharedPlan>;
-    /** Synchronize the latest revision and review comments for an active shared Plan by its exact ID. */
+    /** Publish using the owner’s default or an override, or return the Plan’s existing share. */
+    share(planId: PlanId, options?: SharePlanOptions): Promise<SharedPlan>;
+    /** Synchronize an active shared Plan by its exact ID using its saved server. */
     pull(planId: PlanId): Promise<PulledPlanRevision>;
-    /** Synchronize or import a Plan from a maintainer link for the selected Plan Server. */
+    /** Synchronize or import a Plan from the server in its maintainer link. */
     pullFromLink(maintainerUrl: string, options?: PullPlanFromLinkOptions): Promise<PulledPlanRevision>;
 }

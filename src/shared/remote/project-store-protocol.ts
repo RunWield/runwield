@@ -5,6 +5,7 @@ import {
     PROJECT_STORE_MAX_BYTES,
     sameProjectStoreBinding,
     validateProjectStoreBinding,
+    type PlanShareReplayAssertion,
     type ProjectStoreBinding,
 } from "@runwield/plans/project-store-wire";
 import {
@@ -20,6 +21,8 @@ export const PROJECT_STORE_PLAN_REVISION_HEADER = "X-RunWield-Plan-Revision";
 export interface ProjectStoreRequest {
     binding: ProjectStoreBinding;
     command: ProjectStoreCommand;
+    /** A current caller can assert a server without changing the retained command digest. */
+    shareAssertion?: PlanShareReplayAssertion;
 }
 type ProjectStoreLifecycleMutation = Extract<
     ProjectStoreCommand,
@@ -49,10 +52,21 @@ function fields(value: ProjectStoreRequest, allowed: string[]) {
         throw new Error("Unsupported request fields.");
 }
 export function validateProjectStoreRequest(request: ProjectStoreRequest): void {
-    fields(request, ["binding", "command"]);
+    fields(request, ["binding", "command", ...(request?.shareAssertion !== undefined ? ["shareAssertion"] : [])]);
     validateProjectStoreBinding(request.binding);
-    const command = request.command;
+    const { command, shareAssertion } = request;
     if (!command) throw new Error("Invalid Plan identity.");
+    if (
+        shareAssertion !== undefined &&
+        (command.kind !== "collaboration" ||
+            command.intent?.action !== "share" ||
+            !plans.identity.isValid(shareAssertion?.planId) ||
+            (command.planId !== undefined && command.planId !== shareAssertion.planId) ||
+            typeof shareAssertion.serverUrl !== "string" ||
+            !shareAssertion.serverUrl ||
+            Object.keys(shareAssertion).length !== 2)
+    )
+        throw new Error("Invalid managed Plan share assertion.");
     if ("planId" in command) {
         const durablePlanId =
             command.kind === "list-history" ||
@@ -217,8 +231,8 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         } else if (
             intent?.action !== "pull" ||
             intent.options?.target !== planId ||
-            typeof intent.options.planServer !== "string" ||
-            !intent.options.planServer
+            (intent.options.planServer !== undefined &&
+                (typeof intent.options.planServer !== "string" || !intent.options.planServer))
         ) {
             throw new Error("Invalid managed Plan pull intent.");
         }

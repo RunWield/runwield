@@ -49,6 +49,18 @@ import { packageFixture, startDriver } from "../shared/testing/plan-package-fixt
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
+async function withOwnerPlanServer<Result>(serverUrl: string, run: () => Promise<Result>): Promise<Result> {
+    const { getCustomSetting, PLAN_SERVER_URL_SETTING_KEY, setCustomSetting, setDefaultPlanServerUrl } =
+        await import("../shared/settings.ts");
+    const previous = getCustomSetting(PLAN_SERVER_URL_SETTING_KEY, "global");
+    await setDefaultPlanServerUrl(serverUrl, "global");
+    try {
+        return await run();
+    } finally {
+        await setCustomSetting(PLAN_SERVER_URL_SETTING_KEY, previous, "global");
+    }
+}
+
 test("a lost receipt is reconciled before a later local edit and original retries preserve that edit", async () => {
     const fixture = await packageFixture();
     try {
@@ -2306,7 +2318,7 @@ test("managed pull rejects divergent legacy server hints and recovers a matching
                     equal(downloads, beforeImport);
                     equal(wrongServerRequests, 0);
 
-                    const options = { planServer: serverUrl, maintainerUrl, preferredName: "link-import" };
+                    const options = { defaultPlanServer: wrongServerUrl, maintainerUrl, preferredName: "link-import" };
                     const interrupted = await fixture.runRaw("managed-pull-link", proxy.port, options);
                     equal(interrupted.code, 1);
                     equal(attempts.length, 1, new TextDecoder().decode(interrupted.stderr));
@@ -2336,6 +2348,17 @@ test("managed pull rejects divergent legacy server hints and recovers a matching
                     ok(readsAtRefresh > readsAtCommit);
                     deepEqual(await client.execute(command), pulled);
                     equal(downloads, readsAtRefresh);
+                    const exact: PulledPlanRevision = JSON.parse(
+                        await fixture.run("managed-pull-desktop", proxy.port, {
+                            defaultPlanServer: wrongServerUrl,
+                            planId,
+                        }),
+                    );
+                    equal(exact.planId, planId);
+                    equal(exact.spaceId, spaceId);
+                    equal(exact.serverUrl, serverUrl);
+                    equal(exact.action, "up-to-date");
+                    ok(downloads > readsAtRefresh);
                     equal(wrongServerRequests, 0);
                 } finally {
                     wrongServer.stop(true);
@@ -2419,7 +2442,7 @@ for (const preferredName of ["link-import", undefined]) {
                 });
                 try {
                     await fixture.run("managed-author");
-                    const options = { planServer: serverUrl, maintainerUrl, preferredName };
+                    const options = { maintainerUrl, preferredName };
                     const store = getGlobalSecretStoreLocation();
                     const key = secretRecordKey(planId, spaceId);
                     const lock = collaborationSecretStoreLockPath(store.path);
@@ -2576,18 +2599,36 @@ test("Desktop resumes a managed CLI share from a linked checkout after losing th
 
                 const alternateRequests: string[] = [];
                 const resumed = await withCollaborationServer(
-                    async ({ adapter: alternate, serverUrl: alternateUrl }) => {
-                        const options = { planServer: alternateUrl, planId, cwd: linked };
-                        const second = await f.runRaw("managed-share-desktop", proxy.port, options);
-                        equal(second.code, 1, new TextDecoder().decode(second.stderr));
-                        ok(lostLinksReply);
-                        deepEqual(lostLinksReply.result, result);
-                        deepEqual(requests.slice(1), [requests[0]]);
-                        deepEqual(linkRequests, [command.operationId]);
-                        const retry: SharedPlan = JSON.parse(await f.run("managed-share-desktop", proxy.port, options));
-                        deepEqual(alternate.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
-                        return retry;
-                    },
+                    ({ adapter: alternate, serverUrl: alternateUrl }) =>
+                        withOwnerPlanServer(alternateUrl, async () => {
+                            const options = { planId, cwd: linked };
+                            const conflicted = await f.runRaw("managed-share-desktop", proxy.port, {
+                                ...options,
+                                planServer: alternateUrl,
+                            });
+                            const conflictError = new TextDecoder().decode(conflicted.stderr);
+                            equal(conflicted.code, 1, conflictError);
+                            ok(conflictError.includes("different Plan Server"), conflictError);
+                            deepEqual(requests.slice(1), [
+                                { ...requests[0], shareAssertion: { planId, serverUrl: alternateUrl } },
+                            ]);
+                            deepEqual(linkRequests, []);
+
+                            const second = await f.runRaw("managed-share-desktop", proxy.port, options);
+                            equal(second.code, 1, new TextDecoder().decode(second.stderr));
+                            ok(lostLinksReply);
+                            deepEqual(lostLinksReply.result, result);
+                            deepEqual(requests.slice(2), [requests[0]]);
+                            deepEqual(linkRequests, [command.operationId]);
+                            const retry: SharedPlan = JSON.parse(
+                                await f.run("managed-share-desktop", proxy.port, {
+                                    ...options,
+                                    planServer: serverUrl + "/",
+                                }),
+                            );
+                            deepEqual(alternate.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
+                            return retry;
+                        }),
                     (request, serve) => {
                         alternateRequests.push(request.method);
                         return serve(request);
@@ -2601,12 +2642,82 @@ test("Desktop resumes a managed CLI share from a linked checkout after losing th
                     maintainerUrl: original.maintainerUrl,
                 });
                 deepEqual(alternateRequests, []);
-                deepEqual(requests.slice(1), [requests[0], requests[0]]);
+                deepEqual(requests.slice(2), [requests[0], { ...requests[0], shareAssertion: { planId, serverUrl } }]);
                 deepEqual(linkRequests, [command.operationId, command.operationId]);
                 deepEqual(readSpaces(), [original.spaceId]);
             } finally {
                 proxy.stop(true);
                 await f.cleanup();
+            }
+        }),
+    );
+});
+
+test("Desktop preserves the server of a managed CLI share interrupted before reaching the owner", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    await withProcessGlobalTestLock(() =>
+        withCollaborationServer(async ({ adapter, serverUrl }) => {
+            const fixture = await composedRemoteFixture();
+            const requests: ProjectStoreRequest[] = [];
+            const proxy = Bun.serve({
+                port: 0,
+                hostname: "127.0.0.1",
+                async fetch(request) {
+                    const path = new URL(request.url).pathname;
+                    const upstream = new Request(new URL(path, fixture.endpoint), request);
+                    if (path === "/project-store") {
+                        const payload: ProjectStoreRequest = await upstream.clone().json();
+                        if (payload.command.kind === "collaboration" && payload.command.intent.action === "share") {
+                            requests.push(payload);
+                            if (requests.length === 1) return new Response(null, { status: 503 });
+                        }
+                    }
+                    return await fetch(upstream);
+                },
+            });
+            try {
+                const planId = await fixture.run("managed-author");
+                const first = await fixture.runRaw("managed-share", proxy.port, { planServer: serverUrl });
+                equal(first.code, 1, new TextDecoder().decode(first.stderr));
+                equal(requests.length, 1);
+                const [original] = requests;
+                ok(original.command.kind === "collaboration" && original.command.intent.action === "share");
+                equal(original.command.intent.options.planServer, serverUrl);
+
+                let alternateRequests = 0;
+                await withCollaborationServer(
+                    async ({ adapter: alternate, serverUrl: alternateUrl }) => {
+                        const conflicting = await fixture.runRaw("managed-share-desktop", proxy.port, {
+                            planId,
+                            planServer: alternateUrl,
+                        });
+                        const diagnostic = new TextDecoder().decode(conflicting.stderr);
+                        equal(conflicting.code, 1, diagnostic);
+                        ok(diagnostic.includes("different Plan Server"), diagnostic);
+                        deepEqual(requests[1], { ...original, shareAssertion: { planId, serverUrl: alternateUrl } });
+                        deepEqual(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
+                        deepEqual(alternate.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
+                    },
+                    (request, serve) => {
+                        alternateRequests++;
+                        return serve(request);
+                    },
+                );
+                equal(alternateRequests, 0);
+
+                const resumed: SharedPlan = JSON.parse(
+                    await fixture.run("managed-share-desktop", proxy.port, { planId }),
+                );
+                equal(resumed.planId, planId);
+                equal(resumed.serverUrl, serverUrl);
+                deepEqual(requests.slice(2), [original]);
+                deepEqual(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), [
+                    { id: resumed.spaceId },
+                ]);
+            } finally {
+                proxy.stop(true);
+                await fixture.cleanup();
             }
         }),
     );
@@ -2723,68 +2834,90 @@ test("managed sharing resumes after a server upgrade and settles a tombstone acr
         let dropOwnerReply = false;
         const serverRequests: string[] = [];
         await withCollaborationServer(
-            async ({ adapter, serverUrl }) => {
-                const f = await composedRemoteFixture();
-                const ownerOperations: string[] = [];
-                const proxy = observeOwnerResponse(f.endpoint, (_kind, response, _id, { command }) => {
-                    if (command.kind === "collaboration" && command.intent.action === "share") {
-                        ownerOperations.push(command.operationId);
-                        if (dropOwnerReply && response.ok) {
-                            dropOwnerReply = false;
-                            return new Response("Owner receipt lost", { status: 503 });
+            ({ adapter, serverUrl }) =>
+                withOwnerPlanServer(serverUrl, async () => {
+                    const f = await composedRemoteFixture();
+                    const ownerOperations: string[] = [];
+                    const proxy = observeOwnerResponse(f.endpoint, (_kind, response, _id, { command }) => {
+                        if (command.kind === "collaboration" && command.intent.action === "share") {
+                            ownerOperations.push(command.operationId);
+                            if (dropOwnerReply && response.ok) {
+                                dropOwnerReply = false;
+                                return new Response("Owner receipt lost", { status: 503 });
+                            }
                         }
-                    }
-                    return response;
-                });
-                try {
-                    const planId = await f.run("managed-author");
-                    const options = { planServer: serverUrl, planId };
-                    const retry = () => f.runRaw("managed-share-desktop", proxy.port, options);
-                    const old = await retry();
-                    equal(old.code, 1);
-                    ok(new TextDecoder().decode(old.stderr).includes("Upgrade it and retry"));
-                    deepEqual(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
-
-                    upgraded = true;
-                    const lost = await retry();
-                    equal(lost.code, 1);
-                    const original = adapter.database.handle.prepare("SELECT id FROM shared_spaces").get() as {
-                        id: string;
-                    } | null;
-                    ok(original);
-                    adapter.deleteSharedSpace(original.id);
-                    dropOwnerReply = true;
-                    const lostTombstone = await retry();
-                    equal(lostTombstone.code, 1);
-                    ok(new TextDecoder().decode(lostTombstone.stderr).includes("503"));
-                    const tombstone = await retry();
-                    equal(tombstone.code, 1);
-                    ok(new TextDecoder().decode(tombstone.stderr).includes("previous share attempt was removed"));
-                    deepEqual(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
-                    deepEqual(ownerOperations, Array(4).fill(ownerOperations[0]));
-                    deepEqual(serverRequests, Array(3).fill(serverRequests[0]));
-
-                    const tombstoneOperationId = ownerOperations[0];
-                    ok(tombstoneOperationId);
-                    const { client } = await connectAuthoringOwner(f);
-                    const { result } = await client.execute({
-                        kind: "read-collaboration-result",
-                        operationId: tombstoneOperationId,
+                        return response;
                     });
-                    deepEqual(result, { collaborationResult: { action: "share-gone", value: { planId } } });
+                    try {
+                        const planId = await f.run("managed-author");
+                        const options = { planId };
+                        const retry = () => f.runRaw("managed-share-desktop", proxy.port, options);
+                        const old = await retry();
+                        equal(old.code, 1);
+                        ok(new TextDecoder().decode(old.stderr).includes("Upgrade it and retry"));
+                        deepEqual(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
 
-                    const shared: SharedPlan = JSON.parse(await f.run("managed-share-desktop", proxy.port, options));
-                    ok(shared.spaceId !== original.id);
-                    ok(ownerOperations[4] !== ownerOperations[0]);
-                    ok(serverRequests[3] !== serverRequests[0]);
-                    deepEqual(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), [
-                        { id: shared.spaceId },
-                    ]);
-                } finally {
-                    proxy.stop(true);
-                    await f.cleanup();
-                }
-            },
+                        upgraded = true;
+                        const lost = await retry();
+                        equal(lost.code, 1);
+                        const original = adapter.database.handle.prepare("SELECT id FROM shared_spaces").get() as {
+                            id: string;
+                        } | null;
+                        ok(original);
+                        const pendingRequests = serverRequests.length;
+                        let alternateRequests = 0;
+                        await withCollaborationServer(
+                            async ({ serverUrl: alternateUrl }) => {
+                                const conflict = await f.runRaw("managed-share-desktop", proxy.port, {
+                                    ...options,
+                                    planServer: alternateUrl,
+                                });
+                                const conflictError = new TextDecoder().decode(conflict.stderr);
+                                equal(conflict.code, 1, conflictError);
+                                ok(conflictError.includes("different Plan Server"), conflictError);
+                            },
+                            (request, serve) => {
+                                alternateRequests++;
+                                return serve(request);
+                            },
+                        );
+                        equal(alternateRequests, 0);
+                        equal(serverRequests.length, pendingRequests);
+                        adapter.deleteSharedSpace(original.id);
+                        dropOwnerReply = true;
+                        const lostTombstone = await retry();
+                        equal(lostTombstone.code, 1);
+                        ok(new TextDecoder().decode(lostTombstone.stderr).includes("503"));
+                        const tombstone = await retry();
+                        equal(tombstone.code, 1);
+                        ok(new TextDecoder().decode(tombstone.stderr).includes("previous share attempt was removed"));
+                        deepEqual(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
+                        deepEqual(ownerOperations, Array(5).fill(ownerOperations[0]));
+                        deepEqual(serverRequests, Array(3).fill(serverRequests[0]));
+
+                        const tombstoneOperationId = ownerOperations[0];
+                        ok(tombstoneOperationId);
+                        const { client } = await connectAuthoringOwner(f);
+                        const { result } = await client.execute({
+                            kind: "read-collaboration-result",
+                            operationId: tombstoneOperationId,
+                        });
+                        deepEqual(result, { collaborationResult: { action: "share-gone", value: { planId } } });
+
+                        const shared: SharedPlan = JSON.parse(
+                            await f.run("managed-share-desktop", proxy.port, options),
+                        );
+                        ok(shared.spaceId !== original.id);
+                        ok(ownerOperations[5] !== ownerOperations[0]);
+                        ok(serverRequests[3] !== serverRequests[0]);
+                        deepEqual(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), [
+                            { id: shared.spaceId },
+                        ]);
+                    } finally {
+                        proxy.stop(true);
+                        await f.cleanup();
+                    }
+                }),
             async (request, serve) => {
                 equal(new URL(request.url).pathname, "/api/spaces/replay");
                 const requestId = request.headers.get("Idempotency-Key");
@@ -3128,7 +3261,7 @@ test("managed legacy share retries use retained owner evidence and refuse a reus
                     await mkdir(dirname(effect), { recursive: true });
                     await writeFile(effect, JSON.stringify({ started: true }));
                     const uncertain = await f.runRaw("managed-share-desktop", proxy.port, {
-                        planServer: serverUrl,
+                        defaultPlanServer: serverUrl,
                         planId: originalId,
                     });
                     equal(uncertain.code, 1);
@@ -3152,7 +3285,10 @@ test("managed legacy share retries use retained owner evidence and refuse a reus
                     await renamePlanPackage(owner, originalId, saved.metadata.revision, "relabelled-after-sharing");
                     await create("renamed-original");
                     const resumed: SharedPlan = JSON.parse(
-                        await f.run("managed-share-desktop", proxy.port, { planServer: serverUrl, planId: originalId }),
+                        await f.run("managed-share-desktop", proxy.port, {
+                            defaultPlanServer: serverUrl,
+                            planId: originalId,
+                        }),
                     );
                     deepEqual(replays.at(-1), { binding, command: verified.command });
                     equal(resumed.serverUrl, privateUrl);

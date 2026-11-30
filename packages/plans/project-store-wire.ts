@@ -1,3 +1,4 @@
+import type { PlanId } from "@runwield/plan-storage-format";
 import { isProjectId, type ProjectId } from "@runwield/projects";
 import { isNonterminalWorktreeStatus, type WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import type { CreateProjectPlan, PlanAuthoringInput, ReviseProjectPlan } from "./store.ts";
@@ -137,6 +138,19 @@ export type ManagedPlanStoreRequest =
     | { route: "/project-store"; body: string; retainReviewAnswer?: true };
 
 export const PROJECT_STORE_REVIEW_ANSWER_HEADER = "X-RunWield-Retain-Review-Answer";
+
+/** Assert a Plan Server during replay without changing the original operation digest. */
+export interface PlanShareReplayAssertion {
+    planId: PlanId;
+    serverUrl: string;
+}
+
+/** A replay selected a different server from the retained share. */
+export class PlanShareServerMismatchError extends Error {
+    constructor() {
+        super("This Plan has a share on a different Plan Server.");
+    }
+}
 
 /** Send a Plan store request with the host's authentication and connection lifetime. */
 export type RequestManagedPlanStore = (request: ManagedPlanStoreRequest, signal?: AbortSignal) => Promise<Response>;

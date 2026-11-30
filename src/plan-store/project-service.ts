@@ -3,6 +3,7 @@ import type {
     LegacyManagedPlanAuthoring,
     ManagedPlanCreation,
     ManagedPlanRevision,
+    PlanShareReplayAssertion,
     ProjectStoreBinding,
 } from "@runwield/plans/project-store-wire";
 import { ProjectStorePreconditionError } from "@runwield/plans/project-store-wire";
@@ -328,6 +329,10 @@ export interface ProjectStoreUnsharePreview {
 }
 export interface ProjectStoreUnsharePreviewResult {
     unsharePreview: import("./collaboration/unshare.ts").UnsharePreview;
+}
+interface ExecuteProjectStoreOptions {
+    retainReviewAnswer?: boolean;
+    shareAssertion?: PlanShareReplayAssertion;
 }
 export interface ProjectStoreCollaborationCommand {
     kind: "collaboration";
@@ -866,18 +871,16 @@ export class PreparedProjectStore {
         };
         return this.homeOwner ? await projects.home.withOwner(this.homeOwner, author) : await author();
     }
-    async execute(
-        command: ProjectStoreCommand,
-        options?: { retainReviewAnswer?: boolean },
-    ): Promise<ProjectStoreReply> {
-        const execute = () => this.executeAdmitted(command, options?.retainReviewAnswer === true);
+    async execute(command: ProjectStoreCommand, options?: ExecuteProjectStoreOptions): Promise<ProjectStoreReply> {
+        const execute = () => this.executeAdmitted(command, options);
         const run = () => (this.homeOwner ? projects.home.withOwner(this.homeOwner, execute) : execute());
         return this.execution ? await withPackageExecutionHost(this.execution, run) : await run();
     }
     private async executeAdmitted(
         command: ProjectStoreCommand,
-        retainReviewAnswer: boolean,
+        options?: ExecuteProjectStoreOptions,
     ): Promise<ProjectStoreReply> {
+        const { retainReviewAnswer, shareAssertion } = options ?? {};
         const owner = this.owner();
         const directory = planOperationReceiptDirectory(owner);
         if (command.kind === "lookup-review-decision") {
@@ -1058,14 +1061,29 @@ export class PreparedProjectStore {
                     };
                 }
                 if (command.kind === "collaboration")
-                    return await withPlanPackageCatalogDiscovery(owner, () =>
-                        runReceiptedOperation(
+                    return await withPlanPackageCatalogDiscovery(owner, async () => {
+                        const receipts = await import("@runwield/plans/collaboration-operation-receipts");
+                        if (shareAssertion) {
+                            // The receipt runner returns completed operations without entering recovery.
+                            const completed = receipts.inspectCollaborationOperationResult(
+                                directory,
+                                command.operationId,
+                            );
+                            if (completed?.action === "share") {
+                                const { assertOwnedPlanShareResult } = await import("./collaboration/sharing.ts");
+                                assertOwnedPlanShareResult(
+                                    completed.value,
+                                    shareAssertion.planId,
+                                    shareAssertion.serverUrl,
+                                );
+                            }
+                        }
+                        return await runReceiptedOperation(
                             directory,
                             command.operationId,
                             operationDigest(JSON.stringify({ binding: this.binding, command })),
                             owner.projectId,
                             async (recovering) => {
-                                const receipts = await import("@runwield/plans/collaboration-operation-receipts");
                                 if (recovering) {
                                     const retained = receipts.inspectCollaborationOperationResult(
                                         directory,
@@ -1083,10 +1101,30 @@ export class PreparedProjectStore {
                                                 command.planId,
                                             );
                                         }
-                                        if (retained.action === "share" || retained.action === "share-gone") {
+                                        if (command.intent.action === "share") {
+                                            if (retained.action !== "share" && retained.action !== "share-gone")
+                                                throw new Error("Collaboration action changed.");
                                             const { planId } = retained.value;
                                             if (!plans.identity.isValid(planId))
                                                 throw new Error("Plan sharing requires a durable Plan ID.");
+                                            const expected =
+                                                command.planId ??
+                                                command.intent.options.planId ??
+                                                shareAssertion?.planId;
+                                            if (expected !== undefined && expected !== planId)
+                                                throw new Error("The Plan owner returned a different Plan.");
+                                            if (retained.action === "share") {
+                                                const { assertOwnedPlanShareResult } =
+                                                    await import("./collaboration/sharing.ts");
+                                                assertOwnedPlanShareResult(
+                                                    retained.value,
+                                                    planId,
+                                                    shareAssertion?.serverUrl ??
+                                                        (command.intent.options.planId === undefined
+                                                            ? undefined
+                                                            : command.intent.options.planServer),
+                                                );
+                                            }
                                             const receipt =
                                                 retained.action === "share-gone"
                                                     ? { requestId: retained.requestId }
@@ -1100,7 +1138,14 @@ export class PreparedProjectStore {
                                     }
                                     const recovered = await (
                                         await import("./collaboration/operation-state.ts")
-                                    ).recoverCollaborationMutation(this.cwd, directory, command.operationId);
+                                    ).recoverCollaborationMutation(
+                                        this.cwd,
+                                        directory,
+                                        command.operationId,
+                                        command.intent,
+                                        command.planId ?? shareAssertion?.planId,
+                                        shareAssertion?.serverUrl,
+                                    );
                                     if (recovered) return { revision: operationDigest(JSON.stringify(recovered)) };
                                     if (receipts.collaborationNetworkEffectBlocksRetry(directory, command.operationId))
                                         throw new Error(
@@ -1109,7 +1154,12 @@ export class PreparedProjectStore {
                                 }
                                 const operations = await import("./collaboration/operations.ts");
                                 const result = await operations
-                                    .executeCollaborationIntent(this.cwd, command.intent, command.planId)
+                                    .executeCollaborationIntent(
+                                        this.cwd,
+                                        command.intent,
+                                        command.planId ?? shareAssertion?.planId,
+                                        shareAssertion?.serverUrl,
+                                    )
                                     .catch((error) => {
                                         if (error instanceof SharedSpaceGoneError) {
                                             const gone = receipts.inspectCollaborationOperationResult(
@@ -1121,6 +1171,7 @@ export class PreparedProjectStore {
                                         if (
                                             command.intent.action === "share" &&
                                             command.planId !== undefined &&
+                                            !shareAssertion &&
                                             !receipts.collaborationNetworkEffectStarted(directory, command.operationId)
                                         )
                                             throw new ProjectStorePreconditionError(
@@ -1132,8 +1183,8 @@ export class PreparedProjectStore {
                                 return { revision: operationDigest(JSON.stringify(result)) };
                             },
                             true,
-                        ),
-                    );
+                        );
+                    });
                 if (
                     command.kind === "create-plan" ||
                     command.kind === "revise-plan" ||

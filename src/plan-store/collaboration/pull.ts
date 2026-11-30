@@ -146,7 +146,7 @@ export function assertOwnedPlanPullResult(
     if (
         !planId ||
         (result.planId !== undefined && result.planId !== planId) ||
-        (expectedPlanId && expectedPlanId !== planId)
+        (expectedPlanId && (expectedPlanId !== planId || options.target !== expectedPlanId))
     )
         throw new Error("The Plan owner returned a different Plan.");
     const serverUrl = normalizePlanServerUrl(result.serverUrl);
@@ -160,7 +160,11 @@ export function assertOwnedPlanPullResult(
     if (link) assertPullServerMatches(link.serverUrl, serverUrl);
     else if (options.target !== planId && options.target !== result.planName)
         throw new Error("The Plan owner returned a different Plan.");
-    if (result.spaceId !== result.attrs.collaborationSpaceId || (link && result.spaceId !== link.spaceId))
+    if (
+        !result.spaceId ||
+        result.spaceId !== result.attrs.collaborationSpaceId ||
+        (link && result.spaceId !== link.spaceId)
+    )
         throw new Error("The Plan owner returned a different Shared Space.");
     return planId;
 }

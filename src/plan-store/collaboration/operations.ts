@@ -15,11 +15,14 @@ export async function executeCollaborationIntent(
     cwd: string,
     intent: CollaborationIntent,
     expectedPlanId?: PlanId,
+    replayShareServer?: string,
 ): Promise<CollaborationResult> {
     if (intent.action === "share")
         return {
             action: "share",
-            value: await (await import("./sharing.ts")).executeOwnedPlanShare(cwd, intent.options, expectedPlanId),
+            value: await (
+                await import("./sharing.ts")
+            ).executeOwnedPlanShare(cwd, intent.options, expectedPlanId, replayShareServer),
         };
     if (intent.action === "push")
         return {

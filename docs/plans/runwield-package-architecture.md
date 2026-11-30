@@ -318,11 +318,13 @@ PostgreSQL remains a future driver. [Store operations](../../src/plan-store/inde
 
 ### Plan sharing
 
-The personal host exposes `openPlanSharing({ projectId, serverUrl })`. Its `share(planId)` method publishes an active
-Plan. Its `pull(planId)` method refreshes a shared Plan by durable identity. Both address the selected Project.
-`pullFromLink(maintainerUrl, { preferredName? })` imports a Plan on first use or refreshes the matching local
-binding. A caller can choose a local name on first import. Both pull methods return the local Plan identity, synced
-revision, and review comments. The CLI also accepts Plan names and starts Planner or Architect after a pull.
+The personal host exposes `openPlanSharing({ projectId })`. `share(planId, { serverUrl? })` publishes an active Plan.
+The owner chooses the configured default or uses the caller’s override for the first share. Existing shares and
+pending share attempts keep their original server. An explicit override must match that server.
+`pull(planId)` refreshes a shared Plan by exact identity using its saved server and Shared Space.
+`pullFromLink(maintainerUrl, { preferredName? })` uses the link’s server and Shared Space to import a Plan or refresh
+the matching local binding. A caller can choose a local name on first import. Both pull methods return the local
+Plan identity, synced revision, and review comments. The CLI also accepts Plan names and starts Planner or Architect after a pull.
 Desktop can use the result directly. The Projects and SSH bindings still run
 in the host alongside the Plan store opener. Plans owns the portable connection, encryption, and link protocol.
 The Plan store records the remote space and revision. Plans owns the shared write lock and its redacted errors.

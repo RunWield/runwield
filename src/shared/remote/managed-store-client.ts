@@ -920,7 +920,6 @@ async function executeManagedFixture() {
         const collaborationOptions = { cwd: input.cwd, target: "managed-epic/slice", projectSecrets: true };
         const sharing = openPlanSharing({
             projectId: inspectedIdentity.identity.projectId,
-            serverUrl: input.collaborationUrl,
         });
         const publicPull = await sharing.pull(childId);
         if (
@@ -1053,8 +1052,7 @@ async function executeManagedFixture() {
             throw new Error("Managed unshare did not clear owner metadata and secrets.");
         const reopenedShare = await openPlanSharing({
             projectId: inspectedIdentity.identity.projectId,
-            serverUrl: input.collaborationUrl,
-        }).share(childId);
+        }).share(childId, { serverUrl: input.collaborationUrl });
         if (
             !reopenedShare.links?.reviewerUrl ||
             reopenedShare.planId !== childId ||

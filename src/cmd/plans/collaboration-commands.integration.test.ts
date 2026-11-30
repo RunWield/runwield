@@ -53,7 +53,12 @@ import {
     writeSecretStore,
 } from "../../shared/collaboration/secrets.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { getDefaultPlanServerUrl, setDefaultPlanServerUrl } from "../../shared/settings.ts";
+import {
+    getDefaultPlanServerUrl,
+    PLAN_SERVER_URL_SETTING_KEY,
+    setCustomSetting,
+    setDefaultPlanServerUrl,
+} from "../../shared/settings.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { withCollaborationServer, type CollaborationServerFixture } from "./collaboration-command-test-fixture.ts";
 import { pullPlanForRevision, runPlansPullCommand } from "./pull.ts";
@@ -278,63 +283,148 @@ test("plans pull uses the maintainer link and then the saved Plan Server after t
     });
 });
 
-test("the Plan sharing opener binds the selected Project, durable Plan ID, and Plan Server", async () => {
-    const { packageFixture, create, read } = await import("../../shared/testing/plan-package-fixture.ts");
-    const fixture = await packageFixture();
-    const foreign = await packageFixture();
-    try {
-        await create(fixture.identity);
-        await create(fixture.identity, { planId: "name-collision", name: "plan-one" });
-        await create(foreign.identity, { planId: "foreign-id" });
-        const registry = projects.registrations.open();
+test("the Project sharing opener selects the server on publication and keeps the saved share", async () => {
+    await withRuntimeCommandFixture("collaboration-opener-default-", async () => {
+        const { packageFixture, create, read } = await import("../../shared/testing/plan-package-fixture.ts");
+        const fixture = await packageFixture();
+        const foreign = await packageFixture();
         try {
-            registry.register({ root: fixture.root, displayName: "Plan sharing fixture" });
-            registry.register({ root: foreign.root, displayName: "Foreign Plan fixture" });
+            await create(fixture.identity);
+            await create(fixture.identity, { planId: "name-collision", name: "plan-one" });
+            await create(fixture.identity, { planId: "override-id", name: "share-with-override" });
+            await create(fixture.identity, { planId: "latest-default-id", name: "share-with-latest-default" });
+            await create(foreign.identity, { planId: "foreign-id" });
+            const registry = projects.registrations.open();
+            try {
+                registry.register({ root: fixture.root, displayName: "Plan sharing fixture" });
+                registry.register({ root: foreign.root, displayName: "Foreign Plan fixture" });
+            } finally {
+                registry.close();
+            }
+            let originalRequests = 0;
+            let alternateRequests = 0;
+            await withCollaborationServer(
+                async ({ adapter: original, serverUrl }) => {
+                    await withCollaborationServer(
+                        async ({ adapter: alternate, serverUrl: alternateUrl }) => {
+                            await setDefaultPlanServerUrl(alternateUrl, "global");
+                            await setCustomSetting(PLAN_SERVER_URL_SETTING_KEY, serverUrl, "project", fixture.root);
+                            assertEquals(getDefaultPlanServerUrl(), alternateUrl);
+
+                            const sharing = openPlanSharing({ projectId: fixture.identity.projectId });
+                            const planId = plans.identity.parse("plan-one")!;
+                            for (const id of ["one", "foreign-id"]) {
+                                await assertRejects(
+                                    () => sharing.share(plans.identity.parse(id)!),
+                                    Error,
+                                    "Plan not found",
+                                );
+                            }
+                            assertEquals(originalRequests, 0);
+                            assertEquals(alternateRequests, 0);
+
+                            const shared = await sharing.share(planId);
+                            assertEquals(shared.planId, planId);
+                            assertEquals(shared.serverUrl, serverUrl);
+                            assertEquals(shared.revision, 1);
+                            assert(shared.links);
+                            assertEquals(parseCollaborationUrl(shared.links.reviewerUrl).spaceId, shared.spaceId);
+                            assertEquals(
+                                (await read(fixture.identity)).metadata.controller.collaborationSpaceId,
+                                shared.spaceId,
+                            );
+                            assertEquals(alternateRequests, 0);
+
+                            const overridden = await sharing.share(plans.identity.parse("override-id")!, {
+                                serverUrl: alternateUrl + "/",
+                            });
+                            assertEquals(overridden.serverUrl, alternateUrl);
+                            assertEquals(
+                                (await read(fixture.identity, "override-id")).metadata.controller
+                                    .collaborationServerUrl,
+                                alternateUrl,
+                            );
+
+                            await setCustomSetting(PLAN_SERVER_URL_SETTING_KEY, alternateUrl, "project", fixture.root);
+                            const latestDefault = await sharing.share(plans.identity.parse("latest-default-id")!);
+                            assertEquals(latestDefault.serverUrl, alternateUrl);
+                            assertEquals(
+                                (await read(fixture.identity, "latest-default-id")).metadata.controller
+                                    .collaborationServerUrl,
+                                alternateUrl,
+                            );
+
+                            const reopened = openPlanSharing({ projectId: fixture.identity.projectId });
+                            const beforeReopen = [originalRequests, alternateRequests];
+                            const repeated = await reopened.share(planId);
+                            assertEquals(repeated.planId, shared.planId);
+                            assertEquals(repeated.serverUrl, shared.serverUrl);
+                            assertEquals(repeated.spaceId, shared.spaceId);
+                            assertEquals(repeated.revision, shared.revision);
+                            assertEquals(repeated.links, shared.links);
+                            await assertRejects(
+                                () => reopened.share(planId, { serverUrl: alternateUrl }),
+                                Error,
+                                "different Plan Server",
+                            );
+                            assertEquals([originalRequests, alternateRequests], beforeReopen);
+
+                            await assertRejects(
+                                () => pullPlanForRevision({ cwd: fixture.root, target: "plan-one" }),
+                                Error,
+                                "Multiple Plans matched",
+                            );
+                            const pulled = await reopened.pull(planId);
+                            assertEquals(pulled.planName, "one");
+                            assertEquals(pulled.planId, planId);
+                            assertEquals(pulled.serverUrl, serverUrl);
+                            assertEquals(pulled.spaceId, shared.spaceId);
+                            assertEquals(pulled.revision, 1);
+                            assertEquals(pulled.action, "up-to-date");
+                            assert(originalRequests > beforeReopen[0]);
+                            assertEquals(alternateRequests, beforeReopen[1]);
+                            assertEquals(
+                                (await read(fixture.identity, "name-collision")).metadata.controller
+                                    .collaborationSpaceId,
+                                undefined,
+                            );
+                            for (const id of ["one", "foreign-id"]) {
+                                await assertRejects(
+                                    () => reopened.pull(plans.identity.parse(id)!),
+                                    Error,
+                                    "Plan not found",
+                                );
+                            }
+                            const sharedSpaces = "SELECT id FROM shared_spaces";
+                            assertEquals(original.database.handle.prepare(sharedSpaces).all(), [
+                                { id: shared.spaceId },
+                            ]);
+                            assertEquals(
+                                new Set(
+                                    alternate.database.handle
+                                        .prepare(sharedSpaces)
+                                        .all()
+                                        .map(({ id }) => id),
+                                ),
+                                new Set([overridden.spaceId, latestDefault.spaceId]),
+                            );
+                        },
+                        (request, serve) => {
+                            alternateRequests++;
+                            return serve(request);
+                        },
+                    );
+                },
+                (request, serve) => {
+                    originalRequests++;
+                    return serve(request);
+                },
+            );
         } finally {
-            registry.close();
+            await foreign.cleanup();
+            await fixture.cleanup();
         }
-        await withCollaborationServer(async ({ adapter, serverUrl }) => {
-            const sharing = openPlanSharing({ projectId: fixture.identity.projectId, serverUrl: serverUrl + "/" });
-            const planId = plans.identity.parse("plan-one")!;
-            await assertRejects(() => sharing.share(plans.identity.parse("one")!), Error, "Plan not found");
-            await assertRejects(() => sharing.share(plans.identity.parse("foreign-id")!), Error, "Plan not found");
-            const shared = await sharing.share(planId);
-            assertEquals(shared.planId, planId);
-            assertEquals(shared.serverUrl, serverUrl);
-            assertEquals(shared.revision, 1);
-            assert(shared.links);
-            assertEquals(parseCollaborationUrl(shared.links.reviewerUrl).spaceId, shared.spaceId);
-            assertEquals((await read(fixture.identity)).metadata.controller.collaborationSpaceId, shared.spaceId);
-            const repeated = await sharing.share(planId);
-            assertEquals(repeated.spaceId, shared.spaceId);
-            assertEquals(repeated.links, shared.links);
-            await assertRejects(
-                () => pullPlanForRevision({ cwd: fixture.root, target: "plan-one" }),
-                Error,
-                "Multiple Plans matched",
-            );
-            const pulled = await sharing.pull(planId);
-            assertEquals(pulled.planName, "one");
-            assertEquals(pulled.planId, planId);
-            assertEquals(pulled.spaceId, shared.spaceId);
-            assertEquals(pulled.revision, 1);
-            assertEquals(pulled.action, "up-to-date");
-            assertEquals(
-                (await read(fixture.identity, "name-collision")).metadata.controller.collaborationSpaceId,
-                undefined,
-            );
-            await assertRejects(() => sharing.pull(plans.identity.parse("one")!), Error, "Plan not found");
-            await assertRejects(() => sharing.pull(plans.identity.parse("foreign-id")!), Error, "Plan not found");
-            const other = openPlanSharing({ projectId: fixture.identity.projectId, serverUrl: serverUrl + "/other" });
-            await assertRejects(() => other.share(planId), Error, "already shared");
-            assertEquals(adapter.database.handle.prepare("SELECT COUNT(*) AS count FROM shared_spaces").get(), {
-                count: 1,
-            });
-        });
-    } finally {
-        await foreign.cleanup();
-        await fixture.cleanup();
-    }
+    });
 });
 
 test("the Project sharing opener pulls and refreshes a maintainer link by the remote Plan ID", async () => {
@@ -360,13 +450,13 @@ test("the Project sharing opener pulls and refreshes a maintainer link by the re
         let unexpectedComment: ReturnType<CollaborationServerFixture["adapter"]["appendComment"]> | undefined;
         await withCollaborationServer(
             async ({ serverUrl, adapter }) => {
-                const sourceSharing = openPlanSharing({ projectId: source.identity.projectId, serverUrl });
-                const shared = await sourceSharing.share(planId);
+                const sourceSharing = openPlanSharing({ projectId: source.identity.projectId });
+                const shared = await sourceSharing.share(planId, { serverUrl });
                 assert(shared.links?.maintainerUrl);
                 const { maintainerUrl, reviewerUrl } = shared.links;
                 const maintainer = parseCollaborationUrl(maintainerUrl);
-                const destinationSharing = openPlanSharing({ projectId: destination.identity.projectId, serverUrl });
-                const foreignSharing = openPlanSharing({ projectId: foreign.identity.projectId, serverUrl });
+                const destinationSharing = openPlanSharing({ projectId: destination.identity.projectId });
+                const foreignSharing = openPlanSharing({ projectId: foreign.identity.projectId });
                 const secretStore = getGlobalSecretStoreLocation();
                 const secretsBefore = await readSecretStore(secretStore);
                 const secretKey = `${planId}:${shared.spaceId}`;
@@ -376,9 +466,12 @@ test("the Project sharing opener pulls and refreshes a maintainer link by the re
                 let otherServerRequests = 0;
                 await withCollaborationServer(
                     async ({ serverUrl: wrongServer }) => {
-                        const other = openPlanSharing({ projectId: source.identity.projectId, serverUrl: wrongServer });
-                        await assertRejects(() => other.pull(planId), Error);
-                        await assertRejects(() => other.pullFromLink(maintainerUrl), Error);
+                        for (const { root } of [source, destination, foreign]) {
+                            await setCustomSetting(PLAN_SERVER_URL_SETTING_KEY, wrongServer, "project", root);
+                        }
+                        await assertRejects(() => foreignSharing.pull(planId), Error);
+                        assertEquals(sent, sentBefore);
+                        assertEquals(otherServerRequests, 0);
                         const sourceBefore = await read(source.identity);
                         const { serverUrl: _serverUrl, ...legacy } = original;
                         for (const records of [
@@ -387,8 +480,14 @@ test("the Project sharing opener pulls and refreshes a maintainer link by the re
                         ]) {
                             try {
                                 await writeSecretStore(secretStore, { ...secretsBefore, records });
+                                await assertRejects(
+                                    () => sourceSharing.share(planId),
+                                    Error,
+                                    "local reviewer secrets are missing",
+                                );
                                 await assertRejects(() => sourceSharing.pull(planId), Error);
                                 assertEquals(sent, sentBefore);
+                                assertEquals(otherServerRequests, 0);
                                 assertEquals(await read(source.identity), sourceBefore);
                             } finally {
                                 await writeSecretStore(secretStore, secretsBefore);
@@ -691,8 +790,10 @@ test("sharing after a lost create reply keeps the original server, secret store,
                 }
                 let alternateRequests = 0;
                 const recovered = await withCollaborationServer(
-                    ({ serverUrl: alternate }) =>
-                        openPlanSharing({ projectId: admitted.identity.projectId, serverUrl: alternate }).share(planId),
+                    async ({ serverUrl: alternate }) => {
+                        await setDefaultPlanServerUrl(alternate, "global");
+                        return await openPlanSharing({ projectId: admitted.identity.projectId }).share(planId);
+                    },
                     (request, serve) => {
                         alternateRequests++;
                         return serve(request);

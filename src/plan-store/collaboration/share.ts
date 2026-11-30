@@ -1,5 +1,6 @@
 import { plans } from "@runwield/plans";
 import { COLLABORATION_STATE_REMOTE_CANONICAL, hashPlanBody, normalizePlanServerUrl } from "@runwield/plans/format";
+import { PlanShareServerMismatchError } from "@runwield/plans/project-store-wire";
 import { openShareAttemptJournal, type ShareAttempt } from "@runwield/plans/share-attempt-journal";
 import type { ProjectStoreIdentity } from "@runwield/projects";
 import { updatePlanCollaborationMetadata, type PlanResource } from "../../plan-store.ts";
@@ -19,7 +20,7 @@ import {
     ensureProjectSecretStoreIgnored,
     getGlobalSecretStoreLocation,
     getProjectSecretStoreLocation,
-    getSecretRecord,
+    resolveCompatibleSecretRecord,
     putSharedPlanSecretRecord,
     secretRecordKey,
     type SecretStoreLocation,
@@ -41,17 +42,23 @@ export interface PlanSharePreferences {
     planServer?: string;
     projectSecrets?: boolean;
     allowExisting?: boolean;
-    requireSelectedServer?: boolean;
+    /** Checked after choosing the saved or initial destination. */
+    assertedServer?: string;
 }
 
-function resolvePlanServerUrl(args: PlanSharePreferences): string {
-    const configured = args.planServer || getDefaultPlanServerUrl();
+function resolvePlanServerUrl(cwd: string, args: PlanSharePreferences): string {
+    const configured = args.planServer ?? getDefaultPlanServerUrl(cwd);
     if (!configured) {
         throw new Error(
             "Missing Plan Server URL. Pass --plan-server <url> or configure planServerUrl in RunWield settings.",
         );
     }
     return normalizePlanServerUrl(configured);
+}
+
+export function assertShareServerMatches(boundServer: string, selectedServer: string): void {
+    if (normalizePlanServerUrl(boundServer) !== normalizePlanServerUrl(selectedServer))
+        throw new PlanShareServerMismatchError();
 }
 
 async function reuseSharedPlan(
@@ -65,19 +72,15 @@ async function reuseSharedPlan(
             "This Plan is already shared and remote-canonical. Use future `wld plans pull`, `wld plans push`, or `wld plans unshare` flows.",
         );
     }
-    const serverUrl = String(resource.attrs.collaborationServerUrl || "");
-    if (!serverUrl) throw new Error("Shared Plan is missing collaborationServerUrl; cannot reconstruct review URL.");
-    if (args.requireSelectedServer && normalizePlanServerUrl(serverUrl) !== resolvePlanServerUrl(args)) {
-        throw new Error("This Plan is already shared on a different Plan Server.");
-    }
+    const savedServer = resource.attrs.collaborationServerUrl;
+    if (!savedServer) throw new Error("Shared Plan is missing collaborationServerUrl; cannot reconstruct review URL.");
+    const serverUrl = normalizePlanServerUrl(savedServer);
+    if (args.assertedServer !== undefined) assertShareServerMatches(serverUrl, args.assertedServer);
     const spaceId = String(resource.attrs.collaborationSpaceId || "");
     if (!spaceId) throw new Error("Shared Plan is missing collaborationSpaceId; cannot reconstruct review URL.");
-    const key = secretRecordKey(resource.planId, spaceId);
-    const secretRecord =
-        (await getSecretRecord(preferredStore, key)) ||
-        (await getSecretRecord(preferredStore, resource.planId)) ||
-        (await getSecretRecord(fallbackStore, key)) ||
-        (await getSecretRecord(fallbackStore, resource.planId));
+    const secretRecord = (
+        await resolveCompatibleSecretRecord([preferredStore, fallbackStore], resource.planId, spaceId, serverUrl)
+    )?.record;
     if (!secretRecord?.contentKey || !secretRecord?.reviewerCapability) {
         throw new Error("Shared Plan local reviewer secrets are missing; cannot reconstruct review URL.");
     }
@@ -152,7 +155,8 @@ export async function sharePreparedPlan(
                 }
             }
 
-            const serverUrl = pendingAttempt?.serverUrl ?? resolvePlanServerUrl(args);
+            const serverUrl = pendingAttempt?.serverUrl ?? resolvePlanServerUrl(cwd, args);
+            if (args.assertedServer !== undefined) assertShareServerMatches(serverUrl, args.assertedServer);
             const projectSecrets = pendingAttempt?.projectSecrets ?? Boolean(args.projectSecrets);
             if (projectSecrets) await ensureProjectSecretStoreIgnored(cwd);
             const attempt: ShareAttempt = pendingAttempt ?? {

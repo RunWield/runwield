@@ -346,10 +346,12 @@ revision, then reject push after another remote revision while retaining local c
 **Scope and maturity:** Current self-hosted collaboration protocol. The container definitions are for testing; runtime
 isolation for production hosting is deferred.
 
-**Requirement: One share operation across clients.** The CLI and Desktop use the same Plan Server URL and sharing
-protocol. Today, signed-out users share encrypted Plans through reviewer and maintainer links. The target for a
-signed-in user is to encrypt using their account key and have the server associate the share with their profile.
-A retry continues the original share under its original credentials. Account sign-in and hosted profiles are future work.
+**Requirement: One share operation across clients.** The CLI and Desktop share through the selected Project’s Plan
+owner. The owner uses its configured default Plan Server for the first share unless the caller supplies an override.
+A retry continues on the original server with the original credentials, and an existing share keeps its saved
+server. Today, signed-out users share encrypted Plans through reviewer and maintainer links. The target for a
+signed-in user is encryption using their account key and association of the share with their profile. Account
+sign-in and hosted profiles are future work.
 
 **Requirement: Share review revisions with explicit access.** The self-hosted Plan Server supports encrypted Shared
 Spaces:
@@ -382,6 +384,8 @@ activity/audit feeds, Revision diffs, comment attachments, and closed-Space expo
   zero spaces. After upgrade, retrying a lost reply recovers the same space and links.
 - When a share is deleted or expires, a delayed create with its original request ID leaves it deleted. Only the
   random ID remains on the server. A user can deliberately start another share with a fresh ID.
+- Given a Plan with a pending or completed share, changing the default server leaves its original server and Shared
+  Space in use. A client that supplies a different server to the Project sharing interface gets a refusal.
 - Given a shared Plan, a reviewer following their link can comment and switch Revisions within that access, without
   receiving maintainer secrets.
 - When the maintainer publishes a new review version or unshares, participants see that outcome, and repository
