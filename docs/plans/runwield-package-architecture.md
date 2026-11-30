@@ -424,7 +424,7 @@ describe shipped behavior. The proposal changes how applications locate a Workfl
 | Project and Plan selection | `openProjectWorkflows(projectId)` returns a handle with `forPlan(planId)` and `readActivity(planIds)`. A dashboard can read multiple Plans in one snapshot. | Projects resolves identity. Workflow locates the attempt. Reading progress or activity has no execution side effects. |
 | Attempt | On the Plan handle, inspect preparation, read progress, start or resume execution, or reopen a specific attempt. The attempt accepts the typed implementation completion report. | Workflow selects the recorded attempt on resume. On a fresh start, the host supplies its admitted execution checkout. Workflow verifies that checkout belongs to the Project. |
 | Validation, repair, review and user decisions | An attached host asks for the next action and submits a typed report or answer for the displayed request. The outcome is a new host request, verified result, pause, or failure with recovery information. | Workflow validates the candidate, records the accepted response and advances its checkpoint. Session Runtime runs agent turns and presents decisions. A restarted host can resume the pending request. |
-| Tool reports and routing | Session adapters publish typed tool reports and consume the scoped report queue. The Router recipe can return its structured triage result directly. | Tools owns report schemas. Workflow interprets accepted reports and decides when to advance. The Session outbox preserves unconsumed reports across restart. |
+| Tool reports and routing | Session adapters publish typed tool reports and consume the scoped report queue. The Router recipe can return its structured triage result directly. | Tools owns tool schemas. Workflow owns accepted event payloads and transition rules. The Session outbox preserves unsettled root reports across restart. Isolated reports remain scoped to their live invocation. |
 | Publication | Apps observe publication progress and confirmed delivery on the attempt. The execution host performs the required Git or hosting operation and supplies its evidence. | Workflow owns retry, verification and cleanup. Plans supplies approved documents, publication copies and Work Records. The caller keeps no parallel publication history. |
 
 The proposed Project entry point is `openProjectWorkflows(projectId: ProjectId): ProjectWorkflows`.
@@ -436,6 +436,10 @@ For hosts that drive validation, `advanceHostValidation`, `continueHostValidatio
 consumed response belong inside that loop. Session adapters keep their typed event queue. Publication adapters keep
 their ability to submit evidence, verify delivery, and resume cleanup. A screen observes their outcomes through
 Workflow progress. [Attempt contract](../../packages/workflow/attempt.ts) · [Host requests and responses](../../packages/workflow/host-contract.ts)
+
+The existing routing entry points, `routeInteractiveTriage` and `routeAttachedTriage`, keep their interactive
+and attached policies. `decidePostPlanning` and `decidePostExecution` remain the typed decision entry points.
+Consumers that only need a structured triage report can use the Tools result directly.
 
 The execution host binds the admitted checkout and its agent-turn capability. A Plan picker, activity dashboard or
 review UI only needs the Project and Plan IDs. The host presents a request’s identity with the answer. Workflow
