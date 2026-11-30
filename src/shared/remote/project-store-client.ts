@@ -1,7 +1,9 @@
 import { PlanServerUpgradeRequiredError } from "@runwield/plans/plan-server";
 import {
+    PlanShareServerMismatchError,
     ProjectStorePreconditionError,
     readProjectStoreBody,
+    type PlanShareReplayAssertion,
     type ProjectStoreBinding,
     type RequestManagedPlanStore,
 } from "@runwield/plans/project-store-wire";
@@ -31,13 +33,15 @@ export class ProjectStoreClient {
     async execute(
         command: ProjectStoreCommand,
         signal?: AbortSignal,
-        disposition?: "prepare_execution",
+        intent?: "prepare_execution" | PlanShareReplayAssertion,
     ): Promise<ProjectStoreReply> {
-        const request = { binding: this.binding, command };
+        const shareAssertion = typeof intent === "string" ? undefined : intent;
+        const request = { binding: this.binding, command, ...(shareAssertion && { shareAssertion }) };
         validateProjectStoreRequest(request);
         // Transport metadata preserves the command bytes and digest on mixed-version retries.
         const retainReviewAnswer =
-            !disposition && (command.kind === "review-decision" || command.kind === "sequence-decision");
+            intent !== "prepare_execution" &&
+            (command.kind === "review-decision" || command.kind === "sequence-decision");
         const response = await this.request(
             {
                 route: "/project-store",
@@ -54,6 +58,7 @@ export class ProjectStoreClient {
         }
         if (response.status === 426 && command.kind === "collaboration" && command.intent.action === "share")
             throw new PlanServerUpgradeRequiredError();
+        if (response.status === 422 && shareAssertion) throw new PlanShareServerMismatchError();
         if (response.status === 412) {
             switch (command.kind) {
                 case "collaboration":

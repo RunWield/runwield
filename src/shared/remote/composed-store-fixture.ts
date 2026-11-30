@@ -16,7 +16,8 @@ const repository = defineCommittedGitFixture({ "README.md": "Composed remote own
 type ComposedCommandOptions = string | ManagedShareFixtureOptions | ProjectPlanLifecycleResult;
 
 interface ManagedShareFixtureOptions {
-    planServer: string;
+    planServer?: string;
+    defaultPlanServer?: string;
     maintainerUrl?: string;
     preferredName?: string;
     planId?: string;

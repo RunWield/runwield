@@ -738,8 +738,8 @@ export function getMergedCustomSetting(key: string, projectRoot: string = getCwd
     return projectVal;
 }
 
-export function getDefaultPlanServerUrl(): string | undefined {
-    const value = getMergedCustomSetting(PLAN_SERVER_URL_SETTING_KEY);
+export function getDefaultPlanServerUrl(projectRoot: string = getCwd()): string | undefined {
+    const value = getMergedCustomSetting(PLAN_SERVER_URL_SETTING_KEY, projectRoot);
     if (value === undefined) return undefined;
     return normalizePlanServerUrl(value);
 }
