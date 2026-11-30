@@ -179,7 +179,10 @@ async function lifecycleApi(ctx: RemoteApiContext) {
             ...((await readJson(ctx)) as RemoteApiJsonFields),
         });
         if (payload.action === "close") return json(ctx.state.collaboration.closeSharedSpace(spaceId));
-        ctx.state.collaboration.deleteSharedSpace(spaceId);
+        ctx.state.collaboration.deleteSharedSpace(
+            spaceId,
+            payload.action === "delete-if-current" ? payload.expected : undefined,
+        );
         return json({ deleted: true, spaceId });
     } catch (error) {
         return errorJson(error);

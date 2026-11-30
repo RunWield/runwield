@@ -201,9 +201,21 @@ test("remote Shared Space API enforces capabilities, ciphertext storage, lifecyc
         );
         assertEquals(reviewerDelete.status, 403);
 
-        const deleteResponse = await app(
-            jsonRequest(`http://localhost/api/spaces/${spaceId}/lifecycle`, { action: "delete" }, maintainerCapability),
-        );
+        const confirmed = { planId: payload.planId, latestRevision: 2, status: "closed" };
+        const guardedDelete = (expected: typeof confirmed) =>
+            app(
+                jsonRequest(
+                    `http://localhost/api/spaces/${spaceId}/lifecycle`,
+                    { action: "delete-if-current", expected },
+                    maintainerCapability,
+                ),
+            );
+        for (const changed of [{ latestRevision: 1 }, { status: "open" }, { planId: "another-plan" }]) {
+            const refused = await guardedDelete({ ...confirmed, ...changed });
+            assertEquals(refused.status, 412);
+            assertEquals((await readJsonResponse(refused)).error, "confirmation_changed");
+        }
+        const deleteResponse = await guardedDelete(confirmed);
         assertEquals(deleteResponse.status, 200);
 
         const deletedRead = await app(

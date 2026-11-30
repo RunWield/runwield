@@ -296,9 +296,7 @@ export {
     type OwnedPlanPullResult,
 } from "./collaboration/pull.ts";
 export {
-    unsharePlan,
-    parsePlansUnshareArgs,
-    runPlansUnshareCommand,
+    unshareCheckoutPlan as unsharePlan,
     type UnsharePlanOptions,
     type UnsharedPlan,
 } from "./collaboration/unshare.ts";

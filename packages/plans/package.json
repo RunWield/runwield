@@ -9,6 +9,7 @@
         "./sharing": "./sharing.ts",
         "./collaboration-pull": "./collaboration-pull.ts",
         "./collaboration-push": "./collaboration-push.ts",
+        "./collaboration-unshare": "./collaboration-unshare.ts",
         "./collaboration-lock": "./collaboration-lock.ts",
         "./collaboration-operation-receipts": "./collaboration-operation-receipts.ts",
         "./share-attempt-journal": "./share-attempt-journal.ts",

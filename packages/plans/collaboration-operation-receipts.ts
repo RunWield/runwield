@@ -11,7 +11,9 @@ import {
     operationReceiptResultPath,
 } from "./operation-receipts.ts";
 import type { PlanFrontMatter } from "./document.ts";
+import type { PlanId } from "@runwield/plan-storage-format";
 import type { PulledPlanRevision } from "./sharing.ts";
+import type { UnshareSecretRecord } from "./collaboration-unshare.ts";
 
 /** Links and metadata for a published Shared Space. */
 export interface SharedPlanReviewLink {
@@ -55,6 +57,37 @@ export interface UnsharedPlan {
     alreadyDeleted: boolean;
     deletedSecretCount: number;
     localMetadataCleared: true;
+}
+
+export type LegacyUnshareRecovery = { status: "completed"; value: UnsharedPlan } | { status: "retired" | "uncertain" };
+
+interface PendingUnshareCleanup {
+    binding: string;
+    confirmation: string;
+    updatedAt: string;
+    result: Omit<UnsharedPlan, "deletedSecretCount" | "localMetadataCleared">;
+    secrets: UnshareSecretRecord[];
+}
+
+/** Remember verified remote deletion before clearing local collaboration state. Hold the Plan's mutation lock. */
+export function openPendingUnshareCleanup(owner: ProjectStoreIdentity, planId: PlanId) {
+    const directory = planOperationReceiptDirectory(owner);
+    const path = operationReceiptResultPath(directory, operationHash(planId), "collaboration-unshare-cleanups");
+    return {
+        read(): PendingUnshareCleanup | undefined {
+            if (!existsSync(path)) return undefined;
+            const pending: PendingUnshareCleanup = JSON.parse(readFileSync(path, "utf8"));
+            if (pending.result.planId !== planId) throw new Error("Pending unshare belongs to a different Plan.");
+            return pending;
+        },
+        remember(cleanup: PendingUnshareCleanup): void {
+            writeJsonAtomically(path, cleanup);
+        },
+        finish(): void {
+            unlinkSync(path);
+            syncParentDirectory(path);
+        },
+    };
 }
 
 /** The result of a collaboration command before receipt settlement. */
@@ -159,8 +192,9 @@ export function readCollaborationOperationResult(
     directory: string,
     operationId: string,
     projectId: string,
+    requestDigest?: string,
 ): CollaborationResult | GoneShareOperationResult {
-    if (inspectOperationReceipt(directory, operationId, projectId).status !== "completed")
+    if (inspectOperationReceipt(directory, operationId, projectId, requestDigest).status !== "completed")
         throw new Error("Collaboration operation has not completed.");
     const result = inspectCollaborationOperationResult(directory, operationId);
     if (!result) throw new Error("Collaboration result is unavailable.");
@@ -178,7 +212,7 @@ function collaborationEffectPath(directory: string, operationId: string): string
     const path = operationReceiptResultPath(directory, operationId, "collaboration-effects");
     return path;
 }
-/** Record whether a remote request could have produced an effect. */
+/** Record whether a remote request or verified cleanup could have produced an effect. */
 export function markCollaborationNetworkEffect(started = true): void {
     const path = currentOperationReceiptResultPath("collaboration-effects");
     if (path)

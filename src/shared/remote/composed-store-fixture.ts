@@ -13,13 +13,15 @@ import { writeManagedStoreSshFixture } from "./managed-store-ssh-fixture.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Composed remote owner\n" });
 
-type ComposedCommandOptions = string | ManagedShareFixtureOptions | ProjectPlanLifecycleResult;
+type ComposedCommandOptions = string | ManagedSharingFixtureOptions | ProjectPlanLifecycleResult;
 
-interface ManagedShareFixtureOptions {
+interface ManagedSharingFixtureOptions {
     planServer?: string;
     defaultPlanServer?: string;
     maintainerUrl?: string;
     preferredName?: string;
+    confirmationUrl?: string;
+    forceUnshare?: boolean;
     planId?: string;
     projectId?: string;
     cwd?: string;

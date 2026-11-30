@@ -5,6 +5,7 @@ import {
     ProjectStorePreconditionError,
     PlanShareServerMismatchError,
     PlanPushServerMismatchError,
+    PlanUnshareAlreadyDeletedError,
     readProjectStoreBody,
     sameProjectStoreBinding,
 } from "@runwield/plans/project-store-wire";
@@ -72,6 +73,12 @@ export class LaptopProjectStoreService {
                 if (error instanceof PlanPushServerMismatchError && input.pushAssertion)
                     return new Response(null, { status: 422 });
                 if (error instanceof PlanServerUpgradeRequiredError) return new Response(null, { status: 426 });
+                if (
+                    error instanceof PlanUnshareAlreadyDeletedError &&
+                    input.command.intent.action === "unshare" &&
+                    input.command.planId !== undefined
+                )
+                    return new Response(null, { status: 410 });
                 if (error instanceof ProjectStorePreconditionError) return new Response(null, { status: 412 });
             }
             if (input.command.kind === "review-decision" && error instanceof ProjectStorePreconditionError)

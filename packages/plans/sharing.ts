@@ -74,6 +74,42 @@ export interface PushedPlanRevision {
     revision: number;
 }
 
+/** The saved Plan binding and remote state shown before a destructive unshare. */
+interface UnsharePlanBinding {
+    readonly planId: PlanId;
+    readonly planName: string;
+    readonly serverUrl: string;
+    readonly spaceId: string;
+    readonly revision: number;
+}
+
+/** Only explicit, verifiable server states can be confirmed. */
+export type UnsharePlanConfirmation = UnsharePlanBinding &
+    (
+        | { readonly status: "open" | "closed"; readonly alreadyDeleted: false }
+        | { readonly status: "deleted"; readonly alreadyDeleted: true }
+    );
+
+/** Ask the caller to approve the proposed removal or cleanup. */
+export interface UnsharePlanOptions {
+    /** Return true to approve the displayed state, or false to cancel. */
+    confirm(details: UnsharePlanConfirmation): boolean | Promise<boolean>;
+}
+
+/** The remote Shared Space is gone and the owner cleared the matching local collaboration state. */
+export interface UnsharedPlan {
+    action: "removed";
+    planId: PlanId;
+    planName: string;
+    serverUrl: string;
+    spaceId: string;
+    revision: number;
+    alreadyDeleted: boolean;
+}
+
+/** Leave the Plan and Shared Space alone on cancellation, or return the removed binding. */
+export type UnsharePlanResult = UnsharedPlan | { action: "cancelled"; planId: PlanId };
+
 /** Publish and synchronize shared Plans in the bound Project. */
 export interface PlanSharing {
     /** Publish using the owner’s default or an override, or return the Plan’s existing share. */
@@ -84,4 +120,6 @@ export interface PlanSharing {
     pullFromLink(maintainerUrl: string, options?: PullPlanFromLinkOptions): Promise<PulledPlanRevision>;
     /** Publish the active Plan's current body as a new revision on its saved server. */
     push(planId: PlanId): Promise<PushedPlanRevision>;
+    /** Remove the active Plan's saved Shared Space after the caller confirms its current state. */
+    unshare(planId: PlanId, options: UnsharePlanOptions): Promise<UnsharePlanResult>;
 }

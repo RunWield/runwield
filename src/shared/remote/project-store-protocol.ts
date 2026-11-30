@@ -1,5 +1,6 @@
-import { plans } from "@runwield/plans";
-import { isEpicArtifactName } from "@runwield/plans/format";
+import { plans, type PlanId } from "@runwield/plans";
+import { isEpicArtifactName, normalizePlanServerUrl } from "@runwield/plans/format";
+import type { UnsharePlanConfirmation } from "@runwield/plans/sharing";
 import { validateWorkRecordCreation } from "@runwield/plans/work-record-files";
 import {
     PROJECT_STORE_MAX_BYTES,
@@ -54,6 +55,67 @@ function fields(value: ProjectStoreRequest, allowed: string[]) {
     )
         throw new Error("Unsupported request fields.");
 }
+function validateUnshareOptions(
+    options: Extract<ProjectStoreCommand, { kind: "unshare-preview" }>["options"],
+    mutation: boolean,
+    expectedPlanId?: PlanId,
+): void {
+    const invalid = () => new Error("Invalid managed Plan unshare intent.");
+    if (!options || typeof options !== "object" || Array.isArray(options)) throw invalid();
+    if (options.planId !== undefined) {
+        const allowed = mutation
+            ? ["planId", "confirmation", "approved", "planServer", "projectSecrets"]
+            : ["planId", "planServer", "projectSecrets"];
+        if (
+            !plans.identity.isValid(options.planId) ||
+            Object.keys(options).some((key) => !allowed.includes(key)) ||
+            (options.planServer !== undefined && (typeof options.planServer !== "string" || !options.planServer)) ||
+            (options.projectSecrets !== undefined && typeof options.projectSecrets !== "boolean") ||
+            (mutation &&
+                (options.planId !== expectedPlanId ||
+                    typeof options.confirmation !== "string" ||
+                    !/^[a-f0-9]{64}$/.test(options.confirmation)))
+        )
+            throw invalid();
+        if (mutation) validateUnshareConfirmation(options.approved, options.planId);
+        return;
+    }
+    if (
+        expectedPlanId !== undefined ||
+        typeof options.target !== "string" ||
+        !options.target ||
+        Object.keys(options).some(
+            (key) => !["target", "planServer", "projectSecrets", "force", "confirmation"].includes(key),
+        ) ||
+        (options.planServer !== undefined && (typeof options.planServer !== "string" || !options.planServer)) ||
+        (options.projectSecrets !== undefined && typeof options.projectSecrets !== "boolean") ||
+        (options.force !== undefined && typeof options.force !== "boolean") ||
+        (options.confirmation !== undefined &&
+            (typeof options.confirmation !== "string" || !/^[a-f0-9]{64}$/.test(options.confirmation)))
+    )
+        throw invalid();
+}
+function validateUnshareConfirmation(details: UnsharePlanConfirmation | undefined, planId: PlanId): void {
+    if (
+        !details ||
+        Object.keys(details).sort().join(",") !== "alreadyDeleted,planId,planName,revision,serverUrl,spaceId,status" ||
+        details.planId !== planId ||
+        typeof details.planName !== "string" ||
+        !details.planName ||
+        typeof details.spaceId !== "string" ||
+        !details.spaceId ||
+        !Number.isSafeInteger(details.revision) ||
+        details.revision <= 0 ||
+        typeof details.alreadyDeleted !== "boolean" ||
+        !["open", "closed", "deleted"].includes(details.status) ||
+        (details.status === "deleted") !== details.alreadyDeleted ||
+        details.serverUrl !== normalizePlanServerUrl(details.serverUrl)
+    )
+        throw new Error("Invalid unshare confirmation details.");
+    const server = new URL(details.serverUrl);
+    if (server.username || server.password) throw new Error("Invalid unshare confirmation server.");
+}
+
 export function validateProjectStoreRequest(request: ProjectStoreRequest): void {
     fields(request, [
         "binding",
@@ -96,6 +158,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             command.kind === "lookup-review-decision" ||
             command.kind === "read-documents" ||
             command.kind === "collaboration" ||
+            command.kind === "recover-legacy-unshare" ||
             command.kind === "save-epic-artifact" ||
             command.kind === "append-epic-qa";
         const valid = durablePlanId ? plans.identity.isValid(command.planId) : identity(command.planId);
@@ -144,6 +207,12 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             ...(command.kind === "collaboration" && "planId" in command ? ["planId"] : []),
         ],
         "read-collaboration-result": ["kind", "operationId"],
+        "recover-legacy-unshare": [
+            "kind",
+            "operationId",
+            "options",
+            command.kind === "recover-legacy-unshare" && "planId" in command ? "planId" : "reference",
+        ],
         "inspect-share-identity": ["kind", "operationId"],
         "inspect-push-identity": ["kind", "operationId"],
         "save-epic-artifact": [...common, "resource", "body"],
@@ -242,6 +311,14 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
     const exact = Object.hasOwn(commandFields, command.kind) ? commandFields[command.kind] : [];
     if (!exact.length || Object.keys(command).sort().join(",") !== exact.sort().join(","))
         throw new Error("Unsupported store operation or fields.");
+    if (command.kind === "recover-legacy-unshare") {
+        validateUnshareOptions(command.options, true);
+        if (
+            "planId" in command.options ||
+            (command.planId === undefined && (typeof command.reference !== "string" || !command.reference))
+        )
+            throw new Error("Invalid legacy unshare recovery.");
+    }
     if (command.kind === "collaboration" && command.intent?.action === "push") {
         const { options } = command.intent;
         if (!options) throw new Error("Invalid managed Plan push intent.");
@@ -261,6 +338,10 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             (options.projectSecrets !== undefined && typeof options.projectSecrets !== "boolean")
         )
             throw new Error("Invalid managed Plan push intent.");
+    } else if (command.kind === "unshare-preview") {
+        validateUnshareOptions(command.options, false);
+    } else if (command.kind === "collaboration" && command.intent?.action === "unshare") {
+        validateUnshareOptions(command.intent.options, true, command.planId);
     } else if (command.kind === "collaboration" && command.planId !== undefined) {
         const { intent, planId } = command;
         // Legacy share retries may carry the exact ID only in the outer command.
@@ -658,11 +739,22 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
         allowed.push("pushResultDigest");
         if (!/^[a-f0-9]{64}$/.test(result.pushResultDigest ?? "")) throw new Error("Invalid push result digest.");
     }
+    if (
+        request.command.kind === "collaboration" &&
+        request.command.intent.action === "unshare" &&
+        request.command.planId !== undefined &&
+        "status" in result &&
+        result.status === "completed"
+    ) {
+        allowed.push("unshareResultDigest");
+        if (!/^[a-f0-9]{64}$/.test(result.unshareResultDigest ?? "")) throw new Error("Invalid unshare result digest.");
+    }
     if ("ownerDiagnostics" in result) allowed = ["ownerDiagnostics"];
     if ("importResult" in result) allowed = ["importResult"];
     if ("familyController" in result) allowed = ["familyController"];
     if ("unsharePreview" in result) allowed = ["unsharePreview"];
     if ("collaborationResult" in result) allowed = ["collaborationResult"];
+    if ("legacyUnshare" in result) allowed = ["legacyUnshare"];
     if ("sharePlanId" in result) allowed = ["sharePlanId", "shareEffectStarted"];
     if ("pushPlanId" in result) allowed = ["pushPlanId", "pushEffectStarted"];
     if ("sequenceDocuments" in result) allowed = ["sequenceDocuments"];
@@ -721,9 +813,23 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
         if (
             !("unsharePreview" in result) ||
             typeof result.unsharePreview.message !== "string" ||
+            typeof result.unsharePreview.alreadyDeleted !== "boolean" ||
+            typeof result.unsharePreview.confirmation !== "string" ||
             !/^[a-f0-9]{64}$/.test(result.unsharePreview.confirmation)
         )
             throw new Error("Invalid unshare confirmation.");
+        if (request.command.options.planId !== undefined) {
+            const { details, alreadyDeleted } = result.unsharePreview;
+            validateUnshareConfirmation(details, request.command.options.planId);
+            if (details?.alreadyDeleted !== alreadyDeleted) throw new Error("Invalid unshare confirmation state.");
+        }
+    } else if (request.command.kind === "recover-legacy-unshare") {
+        if (
+            !("legacyUnshare" in result) ||
+            !["completed", "retired", "uncertain"].includes(result.legacyUnshare?.status) ||
+            (result.legacyUnshare.status === "completed" && !plans.identity.isValid(result.legacyUnshare.value?.planId))
+        )
+            throw new Error("Invalid legacy unshare recovery result.");
     } else if (request.command.kind === "read-collaboration-result") {
         if (
             !("collaborationResult" in result) ||

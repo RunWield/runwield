@@ -417,6 +417,7 @@ type OperationReceiptResult =
     | "collaboration-results"
     | "collaboration-effects"
     | "collaboration-pull-imports"
+    | "collaboration-unshare-cleanups"
     | "sequence-review-results"
     | "plan-review-results"
     | "plan-lifecycle-documents";

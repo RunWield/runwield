@@ -14,6 +14,8 @@ interface ComposedRemoteInput extends Pick<RemoteInteractiveConfig, "cwd" | "res
     defaultPlanServer?: string;
     maintainerUrl?: string;
     preferredName?: string;
+    confirmationUrl?: string;
+    forceUnshare?: boolean;
     planId?: string;
     projectId?: string;
     revision?: string;
@@ -710,10 +712,23 @@ try {
     } else if (command === "managed-push") {
         const { runPlansPushCommand } = await import("../../cmd/plans/push.ts");
         await runPlansPushCommand(["repeatable", ...(input.planServer ? ["--plan-server", input.planServer] : [])]);
+    } else if (command === "managed-unshare") {
+        const { runPlansUnshareCommand } = await import("../../cmd/plans/unshare.ts");
+        const originalPrompt = globalThis.prompt;
+        try {
+            globalThis.prompt = (message) => {
+                console.log(message);
+                return "yes";
+            };
+            await runPlansUnshareCommand(["repeatable", ...(input.forceUnshare ? ["--force"] : [])]);
+        } finally {
+            globalThis.prompt = originalPrompt;
+        }
     } else if (
         command === "managed-pull-link" ||
         command === "managed-pull-desktop" ||
         command === "managed-push-desktop" ||
+        command === "managed-unshare-desktop" ||
         command === "managed-share-desktop"
     ) {
         const { plans } = await import("@runwield/plans");
@@ -741,6 +756,21 @@ try {
                 console.log(JSON.stringify(await sharing.pull(planId)));
             } else if (command === "managed-push-desktop") {
                 console.log(JSON.stringify(await sharing.push(planId)));
+            } else if (command === "managed-unshare-desktop") {
+                const { confirmationUrl } = input;
+                ok(confirmationUrl);
+                const result = await sharing.unshare(planId, {
+                    async confirm(details) {
+                        const response = await fetch(confirmationUrl, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify(details),
+                        });
+                        equal(response.status, 200, await response.clone().text());
+                        return (await response.text()) === "approve";
+                    },
+                });
+                console.log(JSON.stringify(result));
             } else {
                 console.log(
                     JSON.stringify(

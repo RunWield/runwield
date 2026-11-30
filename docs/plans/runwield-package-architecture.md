@@ -22,7 +22,7 @@ planId: "9551469a-5924-4adb-a6ae-3383632b2f33"
 
 Retire the root `src/` directory in three passes. Preserve behavior for users, integration clients, and existing data at every step.
 
-1. **Publish the interfaces.** Work through the domains below in order. Review one typed public interface at a time and migrate all callers of that capability. Apps continue running from their current locations. Move implementation that belongs to the interface as it is extracted, and record which operations still rely on a runtime implementation in `src/`.
+1. **Publish the interfaces.** Work through the domains below in order. Review each domain as a whole. Present its entry points, inputs and results, callers, data owner, storage, recovery rules, and open product choices together. Migrate all callers through the approved contract. Apps continue running from their current locations. Move implementation that belongs to the interface as it is extracted, and record which operations still rely on a runtime implementation in `src/`.
 2. **Make the packages independent.** Start again with Tools and follow the same order. Move each domain's remaining implementation, storage drivers, and tests to its owner. For example, finish the project-bound Plan store opener and its local and managed storage operations. Add a CI check that rejects package imports or re-exports from root `src/`, imports of another package's internals, and cycles between packages, including type-only dependencies. Verify each package through its public entry points.
 3. **Construct the apps and retire `src/`.** Compose the packages in `apps/`. Move command handling, presentation, and process startup to the app that owns each entry point. Relocate the remaining tests and assets with their owners, update build and release paths, and exercise the shipped entry points. This pass is complete when root `src/` is gone and the apps build, test, and package from the new layout.
 
@@ -317,6 +317,24 @@ Callers comparing a saved review source import `reviewSourceStillMatches` from `
 PostgreSQL remains a future driver. [Store operations](../../src/plan-store/index.ts)
 
 ### Plan sharing
+
+Apps open one sharing handle for an admitted Project. These five operations cover the maintainer’s review cycle.
+
+| Operation | What the caller supplies | What the owner returns |
+| --- | --- | --- |
+| `share` | Plan ID and an optional first-publication server URL | Saved share, revision, and available access links |
+| `pull` | Plan ID | Local Plan identity, synced revision, and comments from its saved Shared Space |
+| `pullFromLink` | Maintainer link and an optional local name on first import | The imported or refreshed Plan with its revision and comments |
+| `push` | Plan ID | Plan identity, saved server and space, previous revision, and accepted revision |
+| `unshare` | Plan ID and a confirmation callback | Cancellation or confirmed removal and local cleanup |
+
+The client presents the unshare confirmation. The owner supplies the Plan, server, Shared Space, revision, status,
+and whether the space is already gone. It rechecks the approval before deleting the shared copy. The Plan Server
+checks the approved Plan, revision, and status in the delete transaction. The owner then clears the matching local
+binding and credentials. The local Plan stays available. The callback can be asynchronous.
+
+Reviewer comments, resolving a comment, and closing a review use the Shared Space protocol through the review client.
+Project Plan authoring, lifecycle approval, and publication of code to a PR have separate owners.
 
 The personal host exposes `openPlanSharing({ projectId })`. `share(planId, { serverUrl? })` publishes an active Plan.
 The owner chooses the configured default or uses the caller’s override for the first share. Existing shares and

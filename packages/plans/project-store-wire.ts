@@ -195,6 +195,13 @@ export function sameProjectStoreBinding(left: ProjectStoreBinding, right: Projec
 /** A rejected owner mutation that can be submitted again with a fresh observation. */
 export class ProjectStorePreconditionError extends Error {}
 
+/** The original confirmation no longer applies because the remote space disappeared. */
+export class PlanUnshareAlreadyDeletedError extends ProjectStorePreconditionError {
+    constructor() {
+        super("Shared Space was already deleted; confirm local cleanup.");
+    }
+}
+
 /** Maximum bytes in a Plan store message. */
 export const PROJECT_STORE_MAX_BYTES = 1024 * 1024;
 

@@ -5,14 +5,83 @@ import { hashPlanBody, normalizeCollaborationFrontMatter, normalizePlanServerUrl
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 import { findPlanEvidenceById, loadPlan } from "../queries.ts";
+import { currentPackageProject, packageWorkflowLocks } from "../workflows.ts";
 import { operationDigest } from "@runwield/plans/operation-receipts";
 import {
     inspectCollaborationMutation,
+    openPendingUnshareCleanup,
     retainCollaborationOperationResult,
     type CollaborationMutation,
     type CollaborationResult,
     type PushedPlanRevision,
+    type UnsharedPlan,
 } from "@runwield/plans/collaboration-operation-receipts";
+
+export function assertRetainedUnshareResult(value: UnsharedPlan, expectedPlanId: PlanId): void {
+    if (
+        !value ||
+        Object.keys(value).sort().join(",") !==
+            "alreadyDeleted,deletedSecretCount,localMetadataCleared,planId,planName,revision,serverUrl,spaceId" ||
+        value.planId !== expectedPlanId ||
+        typeof value.planName !== "string" ||
+        !value.planName ||
+        typeof value.spaceId !== "string" ||
+        !value.spaceId ||
+        value.serverUrl !== normalizePlanServerUrl(value.serverUrl) ||
+        !Number.isSafeInteger(value.revision) ||
+        value.revision <= 0 ||
+        typeof value.alreadyDeleted !== "boolean" ||
+        !Number.isSafeInteger(value.deletedSecretCount) ||
+        value.deletedSecretCount < 0 ||
+        value.localMetadataCleared !== true
+    )
+        throw new Error("The Plan owner returned a different unshare.");
+    const server = new URL(value.serverUrl);
+    if (server.username || server.password) throw new Error("Invalid unshare result server.");
+}
+
+async function settleRetainedUnshareMutation(
+    cwd: string,
+    pending: CollaborationMutation,
+    planId: PlanId,
+    confirmation: string | undefined,
+) {
+    if (pending.result.action !== "unshare" || pending.planId !== planId || pending.beforeAttrs.planId !== planId)
+        throw new Error("Collaboration recovery Plan changed ownership.");
+    const value = pending.result.value;
+    assertRetainedUnshareResult(value, planId);
+    const before = normalizeCollaborationFrontMatter(pending.beforeAttrs);
+    if (before.collaborationServerUrl !== value.serverUrl || before.collaborationSpaceId !== value.spaceId)
+        throw new Error("Retained unshare does not match the saved Shared Space.");
+    const originalBinding = operationDigest(JSON.stringify(before));
+    const owner = currentPackageProject();
+    if (!owner) throw new Error("Collaboration recovery requires the admitted Plan owner.");
+    const { clearPlanCollaborationMetadata } = await import("../../plan-store.ts");
+    await packageWorkflowLocks([{ planId }], async () => {
+        const current = await findPlanEvidenceById(cwd, planId);
+        if (current.planId !== planId || current.attrs.planId !== planId)
+            throw new Error("Collaboration recovery Plan changed ownership.");
+        const observed = normalizeCollaborationFrontMatter(current.attrs);
+        // A verified removal can finish after the old metadata was cleared or a new share replaced it.
+        if (operationDigest(JSON.stringify(observed)) === originalBinding)
+            await clearPlanCollaborationMetadata(cwd, current.name, COLLABORATION_LOCK_BYPASS.unshare, {
+                updatedAt: pending.updates.updatedAt,
+            });
+        const cleanup = openPendingUnshareCleanup(owner, planId);
+        const queued = cleanup.read();
+        if (
+            queued &&
+            queued.binding === originalBinding &&
+            queued.updatedAt === pending.updates.updatedAt &&
+            (confirmation === undefined || queued.confirmation === confirmation) &&
+            queued.result.spaceId === value.spaceId &&
+            queued.result.serverUrl === value.serverUrl &&
+            queued.result.revision === value.revision &&
+            queued.result.alreadyDeleted === value.alreadyDeleted
+        )
+            cleanup.finish();
+    });
+}
 export async function assertRetainedPushResult(
     value: PushedPlanRevision,
     expectedPlanId: PlanId | undefined,
@@ -113,6 +182,11 @@ export async function recoverCollaborationMutation(
         )
             throw new Error("Retained push belongs to a different Plan Server.");
         await settleOwnedPushMutation(cwd, pending);
+        retainCollaborationOperationResult(pending.result);
+        return pending.result;
+    }
+    if (intent.action === "unshare" && expectedPlanId !== undefined) {
+        await settleRetainedUnshareMutation(cwd, pending, expectedPlanId, intent.options.confirmation);
         retainCollaborationOperationResult(pending.result);
         return pending.result;
     }
