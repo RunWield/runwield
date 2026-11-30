@@ -38,7 +38,7 @@ import {
     type ProjectStoreBinding,
 } from "@runwield/plans/project-store-wire";
 import { LaptopProjectStoreService } from "../shared/remote/project-store-service.ts";
-import type { SharedPlan } from "@runwield/plans/sharing";
+import type { PulledPlanRevision, SharedPlan } from "@runwield/plans/sharing";
 import { PlanNotFoundError, StalePlanWriteError, type ProjectPlanDocument } from "@runwield/plans/store";
 import type { ProjectStoreRequest } from "../shared/remote/project-store-protocol.ts";
 import { ProjectStoreClient } from "../shared/remote/project-store-client.ts";
@@ -2118,6 +2118,240 @@ test("an implicit managed checkpoint replays its original attempt after replacem
         }
     });
 });
+
+test("managed link import retries its committed receipt after a lost owner response", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    const { buildCollaborationUrl, openPlanServerConnection, MAINTAINER_SCOPE } =
+        await import("@runwield/plans/plan-server");
+    let downloads = 0;
+    await withProcessGlobalTestLock(() =>
+        withCollaborationServer(
+            async ({ serverUrl }) => {
+                const planId = randomUUID();
+                const connection = openPlanServerConnection(serverUrl);
+                const prepared = await connection.prepareSharedSpace({
+                    planId,
+                    title: "Remote Plan",
+                    metadata: { status: "draft" },
+                    body: "# Review me",
+                });
+                const { spaceId } = await connection.replaySharedSpace(prepared.createPayload, randomUUID());
+                const maintainerUrl = buildCollaborationUrl({
+                    serverUrl,
+                    spaceId,
+                    role: MAINTAINER_SCOPE,
+                    contentKey: prepared.contentKey,
+                    bearerCapability: prepared.maintainerCapability,
+                });
+                const fixture = await composedRemoteFixture();
+                const attempts: string[] = [];
+                const proxy = observeOwnerResponse(fixture.endpoint, (_kind, response, _id, { command }) => {
+                    if (command.kind === "collaboration" && command.intent.action === "pull" && response.ok) {
+                        attempts.push(command.operationId);
+                        if (attempts.length === 1) return new Response(null, { status: 503 });
+                    }
+                    return response;
+                });
+                try {
+                    await fixture.run("managed-author");
+                    const options = { planServer: serverUrl, maintainerUrl, preferredName: "link-import" };
+                    const interrupted = await fixture.runRaw("managed-pull-link", proxy.port, options);
+                    equal(interrupted.code, 1);
+                    equal(attempts.length, 1, new TextDecoder().decode(interrupted.stderr));
+                    const readsAtCommit = downloads;
+                    ok(readsAtCommit > 0);
+                    const replay: PulledPlanRevision = JSON.parse(
+                        await fixture.run("managed-pull-link", proxy.port, options),
+                    );
+                    equal(replay.action, "created");
+                    equal(replay.planId, planId);
+                    equal(replay.planName, "link-import");
+                    equal(replay.revision, 1);
+                    deepEqual(attempts, [attempts[0], attempts[0]]);
+                    equal(
+                        downloads,
+                        readsAtCommit,
+                        "Recovery must return the saved result without repeating the import",
+                    );
+                } finally {
+                    proxy.stop(true);
+                    await fixture.cleanup();
+                }
+            },
+            (request, serve) => {
+                if (request.method === "GET") downloads++;
+                return serve(request);
+            },
+        ),
+    );
+});
+
+for (const preferredName of ["link-import", undefined]) {
+    test(`managed link import resumes after saving the Plan before its credentials (${preferredName ? "named" : "unnamed"})`, async () => {
+        const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+        const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+        const { getGlobalSecretStoreLocation, readSecretStore, secretRecordKey } =
+            await import("../shared/collaboration/secrets.ts");
+        const { collaborationSecretStoreLockPath } = await import("@runwield/project-runtime");
+        const { listPlanPackages } = await import("@runwield/plans/package-storage");
+        const {
+            buildCollaborationUrl,
+            createCollaborationClient,
+            encryptJsonPayload,
+            importContentKey,
+            normalizeEncryptedCommentRecord,
+            openPlanServerConnection,
+            MAINTAINER_SCOPE,
+            SYSTEM_COLLABORATION_FETCH,
+        } = await import("@runwield/plans/plan-server");
+        await withProcessGlobalTestLock(() =>
+            withCollaborationServer(async ({ serverUrl, adapter }) => {
+                const planId = randomUUID();
+                const expectedName = preferredName ?? "remote-plan";
+                const connection = openPlanServerConnection(serverUrl);
+                const initialPayload = {
+                    planId,
+                    title: "Remote Plan",
+                    metadata: { status: "draft" },
+                    body: "# Recover this import\n",
+                };
+                const nextBody = "# New remote revision\n";
+                const prepared = await connection.prepareSharedSpace(initialPayload);
+                const { spaceId } = await connection.replaySharedSpace(prepared.createPayload, randomUUID());
+                const contentKey = await importContentKey(prepared.contentKey);
+                const reviewer = createCollaborationClient({
+                    serverUrl,
+                    bearerCapability: prepared.reviewerCapability,
+                    fetch: SYSTEM_COLLABORATION_FETCH,
+                });
+                async function addComment(revision: number, body: string) {
+                    const ciphertext = await encryptJsonPayload(
+                        { schemaVersion: 1, type: "global_comment", displayName: "Review fixture", body },
+                        contentKey,
+                    );
+                    const reply = await reviewer.appendComment(spaceId, revision, { ciphertext });
+                    ok(reply && typeof reply === "object" && "comment" in reply);
+                    return { id: normalizeEncryptedCommentRecord(reply.comment).id, body, readable: true };
+                }
+                const firstComment = await addComment(1, "Feedback on the original revision.");
+                let secondComment: Awaited<ReturnType<typeof addComment>> | undefined;
+                const maintainerUrl = buildCollaborationUrl({
+                    serverUrl,
+                    spaceId,
+                    role: MAINTAINER_SCOPE,
+                    contentKey: prepared.contentKey,
+                    bearerCapability: prepared.maintainerCapability,
+                });
+                const fixture = await composedRemoteFixture();
+                const attempts: string[] = [];
+                let binding: ProjectStoreBinding | undefined;
+                const proxy = observeOwnerResponse(fixture.endpoint, (_kind, response, _id, request) => {
+                    if (request.command.kind === "collaboration" && request.command.intent.action === "pull") {
+                        attempts.push(request.command.operationId);
+                        binding = request.binding;
+                    }
+                    return response;
+                });
+                try {
+                    await fixture.run("managed-author");
+                    const options = { planServer: serverUrl, maintainerUrl, preferredName };
+                    const store = getGlobalSecretStoreLocation();
+                    const key = secretRecordKey(planId, spaceId);
+                    const lock = collaborationSecretStoreLockPath(store.path);
+                    const backup = `${lock}.${randomUUID()}`;
+                    await mkdir(dirname(lock), { recursive: true });
+                    const moved = await rename(lock, backup).then(
+                        () => true,
+                        (error: NodeJS.ErrnoException) => {
+                            if (error.code !== "ENOENT") throw error;
+                            return false;
+                        },
+                    );
+                    try {
+                        await mkdir(lock);
+                        const interrupted = await fixture.runRaw("managed-pull-link", proxy.port, options);
+                        equal(interrupted.code, 1);
+                        equal(attempts.length, 1, new TextDecoder().decode(interrupted.stderr));
+                        ok(binding);
+                        const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                        ok(owner);
+                        const catalog = await projects.home.withOwner(owner, () => listPlanPackages(owner));
+                        const imported = catalog.packages.find((plan) => plan.metadata.planId === planId);
+                        ok(imported);
+                        equal(imported.metadata.name, expectedName);
+                        equal(imported.metadata.controller.collaborationSpaceId, spaceId);
+                        equal(imported.metadata.controller.collaborationRevision, 1);
+                        equal((await readSecretStore(store)).records[key], undefined);
+                        const resultPath = operationReceiptResultPath(
+                            planOperationReceiptDirectory(owner),
+                            attempts[0],
+                            "collaboration-results",
+                        );
+                        await rejects(stat(resultPath), { code: "ENOENT" });
+                        if (!preferredName) {
+                            const ciphertext = await encryptJsonPayload(
+                                { ...initialPayload, body: nextBody },
+                                contentKey,
+                            );
+                            adapter.appendRevision(spaceId, ciphertext, 2);
+                            secondComment = await addComment(2, "Feedback on the updated revision.");
+                        }
+                    } finally {
+                        await rm(lock, { recursive: true, force: true });
+                        if (moved) await rename(backup, lock);
+                    }
+
+                    const replay: PulledPlanRevision = JSON.parse(
+                        await fixture.run("managed-pull-link", proxy.port, options),
+                    );
+                    equal(replay.action, "created");
+                    equal(replay.planId, planId);
+                    equal(replay.planName, expectedName);
+                    equal(replay.revision, 1);
+                    deepEqual(
+                        replay.comments.map(({ id, body, readable }) => ({ id, body, readable })),
+                        [firstComment],
+                    );
+                    deepEqual(attempts, [attempts[0], attempts[0]]);
+                    const recovered = (await readSecretStore(store)).records[key];
+                    ok(recovered?.maintainerCapability === prepared.maintainerCapability);
+                    equal(recovered.serverUrl, serverUrl);
+
+                    const repeated = await fixture.runRaw("managed-pull-link", proxy.port, options);
+                    if (preferredName) {
+                        equal(repeated.code, 1);
+                        deepEqual((await readSecretStore(store)).records[key], recovered);
+                    } else {
+                        equal(repeated.code, 0, new TextDecoder().decode(repeated.stderr));
+                        const refresh: PulledPlanRevision = JSON.parse(new TextDecoder().decode(repeated.stdout));
+                        equal(refresh.action, "updated");
+                        equal(refresh.planId, planId);
+                        equal(refresh.planName, expectedName);
+                        equal(refresh.revision, 2);
+                        ok(secondComment);
+                        deepEqual(
+                            refresh.comments.map(({ id, body, readable }) => ({ id, body, readable })),
+                            [secondComment],
+                        );
+                    }
+                    equal(attempts.length, 3);
+                    ok(attempts[2] !== attempts[0]);
+                    ok(binding);
+                    const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                    ok(owner);
+                    const catalog = await projects.home.withOwner(owner, () => listPlanPackages(owner));
+                    const matching = catalog.packages.filter((plan) => plan.metadata.planId === planId);
+                    equal(matching.length, 1);
+                    equal(matching[0].metadata.controller.collaborationRevision, preferredName ? 1 : 2);
+                } finally {
+                    proxy.stop(true);
+                    await fixture.cleanup();
+                }
+            }),
+        );
+    });
+}
 
 test("Desktop resumes a managed CLI share from a linked checkout after losing the owner receipt and links", async () => {
     const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");

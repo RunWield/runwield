@@ -4,12 +4,12 @@ import type { PlanId } from "@runwield/plans";
 import { projects } from "@runwield/projects";
 import type { PlanShareIntent } from "./sharing.ts";
 import type { PushPlanRevisionOptions } from "./push.ts";
-import type { PullPlanForRevisionOptions } from "./pull.ts";
+import type { PlanPullIntent } from "./pull.ts";
 import type { UnsharePlanOptions } from "./unshare.ts";
 export type CollaborationIntent =
     | { action: "share"; options: PlanShareIntent }
     | { action: "push"; options: Omit<PushPlanRevisionOptions, "cwd"> }
-    | { action: "pull"; options: Omit<PullPlanForRevisionOptions, "cwd"> }
+    | { action: "pull"; options: PlanPullIntent }
     | { action: "unshare"; options: Omit<UnsharePlanOptions, "cwd"> };
 export async function executeCollaborationIntent(
     cwd: string,
@@ -29,7 +29,7 @@ export async function executeCollaborationIntent(
     if (intent.action === "pull")
         return {
             action: "pull",
-            value: await (await import("./pull.ts")).pullPlanForRevision({ ...intent.options, cwd }),
+            value: await (await import("./pull.ts")).executeOwnedPlanPull(cwd, intent.options, expectedPlanId),
         };
     if (!intent.options.force && !intent.options.confirmation)
         throw new Error("Unshare requires the execution terminal's explicit confirmation.");

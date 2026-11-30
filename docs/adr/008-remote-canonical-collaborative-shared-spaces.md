@@ -31,6 +31,11 @@ authorizes API requests with an access token. The authenticated server associate
 The account key stays private to the account. The caller supplies neither a destination flag nor credentials to
 the share operation.
 
+A Project-bound pull uses the Plan's stored server and space when addressed by ID. A maintainer link identifies
+the server and space on first import. The selected server must match before either operation sends a credential.
+New credential records include the server URL. Existing records without a URL can still serve their saved Plan
+binding when there is no conflicting space or server evidence.
+
 A new share binds its server and credentials when it starts. A retry uses the same binding and encrypted request
 even if the configured server or signed-in account has since changed. This keeps an interrupted operation from
 publishing a second copy or publishing under a different account.

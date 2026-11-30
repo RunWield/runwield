@@ -2100,6 +2100,20 @@ export async function commitPlanPackageBatch(
     writes: PlanPackageBatchWrite[],
     review?: PackageReviewCommit,
 ): Promise<void> {
+    await commitPackageBatch(identity, writes, captureBatchOperation(), review);
+}
+
+/** Pull records its result in a separate collaboration receipt after the Plan write. */
+export async function commitPulledPlanPackage(identity: ProjectIdentity, write: PlanPackageBatchWrite): Promise<void> {
+    await commitPackageBatch(identity, [write], undefined);
+}
+
+async function commitPackageBatch(
+    identity: ProjectIdentity,
+    writes: PlanPackageBatchWrite[],
+    operation: ReturnType<typeof captureBatchOperation>,
+    review?: PackageReviewCommit,
+): Promise<void> {
     if (!writes.length) return;
     await mutate(
         identity,
@@ -2158,7 +2172,7 @@ export async function commitPlanPackageBatch(
                 members: writes.map((write) => ({ planId: write.metadata.planId, name: write.metadata.name })),
                 authoring: writes,
                 review,
-                operation: captureBatchOperation(),
+                operation,
             };
             writeJsonAtomically(paths.batch, batch);
             await recoverAuthoringBatch(paths, batch, true);

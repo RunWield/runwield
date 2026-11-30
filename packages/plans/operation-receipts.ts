@@ -416,6 +416,7 @@ type OperationReceiptResult =
     | "child-authoring-results"
     | "collaboration-results"
     | "collaboration-effects"
+    | "collaboration-pull-imports"
     | "sequence-review-results"
     | "plan-review-results"
     | "plan-lifecycle-documents";

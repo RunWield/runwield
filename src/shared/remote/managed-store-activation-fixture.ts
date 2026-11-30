@@ -16,7 +16,7 @@ import { writeManagedStoreSshFixture } from "./managed-store-ssh-fixture.ts";
 import { ProjectStoreClient } from "./project-store-client.ts";
 import { PROJECT_STORE_REVIEW_ANSWER_HEADER, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 import type { ProjectStoreRequest } from "./project-store-protocol.ts";
-import type { ProjectStoreCommand } from "../../plan-store/index.ts";
+import type { ProjectStoreCommand, ProjectStoreReply } from "../../plan-store/index.ts";
 
 const gitFixture = defineCommittedGitFixture({ "README.md": "Remote source\n" });
 
@@ -60,18 +60,49 @@ export async function qualifyManagedStoreActivation(
         const collaborationUrl = `http://127.0.0.1:${collaborationServer.addr.port}`;
         const preparationOperationId = randomUUID();
         const preparationHeaders: (string | null)[] = [];
+        const rejectedCommands: string[] = [];
+        let returnedHistoricalPull = false;
         const executionConnection = Bun.serve({
             hostname: "127.0.0.1",
             port: 0,
             async fetch(request) {
                 const url = new URL(request.url);
+                let command: ProjectStoreCommand | undefined;
                 if (url.pathname === "/project-store") {
-                    const { command }: ProjectStoreRequest = await request.clone().json();
+                    const storeRequest: ProjectStoreRequest = await request.clone().json();
+                    command = storeRequest.command;
                     if (command.kind === "review-decision" && command.operationId === preparationOperationId) {
                         preparationHeaders.push(request.headers.get(PROJECT_STORE_REVIEW_ANSWER_HEADER));
                     }
                 }
-                return await fetch(new Request(new URL(url.pathname + url.search, endpoint), request));
+                const response = await fetch(new Request(new URL(url.pathname + url.search, endpoint), request));
+                if (command && !response.ok) {
+                    let kind: string = command.kind;
+                    if (command.kind === "collaboration") {
+                        const { intent } = command;
+                        kind = intent.action;
+                        if (intent.action === "pull") {
+                            const source = command.planId
+                                ? "by ID"
+                                : intent.options.to
+                                  ? "with a new name"
+                                  : "from a reference";
+                            kind += ` ${source}`;
+                        }
+                    }
+                    rejectedCommands.push(`${kind} (${response.status})`);
+                }
+                if (response.ok && command?.kind === "read-collaboration-result" && !returnedHistoricalPull) {
+                    const reply: ProjectStoreReply = await response.clone().json();
+                    const { result } = reply;
+                    if ("collaborationResult" in result && result.collaborationResult.action === "pull") {
+                        const { planId: _planId, ...value } = result.collaborationResult.value;
+                        ok(value.attrs.planId);
+                        returnedHistoricalPull = true;
+                        return Response.json({ ...reply, result: { collaborationResult: { action: "pull", value } } });
+                    }
+                }
+                return response;
             },
         });
         let healthTimer: ReturnType<typeof setInterval> | undefined;
@@ -124,7 +155,12 @@ export async function qualifyManagedStoreActivation(
                         },
                     }) + "\n",
             });
-            equal(publicJourney.code, 0, new TextDecoder().decode(publicJourney.stderr));
+            equal(
+                publicJourney.code,
+                0,
+                `${new TextDecoder().decode(publicJourney.stderr)}\nRejected owner commands: ${rejectedCommands.join(", ")}`,
+            );
+            equal(returnedHistoricalPull, true);
             deepEqual(preparationHeaders, [null], "Preparing execution must not acknowledge a complete review");
             const publicResult: {
                 retainedRecordId: string;

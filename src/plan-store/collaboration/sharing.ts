@@ -1,15 +1,17 @@
 import { plans, type PlanId } from "@runwield/plans";
 import { normalizePlanServerUrl } from "@runwield/plans/format";
 import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
-import type { OpenPlanSharingOptions, PlanSharing } from "@runwield/plans/sharing";
+import type { OpenPlanSharingOptions, PlanSharing, PulledPlanRevision } from "@runwield/plans/sharing";
+import { parseMaintainerPullLink, assertPullServerMatches } from "@runwield/plans/collaboration-pull";
 import { PlanNotFoundError, type ProjectPlanStoreOptions } from "@runwield/plans/store";
-import { projects, type ProjectId } from "@runwield/projects";
+import { projects } from "@runwield/projects";
 import { CLI_BIN, getCwd } from "../../constants.ts";
 import { prepareWorktreeRegistry } from "../../shared/worktree-registry.ts";
 import { admitManagedPlanCheckout, shareManagedPlan } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "../project-binding.ts";
 import { ensurePlanIdentity, listPlans } from "../queries.ts";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
+import { bindPlanPull, type OwnedPlanPullResult } from "./pull.ts";
 import { sharePreparedPlan, type PlanSharePreferences, type SharedPlanReviewLink } from "./share.ts";
 
 type LegacySharePreferences = Pick<PlanSharePreferences, "planServer" | "projectSecrets" | "allowExisting">;
@@ -26,7 +28,9 @@ export type PlanShareIntent =
 /** Open sharing against an admitted Project and the selected Plan Server. */
 export function openPlanSharing({ projectId, serverUrl }: OpenPlanSharingOptions): PlanSharing {
     const planServer = normalizePlanServerUrl(serverUrl);
-    const share = bindPlanSharing(projectId);
+    const run = bindProjectPlanStore(projectId, {});
+    const share = bindPlanSharing(run);
+    const pull = bindPlanPull(run);
     return {
         async share(planId) {
             if (!plans.identity.isValid(planId)) throw new Error("Plan sharing requires a durable Plan ID.");
@@ -43,11 +47,38 @@ export function openPlanSharing({ projectId, serverUrl }: OpenPlanSharingOptions
                 ...(reviewerUrl ? { links: { reviewerUrl, maintainerUrl: maintainerUrl || undefined } } : {}),
             };
         },
+        async pull(planId) {
+            if (!plans.identity.isValid(planId)) throw new Error("Plan pull requires a durable Plan ID.");
+            const result = await pull({ target: planId, planServer }, planId);
+            if (result.planId !== planId) throw new Error("The Plan owner returned a different Plan.");
+            assertPullServerMatches(planServer, result.serverUrl);
+            return publicPullResult(result);
+        },
+        async pullFromLink(maintainerUrl, { preferredName } = {}) {
+            const link = parseMaintainerPullLink(maintainerUrl, planServer);
+            const result = await pull({
+                target: maintainerUrl,
+                planServer,
+                requireSelectedServer: true,
+                to: preferredName,
+            });
+            assertPullServerMatches(planServer, result.serverUrl);
+            if (result.spaceId !== link.spaceId) throw new Error("The Plan owner returned a different Shared Space.");
+            return publicPullResult(result);
+        },
     };
 }
 
-function bindPlanSharing(projectId: ProjectId, checkout?: ProjectPlanStoreOptions) {
-    const run = bindProjectPlanStore(projectId, checkout ?? {});
+function publicPullResult({
+    attrs: _attrs,
+    planPath: _path,
+    secretImported: _imported,
+    ...result
+}: OwnedPlanPullResult): PulledPlanRevision {
+    return result;
+}
+
+function bindPlanSharing(run: ReturnType<typeof bindProjectPlanStore>, checkout?: ProjectPlanStoreOptions) {
     return (intent: PlanShareIntent) =>
         run(
             (cwd) =>
@@ -65,7 +96,7 @@ export async function sharePlanForReview({
     else if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
     const admitted = checkoutPlanIdentity(cwd);
     if (!admitted) throw new Error("Plan sharing requires an admitted Project.");
-    return await bindPlanSharing(admitted.projectId, { admitted })(intent);
+    return await bindPlanSharing(bindProjectPlanStore(admitted.projectId, { admitted }), { admitted })(intent);
 }
 
 /** Resolve the active Plan under the bound personal owner before opening a connection. */

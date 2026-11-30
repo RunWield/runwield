@@ -11,6 +11,8 @@ const [command, json] = process.argv.slice(2);
 interface ComposedRemoteInput extends Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> {
     attemptId?: string;
     planServer?: string;
+    maintainerUrl?: string;
+    preferredName?: string;
     planId?: string;
     revision?: string;
 }
@@ -694,6 +696,15 @@ try {
         const { runPlansShareCommand } = await import("../../cmd/plans/share.ts");
         ok(input.planServer);
         await runPlansShareCommand(["repeatable", "--plan-server", input.planServer]);
+    } else if (command === "managed-pull-link") {
+        const { projects } = await import("@runwield/projects");
+        const { openPlanSharing } = await import("../../plan-store/index.ts");
+        const checkout = projects.checkout.inspect(input.cwd);
+        ok(checkout.kind === "existing" && input.maintainerUrl && input.planServer);
+        const sharing = openPlanSharing({ projectId: checkout.identity.projectId, serverUrl: input.planServer });
+        console.log(
+            JSON.stringify(await sharing.pullFromLink(input.maintainerUrl, { preferredName: input.preferredName })),
+        );
     } else if (command === "managed-share-desktop") {
         const { plans } = await import("@runwield/plans");
         const { projects } = await import("@runwield/projects");

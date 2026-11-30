@@ -55,7 +55,7 @@ interface RawSecretStoreDocument {
 
 type SecretCapabilityField = keyof Pick<
     LocalSecretRecord,
-    "contentKey" | "maintainerCapability" | "reviewerCapability"
+    "contentKey" | "maintainerCapability" | "reviewerCapability" | "serverUrl"
 >;
 
 export const SECRET_STORE_SCHEMA_VERSION = 1;
@@ -206,7 +206,9 @@ function assertCompatiblePullSecretMatches(matches: PullSecretMatch[], expected?
               },
           ]
         : matches.map((match) => ({ label: `${match.path}:${match.key}`, record: match.record }));
-    for (const field of ["contentKey", "maintainerCapability"] satisfies SecretCapabilityField[]) {
+    const fields: SecretCapabilityField[] = ["contentKey", "maintainerCapability"];
+    if (expected?.serverUrl) fields.push("serverUrl");
+    for (const field of fields) {
         const baseline = records.find((entry) => entry.record[field]);
         if (!baseline) continue;
         const expectedValue = baseline.record[field];
@@ -271,18 +273,24 @@ export async function resolveCompatibleSecretRecord(
     paths: SecretStoreLocation[],
     planId: string,
     spaceId: string,
+    serverUrl?: string,
 ): Promise<PullSecretMatch | null> {
     const matches = (await collectPullSecretMatches(paths, planId, spaceId)).filter((match) =>
         isCompatibleSecretRecord(match.record, planId, spaceId),
     );
-    assertCompatiblePullSecretMatches(matches);
-    return matches[0] || null;
+    const scoped = serverUrl === undefined ? [] : matches.filter((match) => match.record.serverUrl !== undefined);
+    // Explicit binding evidence takes precedence over legacy records with no server.
+    const compatible = scoped.length ? scoped.filter((match) => match.record.serverUrl === serverUrl) : matches;
+    assertCompatiblePullSecretMatches(compatible);
+    return compatible[0] || null;
 }
 
 function setCompatibleRecord(records: SecretStoreDocument["records"], key: string, record: LocalSecretRecord): boolean {
     const existing = Object.hasOwn(records, key) ? records[key] : undefined;
     const normalized = normalizeLocalSecretRecord(record);
     if (existing) {
+        if (existing.serverUrl && normalized.serverUrl && existing.serverUrl !== normalized.serverUrl)
+            throw new Error(`Conflicting collaboration secret record for ${key}; refusing to replace its Plan Server.`);
         for (const field of [
             "contentKey",
             "maintainerCapability",

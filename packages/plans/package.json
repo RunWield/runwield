@@ -7,6 +7,7 @@
         "./format": "./format.ts",
         "./store": "./store.ts",
         "./sharing": "./sharing.ts",
+        "./collaboration-pull": "./collaboration-pull.ts",
         "./collaboration-lock": "./collaboration-lock.ts",
         "./collaboration-operation-receipts": "./collaboration-operation-receipts.ts",
         "./share-attempt-journal": "./share-attempt-journal.ts",

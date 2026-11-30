@@ -35,6 +35,7 @@ const privateMembers = new Set([
     ...receiptDrivers,
     collaborationLock,
     "packages/plans/share-attempt-journal.ts",
+    "packages/plans/collaboration-pull.ts",
     "packages/plans/project-store-binding.ts",
     "packages/plans/managed-project-binding.ts",
     "packages/plans/managed-project-connection.ts",

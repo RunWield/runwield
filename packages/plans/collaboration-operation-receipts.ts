@@ -1,13 +1,17 @@
 /** Owner-private sidecars for managed Plan collaboration and its recovery. */
-import { existsSync, readFileSync } from "node:fs";
-import { writeJsonAtomically } from "@runwield/resources/fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { syncParentDirectory, writeJsonAtomically } from "@runwield/resources/fs";
+import type { ProjectStoreIdentity } from "@runwield/projects";
 import {
     currentOperationReceiptResultPath,
     inspectOperationReceipt,
+    operationDigest,
+    operationHash,
+    planOperationReceiptDirectory,
     operationReceiptResultPath,
 } from "./operation-receipts.ts";
 import type { PlanFrontMatter } from "./document.ts";
-import type { DecryptedReviewCommentPayload } from "./plan-server.ts";
+import type { PulledPlanRevision } from "./sharing.ts";
 
 /** Links and metadata for a published Shared Space. */
 export interface SharedPlanReviewLink {
@@ -33,34 +37,11 @@ export interface PushedPlanRevision {
     reviewerUrl: string;
 }
 
-/** The local view of a review comment, including unreadable comments. */
-export interface PullReviewComment {
-    id: string;
-    createdAt: string;
-    resolved: boolean;
-    readable: boolean;
-    displayName?: string;
-    body?: string;
-    type?: string;
-    originalText?: string;
-    anchor?: DecryptedReviewCommentPayload["anchor"];
-    error?: string;
-}
-
-/** The remote revision and local Plan state returned after a pull. */
-export interface PulledPlanRevision {
-    planName: string;
-    planPath?: string;
-    title: string;
+/** The retained pull result also has fields used by the CLI and preexisting receipts. */
+interface RetainedPulledPlanRevision extends Omit<PulledPlanRevision, "planId"> {
+    planId?: PulledPlanRevision["planId"];
     attrs: PlanFrontMatter;
-    action: "created" | "updated" | "up-to-date";
-    serverUrl: string;
-    spaceId: string;
-    remoteStatus: string;
-    expiresAt?: string;
-    revision: number;
-    comments: PullReviewComment[];
-    unreadableCommentCount: number;
+    planPath?: string;
     secretImported: boolean;
 }
 
@@ -80,8 +61,54 @@ export interface UnsharedPlan {
 export type CollaborationResult =
     | { action: "share"; value: SharedPlanReviewLink }
     | { action: "push"; value: PushedPlanRevision }
-    | { action: "pull"; value: PulledPlanRevision }
+    | { action: "pull"; value: RetainedPulledPlanRevision }
     | { action: "unshare"; value: UnsharedPlan };
+
+interface PullImportIntent {
+    planId: string;
+    planName: string;
+    preferredName?: string;
+    serverUrl: string;
+    spaceId: string;
+    projectSecrets: boolean;
+    contentKey: string;
+    maintainerCapability: string;
+}
+
+interface PullImportCommit {
+    syncedAt: string;
+    revision: number;
+    bodyHash: string;
+}
+
+interface PendingPullImport extends PullImportCommit {
+    intentDigest: string;
+}
+
+/** Recover an import that committed its Plan before finishing the secret write. Hold the Project catalog lock. */
+export function openPendingPullImport(owner: ProjectStoreIdentity, intent: PullImportIntent) {
+    const directory = planOperationReceiptDirectory(owner);
+    const key = operationHash(intent.planId);
+    const intentDigest = operationDigest(JSON.stringify(intent));
+    const path = operationReceiptResultPath(directory, key, "collaboration-pull-imports");
+    const read = (): PendingPullImport | undefined => {
+        const pending: PendingPullImport | undefined = existsSync(path)
+            ? JSON.parse(readFileSync(path, "utf8"))
+            : undefined;
+        return pending?.intentDigest === intentDigest ? pending : undefined;
+    };
+    return {
+        read,
+        remember(commit: PullImportCommit) {
+            writeJsonAtomically(path, { intentDigest, ...commit } satisfies PendingPullImport);
+        },
+        finish() {
+            if (!read()) return;
+            unlinkSync(path);
+            syncParentDirectory(path);
+        },
+    };
+}
 
 /** The accepted remote result and the Plan edit to finish locally on recovery. */
 export interface CollaborationMutation {

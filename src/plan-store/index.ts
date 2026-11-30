@@ -298,11 +298,8 @@ export {
 } from "./collaboration/push.ts";
 export {
     pullPlanForRevision,
-    parsePlansPullArgs,
-    runPlansPullCommand,
     type PullPlanForRevisionOptions,
-    type PulledPlanRevision,
-    type RunPlansPullOptions,
+    type OwnedPlanPullResult,
 } from "./collaboration/pull.ts";
 export {
     unsharePlan,

@@ -208,14 +208,21 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
     const exact = Object.hasOwn(commandFields, command.kind) ? commandFields[command.kind] : [];
     if (!exact.length || Object.keys(command).sort().join(",") !== exact.sort().join(","))
         throw new Error("Unsupported store operation or fields.");
-    if (
-        command.kind === "collaboration" &&
-        command.planId !== undefined &&
-        (command.intent?.action !== "share" ||
-            !command.intent.options ||
-            (command.intent.options.planId !== undefined && command.intent.options.planId !== command.planId))
-    )
-        throw new Error("Invalid managed Plan sharing intent.");
+    if (command.kind === "collaboration" && command.planId !== undefined) {
+        const { intent, planId } = command;
+        // Legacy share retries may carry the exact ID only in the outer command.
+        if (intent?.action === "share") {
+            if (!intent.options || (intent.options.planId !== undefined && intent.options.planId !== planId))
+                throw new Error("Invalid managed Plan sharing intent.");
+        } else if (
+            intent?.action !== "pull" ||
+            intent.options?.target !== planId ||
+            typeof intent.options.planServer !== "string" ||
+            !intent.options.planServer
+        ) {
+            throw new Error("Invalid managed Plan pull intent.");
+        }
+    }
     if (
         (command.kind === "resolve-plan" ||
             command.kind === "read-archive" ||

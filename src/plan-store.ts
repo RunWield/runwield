@@ -37,7 +37,7 @@ type LoadExternalPlanResult = {
     revision: string;
 };
 
-type UpdatePlanCollaborationMetadataOptions = { body?: string; expectedPlanId?: string };
+type UpdatePlanCollaborationMetadataOptions = { body?: string; expectedPlanId?: string; expectedRevision?: string };
 
 type ClearPlanCollaborationMetadataOptions = { updatedAt?: string };
 
@@ -347,6 +347,7 @@ import {
 } from "./plan-store/access.ts";
 
 import {
+    commitPulledPlanPackage,
     listPlanPackages,
     listPlanPackageHeaders,
     readPlanPackage,
@@ -402,6 +403,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import { CLI_BIN } from "./constants.ts";
+import { packageDocumentText } from "@runwield/plans/file-snapshots";
 import { toolRegistry } from "@runwield/tools";
 
 import { resolveWorkflowPlanLocation } from "./plan-store/location.ts";
@@ -1516,21 +1518,48 @@ export async function createPulledCollaborationPlan(
     cwd: string,
     options: CreatePulledCollaborationPlanOptions,
 ): Promise<CreatePulledCollaborationPlanResult> {
-    const planId = normalizePlanId(options.attrs.planId);
-    if (!planId) throw new Error("Pulled collaboration Plan requires a planId");
+    const planName = await choosePulledCollaborationName(cwd, options);
+    return await saveNewPulledCollaborationPlan(cwd, planName, options);
+}
+
+/** Choose the import name under the caller's Project catalog lock. */
+export async function choosePulledCollaborationName(
+    cwd: string,
+    options: Pick<CreatePulledCollaborationPlanOptions, "preferredName" | "title">,
+    reservedNames: ReadonlySet<string> = new Set(),
+): Promise<string> {
     const generatedName = slugifyPlanTitle(options.title || "shared-plan") || "shared-plan";
     const baseName = canonicalizeStoredPlanName(options.preferredName || generatedName).name;
     const explicitName = Boolean(options.preferredName);
     let planName = baseName;
     let suffix = 2;
-    while (await loadPlan(cwd, planName)) {
+    while (reservedNames.has(planName) || (await loadPlan(cwd, planName))) {
         if (explicitName) throw new Error(`Plan already exists: ${planName}`);
         planName = `${baseName}-${suffix++}`;
     }
-    const path = await savePlan(cwd, planName, options.body, options.attrs, {
-        collaborationLockBypass: COLLABORATION_LOCK_BYPASS.pull,
+    return planName;
+}
+
+/** Commit the new Plan and its shared lock together under the owner catalog. */
+export async function saveNewPulledCollaborationPlan(
+    cwd: string,
+    planName: string,
+    options: Pick<CreatePulledCollaborationPlanOptions, "body" | "attrs">,
+): Promise<CreatePulledCollaborationPlanResult> {
+    const planId = normalizePlanId(options.attrs.planId);
+    if (!planId) throw new Error("Pulled collaboration Plan requires a planId");
+    let path = await saveLocalHomePlan(cwd, {
+        name: planName,
+        markdown: options.body,
+        overrides: options.attrs,
+        options: { authoredPlanId: planId, pulledCollaboration: normalizeCollaborationFrontMatter(options.attrs) },
     });
-    await updatePlanCollaborationMetadata(cwd, planName, options.attrs, COLLABORATION_LOCK_BYPASS.pull);
+    if (path === null) {
+        path = await savePlan(cwd, planName, options.body, options.attrs, {
+            collaborationLockBypass: COLLABORATION_LOCK_BYPASS.pull,
+        });
+        await updatePlanCollaborationMetadata(cwd, planName, options.attrs, COLLABORATION_LOCK_BYPASS.pull);
+    }
     const loaded = await loadPlan(cwd, planName);
     if (!loaded) throw new Error(`Failed to create pulled Plan: ${planName}`);
     return { planName, path, attrs: loaded.attrs, body: loaded.body, markdown: loaded.markdown };
@@ -1751,10 +1780,25 @@ export async function updatePlanCollaborationMetadata(
             if (options.expectedPlanId !== undefined && options.expectedPlanId !== plan.metadata.planId)
                 throw new Error("Plan identity changed while updating collaboration metadata.");
             const view = await loadPackageWorkflowPlan({ planId: plan.metadata.planId });
+            if (options.expectedRevision !== undefined && options.expectedRevision !== view.revision)
+                throw new StalePlanWriteError(options.expectedRevision, view.revision);
             assertSharedPlanWriteAllowed(view.attrs, { collaborationLockBypass });
             const collaboration = normalizeCollaborationFrontMatter(updates);
             const next = Object.fromEntries(Object.entries(collaboration).filter(([, value]) => value !== undefined));
             if (typeof options.body === "string") {
+                next.collaborationBodyHash = await hashPlanBody(options.body);
+                if (collaborationLockBypass === COLLABORATION_LOCK_BYPASS.pull) {
+                    const documents = packageDocumentText(plan.documents);
+                    const update = await projectPlanFiles
+                        .forOwner(selection)
+                        .prepareWorkflowMetadataUpdate(plan, view.attrs, next);
+                    await commitPulledPlanPackage(selection, {
+                        before: { metadata: plan.metadata, documents },
+                        metadata: { ...plan.metadata, ...update, revision: plan.metadata.revision + 1 },
+                        documents: { ...documents, "context.md": options.body },
+                    });
+                    return (await loadPackageWorkflowPlan({ planId: plan.metadata.planId })).attrs;
+                }
                 const document = plan.documents.find((entry) => entry.name === "context.md");
                 if (!document) throw new Error("Plan context is unavailable.");
                 await savePlanPackageDocument(
@@ -1764,7 +1808,6 @@ export async function updatePlanCollaborationMetadata(
                     document.hash,
                     options.body,
                 );
-                next.collaborationBodyHash = await hashPlanBody(options.body);
             }
             // Remote metadata never replaces the local lifecycle, controller, or execution binding.
             return await updatePackageWorkflowMetadata({ planId: plan.metadata.planId }, next);
@@ -1775,6 +1818,8 @@ export async function updatePlanCollaborationMetadata(
         if (!plan) throw new Error(`Plan not found: ${planName}`);
         if (options.expectedPlanId !== undefined && options.expectedPlanId !== plan.attrs.planId)
             throw new Error("Plan identity changed while updating collaboration metadata.");
+        if (options.expectedRevision !== undefined && options.expectedRevision !== plan.revision)
+            throw new StalePlanWriteError(options.expectedRevision, plan.revision);
         const hasControlledBodyWrite = typeof options.body === "string";
         const nextBody = hasControlledBodyWrite ? options.body! : plan.body;
         const collaborationUpdates = normalizeCollaborationFrontMatter(updates);

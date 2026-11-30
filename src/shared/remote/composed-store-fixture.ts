@@ -17,6 +17,8 @@ type ComposedCommandOptions = string | ManagedShareFixtureOptions | ProjectPlanL
 
 interface ManagedShareFixtureOptions {
     planServer: string;
+    maintainerUrl?: string;
+    preferredName?: string;
     planId?: string;
     cwd?: string;
 }

@@ -918,6 +918,19 @@ async function executeManagedFixture() {
         )
             throw new Error("Managed collaboration did not retain canonical ownership.");
         const collaborationOptions = { cwd: input.cwd, target: "managed-epic/slice", projectSecrets: true };
+        const sharing = openPlanSharing({
+            projectId: inspectedIdentity.identity.projectId,
+            serverUrl: input.collaborationUrl,
+        });
+        const publicPull = await sharing.pull(childId);
+        if (
+            publicPull.planId !== childId ||
+            publicPull.planName !== collaborationOptions.target ||
+            publicPull.spaceId !== shared.spaceId ||
+            publicPull.revision !== 1 ||
+            publicPull.action !== "up-to-date"
+        )
+            throw new Error("Public pull did not read the bound managed Project and Plan.");
         const pulled = await pullPlanForRevision(collaborationOptions);
         if (pulled.spaceId !== shared.spaceId || pulled.revision !== 1 || pulled.action !== "up-to-date")
             throw new Error("Managed pull did not read the owner collaboration state.");
@@ -950,6 +963,9 @@ async function executeManagedFixture() {
             SYSTEM_COLLABORATION_FETCH,
             importContentKey,
             encryptJsonPayload,
+            buildCollaborationUrl,
+            openPlanServerConnection,
+            MAINTAINER_SCOPE,
         } = await import("@runwield/plans/plan-server");
         const remoteMaintainer = parseCollaborationUrl(shared.maintainerUrl);
         const remoteEditor = new CollaborationClient({
@@ -968,9 +984,46 @@ async function executeManagedFixture() {
             await importContentKey(remoteMaintainer.contentKey),
         );
         await remoteEditor.appendRevision(shared.spaceId, { expectedRevision: 3, payloadCiphertext });
-        const nextPull = await pullPlanForRevision(collaborationOptions);
-        if (nextPull.revision !== 3 || (await loadPlan(input.cwd, "managed-epic/slice"))?.body !== remoteBody)
+        const nextPull = await sharing.pull(childId);
+        if (
+            nextPull.planId !== childId ||
+            nextPull.action !== "updated" ||
+            nextPull.revision !== 3 ||
+            (await loadPlan(input.cwd, "managed-epic/slice"))?.body !== remoteBody
+        )
             throw new Error("A completed earlier pull concealed new remote feedback.");
+        const externalPlanId = plans.identity.parse(crypto.randomUUID())!;
+        const externalBody = "# Imported Plan\n\nPrepared outside the managed Project.\n";
+        const connection = openPlanServerConnection(input.collaborationUrl);
+        const prepared = await connection.prepareSharedSpace({
+            planId: externalPlanId,
+            title: "Imported Plan",
+            metadata: { classification: "PLANNED_CHANGE", status: "draft" },
+            body: externalBody,
+        });
+        const external = await connection.replaySharedSpace(prepared.createPayload, crypto.randomUUID());
+        const maintainerLink = buildCollaborationUrl({
+            serverUrl: input.collaborationUrl,
+            spaceId: external.spaceId,
+            contentKey: prepared.contentKey,
+            bearerCapability: prepared.maintainerCapability,
+            role: MAINTAINER_SCOPE,
+        });
+        const linkPull = await sharing.pullFromLink(maintainerLink, { preferredName: "external-review" });
+        const linkPlan = await loadPlan(input.cwd, "external-review");
+        const repeatedImport = await sharing.pullFromLink(maintainerLink);
+        if (
+            linkPull.planId !== externalPlanId ||
+            linkPull.action !== "created" ||
+            linkPull.revision !== 1 ||
+            linkPlan?.body !== externalBody ||
+            linkPlan.attrs.collaborationSpaceId !== external.spaceId ||
+            repeatedImport.planId !== externalPlanId ||
+            repeatedImport.planName !== linkPull.planName ||
+            repeatedImport.action !== "up-to-date"
+        )
+            throw new Error("Public link pull did not import and refresh the same managed Project Plan.");
+        await unsharePlan({ cwd: input.cwd, target: externalPlanId, force: true });
         const originalPrompt = globalThis.prompt;
         let declined = false;
         try {

@@ -49,10 +49,11 @@ import {
     getProjectSecretStoreLocation,
     getProjectSecretStorePath,
     readSecretStore,
+    writeSecretStore,
 } from "../../shared/collaboration/secrets.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { withCollaborationServer } from "./collaboration-command-test-fixture.ts";
+import { withCollaborationServer, type CollaborationServerFixture } from "./collaboration-command-test-fixture.ts";
 import { pullPlanForRevision, runPlansPullCommand } from "./pull.ts";
 import { pushPlanRevision, runPlansPushCommand } from "./push.ts";
 import { runPlansShareCommand, sharePlanForReview } from "./share.ts";
@@ -132,6 +133,7 @@ test("the Plan sharing opener binds the selected Project, durable Plan ID, and P
     const foreign = await packageFixture();
     try {
         await create(fixture.identity);
+        await create(fixture.identity, { planId: "name-collision", name: "plan-one" });
         await create(foreign.identity, { planId: "foreign-id" });
         const registry = projects.registrations.open();
         try {
@@ -155,6 +157,23 @@ test("the Plan sharing opener binds the selected Project, durable Plan ID, and P
             const repeated = await sharing.share(planId);
             assertEquals(repeated.spaceId, shared.spaceId);
             assertEquals(repeated.links, shared.links);
+            await assertRejects(
+                () => pullPlanForRevision({ cwd: fixture.root, target: "plan-one" }),
+                Error,
+                "Multiple Plans matched",
+            );
+            const pulled = await sharing.pull(planId);
+            assertEquals(pulled.planName, "one");
+            assertEquals(pulled.planId, planId);
+            assertEquals(pulled.spaceId, shared.spaceId);
+            assertEquals(pulled.revision, 1);
+            assertEquals(pulled.action, "up-to-date");
+            assertEquals(
+                (await read(fixture.identity, "name-collision")).metadata.controller.collaborationSpaceId,
+                undefined,
+            );
+            await assertRejects(() => sharing.pull(plans.identity.parse("one")!), Error, "Plan not found");
+            await assertRejects(() => sharing.pull(plans.identity.parse("foreign-id")!), Error, "Plan not found");
             const other = openPlanSharing({ projectId: fixture.identity.projectId, serverUrl: serverUrl + "/other" });
             await assertRejects(() => other.share(planId), Error, "already shared");
             assertEquals(adapter.database.handle.prepare("SELECT COUNT(*) AS count FROM shared_spaces").get(), {
@@ -164,6 +183,203 @@ test("the Plan sharing opener binds the selected Project, durable Plan ID, and P
     } finally {
         await foreign.cleanup();
         await fixture.cleanup();
+    }
+});
+
+test("the Project sharing opener pulls and refreshes a maintainer link by the remote Plan ID", async () => {
+    const { packageFixture, create, read } = await import("../../shared/testing/plan-package-fixture.ts");
+    const source = await packageFixture();
+    const destination = await packageFixture();
+    const foreign = await packageFixture();
+    try {
+        const planId = plans.identity.parse("plan-one")!;
+        await create(source.identity);
+        await create(foreign.identity);
+        const foreignBefore = await read(foreign.identity);
+        const registry = projects.registrations.open();
+        try {
+            for (const { root } of [source, destination, foreign]) {
+                registry.register({ root, displayName: "Plan pull fixture" });
+            }
+        } finally {
+            registry.close();
+        }
+        let sent = 0;
+        let redirectTo: string | undefined;
+        let unexpectedComment: ReturnType<CollaborationServerFixture["adapter"]["appendComment"]> | undefined;
+        await withCollaborationServer(
+            async ({ serverUrl, adapter }) => {
+                const sourceSharing = openPlanSharing({ projectId: source.identity.projectId, serverUrl });
+                const shared = await sourceSharing.share(planId);
+                assert(shared.links?.maintainerUrl);
+                const { maintainerUrl, reviewerUrl } = shared.links;
+                const maintainer = parseCollaborationUrl(maintainerUrl);
+                const destinationSharing = openPlanSharing({ projectId: destination.identity.projectId, serverUrl });
+                const foreignSharing = openPlanSharing({ projectId: foreign.identity.projectId, serverUrl });
+                const secretStore = getGlobalSecretStoreLocation();
+                const secretsBefore = await readSecretStore(secretStore);
+                const secretKey = `${planId}:${shared.spaceId}`;
+                const original = secretsBefore.records[secretKey];
+                assert(original);
+                const sentBefore = sent;
+                let otherServerRequests = 0;
+                await withCollaborationServer(
+                    async ({ serverUrl: wrongServer }) => {
+                        const other = openPlanSharing({ projectId: source.identity.projectId, serverUrl: wrongServer });
+                        await assertRejects(() => other.pull(planId), Error);
+                        await assertRejects(() => other.pullFromLink(maintainerUrl), Error);
+                        const sourceBefore = await read(source.identity);
+                        const { serverUrl: _serverUrl, ...legacy } = original;
+                        for (const records of [
+                            { [planId]: { ...legacy, spaceId: crypto.randomUUID() } },
+                            { [secretKey]: { ...original, serverUrl: wrongServer } },
+                        ]) {
+                            try {
+                                await writeSecretStore(secretStore, { ...secretsBefore, records });
+                                await assertRejects(() => sourceSharing.pull(planId), Error);
+                                assertEquals(sent, sentBefore);
+                                assertEquals(await read(source.identity), sourceBefore);
+                            } finally {
+                                await writeSecretStore(secretStore, secretsBefore);
+                            }
+                        }
+                        assertEquals(sent, sentBefore);
+                        redirectTo = wrongServer;
+                        try {
+                            const failure = await assertRejects(
+                                () => destinationSharing.pullFromLink(maintainerUrl),
+                                Error,
+                                "Unable to fetch remote Shared Space",
+                            );
+                            assert(!failure.message.includes(maintainer.bearerCapability));
+                            assert(!failure.message.includes(maintainer.contentKey));
+                        } finally {
+                            redirectTo = undefined;
+                        }
+                    },
+                    (request, serve) => {
+                        otherServerRequests++;
+                        return serve(request);
+                    },
+                );
+                await assertRejects(() => destinationSharing.pullFromLink(reviewerUrl), Error, "maintainer");
+                assertEquals(otherServerRequests, 0);
+                assertEquals(sent, sentBefore + 1);
+                await assertRejects(() => foreignSharing.pullFromLink(maintainerUrl), Error, "refusing to overwrite");
+                assertEquals(await read(foreign.identity), foreignBefore);
+                assertEquals(await readSecretStore(getGlobalSecretStoreLocation()), secretsBefore);
+
+                const contentKey = await importContentKey(maintainer.contentKey);
+                const initialRevision = adapter.getRevision(shared.spaceId, 1);
+                const initialPayload = normalizeEncryptedPlanPayload(
+                    await decryptJsonPayload(initialRevision.payloadCiphertext, contentKey),
+                );
+                const body = "# Revised Plan\n\nRemote content for the bound Project.\n";
+                adapter.appendRevision(
+                    shared.spaceId,
+                    await encryptJsonPayload({ ...initialPayload, body }, contentKey),
+                    2,
+                );
+                const comment = {
+                    schemaVersion: 1,
+                    type: "comment",
+                    displayName: "Plan reviewer",
+                    body: "Keep the original verification steps.",
+                    createdAt: "2026-08-03T12:00:00.000Z",
+                    originalText: "Remote content",
+                    anchor: { blockId: "b1", startOffset: 0, endOffset: 14 },
+                };
+                const savedComment = adapter.appendComment(
+                    shared.spaceId,
+                    2,
+                    await encryptJsonPayload(comment, contentKey),
+                );
+                const earlierComment = adapter.appendComment(
+                    shared.spaceId,
+                    1,
+                    await encryptJsonPayload({ ...comment, body: "Feedback on the initial revision." }, contentKey),
+                );
+                const unreadable = adapter.appendComment(shared.spaceId, 2, "malformed review ciphertext");
+                for (const outOfScope of [earlierComment, { ...savedComment, spaceId: crypto.randomUUID() }]) {
+                    unexpectedComment = outOfScope;
+                    await assertRejects(
+                        () => destinationSharing.pullFromLink(maintainerUrl, { preferredName: "second-copy" }),
+                        Error,
+                        "Unable to fetch remote Shared Space",
+                    );
+                    assertEquals(await loadPlan(destination.root, "second-copy"), null);
+                    assertEquals(await readSecretStore(getGlobalSecretStoreLocation()), secretsBefore);
+                }
+                unexpectedComment = undefined;
+
+                const imported = await destinationSharing.pullFromLink(maintainerUrl, { preferredName: "second-copy" });
+                assertEquals(imported.planName, "second-copy");
+                assertEquals(imported.planId, planId);
+                assertEquals(imported.action, "created");
+                assertEquals(imported.revision, 2);
+                assertEquals(imported.spaceId, shared.spaceId);
+                assertEquals(imported.serverUrl, serverUrl);
+                assertEquals(imported.comments.length, 2);
+                assertEquals(imported.unreadableCommentCount, 1);
+                assertEquals(
+                    imported.comments.find(({ id }) => id === savedComment.id),
+                    {
+                        id: savedComment.id,
+                        readable: true,
+                        resolved: false,
+                        type: comment.type,
+                        displayName: comment.displayName,
+                        body: comment.body,
+                        createdAt: comment.createdAt,
+                        originalText: comment.originalText,
+                        anchor: comment.anchor,
+                    },
+                );
+                assertEquals(imported.comments.find(({ id }) => id === unreadable.id)?.readable, false);
+
+                const loaded = await loadPlan(destination.root, "second-copy");
+                assert(loaded);
+                assertEquals(loaded.body, body);
+                assertEquals(loaded.attrs.planId, planId);
+                assertEquals(loaded.attrs.collaborationState, "remote_canonical");
+                assertEquals(loaded.attrs.collaborationRevision, 2);
+                assertEquals((await read(source.identity)).metadata.controller.collaborationRevision, 1);
+                const serialized = JSON.stringify(imported);
+                assert(!serialized.includes(maintainer.contentKey));
+                assert(!serialized.includes(maintainer.bearerCapability));
+                assert(!("attrs" in imported) && !("planPath" in imported) && !("secretImported" in imported));
+
+                const repeated = await destinationSharing.pullFromLink(maintainerUrl);
+                assertEquals(repeated.planId, planId);
+                assertEquals(repeated.planName, imported.planName);
+                assertEquals(repeated.action, "up-to-date");
+                assertEquals(repeated.comments, imported.comments);
+                const currentSecrets = await readSecretStore(getGlobalSecretStoreLocation());
+                await assertRejects(
+                    () => destinationSharing.pullFromLink(maintainerUrl, { preferredName: "unexpected-copy" }),
+                    Error,
+                );
+                assertEquals(await loadPlan(destination.root, "unexpected-copy"), null);
+                assertEquals(await readSecretStore(getGlobalSecretStoreLocation()), currentSecrets);
+                const exactPull = await destinationSharing.pull(planId);
+                assertEquals(exactPull.planName, imported.planName);
+                assertEquals(exactPull.planId, planId);
+                assertEquals(exactPull.revision, imported.revision);
+                assertEquals(exactPull.comments, imported.comments);
+                assertEquals(exactPull.unreadableCommentCount, imported.unreadableCommentCount);
+            },
+            (request, serve) => {
+                sent++;
+                if (redirectTo) return Response.redirect(redirectTo);
+                if (unexpectedComment && new URL(request.url).pathname.endsWith("/revisions/2/comments"))
+                    return Response.json({ comments: [unexpectedComment] });
+                return serve(request);
+            },
+        );
+    } finally {
+        await foreign.cleanup();
+        await destination.cleanup();
+        await source.cleanup();
     }
 });
 
