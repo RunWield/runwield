@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts";
 import { inspectPlanFixtureController } from "../../shared/testing/plan-state-fixture.ts";
 import process from "node:process";
 import {
@@ -192,7 +192,9 @@ for (const stage of stages.flatMap((stage) => [
                     const entry = await findById(root, "attempt-demo");
                     assertExists(entry);
                     await (
-                        await openWorkflow({ cwd: root, planName: "demo" }).resumeAttempt({ attemptId: entry.id })
+                        await (
+                            await openCheckoutWorkflow({ cwd: root, planName: "demo" })
+                        ).resumeAttempt({ attemptId: entry.id })
                     ).acceptCompletion({});
                     assertEquals((await findById(root, "attempt-demo"))?.status, "completed");
                     assertEquals(await git(tree, ["status", "--porcelain"]), "");

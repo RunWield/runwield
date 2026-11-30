@@ -20,7 +20,7 @@ import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/i
 import { VALIDATION_PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { getProjectRoot, resolvePhaseContext } from "./validation-context.ts";
 import { emitStatus } from "./validation-emit.ts";
-import { validationPhaseForStatus } from "./validation-checkpoint.ts";
+import { validationPhaseForStatus } from "@runwield/workflow/state";
 import { validationPhasePauseMessage, validationUserMessage } from "./validation-user-messages.ts";
 import { runMechanicalValidationPhase } from "./validation-mechanical.ts";
 import { runSemanticReviewPhase, runValidatedReviewerPhase } from "./validation-semantic.ts";

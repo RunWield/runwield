@@ -55,7 +55,6 @@ import {
     currentPackageSelection,
     packageController,
     reservePlanExecution,
-    capturePlanExecutionContext,
     readFrozenPlanExecutionDocuments,
     type FrozenPlanExecutionDocuments,
     withPackageExecutionHost,
@@ -160,6 +159,20 @@ export interface ProjectStoreExecutionDocumentsRead {
 }
 export interface ProjectStoreExecution {
     execution: { attemptId: string; input: PackageWorkflowInput } | null;
+}
+export interface ProjectStoreWorkflowAttemptsRead {
+    kind: "read-workflow-attempts";
+    planIds: PlanId[];
+}
+export interface ProjectStoreWorkflowAttempt {
+    planId: PlanId;
+    attemptId?: string;
+    repositoryRoot?: string;
+    retainedCheckoutId?: string;
+    deliveredInput?: PackagePublicationReference;
+}
+export interface ProjectStoreWorkflowAttempts {
+    workflowAttempts: ProjectStoreWorkflowAttempt[];
 }
 export interface ProjectStoreExecutionDocuments {
     documents: FrozenPlanExecutionDocuments;
@@ -690,6 +703,7 @@ export type ProjectStoreCommand =
     | ProjectStorePublicationCheck
     | ProjectStorePublicationRead
     | ProjectStoreExecutionRead
+    | ProjectStoreWorkflowAttemptsRead
     | ProjectStoreExecutionDocumentsRead
     | LegacyManagedPlanAuthoring
     | ManagedPlanCreation
@@ -795,6 +809,7 @@ export interface ProjectStoreReply {
         | ProjectStoreImportResult
         | ProjectStorePublication
         | ProjectStoreExecution
+        | ProjectStoreWorkflowAttempts
         | ProjectStoreExecutionDocuments
         | { retentionPage: StoreTextPage }
         | { pruneResult: import("./retention.ts").PruneResult }
@@ -1023,6 +1038,10 @@ export class PreparedProjectStore {
                     };
                 }
                 if (command.kind === "list-plan-documents") return { plans: await listPlanDocuments(this.cwd) };
+                if (command.kind === "read-workflow-attempts") {
+                    const { readOwnerWorkflowAttempts } = await import("./workflow-evidence.ts");
+                    return { workflowAttempts: await readOwnerWorkflowAttempts(owner, command.planIds) };
+                }
                 if (command.kind === "list-plans") {
                     const catalog = files
                         ? await files.listWorkflowPlans(currentPackageSelection())
@@ -1907,15 +1926,8 @@ export class PreparedProjectStore {
                 if (command.kind === "read-documents")
                     return { documentView: await readPlanDocuments(command.planId, command.resource) };
                 if (command.kind === "read-execution") {
-                    if (!plan.metadata.workflow?.attempt) return { execution: null };
-                    const context = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                        capturePlanExecutionContext(plan.metadata.name),
-                    );
-                    return {
-                        execution: context
-                            ? { attemptId: context.packageAttemptId, input: context.packageInput }
-                            : null,
-                    };
+                    const attempt = plan.metadata.workflow?.attempt;
+                    return { execution: attempt ? { attemptId: attempt.attemptId, input: attempt.input } : null };
                 }
                 if (command.kind === "read-execution-documents") {
                     const documents = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>

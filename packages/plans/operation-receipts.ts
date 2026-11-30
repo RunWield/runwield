@@ -21,6 +21,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, lstatSync } from "node:fs";
 import { dirname, join, relative, isAbsolute } from "node:path";
 import { writeJsonAtomically, writeTextAtomically, syncParentDirectory } from "@runwield/resources/fs";
+import { canonicalJson } from "@runwield/resources/canonical-json";
 
 export class OperationRequestConflictError extends Error {}
 
@@ -63,23 +64,8 @@ interface OperationScope {
     lifecycleCommitRequired: boolean;
 }
 const operations = new AsyncLocalStorage<OperationScope>();
-interface JsonFields {
-    [key: string]: JsonValue;
-}
-type JsonValue = string | number | boolean | null | JsonValue[] | JsonFields;
 export function operationDigest(value: string): string {
-    const canonical = (input: JsonValue): JsonValue =>
-        Array.isArray(input)
-            ? input.map(canonical)
-            : input && typeof input === "object"
-              ? Object.fromEntries(
-                    Object.keys(input)
-                        .sort()
-                        .map((key) => [key, canonical(input[key]!)]),
-                )
-              : input;
-    const parsed: JsonValue = JSON.parse(value);
-    return operationHash(JSON.stringify(canonical(parsed)));
+    return operationHash(canonicalJson(value));
 }
 export const operationHash = (text: string) => createHash("sha256").update(text).digest("hex");
 /** Canonical location for the admitted Project's package operation evidence. */

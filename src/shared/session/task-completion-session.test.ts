@@ -1,7 +1,7 @@
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertExists } from "../../testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -9,12 +9,14 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { createTaskCompletedTool } from "../../tools/task-completed.ts";
 import { makeToolProjectFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
+import { workflowEvents, WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import {
     acknowledgeTaskCompletion,
     claimPendingTaskCompletion,
     listPendingTaskCompletions,
+    recordAcceptedTaskCompletion,
     TASK_COMPLETION_CUSTOM_TYPE,
-} from "./task-completion-session.ts";
+} from "@runwield/workflow/completion-outbox";
 
 const EXTENSION_CONTEXT = {} as ExtensionToolContext;
 const TASK_COMPLETION_PROJECT_ROOT = makeToolProjectFixture("runwield-task-completion-session-");
@@ -55,6 +57,7 @@ test("accepted task completion is recovered from a reopened session JSONL", asyn
             sessionManager: hostedSessionManager(sessionManager),
         });
         original.setActiveExecutionWorkflow(executionWorkflow("jsonl-plan"));
+        original.beginTurn("original-turn");
         const tool = createTaskCompletedTool({
             hostedSession: original,
             agentName: "plan-engineer",
@@ -78,10 +81,32 @@ test("accepted task completion is recovered from a reopened session JSONL", asyn
         });
         const root = { dispose: () => {} };
         resumed.setRootAgentSession(root);
+        resumed.setActiveExecutionWorkflow(executionWorkflow("jsonl-plan"));
+        const retry = createTaskCompletedTool({ hostedSession: resumed, agentName: "plan-engineer" });
+        await retry.execute(
+            "jsonl-completion",
+            { message: "- Persisted to JSONL." },
+            undefined,
+            undefined,
+            EXTENSION_CONTEXT,
+        );
+        await assertRejects(
+            () =>
+                retry.execute(
+                    "jsonl-completion",
+                    { message: "- Different evidence." },
+                    undefined,
+                    undefined,
+                    EXTENSION_CONTEXT,
+                ),
+            Error,
+            "already accepted with different evidence",
+        );
         const completion = claimPendingTaskCompletion(resumed, root);
 
         assertExists(completion);
         assertEquals(completion.report, "- Persisted to JSONL.");
+        assertEquals(claimPendingTaskCompletion(resumed, root), null);
         acknowledgeTaskCompletion(resumed, completion);
         assertEquals(listPendingTaskCompletions(resumed), []);
         const reopenedAfterAcknowledgment = SessionManager.open(sessionPath, sessionDir, projectRoot);
@@ -90,9 +115,70 @@ test("accepted task completion is recovered from a reopened session JSONL", asyn
             cwd: projectRoot,
             sessionManager: hostedSessionManager(reopenedAfterAcknowledgment),
         });
+        afterAcknowledgment.setActiveExecutionWorkflow(executionWorkflow("jsonl-plan"));
+        const settledRetry = createTaskCompletedTool({
+            hostedSession: afterAcknowledgment,
+            agentName: "plan-engineer",
+        });
+        await settledRetry.execute(
+            "jsonl-completion",
+            { message: "- Persisted to JSONL." },
+            undefined,
+            undefined,
+            EXTENSION_CONTEXT,
+        );
         assertEquals(listPendingTaskCompletions(afterAcknowledgment), []);
+        assertEquals(claimPendingTaskCompletion(afterAcknowledgment, null), null);
+        const entries = SessionManager.open(sessionPath, sessionDir, projectRoot).getBranch();
+        assertEquals(
+            entries.filter((entry) => entry.type === "custom" && entry.customType === WORKFLOW_TOOL_EVENT_CUSTOM_TYPE)
+                .length,
+            2,
+        );
+        assertEquals(
+            entries.filter((entry) => entry.type === "custom" && entry.customType === TASK_COMPLETION_CUSTOM_TYPE)
+                .length,
+            2,
+        );
     } finally {
         await fsRm(fixtureRoot, { recursive: true });
+    }
+});
+
+test("a typed-only task completion survives a reopened session before its legacy mirror is written", async () => {
+    const sessionDir = await fsMkdtemp(join(tmpdir(), "runwield-typed-completion-jsonl-"));
+    try {
+        const cwd = TASK_COMPLETION_PROJECT_ROOT;
+        const manager = SessionManager.create(cwd, sessionDir);
+        manager.appendMessage({ role: "user", timestamp: Date.now(), content: [{ type: "text", text: "Start." }] });
+        manager.appendMessage(fauxAssistantMessage(fauxText("Ready.")));
+        const original = new HostedSession({ cwd, sessionManager: hostedSessionManager(manager) });
+        original.setActiveExecutionWorkflow(executionWorkflow("typed-only"));
+        const accepted = workflowEvents(original).publish({
+            toolCallId: "typed-only-call",
+            kind: "task_completed",
+            payload: { outcome: "task_completed", agentName: "plan-engineer", message: "- Saved before interruption." },
+        });
+        const path = manager.getSessionFile();
+        assertExists(path);
+        assertEquals((await fsReadFile(path, "utf8")).includes(TASK_COMPLETION_CUSTOM_TYPE), false);
+        const reopened = new HostedSession({
+            cwd,
+            sessionManager: hostedSessionManager(SessionManager.open(path, sessionDir, cwd)),
+        });
+        const pending = listPendingTaskCompletions(reopened);
+        assertEquals(
+            pending.map((completion) => completion.completionId),
+            [accepted.eventId],
+        );
+        const completion = claimPendingTaskCompletion(reopened, null);
+        assertExists(completion);
+        assertEquals(completion.completionId, accepted.eventId);
+        acknowledgeTaskCompletion(reopened, completion);
+        assertEquals(listPendingTaskCompletions(reopened), []);
+        assertEquals(claimPendingTaskCompletion(reopened, null), null);
+    } finally {
+        await fsRm(sessionDir, { recursive: true });
     }
 });
 
@@ -107,18 +193,20 @@ test("isolated task completion remains outside the root JSONL outbox", async () 
     const isolated = { dispose: () => {} };
     hostedSession.setRootAgentSession(root);
     hostedSession.setActiveExecutionWorkflow(executionWorkflow("isolated-plan"));
-    const steeringTargetId = hostedSession.pushSteeringTargetSession(isolated);
+    const steeringTargetId = hostedSession.pushSteeringTargetSession(root);
     const tool = createTaskCompletedTool({
         hostedSession,
         agentName: "plan-engineer",
     });
     try {
-        await tool.execute(
-            "isolated-call",
-            { message: "- Isolated work completed." },
-            undefined,
-            undefined,
-            EXTENSION_CONTEXT,
+        await workflowEvents(hostedSession).withSource(isolated, () =>
+            tool.execute(
+                "isolated-call",
+                { message: "- Isolated work completed." },
+                undefined,
+                undefined,
+                EXTENSION_CONTEXT,
+            ),
         );
     } finally {
         hostedSession.popSteeringTargetSession(steeringTargetId);
@@ -133,6 +221,19 @@ test("isolated task completion remains outside the root JSONL outbox", async () 
             .some((entry) => entry.type === "custom" && entry.customType === TASK_COMPLETION_CUSTOM_TYPE),
         false,
     );
+
+    sessionManager.appendCustomEntry(TASK_COMPLETION_CUSTOM_TYPE, {
+        version: 1,
+        state: "accepted",
+        completionId: "legacy-root-completion",
+        agentName: "plan-engineer",
+        report: "- Root work completed.",
+        timestampMs: 1234,
+        owner: "root",
+        workflow: executionWorkflow("isolated-plan"),
+    });
+    assertEquals(claimPendingTaskCompletion(hostedSession, isolated), null);
+    assertEquals(claimPendingTaskCompletion(hostedSession, root)?.completionId, "legacy-root-completion");
 });
 
 test("durable completion does not cross into a different active workflow", async () => {
@@ -180,14 +281,8 @@ test("acknowledging one completion consumes only that completion", async () => {
         hostedSession: original,
         agentName: "plan-engineer",
     });
-    await tool.execute("duplicate-first", { message: "- First completion." }, undefined, undefined, EXTENSION_CONTEXT);
-    await tool.execute(
-        "duplicate-second",
-        { message: "- Second completion." },
-        undefined,
-        undefined,
-        EXTENSION_CONTEXT,
-    );
+    await tool.execute("duplicate-first", { message: "- Same report." }, undefined, undefined, EXTENSION_CONTEXT);
+    await tool.execute("duplicate-second", { message: "- Same report." }, undefined, undefined, EXTENSION_CONTEXT);
     assertEquals(listPendingTaskCompletions(original).length, 2);
 
     const resumed = new HostedSession({
@@ -200,11 +295,52 @@ test("acknowledging one completion consumes only that completion", async () => {
     resumed.setActiveExecutionWorkflow(executionWorkflow("duplicate-plan"));
     const completion = claimPendingTaskCompletion(resumed, root);
     assertExists(completion);
-    assertEquals(completion.report, "- Second completion.");
+    assertEquals(completion.completionId, "task_completed:duplicate-second");
 
     acknowledgeTaskCompletion(resumed, completion);
 
     const pending = listPendingTaskCompletions(resumed);
     assertEquals(pending.length, 1);
-    assertEquals(pending[0].report, "- First completion.");
+    assertEquals(pending[0].completionId, "task_completed:duplicate-first");
+});
+
+test("historical mirrors of a typed completion never become extra claims", () => {
+    const sessionManager = SessionManager.inMemory(TASK_COMPLETION_PROJECT_ROOT);
+    const hostedSession = new HostedSession({
+        id: "historical-completion",
+        cwd: TASK_COMPLETION_PROJECT_ROOT,
+        sessionManager: hostedSessionManager(sessionManager),
+    });
+    const workflow = executionWorkflow("historical-plan");
+    hostedSession.setActiveExecutionWorkflow(workflow);
+    const toolCallId = "historical-call";
+    const agentName = "plan-engineer";
+    const report = "- Existing evidence.";
+    for (const timestampMs of [100, 200])
+        sessionManager.appendCustomEntry(TASK_COMPLETION_CUSTOM_TYPE, {
+            version: 1,
+            state: "accepted",
+            completionId: `${toolCallId}:${crypto.randomUUID()}`,
+            agentName,
+            report,
+            timestampMs,
+            owner: "root",
+            workflow,
+        });
+    workflowEvents(hostedSession).publish({
+        toolCallId,
+        kind: "task_completed",
+        payload: { outcome: "task_completed", agentName, message: report },
+        acceptedAtMs: 100,
+    });
+    const beforeRetry = sessionManager.getBranch().length;
+    recordAcceptedTaskCompletion({ hostedSession, toolCallId, agentName, report, timestampMs: 300 });
+    assertEquals(sessionManager.getBranch().length, beforeRetry);
+    assertEquals(listPendingTaskCompletions(hostedSession).length, 1);
+    const completion = claimPendingTaskCompletion(hostedSession, null);
+    assertExists(completion);
+    assertEquals(completion.completionId, "task_completed:historical-call");
+    assertEquals(claimPendingTaskCompletion(hostedSession, null), null);
+    acknowledgeTaskCompletion(hostedSession, completion);
+    assertEquals(listPendingTaskCompletions(hostedSession), []);
 });

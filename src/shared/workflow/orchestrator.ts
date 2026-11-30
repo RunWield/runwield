@@ -57,7 +57,7 @@ import { runWorkflowValidationToStableBoundary } from "./validation.ts";
 import type { LocalCIPort } from "./validation-local-ci.ts";
 import { createGitPort } from "../git-port.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
-import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "../session/task-completion-session.ts";
+import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { workflowEvents, WorkflowStepCompleted } from "@runwield/workflow/events";
 import type { DeferredPlanExecution } from "@runwield/session-runtime/services";
 import { loadPlanActionEvidence, readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";

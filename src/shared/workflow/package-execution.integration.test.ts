@@ -1,7 +1,10 @@
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
+import { openProjectWorkflows } from "@runwield/workflow";
+import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
+import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-database";
 import { updatePlanPackageMetadata } from "@runwield/plans/package-storage";
 import { getWorktreeRegistryPath } from "../worktree-registry.ts";
 import { settleDiscardedRecoveryAttempt } from "../../cmd/load-plan/plan-recovery-discard.ts";
@@ -29,6 +32,7 @@ import { git } from "../git-test-fixture.ts";
 
 test("package execution prepares an isolated code worktree without materializing the Plan", async () => {
     const f = await packageFixture();
+    const foreign = await packageFixture();
     try {
         const p = await create(f.identity, {
             definition: {
@@ -39,7 +43,7 @@ test("package execution prepares an isolated code worktree without materializing
                 targetBranch: "main",
             },
         });
-        const workflow = await withPackageWorkflow(
+        await withPackageWorkflow(
             f.root,
             { identity: f.identity, planId: p.metadata.planId, expectedRevision: 1 },
             async () => {
@@ -55,16 +59,34 @@ test("package execution prepares an isolated code worktree without materializing
                     event: "readiness_passed",
                     currentStatus: "approved",
                 });
-                const plan = await loadPackageWorkflowPlan("one");
-                return await startActiveExecutionWorkflow({
-                    cwd: f.root,
-                    planName: "one",
-                    triageMeta: plan.attrs,
-                    currentStatus: "ready_for_work",
-                    ports: createExecutionStartPorts(),
-                });
             },
         );
+        const planId = plans.identity.parse(p.metadata.planId);
+        ok(planId);
+        const dbPath = getOwnerCoordinationDatabasePath();
+        await rejects(fs.stat(dbPath), { code: "ENOENT" });
+        await rejects(
+            async () => await openProjectWorkflows(f.identity.projectId).forPlan(planId).readProgress(),
+            /not registered/,
+        );
+        await rejects(fs.stat(dbPath), { code: "ENOENT" });
+        const registry = projects.registrations.open();
+        try {
+            equal(registry.register({ root: f.root }).projectId, f.identity.projectId);
+        } finally {
+            registry.close();
+        }
+        const project = openProjectWorkflows(f.identity.projectId);
+        const selected = project.forPlan(planId);
+        const registryPath = getWorktreeRegistryPath(f.root);
+        const beforeRegistry = await fs.readFile(registryPath, "utf8").catch(() => undefined);
+        equal((await selected.reconcilePreparation()).admission, "ready");
+        equal((await selected.readProgress())?.attemptId, undefined);
+        equal((await project.readActivity([planId])).size, 0);
+        equal(await fs.readFile(registryPath, "utf8").catch(() => undefined), beforeRegistry);
+        await rejects(selected.startOrResume(), /host's admitted checkout/);
+        await rejects(selected.startOrResume({ executionCheckout: foreign.root }), /belonging to this Project/);
+        const workflow = (await selected.startOrResume({ executionCheckout: f.root })).state;
         ok(workflow.executionCwd && workflow.executionCwd !== f.root);
         equal(workflow.executionMode, "worktree");
         await rejects(fs.access(join(workflow.executionCwd, "docs/plans/one.md")));
@@ -72,7 +94,6 @@ test("package execution prepares an isolated code worktree without materializing
         const entries = (await inspectWorktreeRegistry(f.root)).entries;
         equal(entries.length, 1);
         equal(entries[0].id, (await read(f.identity)).metadata.workflow?.attempt?.attemptId);
-        const registryPath = getWorktreeRegistryPath(f.root);
         const registryBefore = await fs.readFile(registryPath, "utf8");
         const store = openProjectPlanStore(f.identity.projectId, { admitted: f.identity });
         ok(plans.identity.isValid(p.metadata.planId));
@@ -101,6 +122,7 @@ test("package execution prepares an isolated code worktree without materializing
         await git(f.root, ["worktree", "remove", "--force", workflow.executionCwd]);
     } finally {
         await f.cleanup();
+        await foreign.cleanup();
     }
 });
 
@@ -247,8 +269,24 @@ test("two linked clones racing execution retain one package attempt and one code
         const binding = (await read(f.identity)).metadata.workflow?.attempt;
         equal(entries[0].id, binding?.attemptId);
         equal(entries[0].planId, p.metadata.planId);
-        await settleDiscardedRecoveryAttempt(binding!.repositoryRoot, "one", p.metadata.planId, entries[0], true);
         const otherIdentity = binding!.repositoryId === f.identity.repositoryId ? linked.identity : f.identity;
+        const project = openHostProjectWorkflows(otherIdentity.projectId, { admitted: otherIdentity });
+        ok(plans.identity.isValid(p.metadata.planId));
+        const workflow = project.forPlan(p.metadata.planId);
+        const registry = getWorktreeRegistryPath(binding!.repositoryRoot);
+        const before = await fs.readFile(registry, "utf8");
+        equal((await workflow.reconcilePreparation()).admission, "resume");
+        equal((await workflow.readProgress())?.attemptId, entries[0].id);
+        equal((await project.readActivity([p.metadata.planId])).get(p.metadata.planId)?.attemptId, entries[0].id);
+        equal(await fs.readFile(registry, "utf8"), before);
+        const resumed = await workflow.resumeAttempt();
+        equal(resumed.state.worktreeId, entries[0].id);
+        equal(resumed.state.executionCwd, entries[0].path);
+        await rejects(
+            workflow.resumeAttempt({ attemptId: "some-other-attempt" }),
+            /recorded execution attempt changed/i,
+        );
+        await settleDiscardedRecoveryAttempt(binding!.repositoryRoot, "one", p.metadata.planId, entries[0], true);
         const current = await read(f.identity);
         const prepared = await preparePlanWorkflow(otherIdentity.checkoutRoot, "one", {
             identity: otherIdentity,
@@ -348,7 +386,9 @@ test("package dispatch supplies frozen complete context and checkpoints real imp
                     deepEqual((await read(identity)).metadata.workflow!.attempt!.input, input);
                     await rejects(
                         (
-                            await openWorkflow({ cwd: projectRoot, planName: "one" }).resumeAttempt({
+                            await (
+                                await openCheckoutWorkflow({ cwd: projectRoot, planName: "one" })
+                            ).resumeAttempt({
                                 attemptId:
                                     result.executionContext?.packageAttemptId || result.executionContext?.worktreeId,
                             })
@@ -522,7 +562,9 @@ for (const scenario of ["default-target", "reset-abandoned"] as const) {
                     }
                     await fs.writeFile(join(workflow.executionCwd!, "result.txt"), "implemented\n");
                     await (
-                        await openWorkflow({ cwd: f.root, planName: "one" }).resumeAttempt({
+                        await (
+                            await openCheckoutWorkflow({ cwd: f.root, planName: "one" })
+                        ).resumeAttempt({
                             attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
                         })
                     ).acceptCompletion({});

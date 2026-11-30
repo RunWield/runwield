@@ -34,7 +34,7 @@ import {
     withHomeProjectOwner,
     withProjectLaunchContext,
 } from "./identity.ts";
-import { openProjectRegistry, requireRegisteredProjectRoot } from "./registration.ts";
+import { inspectActiveProjectRoot, openProjectRegistry, requireRegisteredProjectRoot } from "./registration.ts";
 
 export const projects = {
     checkout: {
@@ -81,6 +81,7 @@ export const projects = {
     },
     registrations: {
         open: openProjectRegistry,
+        inspectActiveRoot: inspectActiveProjectRoot,
         requireActiveRoot: requireRegisteredProjectRoot,
     },
 } as const;

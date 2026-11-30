@@ -1,4 +1,4 @@
-import { projects, type ProjectId } from "@runwield/projects";
+import { projects, type ProjectId, type ProjectIdentity } from "@runwield/projects";
 import { projectPlanStoreBinding } from "@runwield/plans/project-store-binding";
 import type { ProjectPlanStoreOptions } from "@runwield/plans/store";
 import {
@@ -11,8 +11,12 @@ import { currentPackageProject, currentPackageSelection, withPackageProject } fr
 
 export class PlanAccessMismatchError extends Error {}
 
-export function bindProjectPlanStore(projectId: ProjectId, options: ProjectPlanStoreOptions) {
-    const binding = projectPlanStoreBinding(projectId, options);
+export function bindProjectPlanStore(
+    projectId: ProjectId,
+    options: ProjectPlanStoreOptions,
+    registration?: Parameters<typeof projectPlanStoreBinding>[2],
+) {
+    const binding = projectPlanStoreBinding(projectId, options, registration);
     const managed = captureManagedProjectPlanAccess(projectId, binding.admitted);
     const local = managed ? undefined : binding.openLocal();
     if (managed) binding.verifyManagedRegistration();
@@ -65,16 +69,41 @@ export function checkoutPlanIdentity(cwd: string) {
 /** An admitted retained checkout can review its own document without opening the canonical writer. */
 export function bindCheckoutPlanLifecycle(cwd: string) {
     const retained = validatedRetainedCheckoutSource(cwd);
-    if (retained && !managedPersonalStoreActive()) {
-        const run: ReturnType<typeof bindProjectPlanStore> = async (operation, mode = "write") => {
-            if (mode !== "retained") throw new Error("This Plan transition requires the canonical Project owner.");
-            if (managedPersonalStoreActive() || validatedRetainedCheckoutSource(cwd) !== retained)
-                throw new PlanAccessMismatchError("The retained Plan review source changed. Reopen review.");
-            return await operation(cwd);
-        };
-        return { projectId: retained.projectId, run };
-    }
+    if (retained && !managedPersonalStoreActive())
+        return { projectId: retained.projectId, run: bindRetainedCheckoutPlan(cwd, retained) };
     const admitted = checkoutPlanIdentity(cwd);
     if (!admitted) return undefined;
     return { projectId: admitted.projectId, run: bindProjectPlanStore(admitted.projectId, { admitted }) };
+}
+
+function bindRetainedCheckoutPlan(cwd: string, retained: ProjectIdentity): ReturnType<typeof bindProjectPlanStore> {
+    return async (operation, mode = "write") => {
+        if (mode !== "retained") throw new Error("This Plan transition requires the canonical Project owner.");
+        if (managedPersonalStoreActive() || validatedRetainedCheckoutSource(cwd) !== retained)
+            throw new PlanAccessMismatchError("The retained Plan review source changed. Reopen review.");
+        projects.launch.verifyAccountHome(retained);
+        return await operation(cwd);
+    };
+}
+
+/** Bind Workflow's passive observations and execution operations to their admitted Plan owner. */
+export function bindProjectWorkflowPlans(projectId: ProjectId, options: ProjectPlanStoreOptions) {
+    const admitted = options.admitted;
+    if (admitted && !projects.home.isOwner(admitted) && !managedPersonalStoreActive()) {
+        const retained = validatedRetainedCheckoutSource(admitted.checkoutRoot);
+        if (retained) {
+            if (
+                retained.projectId !== projectId ||
+                admitted.projectId !== projectId ||
+                retained.repositoryId !== admitted.repositoryId ||
+                retained.checkoutId !== admitted.checkoutId ||
+                retained.personalOwner.kind !== admitted.personalOwner.kind ||
+                retained.personalOwner.identity !== admitted.personalOwner.identity ||
+                retained.executionAccountHome !== admitted.executionAccountHome
+            )
+                throw new PlanAccessMismatchError("Retained execution belongs to a different Plan owner.");
+            return bindRetainedCheckoutPlan(admitted.checkoutRoot, retained);
+        }
+    }
+    return bindProjectPlanStore(projectId, options, "passive-registration");
 }

@@ -170,6 +170,29 @@ export async function readRetainedManagedExecution(
     reference: string,
     attemptId?: string,
 ): Promise<RetainedManagedExecution | undefined> {
+    const matches = await inspectRetainedExecutions(owner, new Set([reference]), attemptId);
+    if (matches.length > 1) throw new Error("Retained execution ownership is ambiguous.");
+    return matches[0];
+}
+
+/** Inspect active retained executions for durable Plan IDs in one directory scan. */
+export async function readRetainedManagedExecutionBatch(owner: HomeProjectOwner, planIds: readonly string[]) {
+    const result = new Map<string, RetainedManagedExecution>();
+    for (const entry of await inspectRetainedExecutions(owner, new Set(planIds), undefined, true)) {
+        if (entry.cleanupComplete || entry.abandonmentComplete) continue;
+        if (result.has(entry.planId)) throw new Error("Retained execution ownership is ambiguous.");
+        result.set(entry.planId, entry);
+    }
+    return result;
+}
+
+async function inspectRetainedExecutions(
+    owner: HomeProjectOwner,
+    references: ReadonlySet<string>,
+    attemptId?: string,
+    exactPlanId = false,
+): Promise<RetainedManagedExecution[]> {
+    if (!references.size) return [];
     const directory = root(owner);
     await assertManagedRuntimePath(directory, owner.executionAccountHome);
     const entries = await fs.readdir(directory).catch((error) => {
@@ -188,7 +211,10 @@ export async function readRetainedManagedExecution(
             binding.personalOwner !== owner.personalOwner.identity
         )
             throw new Error("Retained execution belongs to another owner.");
-        if (![binding.planId, binding.planName].includes(reference) || (attemptId && binding.attempt.id !== attemptId))
+        if (
+            (!references.has(binding.planId) && (exactPlanId || !references.has(binding.planName))) ||
+            (attemptId && binding.attempt.id !== attemptId)
+        )
             continue;
         const controllerPath = join(dirname(path), "controller.json");
         await assertManagedRuntimePath(controllerPath, owner.executionAccountHome);
@@ -251,8 +277,7 @@ export async function readRetainedManagedExecution(
             abandonmentComplete: Boolean(abandonment && !controller.state.documentWorktreeId && !controller.recovery),
         });
     }
-    if (matches.length > 1) throw new Error("Retained execution ownership is ambiguous.");
-    return matches[0];
+    return matches;
 }
 
 export interface RetainedControllerCheckpoint {

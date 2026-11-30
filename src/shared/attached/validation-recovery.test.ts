@@ -7,6 +7,8 @@ import { runAttachedOperation } from "./coordinator.ts";
 import { readRecordBytes } from "./attached-test-fixture.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows, writeAttachedWorkflowRecord } from "./record-store.ts";
+import { classifyValidationOperationalError } from "../workflow/validation-operational-errors.ts";
+import { parseDiffFiles } from "../workflow/review-diff.ts";
 
 test("a lost validation request write is recovered from Core without rerunning CI", async () => {
     const fixture = await attachedValidationFixture();
@@ -38,6 +40,60 @@ test("a lost validation request write is recovered from Core without rerunning C
         const recovered = await fixture.call("start_validation", await fixture.status());
         assert(recovered.ok);
         assertEquals(recovered.workflow.nextAction, expected);
+        assertEquals(await fixture.ciCount(), 1);
+    } finally {
+        await fixture.close();
+    }
+});
+
+test("the Attached record and reply preserve a newly issued reviewer retry identity", async () => {
+    const fixture = await attachedValidationFixture();
+    try {
+        await fsWriteFile(join(fixture.cwd, "marker"), "pass");
+        const started = await fixture.call("start_validation", await fixture.status());
+        assert(started.ok && started.workflow.nextAction.kind === "validation");
+        const oldAction = started.workflow.nextAction;
+        assert(oldAction.request.kind === "reviewer");
+        assertEquals(oldAction.request.identity.retryCount, undefined);
+        const result = await fixture.turn({
+            kind: "reviewer",
+            identity: oldAction.request.identity,
+            outcome: null,
+            coverage: [],
+            failure: classifyValidationOperationalError({
+                source: "provider",
+                kind: "rate_limited",
+                operation: "semantic_review",
+                message: "Provider is busy.",
+            }),
+        });
+        assertEquals(result.kind, "paused");
+
+        const refreshed = await fixture.call("start_validation", await fixture.status());
+        assert(refreshed.ok && refreshed.workflow.nextAction.kind === "validation");
+        const action = refreshed.workflow.nextAction;
+        assert(action.request.kind === "reviewer");
+        assertEquals(action.request.identity.retryCount, 1);
+        assert(action.actionId !== oldAction.actionId);
+        const reloaded = await fixture.status();
+        assertEquals(reloaded.nextAction, action);
+        let workflow = reloaded;
+        for (const file of parseDiffFiles(action.request.fullDiff)) {
+            const read = await fixture.call("review_diff", workflow, {
+                actionId: action.actionId,
+                command: "show",
+                scope: "full",
+                path: file.path,
+                maxBytes: 65536,
+            });
+            assert(read.ok && read.diff?.coverage);
+            workflow = read.workflow;
+        }
+        const completed = await fixture.call("review_complete", workflow, {
+            actionId: action.actionId,
+            approved: true,
+        });
+        assert(completed.ok && completed.workflow.nextAction.kind === "code_review", JSON.stringify(completed));
         assertEquals(await fixture.ciCount(), 1);
     } finally {
         await fixture.close();

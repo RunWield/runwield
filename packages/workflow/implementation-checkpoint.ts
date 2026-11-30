@@ -6,10 +6,7 @@ import { resumePlanAttempt } from "../../src/plan-store/index.ts";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 import { planDocumentsForCheckout } from "../../src/plan-store/index.ts";
 import { checkpointExecutionWorktree } from "../../src/shared/worktree.ts";
-import {
-    acknowledgeTaskCompletion,
-    claimPendingTaskCompletion,
-} from "../../src/shared/session/task-completion-session.ts";
+import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "./completion-outbox.ts";
 import {
     findActiveByPlanName,
     updateEntry as updateWorktreeRegistryEntry,
@@ -153,7 +150,12 @@ async function finalizeLockedImplementation({
     }
     const planId = boundPlanId || triageMeta.planId;
     if (!currentPlan) throw new Error(`Cannot complete ${planName}: execution Plan is missing.`);
-    if (planId && currentPlan.attrs.planId !== planId) {
+    const recoverableLegacyIdentity =
+        !currentPlan.attrs.planId &&
+        currentPlan.hasFrontMatter &&
+        currentPlan.attrs.status === "ready_for_work" &&
+        registry?.planId === planId;
+    if (planId && currentPlan.attrs.planId !== planId && !recoverableLegacyIdentity) {
         throw new Error(
             `Cannot complete ${planName}: execution Plan identity is ${
                 currentPlan.attrs.planId || "missing"

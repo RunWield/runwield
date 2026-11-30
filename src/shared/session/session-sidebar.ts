@@ -1,13 +1,13 @@
+import type { WorkflowProgressFact } from "@runwield/workflow/state";
 import type { SessionArtifactReference } from "./file-session-store-types.ts";
 import {
     buildWorkflowPresentation,
     type LiveValidationProgress,
     type WorkflowPresentation,
-    type WorkflowProgressFact,
 } from "../workflow/workflow-presentation.ts";
 
 export const SESSION_SIDEBAR_TABS = ["workflow", "session", "artifacts"] as const;
-export type SessionSidebarTab = typeof SESSION_SIDEBAR_TABS[number];
+export type SessionSidebarTab = (typeof SESSION_SIDEBAR_TABS)[number];
 
 export interface SessionSidebarProjectionInput {
     sessionName?: string | null;
@@ -172,8 +172,11 @@ export function buildSessionSidebarProjection(input: SessionSidebarProjectionInp
         canResume: input.workflowCanResume,
         canRecover: input.workflowCanRecover,
     });
-    const hasSessionStats = typeof input.userMessages === "number" || typeof input.assistantMessages === "number" ||
-        typeof input.toolCalls === "number" || typeof input.compactionCount === "number";
+    const hasSessionStats =
+        typeof input.userMessages === "number" ||
+        typeof input.assistantMessages === "number" ||
+        typeof input.toolCalls === "number" ||
+        typeof input.compactionCount === "number";
     const userMessages = Math.max(0, input.userMessages || 0);
     const assistantMessages = Math.max(0, input.assistantMessages || 0);
     const contextWindow = Math.max(0, input.contextWindowTokens || 0);
@@ -191,25 +194,27 @@ export function buildSessionSidebarProjection(input: SessionSidebarProjectionInp
             generation: typeof input.generation === "number" ? String(input.generation) : "Not committed",
             stats: hasSessionStats
                 ? {
-                    totalMessages: userMessages + assistantMessages,
-                    userMessages,
-                    assistantMessages,
-                    toolCalls: Math.max(0, input.toolCalls || 0),
-                    compactionCount: Math.max(0, input.compactionCount || 0),
-                    queuedMessages: Math.max(0, input.queuedMessages || 0),
-                }
+                      totalMessages: userMessages + assistantMessages,
+                      userMessages,
+                      assistantMessages,
+                      toolCalls: Math.max(0, input.toolCalls || 0),
+                      compactionCount: Math.max(0, input.compactionCount || 0),
+                      queuedMessages: Math.max(0, input.queuedMessages || 0),
+                  }
                 : null,
-            context: contextWindow > 0
-                ? {
-                    usedTokens,
-                    contextWindow,
-                    percent: typeof input.contextPercent === "number" ? input.contextPercent : null,
-                    systemTokens,
-                    conversationTokens: usedTokens === null || systemTokens === null
-                        ? null
-                        : Math.max(0, usedTokens - systemTokens),
-                }
-                : null,
+            context:
+                contextWindow > 0
+                    ? {
+                          usedTokens,
+                          contextWindow,
+                          percent: typeof input.contextPercent === "number" ? input.contextPercent : null,
+                          systemTokens,
+                          conversationTokens:
+                              usedTokens === null || systemTokens === null
+                                  ? null
+                                  : Math.max(0, usedTokens - systemTokens),
+                      }
+                    : null,
         },
         workflow,
         artifacts: (input.artifacts || []).map((artifact) => ({ ...artifact })),

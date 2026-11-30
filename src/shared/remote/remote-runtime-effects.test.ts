@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { seedPlan as saveOwnedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -275,10 +275,12 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                                             "local implementation\n",
                                         );
                                         await (
-                                            await openWorkflow({
-                                                cwd: f.remoteProject,
-                                                planName: "effect-gate",
-                                            }).resumeAttempt({
+                                            await (
+                                                await openCheckoutWorkflow({
+                                                    cwd: f.remoteProject,
+                                                    planName: "effect-gate",
+                                                })
+                                            ).resumeAttempt({
                                                 attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
                                                 hostedSession: session,
                                             })

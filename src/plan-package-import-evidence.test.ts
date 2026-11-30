@@ -25,7 +25,7 @@ import {
     hasApplicablePublicationReceipt,
 } from "@runwield/workflow/publication";
 import { type ValidationCheckpoint } from "@runwield/plans/controller-state";
-import { validationCheckpointCanResume } from "./shared/workflow/validation-checkpoint.ts";
+import { validationCheckpointCanResume } from "@runwield/workflow/state";
 
 const markdown = (body: string, fields = "") =>
     `---\nplanId: active-plan\nclassification: PLANNED_CHANGE\nstatus: implemented\ncreatedAt: '2020-01-01'\n${fields}---\n${body}`;

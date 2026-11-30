@@ -1017,7 +1017,9 @@ untouched.
 
 **Completion report ownership.** Each Session settles its own accepted tool reports. If a root handler stops after claiming a report and before recording settlement, reopening the Session makes the report available again. A recorded settlement survives reopening.
 
-**Acceptance.** Two Sessions can receive the same tool call ID. Settling one Session’s report leaves the other pending. Repeating settlement records it once.
+**Acceptance.** Two Sessions can receive the same tool call ID. Settling one Session’s report leaves the other pending. Repeating settlement records it once. Replaying the same root completion after a lost acknowledgement leaves exactly one claimable report before settlement and none afterward. A report from an isolated Agent stays with that invocation.
+
+**Attempt progress.** Opening progress by Project and Plan ID leaves storage untouched. An observer bound to a particular attempt receives only that attempt’s progress. Progress reports the publication recorded by the saved receipt. When a caller requests fresh delivery confirmation, Workflow also verifies that the receipt applies to the current Plan, candidate and target and that the target contains the published commit.
 
 **Scope and maturity:** Current execution and validation baseline, with the owner's completion and automatic recovery
 requirements. These requirements are the target for every failure path; they do not certify that every current path

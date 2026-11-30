@@ -4,7 +4,7 @@ import { emitSystemStatus } from "@runwield/session-runtime/host";
 import { runActiveAgentTurn } from "../session/agent-switching.ts";
 import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
 import { buildEngineerRequest } from "./workflow-prompts.ts";
-import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "../session/task-completion-session.ts";
+import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { pairCheckpointMatchesWorkflow, readCurrentPairCheckpoint } from "../session/pair-checkpoint-session.ts";
 import { CollaborationStyles, PairPauseReasons } from "./execution-collaboration.ts";
 import { resolvePlanExecutionRuntimeAgent } from "./execution-agent.ts";

@@ -1,5 +1,5 @@
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { realpath, writeFile, stat, lstat, rm, rename } from "node:fs/promises";
@@ -7,13 +7,15 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
-import { authorLocalPlan,
+import {
+    authorLocalPlan,
     withLocalPlanWorkflow,
     savePlanProse,
     readPlanPublicationReference,
     readRecordingPublication,
     listOwnedWorkRecords,
-    searchOwnedWorkRecords, } from "../../plan-store/index.ts";
+    searchOwnedWorkRecords,
+} from "../../plan-store/index.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import type { HostTurnValidationResult, ValidationHostResume } from "@runwield/workflow/host-contract";
@@ -90,7 +92,9 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
             ok(workflow.executionCwd);
             await writeFile(join(workflow.executionCwd, "sentinel.ts"), 'export const delivered = "original";\n');
             await (
-                await openWorkflow({ cwd: root, planName: "delivery" }).resumeAttempt({
+                await (
+                    await openCheckoutWorkflow({ cwd: root, planName: "delivery" })
+                ).resumeAttempt({
                     attemptId: workflow.packageAttemptId || workflow.worktreeId,
                 })
             ).acceptCompletion({});

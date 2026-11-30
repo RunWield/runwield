@@ -7,44 +7,6 @@ import {
 } from "@runwield/plans/controller-state";
 import { normalizeLedger } from "./review-ledger.ts";
 
-export function validationPhaseForStatus(
-    status: string | undefined,
-    passedPhase?: ValidationCheckpointPhase,
-): ValidationCheckpointPhase | null {
-    if (status === "implemented") return passedPhase === "semantic" ? "semantic" : "mechanical";
-    if (status === "validated_ci") return "semantic";
-    if (status === "reviewed") return "delivery";
-    return null;
-}
-
-const VALIDATION_PHASE_ORDER: readonly ValidationCheckpointPhase[] = ["mechanical", "semantic", "delivery"];
-
-/**
- * Whether a durable checkpoint can still own continuation for this attempt.
- * An earlier checkpoint keeps the attempt's identity — its generation, repair
- * receipt, and Review Issues — when the same attempt's Plan has moved ahead without
- * that phase settling. It does not move the Plan back: the engine runs the phase the
- * canonical status asks for, because that status is the durable proof that the
- * earlier phase's checks passed.
- */
-export function validationCheckpointCanResume(
-    checkpoint: ValidationCheckpoint | undefined,
-    attemptId: string,
-    currentStatus: string,
-    currentPassedPhase?: ValidationCheckpointPhase,
-): checkpoint is ValidationCheckpoint {
-    if (!checkpoint || checkpoint.attemptId !== attemptId) return false;
-    const currentPhase = validationPhaseForStatus(currentStatus, currentPassedPhase);
-    const expectedPhase = validationPhaseForStatus(
-        checkpoint.expectedStatus,
-        checkpoint.expectedStatus === "implemented" ? checkpoint.nextPhase : undefined,
-    );
-    if (!currentPhase || expectedPhase !== checkpoint.nextPhase) return false;
-    const rememberedIndex = VALIDATION_PHASE_ORDER.indexOf(checkpoint.nextPhase);
-    const currentIndex = VALIDATION_PHASE_ORDER.indexOf(currentPhase);
-    return rememberedIndex <= currentIndex;
-}
-
 /** Normalize durable review state before it is projected into a Session. */
 export function readValidationReviewState(
     checkpoint: ValidationCheckpoint | null | undefined,
@@ -75,10 +37,13 @@ export function makeValidationCheckpoint(args: {
     reviewState?: ValidationReviewState;
     pendingHostDecision?: ValidationCheckpoint["pendingHostDecision"];
     hostDecisionChoices?: ValidationCheckpoint["hostDecisionChoices"];
+    hostDecisionResponses?: ValidationCheckpoint["hostDecisionResponses"];
+    hostDecisionOutcomes?: ValidationCheckpoint["hostDecisionOutcomes"];
     hostDecisionSequence?: number;
     pendingRepair?: ValidationCheckpoint["pendingRepair"];
     pendingCiDecision?: ValidationCheckpoint["pendingCiDecision"];
     hostReview?: ValidationCheckpoint["hostReview"];
+    lastHostReport?: ValidationCheckpoint["lastHostReport"];
     operationalAttempts?: number;
     publicationRepairs?: number;
     hostRecorder?: ValidationCheckpoint["hostRecorder"];
@@ -103,10 +68,13 @@ export function makeValidationCheckpoint(args: {
         ...(args.reviewState !== undefined ? { reviewState: args.reviewState } : {}),
         ...(args.pendingHostDecision ? { pendingHostDecision: args.pendingHostDecision } : {}),
         ...(args.hostDecisionChoices ? { hostDecisionChoices: args.hostDecisionChoices } : {}),
+        ...(args.hostDecisionResponses ? { hostDecisionResponses: args.hostDecisionResponses } : {}),
+        ...(args.hostDecisionOutcomes ? { hostDecisionOutcomes: args.hostDecisionOutcomes } : {}),
         ...(args.hostDecisionSequence !== undefined ? { hostDecisionSequence: args.hostDecisionSequence } : {}),
         ...(args.pendingRepair ? { pendingRepair: args.pendingRepair } : {}),
         ...(args.pendingCiDecision ? { pendingCiDecision: args.pendingCiDecision } : {}),
         ...(args.hostReview ? { hostReview: args.hostReview } : {}),
+        ...(args.lastHostReport ? { lastHostReport: args.lastHostReport } : {}),
         ...(args.operationalAttempts !== undefined ? { operationalAttempts: args.operationalAttempts } : {}),
         ...(args.publicationRepairs !== undefined ? { publicationRepairs: args.publicationRepairs } : {}),
         ...(args.hostRecorder ? { hostRecorder: args.hostRecorder } : {}),

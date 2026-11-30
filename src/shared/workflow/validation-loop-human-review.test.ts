@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, writeFile as fsWriteFile, rm as fsRm } from "node:fs/promises";
@@ -428,7 +428,9 @@ async function makeReviewedGitConversation() {
         assert(active.executionCwd);
         await fsWriteFile(join(active.executionCwd, "review-chat.ts"), "export const label = 'first';\n");
         await (
-            await openWorkflow({ cwd: root, planName: "p" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: root, planName: "p" })
+            ).resumeAttempt({
                 attemptId: active.packageAttemptId || active.worktreeId,
             })
         ).acceptCompletion({});

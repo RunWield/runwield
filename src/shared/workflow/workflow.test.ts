@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
 import process from "node:process";
 import { planFixtureJournalDirectory, seedPlan, seedPlanController } from "../testing/plan-state-fixture.ts";
@@ -851,7 +851,9 @@ test("finalizePlanImplementation checkpoints worktree changes before lifecycle c
         };
 
         const result = await (
-            await openWorkflow({ cwd: projectRoot, planName: "feature-plan" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: projectRoot, planName: "feature-plan" })
+            ).resumeAttempt({
                 attemptId: executionContext?.packageAttemptId || executionContext?.worktreeId,
             })
         ).acceptCompletion({ executionReport: "- Implemented." });
@@ -897,7 +899,9 @@ test("finalizePlanImplementation restores missing execution_started before lifec
         };
 
         await (
-            await openWorkflow({ cwd: projectRoot, planName: "feature-plan" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: projectRoot, planName: "feature-plan" })
+            ).resumeAttempt({
                 attemptId: executionContext?.packageAttemptId || executionContext?.worktreeId,
             })
         ).acceptCompletion({ executionReport: "- Implemented after marker recovery." });
@@ -941,7 +945,9 @@ test("finalizePlanImplementation restores a Plan deleted and committed by the En
         assertEquals(await loadPlan(worktreePath, "deleted-plan"), null);
 
         const result = await (
-            await openWorkflow({ cwd: projectRoot, planName: "deleted-plan" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: projectRoot, planName: "deleted-plan" })
+            ).resumeAttempt({
                 attemptId: executionContext?.packageAttemptId || executionContext?.worktreeId,
             })
         ).acceptCompletion({ executionReport: "- Implemented without deleting lifecycle evidence." });
@@ -961,9 +967,9 @@ test("finalizePlanImplementation fails closed without durable execution context"
     return await withRetainedPlanFixture(projectRoot, async () => {
         await assertRejects(
             async () =>
-                (await openWorkflow({ cwd: projectRoot, planName: "feature-plan" }).resumeAttempt()).acceptCompletion(
-                    {},
-                ),
+                (
+                    await (await openCheckoutWorkflow({ cwd: projectRoot, planName: "feature-plan" })).resumeAttempt()
+                ).acceptCompletion({}),
             Error,
             "durable execution context is missing",
         );
@@ -971,14 +977,39 @@ test("finalizePlanImplementation fails closed without durable execution context"
     });
 });
 
+test("delivery confirmation requires a receipt for the current verified target", async () => {
+    const planName = "previously-shared-target";
+    const projectRoot = await makeWorkflowProject([
+        { name: planName, status: "verified", attrs: { targetBranch: "release" } },
+    ]);
+    await withRetainedPlanFixture(projectRoot, async () => {
+        const publishedCommit = await git(projectRoot, ["rev-parse", "HEAD"]);
+        const targetBranch = await git(projectRoot, ["branch", "--show-current"]);
+        const plan = await loadPlan(projectRoot, planName);
+        assertExists(plan?.attrs.planId);
+        await seedPlanController(
+            projectRoot,
+            { planName, planId: plan.attrs.planId },
+            {
+                publicationReceipt: { validatedCommit: publishedCommit, publishedCommit, targetBranch },
+            },
+        );
+        const workflow = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId: plan.attrs.planId });
+        const progress = await workflow.readProgress({ confirmDelivery: true });
+        assertExists(progress);
+        assertEquals(progress.confirmedDelivery, undefined);
+    });
+});
+
 test("a bound Workflow attempt cannot complete a replacement", async () => {
     const planName = "feature-plan";
     const projectRoot = await makeWorkflowProject([{ name: planName, status: "ready_for_work" }]);
     await withRetainedPlanFixture(projectRoot, async () => {
-        const workflow = openWorkflow({ cwd: projectRoot, planName, planId: PLAN_UNDER_TEST });
-        const first = await workflow.startOrResume();
+        const workflow = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId: PLAN_UNDER_TEST });
+        const first = await workflow.startOrResume({ executionCheckout: projectRoot });
         const firstId = first.state.worktreeId;
         assertExists(firstId);
+        assertEquals((await first.readProgress()).attemptId, firstId);
         await updateWorktreeRegistryEntry(projectRoot, firstId, { status: "abandoned" });
         const replacement = await settleWorktreeAttempt(
             projectRoot,
@@ -1029,11 +1060,15 @@ test("a bound Workflow attempt cannot complete a replacement", async () => {
             progress?.facts.some((fact) => fact.kind === "validation_checkpoint"),
             false,
         );
+        await assertRejects(() => first.readProgress(), Error, "recorded execution attempt changed");
         await assertRejects(
-            () => openWorkflow({ cwd: projectRoot, planName, planId: "different-plan" }).readProgress(),
+            () => workflow.readProgress({ attemptId: firstId }),
             Error,
-            "Workflow belongs to a different Plan",
+            "recorded execution attempt changed",
         );
+        const missingPlan = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId: "different-plan" });
+        assertEquals(await missingPlan.readProgress(), undefined);
+        await assertRejects(() => missingPlan.resumeAttempt({ attemptId: replacement.id }), Error, "Plan not found");
         assertEquals((await loadPlan(replacement.path, planName))?.attrs.status, "implemented");
         assertEquals((await loadPlan(replacement.path, planName))?.attrs.executionReport, undefined);
     });

@@ -516,7 +516,7 @@ export interface AttachedValidationCheckpoint {
     holder?: AttachedValidationHolder;
     reason?: string;
     resultKind?: "paused" | "failed";
-    recovery?: import("../workflow/validation-recovery.ts").ValidationRecoveryResult;
+    recovery?: import("@runwield/plans/controller-state").ValidationRecoveryResult;
 }
 
 export interface AttachedValidationHolder {

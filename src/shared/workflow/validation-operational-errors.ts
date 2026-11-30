@@ -1,12 +1,7 @@
-export type ValidationRecoveryClass = "transient" | "correctable" | "missing_information" | "fatal";
+import type { ValidationRecoveryClass } from "@runwield/plans/controller-state";
 
 export type ValidationOperation =
-    | "local_ci"
-    | "semantic_review"
-    | "publication"
-    | "validation_state"
-    | "worktree"
-    | "agent_session";
+    "local_ci" | "semantic_review" | "publication" | "validation_state" | "worktree" | "agent_session";
 
 export type ValidationRetryMetadata = {
     retryAfterMs?: number;
@@ -46,10 +41,7 @@ export type ProviderOperationalError = {
     retryAfter?: string | number | Date;
 };
 
-export type LocalProcessErrorKind =
-    | "command_missing"
-    | "process_start_failed"
-    | "supervision_failed";
+export type LocalProcessErrorKind = "command_missing" | "process_start_failed" | "supervision_failed";
 
 export type LocalProcessOperationalError = {
     source: "local_process";
@@ -59,10 +51,7 @@ export type LocalProcessOperationalError = {
 };
 
 export type ValidationStateErrorKind =
-    | "plan_missing"
-    | "worktree_record_missing"
-    | "publication_record_missing"
-    | "unknown_plan_status";
+    "plan_missing" | "worktree_record_missing" | "publication_record_missing" | "unknown_plan_status";
 
 export type ValidationStateOperationalError = {
     source: "validation_state";
@@ -133,7 +122,10 @@ export const VALIDATION_RETRY_AFTER_MAX_MS = 60_000;
 export const OPERATIONAL_MESSAGE_MAX_LENGTH = 500;
 
 export function sanitizeOperationalMessage(message: string): string {
-    const cleaned = message.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+    const cleaned = message
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
     return cleaned.length > OPERATIONAL_MESSAGE_MAX_LENGTH
         ? `${cleaned.slice(0, OPERATIONAL_MESSAGE_MAX_LENGTH - 1)}…`
         : cleaned;
@@ -164,17 +156,19 @@ function transientFailure(
     source: ProviderOperationalError | GitPublicationOperationalError,
 ): ValidationOperationalFailure {
     return {
-        code: "code" in source && typeof source.code === "string" && source.code
-            ? source.code
-            : `${source.source}/${source.kind}`,
+        code:
+            "code" in source && typeof source.code === "string" && source.code
+                ? source.code
+                : `${source.source}/${source.kind}`,
         message: sanitizeOperationalMessage(source.message),
         operation: source.operation,
         recoveryClass: "transient",
         retry: {
             idempotent: true,
-            retryAfterMs: "retryAfter" in source
-                ? parseBoundedRetryAfterMs(source.retryAfter, VALIDATION_RETRY_AFTER_MAX_MS)
-                : undefined,
+            retryAfterMs:
+                "retryAfter" in source
+                    ? parseBoundedRetryAfterMs(source.retryAfter, VALIDATION_RETRY_AFTER_MAX_MS)
+                    : undefined,
         },
     };
 }
@@ -185,9 +179,10 @@ function localProcessFailure(source: LocalProcessOperationalError): ValidationOp
         message: sanitizeOperationalMessage(source.message),
         operation: source.operation,
         recoveryClass: "missing_information",
-        userAction: source.kind === "command_missing"
-            ? "Set a validation command for this project."
-            : "Fix the local environment, then retry validation.",
+        userAction:
+            source.kind === "command_missing"
+                ? "Set a validation command for this project."
+                : "Fix the local environment, then retry validation.",
     };
 }
 

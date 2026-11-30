@@ -82,6 +82,28 @@ export const VALIDATION_CHECKPOINT_VERSION = 1;
 export type ValidationCheckpointPhase = "mechanical" | "semantic" | "delivery";
 export type ValidationCheckpointState = "ready" | "running" | "awaiting_repair" | "paused";
 
+export type ValidationRecoveryClass = "transient" | "correctable" | "missing_information" | "fatal";
+
+export interface ValidationRecoveryResult {
+    kind: "reconcile_and_retry" | "retry_later" | "agent_correction" | "user_action" | "terminal";
+    code: string;
+    message: string;
+    action: "retry_now" | "retry_later" | "correct_agent_output" | "choose" | "none";
+    nextPhase?: ValidationCheckpointPhase;
+    operation?: string;
+    recoveryClass?: ValidationRecoveryClass;
+    attempt?: number;
+    maxAttempts?: number;
+    delayMs?: number;
+}
+
+/** The result of an accepted response that paused or failed before the next host request. */
+export interface SettledHostOutcome {
+    kind: "paused" | "failed";
+    reason: string;
+    recovery?: ValidationRecoveryResult;
+}
+
 export type ValidationReviewState = {
     semanticRound: number;
     reviewLedger: ReviewLedger;
@@ -94,7 +116,14 @@ export type CiRunEvidence = {
     candidateIdentity?: string;
 };
 export type PendingCiDecision = { ciAttempts: number; failureReason: string; evidence?: CiRunEvidence };
-export type HostReviewerContinuation = { semanticRound: number; correctionCount: number; correction?: string };
+export type HostReviewerContinuation = {
+    semanticRound: number;
+    correctionCount: number;
+    correction?: string;
+    planTextHash?: string;
+    retryCount?: number;
+};
+export type ValidationHostReportReceipt = { request: string; reportHash: string; outcome?: SettledHostOutcome };
 export type PendingHostDecision = {
     kind: "decision";
     identity: ValidationDecisionIdentity;
@@ -145,10 +174,14 @@ export type ValidationCheckpoint = {
     reviewState?: ValidationReviewState;
     pendingHostDecision?: PendingHostDecision;
     hostDecisionChoices?: HostDecisionChoices;
+    /** Exact accepted answers, keyed by the issued interaction identity. */
+    hostDecisionResponses?: Record<string, string>;
+    hostDecisionOutcomes?: Record<string, SettledHostOutcome>;
     hostDecisionSequence?: number;
     pendingRepair?: PendingHostRepair;
     pendingCiDecision?: PendingCiDecision;
     hostReview?: HostReviewerContinuation;
+    lastHostReport?: ValidationHostReportReceipt;
     operationalAttempts?: number;
     publicationRepairs?: number;
     hostRecorder?: HostRecorderState;

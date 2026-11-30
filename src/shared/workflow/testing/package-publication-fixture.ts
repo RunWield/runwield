@@ -1,5 +1,5 @@
 import { recordPlanEvent } from "../../testing/plan-state-fixture.ts";
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../checkout-workflow.ts";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { packageFixture, create, read } from "../../testing/plan-package-fixture.ts";
@@ -89,7 +89,9 @@ export async function publicationFixture(
         });
         await fs.writeFile(join(workflow.executionCwd!, "code.txt"), "code\n");
         await (
-            await openWorkflow({ cwd: f.root, planName: "one" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: f.root, planName: "one" })
+            ).resumeAttempt({
                 attemptId: workflow.packageAttemptId || workflow.worktreeId,
             })
         ).acceptCompletion({});
@@ -159,7 +161,9 @@ export async function publicationFixture(
                     });
                     await fs.writeFile(join(workflow.executionCwd!, "code.txt"), "second implementation\n");
                     await (
-                        await openWorkflow({ cwd: f.root, planName: "one" }).resumeAttempt({
+                        await (
+                            await openCheckoutWorkflow({ cwd: f.root, planName: "one" })
+                        ).resumeAttempt({
                             attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
                         })
                     ).acceptCompletion({});

@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { recordPlanEvent, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { readAttachedAction } from "./coordinator.ts";
@@ -130,11 +130,13 @@ test("completion retry settles the Attached result after Core committed before t
         const started = await implementing(root);
         const execution = started.workflow.execution;
         assert(execution?.executionCwd && execution.worktreeId && started.workflow.plan);
-        const attempt = await openWorkflow({
-            cwd: root,
-            planName: "dark-mode-toggle",
-            planId: started.workflow.plan.planId,
-        }).resumeAttempt({ attemptId: execution.packageAttemptId || execution.worktreeId });
+        const attempt = await (
+            await openCheckoutWorkflow({
+                cwd: root,
+                planName: "dark-mode-toggle",
+                planId: started.workflow.plan.planId,
+            })
+        ).resumeAttempt({ attemptId: execution.packageAttemptId || execution.worktreeId });
         await fsWriteFile(join(execution.executionCwd, "implementation.txt"), "accepted implementation\n");
         const receipt = await attempt.acceptCompletion({ executionReport: "- Completed before transport loss" });
         assert(receipt.implementationCommit);

@@ -17,7 +17,7 @@ import { loadPlan, listPlans } from "../testing/plan-query-fixture.ts";
 
 import { git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { listPendingTaskCompletions } from "../session/task-completion-session.ts";
+import { listPendingTaskCompletions } from "@runwield/workflow/completion-outbox";
 import { setCustomSetting } from "../settings.ts";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";

@@ -351,7 +351,7 @@ export type AttachedNextAction = (
           kind: "validation_recovery";
           guidance: string;
           resultKind?: "paused" | "failed";
-          recovery?: import("../workflow/validation-recovery.ts").ValidationRecoveryResult;
+          recovery?: import("@runwield/plans/controller-state").ValidationRecoveryResult;
       }
     | {
           kind: "code_review";

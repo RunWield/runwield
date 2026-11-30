@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
 
@@ -259,7 +259,9 @@ for (const revise of [false, true]) {
                 assertExists(active.executionCwd);
                 await writeFile(join(active.executionCwd, "label.ts"), "export const label = 'first';\n");
                 await (
-                    await openWorkflow({ cwd: projectRoot, planName: "p" }).resumeAttempt({
+                    await (
+                        await openCheckoutWorkflow({ cwd: projectRoot, planName: "p" })
+                    ).resumeAttempt({
                         attemptId: active.packageAttemptId || active.worktreeId,
                     })
                 ).acceptCompletion({});

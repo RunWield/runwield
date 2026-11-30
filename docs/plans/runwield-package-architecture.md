@@ -432,20 +432,20 @@ A client opens a Workflow for the selected Plan in its Project. Starting or resu
 
 The interface pass retains the existing file-backed Plan checkpoints, Session outbox and publication receipts. New worktree completion receipts can also record the implementation commit. A retry of an older completed worktree with no recorded commit leaves later edits alone and returns no commit ID. Worktree and Git operations, Plan Store binding, the validation engine and Session execution still use runtime code under `src/`. The next pass moves those implementations to their owners. [Workflow events](../../packages/workflow/events.ts) · [Routing](../../packages/workflow/routing.ts) · [Publication](../../packages/workflow/publication-runtime.ts)
 
-### Proposed Workflow contract for the dependency pass
+### Project-bound Workflow contract
 
-Review the following boundaries together before changing the Workflow interface. The existing interfaces above
-describe shipped behavior. The proposal changes how applications locate a Workflow and which execution details they own.
+Apps open one handle per Project. The Plan owner supplies the saved name, execution location and attempt evidence.
+Session hosts bind their existing registration or admitted checkout when they already hold it.
 
-| Surface | Proposed caller contract | Owner and recovery |
+| Surface | Caller contract | Owner and recovery |
 | --- | --- | --- |
-| Project and Plan selection | `openProjectWorkflows(projectId)` returns a handle with `forPlan(planId)` and `readActivity(planIds)`. A dashboard can read multiple Plans in one snapshot. | Projects resolves identity. Workflow locates the attempt. Reading progress or activity has no execution side effects. |
+| Project and Plan selection | `openProjectWorkflows(projectId)` returns a handle with `forPlan(planId)` and `readActivity(planIds)`. A dashboard batches the selected Plans and reads each participating worktree registry once. | Projects resolves identity. Workflow locates the attempt. Reading progress or activity has no execution side effects. |
 | Attempt | On the Plan handle, inspect preparation, read progress, start or resume execution, or reopen a specific attempt. The attempt accepts the typed implementation completion report. | Workflow selects the recorded attempt on resume. On a fresh start, the host supplies its admitted execution checkout. Workflow verifies that checkout belongs to the Project. |
 | Validation, repair, review and user decisions | An attached host asks for the next action and submits a typed report or answer for the displayed request. The outcome is a new host request, verified result, pause, or failure with recovery information. | Workflow validates the candidate, records the accepted response and advances its checkpoint. Session Runtime runs agent turns and presents decisions. A restarted host can resume the pending request. |
 | Tool reports and routing | Session adapters publish typed tool reports and consume the scoped report queue. The Router recipe can return its structured triage result directly. | Tools owns tool schemas. Workflow owns accepted event payloads and transition rules. The Session outbox preserves unsettled root reports across restart. Isolated reports remain scoped to their live invocation. |
-| Publication | Apps observe publication progress and confirmed delivery on the attempt. The execution host performs the required Git or hosting operation and supplies its evidence. | Workflow owns retry, verification and cleanup. Plans supplies approved documents, publication copies and Work Records. The caller keeps no parallel publication history. |
+| Publication | The Plan handle reads current progress. A bound attempt also reads its own publication progress and can confirm delivery after cleanup. A replacement attempt cannot satisfy this read. The execution host performs the required Git or hosting operation and supplies its evidence. | Workflow owns retry, verification and cleanup. Plans supplies approved documents, publication copies and Work Records. The caller keeps no parallel publication history. |
 
-The proposed Project entry point is `openProjectWorkflows(projectId: ProjectId): ProjectWorkflows`.
+The Project entry point is `openProjectWorkflows(projectId: ProjectId): ProjectWorkflows`.
 `forPlan(planId: PlanId): Workflow` binds execution to one Plan. `readActivity(planIds: readonly PlanId[])` returns
 a `Promise<ReadonlyMap<PlanId, WorkflowActivity>>`. The per-Plan calls are `reconcilePreparation`, `readProgress`,
 `startOrResume`, and `resumeAttempt`. `WorkflowAttempt.acceptCompletion(report)` checkpoints the implementation.
@@ -472,7 +472,8 @@ a lost acknowledgement, reject a stale review answer, and recover recorded PR pu
 The Router-only Factory recipe returns its triage report without opening a Plan-bound implementation attempt.
 
 The initial implementation uses the existing personal storage and recorded attempts, including worktree and in-place
-execution. Hosted PostgreSQL and the Pi Durable worker remain future adapters. The proposed opener replaces app
+execution. A host with only the saved Plan can report a known reservation. Resuming work or verifying Git delivery requires access to the recorded execution checkout. The name-based checkout adapter still handles legacy documents that predate stable identity.
+Hosted PostgreSQL and the Pi Durable worker remain future adapters. The Project opener replaces app
 arguments for checkout paths and Plan names. Transport adapters resolve legacy CLI names at their own entry points.
 Across TUI, Desktop, ACP and workers, the checkout used to execute tools can differ from the machine that owns the Plan.
 

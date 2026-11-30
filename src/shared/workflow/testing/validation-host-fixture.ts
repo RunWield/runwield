@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../checkout-workflow.ts";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../../testing/plan-state-fixture.ts";
 import { rememberNonGitExecutionConsent } from "../../non-git-execution-consent.ts";
 import { withLocalPlanWorkflow } from "../../../plan-store/index.ts";
@@ -25,6 +25,7 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { defineGitFixture, git } from "../../git-test-fixture.ts";
 
 import { loadPlan } from "../../testing/plan-query-fixture.ts";
+import { withRetainedPlanFixture } from "../../testing/retained-plan-fixture.ts";
 
 import { selectedPackage, packageController } from "../../../plan-store/workflows.ts";
 import { setCustomSetting, setExactProjectCustomSetting } from "../../settings.ts";
@@ -49,6 +50,7 @@ const base = defineGitFixture(async (root) => {
 });
 export type HostFixtureOptions = {
     nonGit?: boolean;
+    retained?: boolean;
     command?: string | null;
     attrs?: Partial<import("@runwield/plans/format").PlanFrontMatter>;
     planOnly?: boolean;
@@ -73,7 +75,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
     const parent = await fsRealpath(await fsMkdtemp(join(tmpdir(), "host-validation-worktree-")));
     let cwd = root;
     let id = options.nonGit ? "in-place" : "wt-host";
-    {
+    const prepare = async () => {
         if (attrs.parentPlan) {
             await seedPlan(
                 root,
@@ -125,7 +127,9 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             if (!options.planOnly)
                 await fsWriteFile(join(cwd, "implementation.ts"), "export const value = 1; // implemented\n");
             await (
-                await openWorkflow({ cwd: root, planName: "p" }).resumeAttempt({
+                await (
+                    await openCheckoutWorkflow({ cwd: root, planName: "p" })
+                ).resumeAttempt({
                     attemptId: execution?.packageAttemptId || execution?.worktreeId,
                 })
             ).acceptCompletion({ executionReport: attrs.executionReport ?? undefined });
@@ -154,7 +158,9 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
                 },
             );
         });
-    }
+    };
+    if (options.retained) await withRetainedPlanFixture(root, prepare);
+    else await prepare();
     if (options.nonGit) {
         await fsWriteFile(join(cwd, "verify.sh"), "#!/bin/sh\nprintf ci\\n >> ci-count\ntest -f marker\n");
     }
@@ -207,7 +213,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             return result;
         },
         async plan() {
-            const plan = await loadPlan(root, "p");
+            const plan = await loadPlan(options.retained ? cwd : root, "p");
             assertExists(plan);
             return plan;
         },

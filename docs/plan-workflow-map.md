@@ -39,7 +39,7 @@ the producer's turn to return before claiming its accepted event. That timing di
 Sources: [Plan location](../src/plan-store/location.ts),
 [controller storage](../src/plan-store/controllers.ts),
 [event storage](../packages/workflow/events.ts),
-[task completion receipts](../src/shared/session/task-completion-session.ts),
+[task completion receipts](../packages/workflow/completion-outbox.ts),
 [mutation boundary](../src/plan-store/transitions.ts).
 
 The public success path is `implemented → reviewed → verified`. Passing CI keeps the Plan implemented and saves

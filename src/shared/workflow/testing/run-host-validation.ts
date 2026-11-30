@@ -1,4 +1,4 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../checkout-workflow.ts";
 import type { ValidationHostResume } from "@runwield/workflow/host-contract";
 
 interface RunHostValidationOptions {
@@ -7,9 +7,10 @@ interface RunHostValidationOptions {
     resume?: ValidationHostResume;
 }
 
-export function runHostValidation({ projectRoot, planName, resume }: RunHostValidationOptions) {
-    const workflow = openWorkflow({ cwd: projectRoot, planName });
-    if (resume?.kind === "decision") return workflow.answerInteraction(resume);
-    if (resume) return workflow.continueHostValidation(resume);
-    return workflow.advanceHostValidation();
+export async function runHostValidation({ projectRoot, planName, resume }: RunHostValidationOptions) {
+    const workflow = await openCheckoutWorkflow({ cwd: projectRoot, planName });
+    const attempt = await workflow.resumeAttempt();
+    if (resume?.kind === "decision") return attempt.answerInteraction(resume);
+    if (resume) return attempt.continueHostValidation(resume);
+    return attempt.advanceHostValidation();
 }

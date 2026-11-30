@@ -7,6 +7,7 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { readRequestAttemptEntries, type RequestAttemptEntry } from "./request-dispatch.ts";
 import { compareWorkflowAttempts, workflowAttemptKey } from "@runwield/workflow/events";
+import { isAcceptedRootTaskCompletionEntry } from "@runwield/workflow/completion-outbox";
 import { readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import { readPersistedActiveAgentName } from "./active-agent-session.ts";
 
@@ -324,7 +325,7 @@ export function restorePairExecutionState(hostedSession: HostedSession): Current
             ) {
                 afterReport = true;
             }
-            if (afterReport && entry.customType === "runwield.task_completion" && entry.data?.state === "accepted") {
+            if (afterReport && isAcceptedRootTaskCompletionEntry(entry)) {
                 return null;
             }
         }

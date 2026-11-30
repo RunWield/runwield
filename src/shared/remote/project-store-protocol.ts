@@ -1,4 +1,5 @@
 import { plans, type PlanId } from "@runwield/plans";
+import { assertPackagePublicationReference } from "@runwield/plans/publication-copies";
 import { isEpicArtifactName, normalizePlanServerUrl } from "@runwield/plans/format";
 import type { UnsharePlanConfirmation } from "@runwield/plans/sharing";
 import { validateWorkRecordCreation } from "@runwield/plans/work-record-files";
@@ -231,6 +232,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         "author-children": [...common, "children", "options", "finalize"],
         "read-children-result": ["kind", "planId", "operationId"],
         "read-execution": ["kind", "planId"],
+        "read-workflow-attempts": ["kind", "planIds"],
         "check-publication-owner": ["kind", "planId", "claim"],
         "read-publication": ["kind", "planId", "reference"],
         "settle-publication": [...common, "reference"],
@@ -311,7 +313,14 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
     const exact = Object.hasOwn(commandFields, command.kind) ? commandFields[command.kind] : [];
     if (!exact.length || Object.keys(command).sort().join(",") !== exact.sort().join(","))
         throw new Error("Unsupported store operation or fields.");
-    if (command.kind === "recover-legacy-unshare") {
+    if (command.kind === "read-workflow-attempts") {
+        if (
+            !Array.isArray(command.planIds) ||
+            !command.planIds.every(plans.identity.isValid) ||
+            new Set(command.planIds).size !== command.planIds.length
+        )
+            throw new Error("Invalid Workflow attempt identities.");
+    } else if (command.kind === "recover-legacy-unshare") {
         validateUnshareOptions(command.options, true);
         if (
             "planId" in command.options ||
@@ -694,6 +703,40 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
     if (Object.keys(reply).sort().join(",") !== "binding,result") throw new Error("Unsupported reply fields.");
     const result = reply.result;
     if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("Invalid store reply.");
+    if (request.command.kind === "read-workflow-attempts") {
+        if (
+            !("workflowAttempts" in result) ||
+            !Array.isArray(result.workflowAttempts) ||
+            Object.keys(result).length !== 1
+        )
+            throw new Error("Invalid Workflow attempt snapshot.");
+        const requested = new Set(request.command.planIds);
+        for (const item of result.workflowAttempts) {
+            if (
+                !item ||
+                !requested.delete(item.planId) ||
+                Object.keys(item).some(
+                    (key) =>
+                        !["planId", "attemptId", "repositoryRoot", "retainedCheckoutId", "deliveredInput"].includes(
+                            key,
+                        ),
+                ) ||
+                (item.attemptId !== undefined && !identity(item.attemptId)) ||
+                (item.repositoryRoot !== undefined &&
+                    (!item.attemptId ||
+                        typeof item.repositoryRoot !== "string" ||
+                        !item.repositoryRoot.startsWith("/"))) ||
+                (item.retainedCheckoutId !== undefined && (!item.attemptId || !identity(item.retainedCheckoutId)))
+            )
+                throw new Error("Invalid Workflow attempt evidence.");
+            if (item.deliveredInput !== undefined) {
+                const reference = assertPackagePublicationReference(item.deliveredInput);
+                if (reference.projectId !== reply.binding.projectId || reference.planId !== item.planId)
+                    throw new Error("Workflow delivery belongs to a different Project or Plan.");
+            }
+        }
+        return;
+    }
     let allowed =
         "recording" in result
             ? ["recording"]

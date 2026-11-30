@@ -110,7 +110,9 @@ export async function resolveWorkflowPlanLocation(
 ): Promise<Awaited<ReturnType<typeof resolveWorkflowPlanLocationInScope>>> {
     if (managedPlanStoreActive()) {
         const plan = await readManagedPlan(cwd, planName);
-        const execution = plan?.attrs.planId ? await readManagedExecution(cwd, plan.attrs.planId) : null;
+        const execution = plan?.attrs.planId
+            ? await readManagedExecution(cwd, plan.attrs.planId, options.readOnly ? "inspect" : "admit")
+            : null;
         const archived = typeof plan?.attrs.archivedAt === "string";
         return {
             registryRoot: projects.checkout.primaryRoot(cwd),

@@ -1,6 +1,6 @@
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions } from "@runwield/workflow";
 import { PlanAccessMismatchError } from "../../plan-store/index.ts";
-import { readPlanPublicationReference } from "../../plan-store/index.ts";
 import { preparePlanReviewVersion } from "../../plan-store/index.ts";
 import { applyAttachedPlanReview } from "../../plan-store/project-lifecycle.ts";
 import { withPlanReadScope, readPlanResource } from "../../plan-store/index.ts";
@@ -32,9 +32,6 @@ import { getHomeDir } from "../../constants.ts";
 import { prepareAttachedPlanning, resolvePlanningSelection } from "./planning.ts";
 import { resolveCodexRoleSettings } from "./codex-role-settings.ts";
 import { readTextPage } from "../text-page.ts";
-import { isCommitPublishedToTarget } from "../isolated-publication.ts";
-import { readPublishedDeliverySources } from "../../plan-store/index.ts";
-import { parseRecorderSections } from "../work-records/generation.ts";
 import { stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { probeGitRepository } from "../git.ts";
@@ -125,9 +122,12 @@ import {
     writeAttachedWorkflowRecord,
 } from "./record-store.ts";
 import { getLockHostname, isLockHolderGone } from "@runwield/resources/locks";
-import { sameHostIdentity, ValidationHostRejected, type ValidationHostResume } from "@runwield/workflow/host-contract";
+import {
+    hostRecorderSubmissionError,
+    sameHostIdentity,
+    ValidationHostRejected,
+} from "@runwield/workflow/host-contract";
 import { readReviewDiff, type ReviewDiffTexts } from "../workflow/review-diff.ts";
-import { getWorktreeReviewDiff } from "../workflow/git-snapshot.ts";
 import { resolveAttachedRoleInstructions } from "./role-instructions.ts";
 import { attachedHost, type AttachedHostId } from "./hosts.ts";
 import { SUBAGENTS, agentRegistry } from "../session/agent-registry.ts";
@@ -181,19 +181,39 @@ async function validationOperationIsActive(record: AttachedWorkflowRecord): Prom
     );
 }
 
+function openAttachedPlanWorkflow(record: AttachedWorkflowRecord) {
+    if (!record.plan) throw new Error("The Plan is missing.");
+    return openCheckoutWorkflow({
+        cwd: currentAttachedProjectRoot(record),
+        planName: record.plan.planName,
+        planId: record.plan.planId,
+    });
+}
+
+async function reopenAttachedAttempt(record: AttachedWorkflowRecord) {
+    return (await openAttachedPlanWorkflow(record)).resumeAttempt({
+        attemptId: record.execution?.packageAttemptId ?? record.execution?.worktreeId,
+    });
+}
+
+async function readAttachedAttemptProgress(
+    record: AttachedWorkflowRecord,
+    options?: Pick<ReadWorkflowProgressOptions, "confirmDelivery">,
+) {
+    const attemptId = record.execution?.packageAttemptId ?? record.execution?.worktreeId;
+    try {
+        return await (await openAttachedPlanWorkflow(record)).readProgress({ ...options, attemptId });
+    } catch (error) {
+        if (error instanceof WorkflowAttemptChangedError) return undefined;
+        throw error;
+    }
+}
+
 async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNextAction> {
     const pending = record.pendingAction;
     if (record.state === "validating") {
         if (await validationOperationIsActive(record)) {
-            const progress = record.plan
-                ? (
-                      await openWorkflow({
-                          cwd: currentAttachedProjectRoot(record),
-                          planName: record.plan.planName,
-                          planId: record.plan.planId,
-                      }).readProgress()
-                  )?.validation
-                : undefined;
+            const progress = record.plan ? (await readAttachedAttemptProgress(record))?.validation : undefined;
             return {
                 kind: "validation_running",
                 operationId: record.validation?.operationId,
@@ -387,19 +407,8 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
     )
         return record;
     if (record.state === "validating" || record.state === "reviewed") {
-        const delivered = await planDocumentsForCheckout(currentAttachedProjectRoot(record))
-            .load(record.plan.planName)
-            .catch(() => null);
-        const receipt = delivered?.attrs.publicationReceipt;
-        if (
-            receipt &&
-            !(await findActiveByPlanName(currentAttachedProjectRoot(record), record.plan.planName)) &&
-            (await isCommitPublishedToTarget({
-                projectRoot: currentAttachedProjectRoot(record),
-                targetBranch: receipt.targetBranch,
-                commit: receipt.publishedCommit,
-            }).catch(() => false))
-        ) {
+        const delivery = (await readAttachedAttemptProgress(record, { confirmDelivery: true }))?.confirmedDelivery;
+        if (delivery?.completionMode === "publication") {
             return {
                 ...record,
                 state: "closed",
@@ -407,19 +416,8 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
                 validation: null,
                 closure: {
                     reason: "delivered",
-                    completionMode: "publication",
-                    workRecord: (
-                        await readPublishedDeliverySources(currentAttachedProjectRoot(record), {
-                            artifactCommit: receipt.publishedCommit,
-                            planName: record.plan.planName,
-                            planId: record.plan.planId,
-                            phase: "publication_verified",
-                            packageInput: await readPlanPublicationReference(
-                                currentAttachedProjectRoot(record),
-                                record.plan.planName,
-                            ),
-                        })
-                    ).workRecordOwner?.attrs.workRecord,
+                    completionMode: delivery.completionMode,
+                    workRecord: delivery.workRecord,
                 },
             };
         }
@@ -465,8 +463,8 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
         !record.validation?.resume &&
         !record.validation?.holder
     ) {
-        const saved = plan?.attrs.validationCheckpoint?.pendingHostDecision;
-        if (!saved || !sameHostIdentity(saved.identity, request.identity))
+        const saved = (await readAttachedAttemptProgress(record))?.pendingAction;
+        if (saved?.kind !== "decision" || !sameHostIdentity(saved.identity, request.identity))
             return {
                 ...record,
                 validation: {
@@ -1109,16 +1107,11 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                     ),
                 };
             }
-            const workflow =
-                current.plan &&
-                openWorkflow({
-                    cwd: location.projectRoot,
-                    planName: current.plan.planName,
-                    planId: current.plan.planId,
-                });
             let preparationSource;
             try {
-                preparationSource = await workflow?.reconcilePreparation();
+                preparationSource = current.plan
+                    ? await (await openAttachedPlanWorkflow(current)).reconcilePreparation()
+                    : undefined;
                 if (preparationSource?.status !== "ready_for_work") {
                     current = await reconcilePlanPosition(current);
                 }
@@ -1172,12 +1165,7 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
             try {
                 if (!current.plan) throw new Error("This workflow has no Plan.");
                 const source =
-                    preparationSource ||
-                    (await openWorkflow({
-                        cwd: location.projectRoot,
-                        planName: current.plan.planName,
-                        planId: current.plan.planId,
-                    }).reconcilePreparation());
+                    preparationSource || (await (await openAttachedPlanWorkflow(current)).reconcilePreparation());
                 if (!source.status) throw new Error("The Plan identity no longer matches this workflow.");
                 if (source.admission === "unavailable") {
                     throw new Error("Execution requires ready_for_work approval/readiness.");
@@ -1202,11 +1190,11 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                     }
                 }
                 const prepared = (
-                    await openWorkflow({
-                        cwd: location.projectRoot,
-                        planName: current.plan.planName,
-                        planId: current.plan.planId,
-                    }).startOrResume()
+                    await (
+                        await openAttachedPlanWorkflow(current)
+                    ).startOrResume({
+                        executionCheckout: location.projectRoot,
+                    })
                 ).state;
                 const issuedPlan = await planDocumentsForCheckout(prepared.executionCwd || location.projectRoot).load(
                     current.plan.planName,
@@ -1309,11 +1297,7 @@ export async function taskCompleted(
                     if (!branch.success || new TextDecoder().decode(branch.stdout).trim() !== execution.worktreeBranch)
                         throw new Error("The live execution branch no longer matches the issued worktree.");
                 }
-                const attempt = await openWorkflow({
-                    cwd: location.projectRoot,
-                    planName: current.plan.planName,
-                    planId: current.plan.planId,
-                }).resumeAttempt({ attemptId: execution.packageAttemptId || execution.worktreeId });
+                const attempt = await reopenAttachedAttempt(current);
                 await attempt.acceptCompletion({
                     executionReport: envelope.payload.message,
                     expectedPlanRevision: execution.planRevision,
@@ -1765,22 +1749,6 @@ async function reviewReply(
     return decision.result;
 }
 
-type RecorderResume = Extract<ValidationHostResume, { kind: "recorder" }>;
-
-/** The error the host must see for a Recorder submission, or undefined when it was accepted. */
-function recorderSubmissionError(
-    submitted: RecorderResume | undefined,
-    workRecord: PlanFrontMatter["workRecord"] | undefined,
-): string | undefined {
-    if (!submitted) return undefined;
-    try {
-        parseRecorderSections(submitted.sections);
-    } catch (error) {
-        return error instanceof Error ? error.message : String(error);
-    }
-    return workRecord?.status === "failed" ? workRecord.error : undefined;
-}
-
 export async function readStatus(
     envelope: StatusEnvelope,
     options?: AttachedOperationOptions,
@@ -1854,7 +1822,7 @@ async function readStatusState(
             loaded.record,
             { state: "closed", pendingAction: null, validation: null, closure: projected.closure },
         );
-        const recorderError = recorderSubmissionError(
+        const recorderError = await hostRecorderSubmissionError(
             original?.resume?.kind === "recorder" ? original.resume : undefined,
             projected.closure.workRecord,
         );
@@ -2399,7 +2367,9 @@ export async function runValidationOperation(
         let fresh = true;
         if (checkpoint.request.kind === "reviewer") {
             try {
-                await validateAttachedReviewerCandidate(current, {
+                await (
+                    await reopenAttachedAttempt(current)
+                ).preflightHostValidation({
                     kind: "reviewer",
                     identity: checkpoint.request.identity,
                     outcome: null,
@@ -2439,7 +2409,9 @@ export async function runValidationOperation(
             let diffs: ReviewDiffTexts;
             try {
                 if (request.kind === "reviewer") {
-                    await validateAttachedReviewerCandidate(current, {
+                    await (
+                        await reopenAttachedAttempt(current)
+                    ).preflightHostValidation({
                         kind: "reviewer",
                         identity: request.identity,
                         outcome: null,
@@ -2530,16 +2502,10 @@ export async function runValidationOperation(
             );
         }
     }
-    if (operation === "start_validation" && resume) {
-        resume = await openWorkflow({
-            cwd: currentAttachedProjectRoot(current),
-            planName: current.plan.planName,
-            planId: current.plan.planId,
-        }).reconcileHostResume(resume);
-    }
+    const validationOptions = { signal: options.signal, recover: operation === "start_validation" };
     if (resume?.kind === "reviewer") {
         try {
-            await validateAttachedReviewerCandidate(current, resume);
+            await (await reopenAttachedAttempt(current)).preflightHostValidation(resume, validationOptions);
         } catch (error) {
             return await rejected(
                 operation,
@@ -2558,9 +2524,8 @@ export async function runValidationOperation(
         updatedAt: new Date().toISOString(),
         validation: {
             ...checkpoint,
-            // Keep Recorder evidence for receipt recovery even when Core has consumed the submission.
-            resume: resume ?? submittedRecorder,
-            // A consumed resume can disappear before its original receipt is durable.
+            // Keep the saved claim until this carrier records the Workflow result.
+            resume,
             operationId: checkpoint.operationId ?? envelope.operationId,
             operation: checkpoint.operationId ? checkpoint.operation : operation,
             evidence: checkpoint.operationId ? checkpoint.evidence : { ...envelope.evidence, coreVersion: VERSION },
@@ -2583,18 +2548,13 @@ export async function runValidationOperation(
         );
     }
     try {
-        const workflow = openWorkflow({
-            cwd: currentAttachedProjectRoot(claimed),
-            planName: current.plan.planName,
-            planId: current.plan.planId,
-        });
-        const validationOptions = { signal: options.signal };
+        const attempt = await reopenAttachedAttempt(claimed);
         const result =
             resume?.kind === "decision"
-                ? await workflow.answerInteraction(resume, validationOptions)
+                ? await attempt.answerInteraction(resume, validationOptions)
                 : resume
-                  ? await workflow.continueHostValidation(resume, validationOptions)
-                  : await workflow.advanceHostValidation(validationOptions);
+                  ? await attempt.continueHostValidation(resume, validationOptions)
+                  : await attempt.advanceHostValidation(validationOptions);
         if (result.kind === "failed") {
             const recovered: AttachedWorkflowRecord = {
                 ...claimed,
@@ -2647,7 +2607,7 @@ export async function runValidationOperation(
                             recovery: result.recovery,
                         },
                     };
-        let recorderError = recorderSubmissionError(
+        let recorderError = await hostRecorderSubmissionError(
             submittedRecorder,
             result.kind === "verified" ? result.workRecord : undefined,
         );
@@ -2715,28 +2675,5 @@ async function readAttachedRepairDiff(
     record: AttachedWorkflowRecord,
     request: Extract<import("@runwield/workflow/host-contract").ValidationHostRequest, { kind: "repair" }>,
 ): Promise<string> {
-    if (!record.plan) throw new Error("The Plan is missing.");
-    const source = await resolveWorkflowPlanLocation(currentAttachedProjectRoot(record), record.plan.planName, {
-        readOnly: true,
-    });
-    const pending = source.plan?.attrs.validationCheckpoint?.pendingRepair;
-    if (!source.plan || !pending || !sameHostIdentity(pending.identity, request.identity)) {
-        throw new Error("This repair action is no longer pending.");
-    }
-    const entry = await findActiveByPlanName(currentAttachedProjectRoot(record), record.plan.planName);
-    // Repairs may edit the checkout. Read its current target-relative patch, including on restored actions.
-    return await getWorktreeReviewDiff(request.cwd, source.plan.attrs.worktreeBaseBranch || "", entry?.baseRef);
-}
-
-async function validateAttachedReviewerCandidate(
-    record: AttachedWorkflowRecord,
-    resume: Extract<import("@runwield/workflow/host-contract").ValidationHostResume, { kind: "reviewer" }>,
-): Promise<void> {
-    if (!record.plan) throw new Error("The Plan is missing.");
-    const { planId, planName } = record.plan;
-    await openWorkflow({
-        cwd: currentAttachedProjectRoot(record),
-        planName,
-        planId,
-    }).checkHostReviewerCandidate(resume);
+    return await (await reopenAttachedAttempt(record)).readHostRepairDiff(request.identity);
 }

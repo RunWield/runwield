@@ -1,3 +1,5 @@
+import type { PlanId } from "@runwield/plans";
+import type { WorkflowActivitySource } from "../../src/plan-store/index.ts";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import type { PublicationAttempt } from "./publication-attempt.ts";
 
@@ -26,13 +28,18 @@ export function projectWorkflowActivity(entry: WorktreeRegistryEntry, planId: st
 /** Read the active attempts for a set of Plan IDs in a single registry snapshot. */
 export async function readWorkflowActivity(
     projectRoot: string,
-    planIds: readonly string[],
-): Promise<ReadonlyMap<string, WorkflowActivity>> {
+    sources: readonly WorkflowActivitySource[],
+): Promise<ReadonlyMap<PlanId, WorkflowActivity>> {
     const { findByPlanIds } = await import("../../src/shared/worktree-registry.ts");
-    const entries = await findByPlanIds(projectRoot, [...planIds]);
-    const activity = new Map<string, WorkflowActivity>();
-    for (const [planId, entry] of entries) {
-        if (entry) activity.set(planId, projectWorkflowActivity(entry, planId));
+    const entries = await findByPlanIds(
+        projectRoot,
+        sources.map(({ planId }) => planId),
+    );
+    const activity = new Map<PlanId, WorkflowActivity>();
+    for (const { planId, attemptId } of sources) {
+        const entry = entries.get(planId);
+        if (entry && (!attemptId || entry.id === attemptId))
+            activity.set(planId, projectWorkflowActivity(entry, planId));
     }
     return activity;
 }

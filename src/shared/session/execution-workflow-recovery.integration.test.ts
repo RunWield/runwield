@@ -12,6 +12,7 @@ import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { addEntry, getWorktreeRegistryPath } from "../worktree-registry.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
+import { workflowEvents } from "@runwield/workflow/events";
 import { restoreExecutionWorkflow } from "./execution-workflow-recovery.ts";
 import { resolvePersistedExecutionRootConfiguration } from "./execution-workflow-recovery.ts";
 import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
@@ -26,6 +27,7 @@ type DeviationContext = Parameters<ReturnType<typeof createPlanDeviationTool>["e
 
 type RecoveryCase =
     | "legacy_pair_completed"
+    | "legacy_pair_typed_completed"
     | "legacy_pair"
     | "matching"
     | "implemented"
@@ -41,10 +43,12 @@ type RecoveryCase =
     | "other_owner"
     | "missing_checkout"
     | "planning_association"
-    | "task_completed";
+    | "task_completed"
+    | "typed_task_completed";
 
 for (const scenario of [
     "legacy_pair_completed",
+    "legacy_pair_typed_completed",
     "legacy_pair",
     "matching",
     "implemented",
@@ -61,6 +65,7 @@ for (const scenario of [
     "missing_checkout",
     "planning_association",
     "task_completed",
+    "typed_task_completed",
 ] as RecoveryCase[]) {
     test(`legacy execution recovery ${scenario} preserves writable ownership safety`, async () => {
         await withRuntimeCommandFixture("execution-recovery-", async () => {
@@ -162,7 +167,11 @@ for (const scenario of [
                             requestInteraction: () => ({ outcome: "accepted", value: true }),
                         },
                     });
-                    if (scenario === "legacy_pair" || scenario === "legacy_pair_completed") {
+                    if (
+                        scenario === "legacy_pair" ||
+                        scenario === "legacy_pair_completed" ||
+                        scenario === "legacy_pair_typed_completed"
+                    ) {
                         manager.appendCustomEntry("runwield.pair_checkpoint", {
                             version: 1,
                             state: "reported",
@@ -197,6 +206,13 @@ for (const scenario of [
                     }
                     if (scenario === "legacy_pair_completed") {
                         manager.appendCustomEntry("runwield.task_completion", { version: 1, state: "accepted" });
+                    }
+                    if (scenario === "legacy_pair_typed_completed" || scenario === "typed_task_completed") {
+                        workflowEvents(session).publish({
+                            toolCallId: "typed-completion-without-mirror",
+                            kind: "task_completed",
+                            payload: { outcome: "task_completed", agentName: "plan-engineer", message: "- Completed." },
+                        });
                     }
                     await restoreExecutionWorkflow(session);
                     resolvePersistedExecutionRootConfiguration(session);

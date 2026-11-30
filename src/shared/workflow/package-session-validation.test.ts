@@ -1,5 +1,5 @@
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
@@ -55,7 +55,9 @@ test("session validation resumes the exact non-Git package attempt outside its o
         equal(workflow.worktreeId, undefined);
         await fs.writeFile(join(root, "result.txt"), "implemented\n");
         await (
-            await openWorkflow({ cwd: root, planName: "one" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: root, planName: "one" })
+            ).resumeAttempt({
                 attemptId: workflow.packageAttemptId || workflow.worktreeId,
             })
         ).acceptCompletion({});
