@@ -1,9 +1,11 @@
 import { PlanServerUpgradeRequiredError } from "@runwield/plans/plan-server";
 import {
     PlanShareServerMismatchError,
+    PlanPushServerMismatchError,
     ProjectStorePreconditionError,
     readProjectStoreBody,
     type PlanShareReplayAssertion,
+    type PlanPushReplayAssertion,
     type ProjectStoreBinding,
     type RequestManagedPlanStore,
 } from "@runwield/plans/project-store-wire";
@@ -33,10 +35,11 @@ export class ProjectStoreClient {
     async execute(
         command: ProjectStoreCommand,
         signal?: AbortSignal,
-        intent?: "prepare_execution" | PlanShareReplayAssertion,
+        intent?: "prepare_execution" | PlanShareReplayAssertion | { pushAssertion: PlanPushReplayAssertion },
     ): Promise<ProjectStoreReply> {
-        const shareAssertion = typeof intent === "string" ? undefined : intent;
-        const request = { binding: this.binding, command, ...(shareAssertion && { shareAssertion }) };
+        const pushAssertion = intent && typeof intent !== "string" && "pushAssertion" in intent ? intent : undefined;
+        const shareAssertion = intent && typeof intent !== "string" && "serverUrl" in intent ? intent : undefined;
+        const request = { binding: this.binding, command, ...pushAssertion, ...(shareAssertion && { shareAssertion }) };
         validateProjectStoreRequest(request);
         // Transport metadata preserves the command bytes and digest on mixed-version retries.
         const retainReviewAnswer =
@@ -59,11 +62,14 @@ export class ProjectStoreClient {
         if (response.status === 426 && command.kind === "collaboration" && command.intent.action === "share")
             throw new PlanServerUpgradeRequiredError();
         if (response.status === 422 && shareAssertion) throw new PlanShareServerMismatchError();
+        if (response.status === 422 && pushAssertion) throw new PlanPushServerMismatchError();
         if (response.status === 412) {
             switch (command.kind) {
                 case "collaboration":
                     if (command.intent.action === "share" && command.planId !== undefined)
                         throw new ProjectStorePreconditionError("Plan sharing was refused before publication.");
+                    if (command.intent.action === "push" && (command.planId !== undefined || pushAssertion))
+                        throw new ProjectStorePreconditionError("Plan push was refused before publication.");
                     break;
                 case "author-plan":
                 case "create-plan":

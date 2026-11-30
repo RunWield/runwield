@@ -4,9 +4,10 @@ import type {
     ManagedPlanCreation,
     ManagedPlanRevision,
     PlanShareReplayAssertion,
+    PlanPushReplayAssertion,
     ProjectStoreBinding,
 } from "@runwield/plans/project-store-wire";
-import { ProjectStorePreconditionError } from "@runwield/plans/project-store-wire";
+import { PlanPushServerMismatchError, ProjectStorePreconditionError } from "@runwield/plans/project-store-wire";
 import { adoptManagedExecutionReplacement, withManagedExecutionRecovery } from "@runwield/plans/managed-store-host";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 import { openShareAttemptJournal } from "@runwield/plans/share-attempt-journal";
@@ -14,7 +15,7 @@ import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import type { ExecutionPublicationPolicy, PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects, type HomeProjectOwner } from "@runwield/projects";
 import { plans, type PlanId } from "@runwield/plans";
-import { isEpicArtifactName } from "@runwield/plans/format";
+import { isEpicArtifactName, normalizePlanServerUrl } from "@runwield/plans/format";
 import { openPlanStoreForCheckout, requirePlanId } from "./project-plans.ts";
 import { HISTORY_PAGE_CHARS, isProjectStoreLifecycleMutation } from "../shared/remote/project-store-protocol.ts";
 import { listPlanPackages } from "@runwield/plans/package-storage";
@@ -333,6 +334,7 @@ export interface ProjectStoreUnsharePreviewResult {
 interface ExecuteProjectStoreOptions {
     retainReviewAnswer?: boolean;
     shareAssertion?: PlanShareReplayAssertion;
+    pushAssertion?: PlanPushReplayAssertion;
 }
 export interface ProjectStoreCollaborationCommand {
     kind: "collaboration";
@@ -356,6 +358,14 @@ export interface ProjectStoreShareIdentityRead {
 export interface ProjectStoreShareIdentity {
     sharePlanId: PlanId | null;
     shareEffectStarted: boolean;
+}
+export interface ProjectStorePushIdentityRead {
+    kind: "inspect-push-identity";
+    operationId: string;
+}
+export interface ProjectStorePushIdentity {
+    pushPlanId: PlanId | null;
+    pushEffectStarted: boolean;
 }
 export interface ProjectStoreEpicArtifact extends PlanMutation {
     kind: "save-epic-artifact";
@@ -689,6 +699,7 @@ export type ProjectStoreCommand =
     | ProjectStoreCollaborationCommand
     | ProjectStoreCollaborationResultRead
     | ProjectStoreShareIdentityRead
+    | ProjectStorePushIdentityRead
     | ProjectStoreEpicArtifact
     | ProjectStoreEpicQa
     | ProjectStoreEpicProjection
@@ -778,6 +789,7 @@ export interface ProjectStoreReply {
         | ProjectStoreDocument
         | (OperationOutcome & {
               reviewResult?: SharedPlanReviewActionResult;
+              pushResultDigest?: string;
           })
         | ProjectStoreRecordingContext
         | ProjectStoreDeliverySources
@@ -786,6 +798,7 @@ export interface ProjectStoreReply {
         | ProjectStoreUnsharePreviewResult
         | ProjectStoreCollaborationResult
         | ProjectStoreShareIdentity
+        | ProjectStorePushIdentity
         | ProjectStoreSequenceDocuments
         | ProjectStoreSequenceResult
         | ProjectStoreSequenceReviewResult
@@ -880,7 +893,7 @@ export class PreparedProjectStore {
         command: ProjectStoreCommand,
         options?: ExecuteProjectStoreOptions,
     ): Promise<ProjectStoreReply> {
-        const { retainReviewAnswer, shareAssertion } = options ?? {};
+        const { retainReviewAnswer, shareAssertion, pushAssertion } = options ?? {};
         const owner = this.owner();
         const directory = planOperationReceiptDirectory(owner);
         if (command.kind === "lookup-review-decision") {
@@ -1039,12 +1052,39 @@ export class PreparedProjectStore {
                             await import("./collaboration/unshare.ts")
                         ).previewUnsharePlan({ ...command.options, cwd: this.cwd }),
                     };
-                if (command.kind === "read-collaboration-result")
+                if (command.kind === "read-collaboration-result") {
+                    const receipts = await import("@runwield/plans/collaboration-operation-receipts");
+                    const collaborationResult = receipts.readCollaborationOperationResult(
+                        directory,
+                        command.operationId,
+                        owner.projectId,
+                    );
+                    if (collaborationResult.action === "push")
+                        await (
+                            await import("./collaboration/operation-state.ts")
+                        ).assertRetainedPushResult(
+                            collaborationResult.value,
+                            undefined,
+                            receipts.inspectCollaborationMutation(directory, command.operationId),
+                        );
+                    return { collaborationResult };
+                }
+                if (command.kind === "inspect-push-identity") {
+                    const receipts = await import("@runwield/plans/collaboration-operation-receipts");
+                    const retained = receipts.inspectCollaborationOperationResult(directory, command.operationId);
+                    const mutation = receipts.inspectCollaborationMutation(directory, command.operationId);
+                    const accepted = retained ?? mutation?.result;
+                    const planId =
+                        accepted?.action === "push"
+                            ? await (
+                                  await import("./collaboration/operation-state.ts")
+                              ).assertRetainedPushResult(accepted.value, undefined, mutation)
+                            : null;
                     return {
-                        collaborationResult: (
-                            await import("@runwield/plans/collaboration-operation-receipts")
-                        ).readCollaborationOperationResult(directory, command.operationId, owner.projectId),
+                        pushPlanId: planId,
+                        pushEffectStarted: receipts.collaborationNetworkEffectStarted(directory, command.operationId),
                     };
+                }
                 if (command.kind === "inspect-share-identity") {
                     const receipts = await import("@runwield/plans/collaboration-operation-receipts");
                     const result = receipts.inspectCollaborationOperationResult(directory, command.operationId);
@@ -1078,7 +1118,32 @@ export class PreparedProjectStore {
                                 );
                             }
                         }
-                        return await runReceiptedOperation(
+                        const expectedPlanId = command.planId ?? pushAssertion?.planId ?? shareAssertion?.planId;
+                        const pushUsesCurrentWire = command.planId !== undefined || pushAssertion !== undefined;
+                        if (command.intent.action === "push") {
+                            // A completed operation bypasses the recovery callback.
+                            const completed = receipts.inspectCollaborationOperationResult(
+                                directory,
+                                command.operationId,
+                            );
+                            if (completed) {
+                                if (completed.action !== "push") throw new Error("Collaboration action changed.");
+                                await (
+                                    await import("./collaboration/operation-state.ts")
+                                ).assertRetainedPushResult(
+                                    completed.value,
+                                    expectedPlanId ?? command.intent.options.planId,
+                                    receipts.inspectCollaborationMutation(directory, command.operationId),
+                                    command.intent.options.planServer,
+                                );
+                                if (
+                                    pushAssertion?.serverUrl !== undefined &&
+                                    normalizePlanServerUrl(pushAssertion.serverUrl) !== completed.value.serverUrl
+                                )
+                                    throw new PlanPushServerMismatchError();
+                            }
+                        }
+                        const outcome = await runReceiptedOperation(
                             directory,
                             command.operationId,
                             operationDigest(JSON.stringify({ binding: this.binding, command })),
@@ -1136,6 +1201,18 @@ export class PreparedProjectStore {
                                         }
                                         return { revision: operationDigest(JSON.stringify(retained)) };
                                     }
+                                    if (command.intent.action === "push" && pushAssertion?.serverUrl !== undefined) {
+                                        const mutation = receipts.inspectCollaborationMutation(
+                                            directory,
+                                            command.operationId,
+                                        );
+                                        if (
+                                            mutation?.result.action === "push" &&
+                                            normalizePlanServerUrl(pushAssertion.serverUrl) !==
+                                                mutation.result.value.serverUrl
+                                        )
+                                            throw new PlanPushServerMismatchError();
+                                    }
                                     const recovered = await (
                                         await import("./collaboration/operation-state.ts")
                                     ).recoverCollaborationMutation(
@@ -1143,7 +1220,7 @@ export class PreparedProjectStore {
                                         directory,
                                         command.operationId,
                                         command.intent,
-                                        command.planId ?? shareAssertion?.planId,
+                                        expectedPlanId,
                                         shareAssertion?.serverUrl,
                                     );
                                     if (recovered) return { revision: operationDigest(JSON.stringify(recovered)) };
@@ -1157,8 +1234,9 @@ export class PreparedProjectStore {
                                     .executeCollaborationIntent(
                                         this.cwd,
                                         command.intent,
-                                        command.planId ?? shareAssertion?.planId,
+                                        expectedPlanId,
                                         shareAssertion?.serverUrl,
+                                        pushAssertion?.serverUrl,
                                     )
                                     .catch((error) => {
                                         if (error instanceof SharedSpaceGoneError) {
@@ -1177,6 +1255,15 @@ export class PreparedProjectStore {
                                             throw new ProjectStorePreconditionError(
                                                 "Plan sharing was refused before publication.",
                                             );
+                                        if (error instanceof PlanPushServerMismatchError) throw error;
+                                        if (
+                                            command.intent.action === "push" &&
+                                            pushUsesCurrentWire &&
+                                            !receipts.collaborationNetworkEffectStarted(directory, command.operationId)
+                                        )
+                                            throw new ProjectStorePreconditionError(
+                                                "Plan push was refused before publication.",
+                                            );
                                         throw error;
                                     });
                                 receipts.retainCollaborationOperationResult(result);
@@ -1184,6 +1271,15 @@ export class PreparedProjectStore {
                             },
                             true,
                         );
+                        if (command.intent.action !== "push" || !pushUsesCurrentWire || outcome.status !== "completed")
+                            return outcome;
+                        const result = receipts.readCollaborationOperationResult(
+                            directory,
+                            command.operationId,
+                            owner.projectId,
+                        );
+                        if (result.action !== "push") throw new Error("Collaboration action changed.");
+                        return { ...outcome, pushResultDigest: operationDigest(JSON.stringify(result)) };
                     });
                 if (
                     command.kind === "create-plan" ||

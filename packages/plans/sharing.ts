@@ -64,6 +64,16 @@ export interface SharePlanOptions {
     serverUrl?: string;
 }
 
+/** The accepted revision of an existing Shared Space. */
+export interface PushedPlanRevision {
+    planName: string;
+    planId: PlanId;
+    serverUrl: string;
+    spaceId: string;
+    previousRevision: number;
+    revision: number;
+}
+
 /** Publish and synchronize shared Plans in the bound Project. */
 export interface PlanSharing {
     /** Publish using the owner’s default or an override, or return the Plan’s existing share. */
@@ -72,4 +82,6 @@ export interface PlanSharing {
     pull(planId: PlanId): Promise<PulledPlanRevision>;
     /** Synchronize or import a Plan from the server in its maintainer link. */
     pullFromLink(maintainerUrl: string, options?: PullPlanFromLinkOptions): Promise<PulledPlanRevision>;
+    /** Publish the active Plan's current body as a new revision on its saved server. */
+    push(planId: PlanId): Promise<PushedPlanRevision>;
 }

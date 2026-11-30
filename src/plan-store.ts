@@ -1823,8 +1823,12 @@ export async function updatePlanCollaborationMetadata(
         const hasControlledBodyWrite = typeof options.body === "string";
         const nextBody = hasControlledBodyWrite ? options.body! : plan.body;
         const collaborationUpdates = normalizeCollaborationFrontMatter(updates);
-        // Sharing records the exact snapshot uploaded to the server, even if the local draft has since changed.
-        if (!hasControlledBodyWrite && collaborationLockBypass !== COLLABORATION_LOCK_BYPASS.share) {
+        // Publishing records the uploaded snapshot even if local prose changed during the request.
+        if (
+            !hasControlledBodyWrite &&
+            collaborationLockBypass !== COLLABORATION_LOCK_BYPASS.share &&
+            collaborationLockBypass !== COLLABORATION_LOCK_BYPASS.push
+        ) {
             delete collaborationUpdates.collaborationBodyHash;
         }
         const planMetadataUpdates = pickKnownPlanFrontMatter(updates);

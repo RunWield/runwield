@@ -394,6 +394,9 @@ activity/audit feeds, Revision diffs, comment attachments, and closed-Space expo
   Revision and that Revision’s comments, even after the default server changes. Opening its maintainer link again
   refreshes the same local Plan. Opening the link in a Project without a matching Plan imports it and lets the
   maintainer choose its local name.
+- Given a shared Plan edited in the selected Project, publishing by Plan ID sends the edit to its saved Shared Space
+  and returns the previous and accepted Revisions. If the remote is ahead or the body is unchanged, the push creates
+  zero Revisions. If the managed owner accepted the push but its reply was lost, retrying returns that same Revision.
 - Given comments on an earlier Revision, publishing a new one keeps the same review link and leaves each comment with
   its original Revision.
 - Given optional expiry, the maintainer sees the expiry time; restoring a Shared Space from backup restores access to

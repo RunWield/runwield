@@ -21,6 +21,7 @@ interface ManagedShareFixtureOptions {
     maintainerUrl?: string;
     preferredName?: string;
     planId?: string;
+    projectId?: string;
     cwd?: string;
 }
 

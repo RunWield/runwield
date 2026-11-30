@@ -13,6 +13,7 @@ import { bindProjectPlanStore, checkoutPlanIdentity } from "../project-binding.t
 import { ensurePlanIdentity, listPlans } from "../queries.ts";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
 import { assertOwnedPlanPullResult, bindPlanPull, type OwnedPlanPullResult } from "./pull.ts";
+import { assertOwnedPlanPushResult, bindPlanPush } from "./push.ts";
 import {
     assertShareServerMatches,
     sharePreparedPlan,
@@ -36,6 +37,7 @@ export function openPlanSharing({ projectId }: OpenPlanSharingOptions): PlanShar
     const run = bindProjectPlanStore(projectId, {});
     const share = bindPlanSharing(run);
     const pull = bindPlanPull(run);
+    const push = bindPlanPush(run);
     return {
         async share(planId, { serverUrl: override } = {}) {
             if (!plans.identity.isValid(planId)) throw new Error("Plan sharing requires a durable Plan ID.");
@@ -72,6 +74,13 @@ export function openPlanSharing({ projectId }: OpenPlanSharingOptions): PlanShar
             const result = await pull(intent);
             assertOwnedPlanPullResult(intent, result);
             return publicPullResult(result);
+        },
+        async push(planId) {
+            if (!plans.identity.isValid(planId)) throw new Error("Plan push requires a durable Plan ID.");
+            const result = await push({ planId });
+            assertOwnedPlanPushResult(result, planId);
+            const { planName, serverUrl, spaceId, previousRevision, revision } = result;
+            return { planName, planId, serverUrl, spaceId, previousRevision, revision };
         },
     };
 }
