@@ -168,6 +168,77 @@ Commands that start with a directory resolve identity through Projects before en
 
 Runtime uses Workflow's private publication format to validate saved attempts during registry inspection and storage recovery. The format contains the saved schema, phases, and evidence checks. It uses Plans' private storage format for Plan IDs, frozen publication references, and copy policy. These dependencies give Runtime the validators without loading either domain's operations. Workflow owns phase transitions and publication decisions. Consumers still use the existing Plans and Workflow entry points. [Publication state machine](../adr/015-proof-bearing-publication-state-machine.md)
 
+### Project Runtime worktrees — proposed domain contract
+
+Workflow currently opens the worktree registry, finds Git checkouts, checkpoints changes, and verifies cleanup through
+code in `src/shared`. Moving those calls needs one owner for the relationship between a reserved attempt, its
+registered worktree, and the physical Git checkout. The proposed consumer is the execution host or Workflow.
+The TUI, Desktop and Factory continue to use the Project-bound Workflow contract.
+
+Keep `enter(checkout)` for storage preparation and migration. Add a host entry
+`openCheckoutWorktrees(checkout: ProjectIdentity): CheckoutWorktrees`. Opening a handle or reading it is passive.
+A mutation verifies the admitted Project, repository, execution account and checkout and enters Runtime as needed.
+The owner resolves its own paths and lock order. A remote execution host opens this handle on the machine running Git.
+An in-place execution has no Git worktree and stays on the existing Workflow path.
+
+| Operation | What the caller supplies | What the owner returns or commits |
+| --- | --- | --- |
+| `inspect()`, `activity(planIds)` | The bound checkout, with stable Plan IDs for a batch | Registry health and recorded checkouts, or one snapshot of matching attempts in this repository. Older records with incomplete identity remain diagnosable. |
+| `forAttempt(attemptId)` | The saved attempt ID from Workflow’s preparation journal or the execution reservation held by Plans | A handle for that reservation. Its `read()` returns the recorded checkout or absence. `inspectGit()` checks the actual path, branch and base against the record. |
+| `prepare(request)` on an attempt | Stable Plan ID, name for display, planning or execution purpose, target branch, and any explicit host checkout settings | A usable checkout and base commit/tree. Runtime owns the registry and Git steps and reopens the same reservation on retry. Starting execution promotes the same planning worktree and pins its base. A delayed planning retry cannot demote it or change the base. |
+| `syncPlanning(change)` | The current planning attempt and a typed Plan rename or base update with its observed identity | A refreshed planning snapshot. An execution attempt keeps its pinned identity and base. |
+| `recordOutcome(outcome)` | The expected attempt and the execution or validation outcome accepted by Workflow | The updated registry status and corresponding execution evidence. Matching retries return that outcome. |
+| `checkpoint(request)` | The phase and its inputs. Preparation records the baseline. Implementation includes the report or commit description. Publication identifies the approved artifact copies. | Commit and tree evidence from the bound checkout. A settled retry returns its recorded evidence and preserves later edits. A legacy completion without a recorded commit can return no commit. |
+| `inspectIntegration(candidate)`, `integrate(candidate)` | The sealed commit and target expected by Workflow | The current Git merge risks, a completed merge with target evidence, or a repair request for the preserved merge checkout. A changed candidate or target goes back to Workflow for a decision. |
+| `recreate(request)` | The confirmed old attempt, replacement reservation, and recorded base | A replacement checkout. Runtime records which Git steps finished and checks both identities on retry before removing or creating anything. |
+| `recover()`, `cleanup(decision)` | The bound attempt. Cleanup carries verified publication evidence, explicit abandonment, or the user’s separate confirmation to remove the checkout after a User Verified Plan is saved. | Recovery reconciles a provable interrupted Git or registry write. Cleanup reports removed, retained or blocked resources with a reason. The physical attachment and required evidence are rechecked before deletion. |
+
+The proposed entry points below use the operations and result fields described in the table.
+
+```ts
+interface CheckoutWorktrees {
+    inspect(): Promise<WorktreeRegistryInspection>;
+    activity(planIds: readonly PlanId[]): Promise<ReadonlyMap<PlanId, WorktreeSnapshot>>;
+    forAttempt(attemptId: string): CheckoutWorktree;
+}
+
+interface CheckoutWorktree {
+    read(): Promise<WorktreeSnapshot | null>;
+    inspectGit(): Promise<WorktreeGitInspection>;
+    prepare(request: PrepareWorktree): Promise<WorktreeSnapshot>;
+    syncPlanning(change: PlanningWorktreeChange): Promise<WorktreeSnapshot>;
+    recordOutcome(outcome: WorktreeOutcome): Promise<WorktreeSnapshot>;
+    checkpoint(request: WorktreeCheckpoint): Promise<WorktreeCheckpointResult>;
+    inspectIntegration(candidate: WorktreeIntegrationCandidate): Promise<WorktreeIntegrationRisk>;
+    integrate(candidate: WorktreeIntegrationCandidate): Promise<WorktreeIntegrationResult>;
+    recreate(request: WorktreeReplacement): Promise<WorktreeSnapshot>;
+    recover(): Promise<WorktreeRecoveryResult>;
+    cleanup(decision: WorktreeCleanupDecision): Promise<WorktreeCleanupResult>;
+}
+```
+
+For the methods above, the attempt snapshot contains the attempt and Plan IDs, purpose and status, execution
+directory, branch, and recorded base. A checkpoint result contains the outcome, commit when known, and tree when
+observed. A completed integration identifies the target and its before/after commits. A merge conflict returns the saved integration identity and the directory where the host must repair it, which may be a detached merge worktree. Passing that identity back to `integrate` resumes the same repaired candidate. Runtime verifies the target and the repair before committing the integration. Cleanup reports the worktree
+and branch dispositions separately. Canceling removal after User Verified keeps the checkout. Confirming removal keeps branches with unmerged commits. The host needs the execution directory to run tools. App consumers keep no
+copy of the registry or Git evidence to drive their next transition.
+
+**Ownership.** Projects admits identities. Plans owns the reviewed input and its durable attempt reservation.
+Workflow chooses the execution, validation and publication transitions and owns the publication receipt.
+Runtime owns Git worktrees and their registry. Its filesystem driver can compare and persist a Workflow-owned
+publication revision alongside the registry entry using the existing owner-managed format. The Workflow publication
+adapter owns that transaction. Ordinary consumers never write arbitrary entry patches or submit a publication phase
+to the worktree API. The execution host retains its Git hosting credentials and performs external push or PR actions.
+
+**Compatibility and verification.** Preserve current registry layouts, retained checkouts and pre-registry legacy
+attempt recovery. Exercise a passive read on an empty repository, two worktrees for one Project, an interrupted
+creation, a repeated checkpoint after unrelated edits, a repair in the retained merge worktree, and publication cleanup after a host crash. Also exercise
+an unattached or replaced worktree, ambiguous legacy identity, a dirty checkout, and an unmerged branch. Recovery may repair a moved checkout or adopt a stable Plan ID only from verified Git and Plan evidence. Preserve
+the existing conflict, preservation and user-confirmation behavior for those cases. The personal driver uses the
+existing registry and real Git. A database-backed Workflow still delegates physical worktree operations to its
+execution host. [Registry operations](../../src/shared/worktree-registry.ts) · [Git worktree operations](../../src/shared/worktree.ts) · [Publication owner](../../packages/workflow/publication-runtime.ts)
+
+
 ### Project identity and status
 
 Projects owns one opaque `ProjectId` for each logical project. Workspace URLs, Plans, Sessions, Usage and
