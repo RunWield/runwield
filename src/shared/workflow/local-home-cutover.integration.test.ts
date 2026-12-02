@@ -7,7 +7,8 @@ import { ProjectStoreClient } from "../remote/project-store-client.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { atomicWriteTextFile } from "../atomic-text-file.ts";
 import { packageFixture, read, tree } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import {
@@ -23,7 +24,7 @@ import {
 import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
 import { hashPlanBody } from "@runwield/plans/format";
 import { addEntry, findById, updateEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { loadPlan, loadPlanBodyById } from "../testing/plan-query-fixture.ts";
 import { seedPlanController } from "../testing/plan-state-fixture.ts";
 
 async function retainedFixture() {
@@ -104,7 +105,7 @@ test("Project Plan reads see current retained execution bytes without updating t
     }
 });
 
-test("checkout-bound body edits keep an active imported Plan with its original attempt", async () => {
+test("project body edits and resumed workflow share the original imported Plan", async () => {
     const fixture = await retainedFixture();
     try {
         const { root, planId, identity, store } = fixture;
@@ -117,41 +118,150 @@ test("checkout-bound body edits keep an active imported Plan with its original a
         notEqual(live.revision, canonical.revision);
         equal(live.body, "# Live execution\n");
         const liveHash = await hashPlanBody(live.body);
-        const before = await passiveReadState(fixture);
+        const { path: packagePath } = await read(identity, planId);
+        const packageBytes = await tree(packagePath);
+        const refs = await git(root, ["show-ref"]);
         const body = "# Browser replacement\n";
 
         await rejects(store.editBody(planId, { body, expectedRevision: canonical.revision }), StalePlanWriteError);
-        await rejects(store.editBody(planId, { body, expectedRevision: live.revision }), StalePlanBodyError);
         await rejects(
             editCheckoutPlanBody(root, planId, {
                 body,
-                expectedBodyHash: liveHash,
+                expectedBodyHash: await hashPlanBody(canonical.body),
                 expectedRevision: live.revision,
             }),
             StalePlanBodyError,
         );
-        await rejects(savePlanBodyById(root, planId, body, liveHash, { expectedRevision: live.revision }), {
+        const raw = await loadPlanBodyById(root, planId);
+        await rejects(savePlanBodyById(root, planId, body, liveHash, { expectedRevision: raw.revision }), {
             name: "StalePlanWriteError",
-            expectedRevision: live.revision,
+            expectedRevision: raw.revision,
             currentRevision: canonical.revision,
         });
-        deepEqual(await passiveReadState(fixture), before);
         equal(await fs.readFile(fixture.checkoutPath, "utf8"), liveText);
-        const after = await store.read(planId);
-        equal(after.body, live.body);
-        equal(after.revision, live.revision);
 
+        const edited = await editCheckoutPlanBody(root, planId, {
+            body,
+            expectedBodyHash: liveHash,
+            expectedRevision: live.revision,
+        });
+        equal(edited.resource.body, body);
+        notEqual(edited.resource.revision, live.revision);
+        equal(edited.resource.attrs.worktreeId, live.attrs.worktreeId);
+        equal(await fs.readFile(fixture.checkoutPath, "utf8"), liveText.replace(live.body, body));
+        const current = await store.read(planId);
+        equal(current.body, body);
+        equal(current.revision, edited.resource.revision);
+        await rejects(
+            store.editBody(planId, { body: "# Stale\n", expectedRevision: live.revision }),
+            StalePlanWriteError,
+        );
+
+        const storeBody = "# Project store edit\n";
+        const saved = await store.editBody(planId, { body: storeBody, expectedRevision: current.revision });
+        equal(saved.body, storeBody);
+        notEqual(saved.revision, current.revision);
+        equal((await store.read(planId)).revision, saved.revision);
+        equal(await fs.readFile(fixture.checkoutPath, "utf8"), liveText.replace(live.body, storeBody));
+
+        const firstBody = "# First writer\n";
+        const secondBody = "# Second writer\n";
+        const expectedBodyHash = await hashPlanBody(storeBody);
+        const [first, second] = await Promise.allSettled([
+            store.editBody(planId, { body: firstBody, expectedRevision: saved.revision }),
+            editCheckoutPlanBody(root, planId, {
+                body: secondBody,
+                expectedBodyHash,
+                expectedRevision: saved.revision,
+            }),
+        ]);
+        let winningBody: string;
+        if (first.status === "fulfilled") {
+            winningBody = firstBody;
+            equal(first.value.body, winningBody);
+            ok(second.status === "rejected" && second.reason instanceof StalePlanWriteError);
+        } else {
+            ok(first.reason instanceof StalePlanWriteError);
+            ok(second.status === "fulfilled");
+            winningBody = secondBody;
+            equal(second.value.resource.body, winningBody);
+        }
+        equal(await fs.readFile(fixture.checkoutPath, "utf8"), liveText.replace(live.body, winningBody));
+
+        const workflowBody = "# Resumed workflow replacement\n";
         const retained = await withLocalPlanWorkflow(root, live.name, async () => {
             const current = (await loadPlanDetail(root, planId)).resource;
+            equal(current.body, winningBody);
             return await editCheckoutPlanBody(root, planId, {
-                body,
+                body: workflowBody,
                 expectedBodyHash: await hashPlanBody(current.body),
                 expectedRevision: current.revision,
             });
         });
-        equal(retained.resource.body, body);
-        equal(await fs.readFile(fixture.checkoutPath, "utf8"), liveText.replace(live.body, body));
-        deepEqual(await openProjectPlanStore(identity.projectId, { admitted: owner }).read(planId), canonical);
+        equal(retained.resource.body, workflowBody);
+        equal((await store.read(planId)).body, workflowBody);
+        equal(await fs.readFile(fixture.checkoutPath, "utf8"), liveText.replace(live.body, workflowBody));
+        equal(await fs.readFile(fixture.source, "utf8"), original);
+        equal(await git(root, ["show-ref"]), refs);
+        deepEqual(await tree(packagePath), packageBytes);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("the Project editor preserves original delimiters and exact body whitespace across saves", async () => {
+    const fixture = await retainedFixture();
+    try {
+        const { checkoutPath, planId, root, store } = fixture;
+        const header = `\ufeff---yaml\r\n# Keep this comment\r\nplanId: ${planId}\r\nclassification: PLANNED_CHANGE\r\nstatus: implemented\r\n= yaml =  \r\n`;
+        const initialBody = "\r\n\r\n# Original attempt\r\n\r\n ";
+        await fs.writeFile(checkoutPath, header + initialBody);
+        const observed = await store.read(planId);
+        equal(observed.body, initialBody);
+
+        const firstBody = "\r\n# First edit\r\n\r\n";
+        const first = await store.editBody(planId, { expectedRevision: observed.revision, body: firstBody });
+        equal(first.body, firstBody);
+        equal(await fs.readFile(checkoutPath, "utf8"), header + firstBody);
+
+        const secondBody = "\r\n\r\n  # Second edit\r\n\r\n  ";
+        const second = await editCheckoutPlanBody(root, planId, {
+            expectedRevision: first.revision,
+            expectedBodyHash: await hashPlanBody(firstBody),
+            body: secondBody,
+        });
+        equal(second.resource.body, secondBody);
+        equal(await fs.readFile(checkoutPath, "utf8"), header + secondBody);
+        equal((await store.read(planId)).body, secondBody);
+        await withLocalPlanWorkflow(root, observed.name, async () => {
+            equal((await loadPlanDetail(root, planId)).resource.body, secondBody);
+            equal((await loadPlan(fixture.execution, observed.name))?.body, secondBody);
+        });
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("replacing an observed Plan file cannot recreate or write through a replacement directory", async () => {
+    const fixture = await retainedFixture();
+    try {
+        const { checkoutPath } = fixture;
+        const directory = dirname(checkoutPath);
+        const expected = {
+            parent: await fs.lstat(directory, { bigint: true }),
+            file: await fs.lstat(checkoutPath, { bigint: true }),
+        };
+        const before = await fs.readFile(checkoutPath, "utf8");
+        const moved = join(fixture.execution, "moved-plans");
+        await fs.rename(directory, moved);
+        await rejects(atomicWriteTextFile(checkoutPath, "# Changed\n", expected), /directory changed/);
+        await rejects(fs.stat(directory), { code: "ENOENT" });
+
+        await fs.mkdir(directory);
+        await fs.writeFile(checkoutPath, before);
+        await rejects(atomicWriteTextFile(checkoutPath, "# Changed\n", expected), /directory changed/);
+        equal(await fs.readFile(checkoutPath, "utf8"), before);
+        equal(await fs.readFile(join(moved, "active.md"), "utf8"), before);
     } finally {
         await fixture.cleanup();
     }
@@ -292,17 +402,29 @@ test("the local laptop owner and its managed endpoint enforce the original execu
     }
 });
 
-test("Project Plan reads can use the verified original branch without recreating a missing checkout", async () => {
+test("Project Plan reads can use the verified original branch without editing its snapshot", async () => {
     const fixture = await retainedFixture();
     try {
         const original = await fs.readFile(fixture.checkoutPath, "utf8");
         await fs.writeFile(fixture.checkoutPath, original.replace("# Original attempt", "# Committed execution"));
         await git(fixture.execution, ["add", "docs/plans/active.md"]);
         await git(fixture.execution, ["commit", "-m", "Advance retained execution"]);
+        const live = await fixture.store.read(fixture.planId);
         await git(fixture.root, ["worktree", "remove", fixture.execution]);
         const before = await passiveReadState(fixture);
 
-        equal((await fixture.store.read(fixture.planId)).body, "# Committed execution\n");
+        const snapshot = await fixture.store.read(fixture.planId);
+        equal(snapshot.body, live.body);
+        notEqual(snapshot.revision, live.revision);
+        const body = "# Replacement\n";
+        await rejects(
+            fixture.store.editBody(fixture.planId, { body, expectedRevision: live.revision }),
+            StalePlanWriteError,
+        );
+        await rejects(
+            fixture.store.editBody(fixture.planId, { body, expectedRevision: snapshot.revision }),
+            /original Plan checkout is unavailable for editing/,
+        );
         await rejects(fs.lstat(fixture.execution), { code: "ENOENT" });
         deepEqual(await passiveReadState(fixture), before);
 
@@ -350,10 +472,20 @@ test("imported active attempt continues its recorded owner and abandoned settlem
 test("changed retained execution identity cannot silently start canonical work", async () => {
     const fixture = await retainedFixture();
     try {
+        const live = await fixture.store.read(fixture.planId);
+        const bytes = await fs.readFile(fixture.checkoutPath, "utf8");
+        const edit = { body: "# Replacement\n", expectedRevision: live.revision };
+        await git(fixture.execution, ["switch", "--detach"]);
+        await rejects(fixture.store.editBody(fixture.planId, edit), /checkout path or branch changed/);
+        equal(await fs.readFile(fixture.checkoutPath, "utf8"), bytes);
+        await git(fixture.execution, ["switch", "execution"]);
+
         const registryPath = getWorktreeRegistryPath(fixture.root);
         const original = await fs.readFile(registryPath, "utf8");
         await fs.writeFile(registryPath, original.replace('"branch": "execution"', '"branch": "changed"'));
         await rejects(fixture.store.read(fixture.planId), /Imported execution owner changed/);
+        await rejects(fixture.store.editBody(fixture.planId, edit), /Imported execution owner changed/);
+        equal(await fs.readFile(fixture.checkoutPath, "utf8"), bytes);
         let entered = false;
         await rejects(
             withLocalPlanWorkflow(fixture.root, "active", () => {
@@ -399,6 +531,7 @@ test("Project Plan reads reject replacements for an imported attempt or its Plan
 test("Project Plan reads reject a different repository at the recorded execution path", async () => {
     const fixture = await retainedFixture();
     try {
+        const live = await fixture.store.read(fixture.planId);
         await fs.rename(fixture.execution, `${fixture.execution}-original`);
         await git(fixture.root, ["clone", "--no-local", "--branch", "execution", fixture.root, fixture.execution]);
         const original = await fs.readFile(fixture.checkoutPath, "utf8");
@@ -409,7 +542,7 @@ test("Project Plan reads reject a different repository at the recorded execution
 
         await rejects(fixture.store.read(fixture.planId), /different repository/);
         await rejects(
-            fixture.store.editBody(fixture.planId, { body: "# Replacement\n", expectedRevision: "stale" }),
+            fixture.store.editBody(fixture.planId, { body: "# Replacement\n", expectedRevision: live.revision }),
             /different repository/,
         );
         equal(await fs.readFile(fixture.checkoutPath, "utf8"), foreignMarkdown);

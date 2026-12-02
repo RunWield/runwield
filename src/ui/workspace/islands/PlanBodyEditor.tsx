@@ -39,9 +39,11 @@ export interface PlanBodyDraft extends PlanBodyDraftBase {
     updatedAt?: string;
 }
 
-interface SavePlanBodyResponse extends Partial<Pick<PlanBodyResource, "revision" | "bodyHash">> {
+type SavedPlanBody = Partial<Pick<PlanBodyResource, "body" | "revision" | "bodyHash">>;
+
+interface SavePlanBodyResponse extends SavedPlanBody {
     error?: string;
-    plan?: Partial<Pick<PlanBodyResource, "bodyHash" | "revision">>;
+    plan?: SavedPlanBody;
 }
 
 type WorkspacePlanDocumentModule = typeof import("../react/WorkspacePlanDocument.tsx");
@@ -105,6 +107,12 @@ export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProp
     const editorHandleRef = useRef<MarkdownEditorHandle | null>(null);
     const dirty = body !== savedBody;
     const draftKey = planBodyDraftKey(plan.workspaceKey || "unknown", plan.planId);
+    const draftRevision = draft?.baseRevision || (plan.documentUrl ? draft?.baseBodyHash : undefined);
+    // Older document editors stored the revision in the body hash field.
+    const recoverableDraft =
+        draft && plan.documentUrl && draftRevision === savedRevision && draft.baseBodyHash === savedRevision
+            ? { ...draft, baseBodyHash: bodyHash }
+            : draft;
 
     useEffect(() => setClientReady(true), []);
 
@@ -147,12 +155,12 @@ export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProp
     }
 
     function restoreDraft() {
-        if (!draft) return;
-        setBody(draft.body);
-        setExpectedBodyHash(restoredDraftExpectedBodyHash(draft));
-        setExpectedRevision(draft.baseRevision || (plan.documentUrl ? draft.baseBodyHash : ""));
+        if (!recoverableDraft) return;
+        setBody(recoverableDraft.body);
+        setExpectedBodyHash(restoredDraftExpectedBodyHash(recoverableDraft));
+        setExpectedRevision(draftRevision || "");
         setMessage(
-            draft.baseBodyHash === bodyHash
+            recoverableDraft.baseBodyHash === bodyHash
                 ? "Draft restored. Review before saving."
                 : "Draft restored against its original on-disk version. Saving will require resolving the newer on-disk changes.",
         );
@@ -211,11 +219,13 @@ export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProp
             }
             const nextHash = payload.bodyHash || payload.plan?.bodyHash || payload.revision || "";
             const nextRevision = payload.revision || payload.plan?.revision || expectedRevision;
+            const nextBody = payload.body ?? payload.plan?.body ?? body;
             setExpectedRevision(nextRevision);
             setSavedRevision(nextRevision);
             setBodyHash(nextHash);
             setExpectedBodyHash(nextHash);
-            setSavedBody(body);
+            setSavedBody(nextBody);
+            setBody(nextBody);
             localStorage.removeItem(draftKey);
             setDraft(null);
             setMode("read");
@@ -226,7 +236,7 @@ export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProp
         }
     }
 
-    const recovery = draftRecoveryState(draft, bodyHash);
+    const recovery = draftRecoveryState(recoverableDraft, bodyHash);
     const document = clientReady ? (
         <Suspense fallback={<MarkdownView markdown={mode === "edit" ? body : savedBody} />}>
             <WorkspacePlanDocument

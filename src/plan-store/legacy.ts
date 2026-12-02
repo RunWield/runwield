@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { canonicalizeStoredPlanName, PLANS_DIR_NAME } from "@runwield/plans/format";
 import { readPublicationRegistryEntry } from "@runwield/project-runtime/publication-registry";
 import { type ProjectIdentity } from "@runwield/projects";
 import { isPublicationAttemptCleanupComplete } from "@runwield/workflow/publication";
@@ -36,7 +38,9 @@ export async function continueImportedPackage<T>(
         throw new Error("Imported execution ownership is ambiguous; preserve all attempts for recovery.");
     const prior = unfinished[0] || retained.attempts.at(-1)!;
     if (prior.planId !== selected.metadata.planId) throw new Error("Imported execution Plan identity changed.");
-    return await withRetainedCheckoutSource(identity, async () => {
+    const { segments } = canonicalizeStoredPlanName(prior.planName);
+    const originalDocument = { planId: prior.planId, path: join(prior.path, PLANS_DIR_NAME, ...segments) + ".md" };
+    const continueOriginal = async () => {
         const live = await readCheckoutWorktree(identity.checkoutRoot, prior.id);
         if (
             live &&
@@ -120,7 +124,8 @@ export async function continueImportedPackage<T>(
         const result = await run();
         await settle();
         return result;
-    });
+    };
+    return await withRetainedCheckoutSource(identity, continueOriginal, originalDocument);
 }
 
 /** Load Plan may inspect the recorded missing checkout before the user chooses restoration. */

@@ -1,6 +1,5 @@
 import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { projectPlanDocuments as canonicalPlanDocuments } from "@runwield/plans/project-plan-documents";
 import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
 import { projectPlanDocuments } from "./checkout-documents.ts";
 import { projectPlanArtifacts } from "./artifacts.ts";
@@ -27,7 +26,8 @@ import {
     projectPlanDocumentFields,
     projectPlanFiles,
 } from "@runwield/plans/project-plan-files";
-import type { PlanResource } from "../plan-store.ts";
+import { editBoundLocalPlanBody, type PlanResource } from "../plan-store.ts";
+export { editBoundLocalPlanBody } from "../plan-store.ts";
 import { createSavedPlan, reviseSavedPlan, withLocalProjectAction, withLocalPlanWorkflow } from "./access.ts";
 import { canonicalizeStoredPlanName, hashPlanBody, planArtifactReference } from "@runwield/plans/format";
 import {
@@ -229,7 +229,7 @@ function projectPlanStore(projectId: ProjectId, run: ReturnType<typeof bindProje
                 requireRevision(expectedRevision);
                 const owner = currentPackageProject();
                 if (owner && !managedPlanStoreActive())
-                    return await canonicalPlanDocuments.forOwner(owner).editBody(planId, { body, expectedRevision });
+                    return (await editBoundLocalPlanBody(owner, planId, { body, expectedRevision })).plan;
                 await readActiveProjectPlan(cwd, planId);
                 const current = await loadPlanBodyById(cwd, planId);
                 checkRevision(expectedRevision, current.revision);
@@ -253,7 +253,7 @@ export function openPlanStoreForCheckout(cwd: string): CoreProjectPlanStore | un
             run(async (cwd) => {
                 const owner = currentPackageProject();
                 if (owner && !managedPlanStoreActive())
-                    return await canonicalPlanDocuments.forOwner(owner).editBody(id, input, { expectedBodyHash });
+                    return (await editBoundLocalPlanBody(owner, id, input, expectedBodyHash)).plan;
                 const current = await readActiveProjectPlan(cwd, id);
                 checkRevision(input.expectedRevision, current.revision);
                 const actual = await hashPlanBody(current.body);
