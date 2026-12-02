@@ -4,8 +4,8 @@ import {
     readRetainedPlanDocument,
 } from "@runwield/plan-storage-format/retained-execution";
 import { projects, type ProjectIdentity } from "@runwield/projects";
-import { lstat, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { isSameFilesystemPath } from "./git-worktree-driver.ts";
 import { activeRegistryLayout, bindReattachedCheckout, updateEntry } from "./registry-driver.ts";
 import type { WorktreeRegistryEntry } from "./registry-inspection.ts";
@@ -96,14 +96,26 @@ export async function finishWorktreeReattachment(root: string, entry: WorktreeRe
         if (operation.checkoutId) throw new Error("The already recovered checkout has disappeared.");
         const ref = `refs/heads/${entry.branch}`;
         const attached = (await listGitWorktreeLocations(root)).filter(({ branch }) => branch === entry.branch);
-        if (attached.some(({ path }) => path !== entry.path))
-            throw new Error("Git has attached the execution branch to another checkout.");
+        const [registered] = attached;
+        let checkoutPath = entry.path;
+        if (registered) {
+            checkoutPath = await resolveMissingCheckoutPath(entry.path);
+            if (
+                attached.length !== 1 ||
+                registered.path !== checkoutPath ||
+                (await pathExists(checkoutPath)) ||
+                !(await matchesRegisteredWorktreeBacklink(root, ref, checkoutPath))
+            )
+                throw new Error("Git has attached the execution branch to another checkout.");
+        }
         const observed = await gitResult(root, ["rev-parse", "--verify", "--end-of-options", ref]);
         if (observed.code && operation.sourceKind === "rescue") {
             await git(root, ["branch", "--", entry.branch, operation.sourceCommit]);
         } else if (observed.code || observed.stdout.trimEnd() !== operation.sourceCommit) {
             throw new Error("The recorded worktree branch changed before reattachment.");
         }
+        // A missing parent can prevent Git from recognizing its existing registration during add.
+        if (registered) await mkdir(dirname(checkoutPath), { recursive: true });
         await git(root, [
             "worktree",
             "add",
@@ -111,7 +123,7 @@ export async function finishWorktreeReattachment(root: string, entry: WorktreeRe
             "--lock",
             "--reason",
             reason,
-            entry.path,
+            checkoutPath,
             entry.branch,
         ]);
     }
@@ -208,12 +220,51 @@ async function provesStaleRecordedPlanIdentity(root: string, entry: WorktreeRegi
     return original?.planId === entry.planId && original.body.trim() === body.trim();
 }
 
-async function pathExists(path: string) {
+async function pathInfo(path: string) {
     try {
-        await lstat(path);
-        return true;
+        return await lstat(path);
     } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
         throw error;
     }
+}
+
+async function pathExists(path: string) {
+    return (await pathInfo(path)) !== null;
+}
+
+async function resolveMissingCheckoutPath(path: string): Promise<string> {
+    const parent = dirname(path);
+    if (parent === path) return await realpath(path);
+    const physicalParent = (await pathExists(parent))
+        ? await realpath(parent)
+        : await resolveMissingCheckoutPath(parent);
+    return join(physicalParent, basename(path));
+}
+
+async function matchesRegisteredWorktreeBacklink(
+    root: string,
+    branchRef: string,
+    checkoutPath: string,
+): Promise<boolean> {
+    // Git can follow current symlinks when listing a relative worktree. Resolve the stored
+    // backlink lexically from its physical admin directory to recover the original destination.
+    const gitCommon = (await git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trimEnd();
+    const worktrees = join(await realpath(gitCommon), "worktrees");
+    if (!(await pathInfo(worktrees))?.isDirectory()) return false;
+    let matched = false;
+    for (const entry of await readdir(worktrees, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const admin = join(worktrees, entry.name);
+        const head = await gitResult(root, ["symbolic-ref", "--quiet", `worktrees/${entry.name}/HEAD`]);
+        if (head.code === 1) continue;
+        if (head.code !== 0) return false;
+        if (head.stdout.trimEnd() !== branchRef) continue;
+        const gitdir = join(admin, "gitdir");
+        if (matched || !(await pathInfo(gitdir))?.isFile()) return false;
+        const backlink = (await readFile(gitdir, "utf8")).trimEnd();
+        if (basename(backlink) !== ".git" || dirname(resolve(admin, backlink)) !== checkoutPath) return false;
+        matched = true;
+    }
+    return matched;
 }

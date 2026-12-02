@@ -2,8 +2,8 @@ import { getRunWieldRuntimeDir } from "./legacy-paths.ts";
 import { normalizePlanId } from "@runwield/plan-storage-format";
 import { projects, type ProjectLaunchContext } from "@runwield/projects";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { lstat, mkdtemp, mkdir, readFile, realpath, rm, rmdir, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { defineCommittedGitFixture, defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
@@ -400,42 +400,128 @@ test("an older reservation cannot checkpoint a new registration at its former pa
     }
 });
 
-test("deliberate rescue rebinds a missing worktree to the verified replacement registration", async () => {
-    const repository = await openFixture();
-    try {
-        const { identity } = repository;
-        const attempt = openCheckoutWorktrees(identity).forAttempt("rescue");
-        const entry = await attempt.prepare({ planId, planName: "rescue", purpose: "execution", targetBranch: "main" });
-        const original = await attempt.inspectGit();
-        if (original.kind !== "attached") throw new Error("The original checkout is unavailable.");
-        const planPath = join(entry.path, "docs", "plans", "rescue.md");
-        await mkdir(join(entry.path, "docs", "plans"), { recursive: true });
-        await writeFile(
-            planPath,
-            `---\nplanId: ${planId}\nstatus: implemented\nworktreeId: ${entry.id}\n---\n# Rescue Plan\n`,
-        );
-        await git(entry.path, ["add", "docs/plans/rescue.md"]);
-        await git(entry.path, ["commit", "-m", "Save execution evidence"]);
-        const sourceCommit = await git(entry.path, ["rev-parse", "HEAD"]);
-        await rm(entry.path, { recursive: true });
-        await recoverDetachedCheckout(identity, {
-            ...entry,
-            attemptId: entry.id,
-            planId,
-            sourceCommit,
-            sourceRef: `refs/heads/${entry.branch}`,
-            sourceKind: "recorded",
-        });
-        const attachment = await attempt.inspectGit();
-        if (attachment.kind !== "attached") throw new Error("The rescued checkout is unavailable.");
-        equal(attachment.headCommit, sourceCommit);
-        ok(attachment.checkoutId);
-        ok(attachment.checkoutId !== original.checkoutId);
-        equal((await attempt.recover()).kind, "unchanged");
-    } finally {
-        await repository.cleanup();
-    }
-});
+for (const location of ["physical path", "path alias", "relative Git path", "relative reftable path"] as const) {
+    test(`deliberate rescue rebinds a missing worktree saved through a ${location}`, async (context) => {
+        const repository = await openFixture();
+        try {
+            const { identity, root, home } = repository;
+            const relative = location === "relative Git path" || location === "relative reftable path";
+            if (relative) {
+                const usage = await git(root, ["worktree", "add", "-h"]).catch((error) =>
+                    error instanceof Error ? error.message : "",
+                );
+                if (!usage.includes("relative-paths")) {
+                    context.skip("Git does not support relative worktrees.");
+                    return;
+                }
+                await git(root, ["config", "worktree.useRelativePaths", "true"]);
+            }
+            if (location === "relative reftable path") {
+                const usage = await git(root, ["refs", "migrate", "-h"]).catch((error) =>
+                    error instanceof Error ? error.message : "",
+                );
+                if (!usage.includes("ref-format")) {
+                    context.skip("Git does not support reftable migration.");
+                    return;
+                }
+                await git(root, ["refs", "migrate", "--ref-format=reftable"]);
+                equal(await git(root, ["rev-parse", "--show-ref-format"]), "reftable");
+            }
+            const originalRoot = join(home, "worktrees");
+            const worktreeRoot = location === "path alias" ? join(home, "worktrees-alias") : originalRoot;
+            const replacementRoot = join(home, "unrelated");
+            await mkdir(originalRoot);
+            await mkdir(replacementRoot);
+            if (location === "path alias") await symlink(originalRoot, worktreeRoot, "dir");
+            const attempt = openCheckoutWorktrees(identity).forAttempt("rescue");
+            const entry = await attempt.prepare({
+                planId,
+                planName: "rescue",
+                purpose: "execution",
+                targetBranch: "main",
+                worktreeRoot,
+            });
+            const original = await attempt.inspectGit();
+            if (original.kind !== "attached") throw new Error("The original checkout is unavailable.");
+            if (relative) {
+                const admin = await git(entry.path, ["rev-parse", "--absolute-git-dir"]);
+                equal(isAbsolute((await readFile(join(admin, "gitdir"), "utf8")).trimEnd()), false);
+            }
+            if (location === "relative Git path") {
+                const include = join(root, ".git", "relative-worktrees-config");
+                await writeFile(include, "[extensions]\n\trelativeWorktrees = true\n");
+                await git(root, ["config", "--add", "include.path", include]);
+                await git(root, ["config", "--unset", "extensions.relativeWorktrees"]);
+                equal(await git(root, ["config", "--bool", "--get", "extensions.relativeWorktrees"]), "true");
+                await rejects(git(root, ["config", "--local", "--bool", "--get", "extensions.relativeWorktrees"]));
+            }
+            const planPath = join(entry.path, "docs", "plans", "rescue.md");
+            await mkdir(join(entry.path, "docs", "plans"), { recursive: true });
+            await writeFile(
+                planPath,
+                `---\nplanId: ${planId}\nstatus: implemented\nworktreeId: ${entry.id}\n---\n# Rescue Plan\n`,
+            );
+            await git(entry.path, ["add", "docs/plans/rescue.md"]);
+            await git(entry.path, ["commit", "-m", "Save execution evidence"]);
+            const sourceCommit = await git(entry.path, ["rev-parse", "HEAD"]);
+            await rm(entry.path, { recursive: true });
+            const request = {
+                ...entry,
+                attemptId: entry.id,
+                planId,
+                sourceCommit,
+                sourceRef: `refs/heads/${entry.branch}`,
+                sourceKind: "recorded" as const,
+            };
+
+            if (location === "physical path") {
+                const duplicate = join(replacementRoot, "second-checkout");
+                const note = join(duplicate, "untracked-note");
+                await git(root, ["worktree", "add", "--force", duplicate, entry.branch]);
+                await writeFile(note, "Keep the other checkout's edits.\n");
+                const registrations = await git(root, ["worktree", "list", "--porcelain"]);
+                equal(
+                    registrations.split("\n").filter((line) => line === `branch refs/heads/${entry.branch}`).length,
+                    2,
+                );
+                await rejects(
+                    recoverDetachedCheckout(identity, request),
+                    /attached the execution branch to another checkout/,
+                );
+                await rejects(lstat(original.path), { code: "ENOENT" });
+                equal(await git(root, ["worktree", "list", "--porcelain"]), registrations);
+                equal(await git(duplicate, ["rev-parse", "HEAD"]), sourceCommit);
+                equal(await readFile(note, "utf8"), "Keep the other checkout's edits.\n");
+                await git(root, ["worktree", "remove", "--force", duplicate]);
+            }
+
+            if (location === "path alias") await rm(worktreeRoot);
+            else await rmdir(worktreeRoot);
+            await symlink(replacementRoot, worktreeRoot, "dir");
+            await rejects(
+                recoverDetachedCheckout(identity, request),
+                /attached the execution branch to another checkout/,
+            );
+            await rejects(lstat(join(replacementRoot, basename(entry.path))), { code: "ENOENT" });
+            await rejects(lstat(original.path), { code: "ENOENT" });
+            equal(await git(root, ["rev-parse", entry.branch]), sourceCommit);
+
+            await rm(worktreeRoot);
+            if (location === "path alias") await symlink(originalRoot, worktreeRoot, "dir");
+            await recoverDetachedCheckout(identity, request);
+            const attachment = await attempt.inspectGit();
+            if (attachment.kind !== "attached") throw new Error("The rescued checkout is unavailable.");
+            equal(attachment.path, original.path);
+            equal((await attempt.read())?.path, entry.path);
+            equal(attachment.headCommit, sourceCommit);
+            ok(attachment.checkoutId);
+            ok(attachment.checkoutId !== original.checkoutId);
+            equal((await attempt.recover()).kind, "unchanged");
+        } finally {
+            await repository.cleanup();
+        }
+    });
+}
 
 for (const conflict of ["content", "checkout path"] as const) {
     test(`a recorded branch with a conflicting Plan ${conflict} does not authorize reattachment`, async () => {
