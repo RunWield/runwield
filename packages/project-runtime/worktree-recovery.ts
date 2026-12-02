@@ -5,6 +5,7 @@ import {
     findRetainedExecutionPlans,
 } from "@runwield/plan-storage-format/retained-execution";
 import { lstat } from "node:fs/promises";
+import { isSameFilesystemPath } from "./git-worktree-driver.ts";
 import {
     activeRegistryLayout,
     findById,
@@ -139,6 +140,8 @@ async function restoreLegacyWorktree(root: string, attemptId: string): Promise<W
     const [{ plan, name, path, branch }] = candidates;
     if (plan.worktreeBranch !== branch || !plan.worktreeBaseBranch || !plan.worktreeBaseCommit)
         return { kind: "blocked", reason: "The saved Plan does not identify the legacy worktree branch and base." };
+    if (plan.worktreePath && !(await isSameFilesystemPath(plan.worktreePath, path)))
+        return { kind: "blocked", reason: "The saved Plan names a different legacy worktree path." };
     const entry: WorktreeRegistryEntry = {
         id: attemptId,
         planId: plan.planId,

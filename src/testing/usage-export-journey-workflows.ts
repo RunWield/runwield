@@ -69,7 +69,7 @@ export async function runJourneyPublication(
         const cleanup = await openPublication(root)
             .resume(await publication.confirm())
             .cleanup();
-        assert(cleanup.complete);
+        assert(cleanup.complete, cleanup.details.join("\n"));
         assert((await openPublication(root).resume(cleanup.attempt).cleanup()).complete);
     } finally {
         session.dispose();

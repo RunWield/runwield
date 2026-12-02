@@ -10,6 +10,7 @@ import {
     deleteRemotelyPublishedWorktreeBranch,
     discardWorktreeGitArtifacts,
     isCommitAncestorOfBranch,
+    isSameFilesystemPath,
     removeWorktreeGitArtifacts,
     runGitResult,
     validateWorktreeDiscard,
@@ -182,7 +183,7 @@ async function cleanupPublished(
         !["publication_verified", "cleanup_complete"].includes(publication.phase) ||
         publication.publishedCommit !== decision.publishedCommit ||
         publication.targetBranch !== decision.targetBranch ||
-        publication.executionCwd !== entry.path ||
+        !(await isSameFilesystemPath(publication.executionCwd, entry.path)) ||
         publication.executionBranch !== entry.branch
     )
         return blocked("The recorded publication does not authorize removing this worktree.");

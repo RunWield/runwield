@@ -20,8 +20,10 @@ import {
     assertPublicationSourceCandidate,
     mergeExternalPublicationCheckout,
 } from "@runwield/project-runtime/publication-git";
-import { checkoutWorktreeForPublication } from "@runwield/project-runtime/retained-worktrees";
-import type { CheckoutWorktree } from "@runwield/project-runtime";
+import {
+    checkoutWorktreeForPublication,
+    type PublicationCheckoutWorktree,
+} from "@runwield/project-runtime/retained-worktrees";
 import { prepareProjectContextPublication, settleProjectContextPublication } from "./project-context-publication.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import {
@@ -709,7 +711,7 @@ export async function publishExecutionWorktreeIsolated(
 async function publishToLocalTarget(
     args: IsolatedPublicationArgs,
     executionMetadataCommit: string,
-    checkout: CheckoutWorktree | undefined,
+    checkout: PublicationCheckoutWorktree | undefined,
 ): Promise<LocalPublicationResult> {
     const savedRepair = await checkout?.inspectIntegration({
         targetBranch: args.targetBranch,
@@ -777,12 +779,17 @@ async function publishToLocalTarget(
         args.onProgress?.("combining_work");
         await assertNoRuntimePathsInNewHistory(args.projectRoot, targetHeadBeforeMerge, args.sealedExecutionCommit);
         if (checkout) {
-            const integrated = await checkout.integrate({
-                targetBranch: args.targetBranch,
-                sealedCommit: args.sealedExecutionCommit,
-                targetCommit: targetHeadBeforeMerge,
-                integrationId: savedRepair?.integrationId,
-            });
+            const integrated = await checkout.integrate(
+                {
+                    targetBranch: args.targetBranch,
+                    sealedCommit: args.sealedExecutionCommit,
+                    targetCommit: targetHeadBeforeMerge,
+                    integrationId: savedRepair?.integrationId,
+                },
+                !args.executionAttemptId && !args.repairedPublicationRoot && !repairingPrimary
+                    ? "restore-primary"
+                    : undefined,
+            );
             if (integrated.kind === "repair") {
                 throw new IsolatedPublicationError(integrated.message, {
                     repairCwd: integrated.repairDirectory,
@@ -868,6 +875,7 @@ async function publishToLocalTarget(
         const classified = error instanceof Error ? (error as IsolatedPublicationError) : undefined;
         const rollbackPrimaryConflict =
             updatedPrimaryCheckout &&
+            !checkout &&
             !args.executionAttemptId &&
             !args.repairedPublicationRoot &&
             !repairingPrimary &&

@@ -359,7 +359,7 @@ test("a missing worktree is restored from its branch", async () => {
                 triageMeta: plan.attrs,
             });
 
-            assertEquals(resolution.kind, "ok");
+            assertEquals(resolution.kind, "ok", resolution.kind === "blocked" ? resolution.message : undefined);
             if (resolution.kind === "ok") {
                 assertEquals(resolution.context.executionMode, "worktree");
                 assertEquals(

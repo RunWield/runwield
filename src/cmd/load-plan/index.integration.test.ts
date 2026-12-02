@@ -809,7 +809,11 @@ test("load-plan resumes publication, removes the worktree, and leaves Engineer i
                     });
 
                     const snapshot = runtime.getSessionSnapshot(sessionId);
-                    assertEquals(await pathExists(fixture.worktreePath), false);
+                    assertEquals(
+                        await pathExists(fixture.worktreePath),
+                        false,
+                        `Publication kept its execution checkout.\n${ui.messages.join("\n")}`,
+                    );
                     assertEquals(await findById(projectRoot, fixture.worktreeId), null);
                     assertEquals(snapshot?.activeAgent, AGENTS.ENGINEER);
                     assertEquals(snapshot?.cwd, canonicalProjectRoot);

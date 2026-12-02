@@ -366,6 +366,9 @@ test("TUI Load Plan resumes a killed managed recreation only while the replaceme
             const records = await readRegistry();
             const pending = records.find(({ id }) => id === intent.replacementAttemptId);
             ok(pending?.creationContext, "Git creation finished before registry settlement");
+            ok(pending.creationLockToken, "The reservation must record the Git lock before creation");
+            const creationLockReason = `RunWield creation ${pending.creationLockToken}`;
+            ok(worktreesAfterCrash.split("\n").includes(`locked ${creationLockReason}`));
             equal(pending.path, replacement.path);
             equal(pending.branch, replacement.branch);
             equal(records.find(({ id }) => id === seed.attemptId)?.status, "abandoned");
@@ -382,14 +385,14 @@ test("TUI Load Plan resumes a killed managed recreation only while the replaceme
                     rescueContents.trim(),
                 );
             };
-            const assertRefused = async () => {
+            const assertRefused = async (expected = /preserve|changed.*evidence/i) => {
                 const rejected: ManagedRecreateResult = JSON.parse(
                     await fixture.run("managed-recovery-resume-recreate"),
                 );
                 equal(rejected.confirmations, 0);
                 equal(rejected.executions, 0);
                 ok(
-                    rejected.errors.some((error) => /preserve|changed.*evidence/i.test(error)),
+                    rejected.errors.some((error) => expected.test(error)),
                     JSON.stringify(rejected),
                 );
                 equal(await readAttempt(), seed.attemptId);
@@ -416,17 +419,36 @@ test("TUI Load Plan resumes a killed managed recreation only while the replaceme
                 await git(fixture.root, ["update-ref", `refs/heads/${replacement.branch}`, replacement.baseCommit]);
             }
 
+            await git(fixture.root, ["worktree", "unlock", replacement.path]);
+            await git(fixture.root, [
+                "worktree",
+                "lock",
+                "--reason",
+                "Different checkout reservation",
+                replacement.path,
+            ]);
+            try {
+                await assertRefused(/does not match the saved worktree creation reservation/i);
+            } finally {
+                await git(fixture.root, ["worktree", "unlock", replacement.path]);
+                await git(fixture.root, ["worktree", "lock", "--reason", creationLockReason, replacement.path]);
+            }
+
             const resume: ManagedRecreateResult = JSON.parse(await fixture.run("managed-recovery-resume-recreate"));
             deepEqual(resume, { confirmations: 0, executions: 1, errors: [] });
             equal(await readAttempt(), intent.replacementAttemptId);
             await rejects(readFile(journalPath), { code: "ENOENT" });
-            equal(await git(fixture.root, ["worktree", "list", "--porcelain"]), worktreesAfterCrash);
+            equal(
+                await git(fixture.root, ["worktree", "list", "--porcelain"]),
+                worktreesAfterCrash.replace(`\nlocked ${creationLockReason}`, ""),
+            );
             const finalRegistry = await readRegistry();
             deepEqual(finalRegistry.map(({ id }) => id).sort(), records.map(({ id }) => id).sort());
             const settled = finalRegistry.find(({ id }) => id === intent.replacementAttemptId);
             equal(settled?.path, replacement.path);
             equal(settled?.branch, replacement.branch);
             equal(settled?.creationContext, undefined);
+            equal(settled?.creationLockToken, undefined);
             equal(await git(replacement.path, ["rev-parse", "HEAD"]), replacement.baseCommit);
             equal(await readFile(replacementMarker, "utf8"), replacementContents);
             equal(await readFile(join(replacement.path, ".git"), "utf8"), gitLink);

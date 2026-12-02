@@ -41,8 +41,11 @@ export interface WorktreeIntegrationRisk {
     warnings: string[];
     failures: string[];
     integrationId?: string;
-    targetBefore?: string;
     repairDirectory?: string;
+}
+
+export interface RetainedPublicationIntegrationRisk extends WorktreeIntegrationRisk {
+    targetBefore?: string;
 }
 
 export interface IntegratedWorktree {
@@ -75,7 +78,8 @@ const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 export async function inspectIntegration(
     bound: WorktreeBinding,
     candidate: WorktreeIntegrationInspectionCandidate,
-): Promise<WorktreeIntegrationRisk> {
+    context?: "retained-publication",
+): Promise<RetainedPublicationIntegrationRisk> {
     const entry = await bound.readEntry();
     const projectRoot = projects.checkout.primaryRoot(bound.checkout.checkoutRoot);
     const inspection = await inspectEntryGit(projectRoot, entry);
@@ -146,7 +150,7 @@ export async function inspectIntegration(
         ...risk,
         ok: risk.failures.length === 0,
         integrationId: matchingOperation?.id,
-        targetBefore: matchingOperation?.targetCommit,
+        ...(context === "retained-publication" ? { targetBefore: matchingOperation?.targetCommit } : {}),
         repairDirectory,
     };
 }
@@ -278,6 +282,7 @@ async function finish(
 export async function integrate(
     bound: WorktreeBinding,
     candidate: WorktreeIntegrationCandidate,
+    conflictPolicy?: "restore-primary",
 ): Promise<WorktreeIntegrationResult> {
     return await bound.mutate(async (selectedRoot) => {
         const projectRoot = projects.checkout.primaryRoot(selectedRoot);
@@ -425,14 +430,27 @@ export async function integrate(
             } catch (error) {
                 const detail = error as MergeRepairError;
                 const merging = await runGitResult(mergeDirectory, ["rev-parse", "--verify", "MERGE_HEAD"]);
-                if (merging.code === 0 && merging.stdout.trim() === candidate.sealedCommit)
+                if (merging.code === 0 && merging.stdout.trim() === candidate.sealedCommit) {
+                    const message = error instanceof Error ? error.message : String(error);
+                    if (!path && conflictPolicy === "restore-primary" && mergeHead.code !== 0) {
+                        const currentBranch = await runGitResult(projectRoot, ["branch", "--show-current"]);
+                        const currentHead = await runGitResult(projectRoot, ["rev-parse", "--verify", "HEAD"]);
+                        if (
+                            currentBranch.stdout.trim() === candidate.targetBranch &&
+                            currentHead.stdout.trim() === candidate.targetCommit
+                        ) {
+                            await runGit(projectRoot, ["merge", "--abort"]);
+                            return { kind: "blocked", reason: "local_publication_conflict", message };
+                        }
+                    }
                     return {
                         kind: "repair",
                         integrationId: operation.id,
                         repairDirectory: mergeDirectory,
                         detached: Boolean(path),
-                        message: error instanceof Error ? error.message : String(error),
+                        message,
                     };
+                }
                 return {
                     kind: "blocked",
                     reason: detail.mergeFailureKind || "integration_blocked",

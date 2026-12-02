@@ -150,6 +150,7 @@ const run = async () => {
             try {
                 await publishExecutionWorktreeIsolated({
                     projectRoot: config.projectRoot,
+                    executionAttemptId: attempt.attemptId,
                     executionCwd: attempt.executionCwd,
                     executionBranch: attempt.executionBranch,
                     targetBranch: attempt.targetBranch,
@@ -158,6 +159,7 @@ const run = async () => {
                     allowedPlanPaths: attempt.planPaths || [],
                     packageInput: attempt.packageInput,
                     publicationRoot: attempt.publicationRoot,
+                    recordedTargetHeadAtSeal: attempt.targetHeadAtSeal,
                     onIntegrated: async (evidence) => {
                         crash(config, "integration_effect");
                         attempt = await openPublication(config.projectRoot)

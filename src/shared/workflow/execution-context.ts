@@ -1,3 +1,4 @@
+import { projects } from "@runwield/projects";
 import {
     openHostCheckoutWorktrees,
     readCheckoutWorktree,
@@ -16,11 +17,11 @@ import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
  * Fail-closed resolver for Workflow Validation execution context.
  */
 
-import { isPlannedChangeClassification, normalizeExecutionMode } from "@runwield/plans/format";
+import { isPlannedChangeClassification, normalizeExecutionMode, parsePlanFrontMatter } from "@runwield/plans/format";
 
 import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { describeRegistryAmbiguity } from "@runwield/project-runtime/retained-registry";
-import { restoreRetainedCheckout } from "@runwield/project-runtime/retained-recovery";
+import { restoreRetainedCheckout, type RetainedWorktreeReference } from "@runwield/project-runtime/retained-recovery";
 import { prepareExecutionPlanFile } from "../../plan-store/index.ts";
 import {
     enterProjectRuntime,
@@ -176,6 +177,17 @@ function blocked(reason: string, message: string): BlockedValidationContext {
     return { kind: "blocked", reason, message };
 }
 
+async function conflictsWithRetainedWorktree(plan: Partial<PlanFrontMatter>, expected: RetainedWorktreeReference) {
+    return Boolean(
+        (plan.planId && plan.planId !== expected.planId) ||
+        (plan.worktreeId && plan.worktreeId !== expected.id) ||
+        (plan.worktreeBranch && plan.worktreeBranch !== expected.branch) ||
+        (plan.worktreeBaseBranch && plan.worktreeBaseBranch !== expected.baseBranch) ||
+        (plan.worktreeBaseCommit && plan.worktreeBaseCommit !== expected.baseCommit) ||
+        (plan.worktreePath && (await findExistingProjectPath(plan.worktreePath)) !== expected.path),
+    );
+}
+
 function selectCandidateContext({
     explicitContext,
     activeWorkflow,
@@ -227,7 +239,7 @@ export async function resolveValidationExecutionContext(
             return await readLegacyActiveCheckoutWorktree(projectRoot, planName);
         });
         if (recorded && (await executionWorktreePathExists(recorded.path))) {
-            const primary = await findExistingProjectPath(projectRoot);
+            const primary = await findExistingProjectPath(projects.checkout.primaryRoot(projectRoot));
             if (primary && (await findExistingProjectPath(recorded.path)) === primary)
                 return blocked(
                     "primary_checkout_is_not_execution_worktree",
@@ -414,11 +426,6 @@ async function resolveValidationExecutionContextInScope({
         asString(recoveredRegistryEntry?.baseBranch) ||
         asString(candidate.worktreeBaseBranch) ||
         asString(attrs.worktreeBaseBranch);
-    let baselineTree =
-        asString(recoveredRegistryEntry?.executionBaselineTree) ||
-        asString(recoveredRegistryEntry?.baseTree) ||
-        asString(candidate.baselineTree) ||
-        asString(attrs.executionBaselineTree);
     if (!worktreeId || !worktreePath || !worktreeBranch || !worktreeBaseBranch) {
         await recordResolutionMetric({
             cwd: projectRoot,
@@ -478,6 +485,36 @@ async function resolveValidationExecutionContextInScope({
         selfHealNotices.push({ kind: "session_plan_fixed", planName });
     }
     let registryEntry = recoveredRegistryEntry || (await readCheckoutWorktree(projectRoot, worktreeId));
+    // The projected Plan can omit legacy worktree fields before an attempt is
+    // registered. Verify both the view and the saved document before recovery.
+    const savedCheckout = authoritativePlan ? parsePlanFrontMatter(authoritativePlan.markdown).attrs : undefined;
+    const checkoutPlanId = asString(authoritativePlan?.attrs.planId);
+    const sessionBaseCommit = asString(candidate.worktreeBaseCommit) || asString(candidate.baseCommit);
+    const savedBaseCommit = asString(attrs.worktreeBaseCommit) || asString(savedCheckout?.worktreeBaseCommit);
+    const retainedBaseCommit = savedBaseCommit || sessionBaseCommit;
+    if (!registryEntry && checkoutPlanId && branchCheckoutPath && savedCheckout) {
+        const expected = {
+            id: worktreeId,
+            planId: checkoutPlanId,
+            planName,
+            branch: worktreeBranch,
+            path: branchCheckoutPath,
+            baseBranch: worktreeBaseBranch,
+            baseCommit: retainedBaseCommit,
+        };
+        const projectedBaseline = asString(attrs.executionBaselineTree);
+        const explicitBaseline = asString(savedCheckout.executionBaselineTree);
+        if (
+            (savedBaseCommit && sessionBaseCommit && savedBaseCommit !== sessionBaseCommit) ||
+            (projectedBaseline && explicitBaseline && projectedBaseline !== explicitBaseline) ||
+            (await conflictsWithRetainedWorktree(attrs, expected)) ||
+            (await conflictsWithRetainedWorktree(savedCheckout, expected))
+        )
+            return blocked(
+                "missing_registry_entry",
+                `The saved Plan's checkout evidence disagrees with execution attempt ${worktreeId}. Your files are preserved.`,
+            );
+    }
     const worktree = (await openHostCheckoutWorktrees(projectRoot)).forAttempt(worktreeId);
     if (
         !registryEntry ||
@@ -497,15 +534,33 @@ async function resolveValidationExecutionContextInScope({
             worktreePath = registryEntry.path;
         }
     }
+    const savedCheckoutBaseline =
+        asString(authoritativePlan?.attrs.executionBaselineTree) || asString(savedCheckout?.executionBaselineTree);
+    const retainedBaselineTree =
+        savedCheckoutBaseline || asString(candidate.baselineTree) || asString(attrs.executionBaselineTree);
     if (!registryEntry) {
-        const recordedPlanPath = await findExistingProjectPath(asString(attrs.worktreePath));
+        const agreesWithSavedPlan =
+            (attrs.worktreeId || savedCheckout?.worktreeId) === worktreeId &&
+            (attrs.worktreeBranch || savedCheckout?.worktreeBranch) === worktreeBranch &&
+            Boolean(attrs.worktreePath || savedCheckout?.worktreePath);
+        // Pre-registry Session continuations carried the attempt ID, checkout,
+        // branch and baseline separately from the saved execution document.
+        const agreesWithRetainedContext =
+            selected.source !== "durable_recovery" &&
+            candidate.planName === planName &&
+            normalizedCandidateMode === "worktree" &&
+            candidate.worktreeId === worktreeId &&
+            candidate.worktreeBranch === worktreeBranch &&
+            candidate.worktreeBaseBranch === worktreeBaseBranch &&
+            Boolean(candidate.baselineTree) &&
+            Boolean(selectedExecutionCwd) &&
+            (await findExistingProjectPath(selectedExecutionCwd)) === branchCheckoutPath &&
+            (!candidate.triageMeta?.planId || candidate.triageMeta.planId === checkoutPlanId);
         if (
-            !canonicalPlanId ||
-            attrs.worktreeId !== worktreeId ||
-            attrs.worktreeBranch !== worktreeBranch ||
-            !recordedPlanPath ||
-            recordedPlanPath !== branchCheckoutPath ||
-            recordedPlanPath !== (await findExistingProjectPath(worktreePath))
+            !checkoutPlanId ||
+            (!agreesWithSavedPlan && !agreesWithRetainedContext) ||
+            !branchCheckoutPath ||
+            branchCheckoutPath !== recordedPath
         ) {
             return blocked(
                 "missing_registry_entry",
@@ -518,10 +573,10 @@ async function resolveValidationExecutionContextInScope({
                 {
                     id: worktreeId,
                     planName,
-                    planId: canonicalPlanId,
+                    planId: checkoutPlanId,
                     baseBranch: worktreeBaseBranch,
-                    baseCommit: asString(attrs.worktreeBaseCommit),
-                    executionBaselineTree: asString(attrs.executionBaselineTree),
+                    baseCommit: retainedBaseCommit,
+                    executionBaselineTree: retainedBaselineTree,
                     branch: worktreeBranch,
                     path: worktreePath,
                 },
@@ -549,7 +604,8 @@ async function resolveValidationExecutionContextInScope({
             `Worktree registry entry ${worktreeId} is ${registryEntry.status}, not validation-eligible.`,
         );
     }
-    if (!baselineTree) baselineTree = asString(registryEntry.executionBaselineTree) || asString(registryEntry.baseTree);
+    let baselineTree =
+        asString(registryEntry.executionBaselineTree) || asString(registryEntry.baseTree) || retainedBaselineTree;
     const candidateBaseCommit =
         asString(registryEntry.baseCommit) || asString(candidate.worktreeBaseCommit) || asString(candidate.baseCommit);
     const candidateBaseRef =

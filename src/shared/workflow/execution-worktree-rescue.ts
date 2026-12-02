@@ -62,10 +62,10 @@ export async function recoverMissingExecutionWorktree(
     }
 
     const source = await findMissingExecutionSnapshot(projectRoot, attempt, "repair");
-    if (source.kind === "missing") return { recovered: false, reason: "no unique matching rescue branch was found" };
-    if (source.kind === "recorded_branch_conflict") {
-        return { recovered: false, reason: "the recorded branch now contains different Plan evidence" };
-    }
+    const matchingSource = source.kind === "recorded" || source.kind === "rescue" ? source : null;
+    // Retained branches can carry a stale copy's Plan ID. Runtime can repair
+    // only the recorded branch using the canonical saved attempt backpointer.
+    const sourceRef = matchingSource?.sourceRef ?? `refs/heads/${attempt.branch}`;
     try {
         const checkout = await projects.checkout.admit(projectRoot);
         if (checkout.kind !== "existing") throw new ProjectIdentityEntryRequired(checkout);
@@ -76,12 +76,12 @@ export async function recoverMissingExecutionWorktree(
             path: attempt.path,
             branch: attempt.branch,
             baseCommit: attempt.baseCommit,
-            sourceCommit: source.commit,
-            sourceRef: source.sourceRef,
-            sourceKind: source.kind,
+            sourceCommit: matchingSource?.commit,
+            sourceRef,
+            sourceKind: matchingSource?.kind ?? "recorded",
         });
         await enterProjectRuntime(attempt.path);
-        return { recovered: true, branch: attempt.branch, sourceRef: source.sourceRef };
+        return { recovered: true, branch: attempt.branch, sourceRef };
     } catch (error) {
         return { recovered: false, reason: error instanceof Error ? error.message : String(error) };
     }

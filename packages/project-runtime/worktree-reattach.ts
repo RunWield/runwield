@@ -1,8 +1,13 @@
-import { parseRetainedPlanDocument } from "@runwield/plan-storage-format/retained-execution";
+import {
+    parseRetainedPlanDocument,
+    readRetainedControllerBinding,
+    readRetainedPlanDocument,
+} from "@runwield/plan-storage-format/retained-execution";
 import { projects, type ProjectIdentity } from "@runwield/projects";
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { bindReattachedCheckout, updateEntry } from "./registry-driver.ts";
+import { isSameFilesystemPath } from "./git-worktree-driver.ts";
+import { activeRegistryLayout, bindReattachedCheckout, updateEntry } from "./registry-driver.ts";
 import type { WorktreeRegistryEntry } from "./registry-inspection.ts";
 import {
     bindWorktree,
@@ -21,7 +26,7 @@ export interface ReattachWorktree {
     path: string;
     branch: string;
     baseCommit: string;
-    sourceCommit: string;
+    sourceCommit?: string;
     sourceRef: string;
     sourceKind: "recorded" | "rescue";
 }
@@ -57,20 +62,25 @@ export async function recoverDetachedCheckout(checkout: ProjectIdentity, request
             throw new Error("The worktree attempt changed before reattachment.");
         if (!entry.reattachment) {
             if (await pathExists(entry.path)) throw new Error("The original worktree path already exists.");
-            const { sourceCommit, sourceRef, sourceKind } = request;
-            await verifyRescueSource(root, entry, { sourceCommit, sourceKind });
-            if (
-                !/^refs\/(?:heads|remotes)\//.test(sourceRef) ||
-                (await git(root, ["rev-parse", "--verify", "--end-of-options", `${sourceRef}^{commit}`])).trimEnd() !==
-                    sourceCommit
-            )
+            const { sourceRef, sourceKind } = request;
+            if (!/^refs\/(?:heads|remotes)\//.test(sourceRef))
                 throw new Error("The rescue branch changed before reattachment.");
             if (sourceKind === "recorded" && sourceRef !== `refs/heads/${entry.branch}`)
                 throw new Error("The recovered commit does not belong to the recorded worktree branch.");
+            const observedSource = (
+                await git(root, ["rev-parse", "--verify", "--end-of-options", `${sourceRef}^{commit}`])
+            ).trimEnd();
+            const sourceCommit = request.sourceCommit ?? observedSource;
+            if (observedSource !== sourceCommit || (!request.sourceCommit && sourceKind !== "recorded"))
+                throw new Error("The rescue branch changed before reattachment.");
+            await verifyRescueSource(root, entry, { sourceCommit, sourceKind });
             entry = (await updateEntry(root, entry.id, {
                 reattachment: { token: crypto.randomUUID(), sourceCommit, sourceRef, sourceKind },
             }))!;
-        } else if (entry.reattachment.sourceCommit !== request.sourceCommit) {
+        } else if (
+            (request.sourceCommit && entry.reattachment.sourceCommit !== request.sourceCommit) ||
+            (!request.sourceCommit && entry.reattachment.sourceRef !== request.sourceRef)
+        ) {
             throw new Error("A different worktree reattachment is already in progress.");
         }
         return snapshot(await finishWorktreeReattachment(root, entry));
@@ -145,14 +155,57 @@ async function verifyRescueSource(
         throw new Error("The rescue commit does not contain a regular Plan document.");
     const saved = parseRetainedPlanDocument(await git(root, ["show", `${source.sourceCommit}:${relativePath}`]));
     if (
-        saved?.planId !== entry.planId ||
+        !saved?.planId ||
+        (saved.planId !== entry.planId &&
+            !(source.sourceKind === "recorded" && (await provesStaleRecordedPlanIdentity(root, entry, saved.body)))) ||
         (saved.worktreeId && saved.worktreeId !== entry.id) ||
+        (saved.worktreePath && !(await isSameFilesystemPath(saved.worktreePath, entry.path))) ||
         (saved.worktreeBranch && saved.worktreeBranch !== entry.branch) ||
         (saved.worktreeBaseCommit && saved.worktreeBaseCommit !== entry.baseCommit) ||
         (source.sourceKind === "rescue" && !executionStatuses.has(saved.status ?? "")) ||
         (await gitResult(root, ["merge-base", "--is-ancestor", entry.baseCommit, source.sourceCommit])).code
     )
         throw new Error("The rescue commit does not prove this Plan attempt and its recorded base.");
+}
+
+async function provesStaleRecordedPlanIdentity(root: string, entry: WorktreeRegistryEntry, body: string) {
+    const layout = activeRegistryLayout(root);
+    if (!layout || !entry.planId) return false;
+    const primary = await readRetainedPlanDocument(layout.primary.checkoutRoot, entry.planName);
+    if (
+        primary?.planId !== entry.planId ||
+        primary.body.trim() !== body.trim() ||
+        (primary.worktreeId && primary.worktreeId !== entry.id) ||
+        (primary.worktreePath && !(await isSameFilesystemPath(primary.worktreePath, entry.path))) ||
+        (primary.worktreeBranch && primary.worktreeBranch !== entry.branch) ||
+        (primary.worktreeBaseCommit && primary.worktreeBaseCommit !== entry.baseCommit)
+    )
+        return false;
+    const controller = await readRetainedControllerBinding(
+        layout.primary.controllerPlansDir,
+        entry.planId,
+        entry.planName,
+    );
+    if (
+        (controller?.worktreeId && controller.worktreeId !== entry.id) ||
+        (controller?.documentWorktreeId && controller.documentWorktreeId !== entry.id) ||
+        (controller?.worktreePath && !(await isSameFilesystemPath(controller.worktreePath, entry.path))) ||
+        (controller?.worktreeBranch && controller.worktreeBranch !== entry.branch) ||
+        (controller?.worktreeBaseCommit && controller.worktreeBaseCommit !== entry.baseCommit)
+    )
+        return false;
+    if (
+        primary.worktreeId === entry.id ||
+        controller?.worktreeId === entry.id ||
+        controller?.documentWorktreeId === entry.id
+    )
+        return true;
+
+    // The oldest controller files omitted attempt IDs. Require the recorded
+    // creation commit to contain the same canonical Plan and approved body.
+    const baseline = await gitResult(root, ["show", `${entry.baseCommit}:docs/plans/${entry.planName}.md`]);
+    const original = baseline.code === 0 ? parseRetainedPlanDocument(baseline.stdout) : null;
+    return original?.planId === entry.planId && original.body.trim() === body.trim();
 }
 
 async function pathExists(path: string) {

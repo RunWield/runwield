@@ -374,6 +374,76 @@ test("resolveValidationExecutionContext recovers missing worktree metadata from 
     });
 });
 
+test("pre-registry recovery uses the saved checkout Plan baseline instead of the Session snapshot", async () => {
+    const projectRoot = await baseRepo.checkout();
+    return await withRetainedPlanFixture(projectRoot, async () => {
+        const parent = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
+        try {
+            const executionCwd = join(parent, "execution");
+            const branch = "runwield/worktree/p-retained";
+            const attemptId = "retained-p";
+            const savedBaseline = await git(projectRoot, ["rev-parse", "HEAD^{tree}"]);
+            await git(projectRoot, ["worktree", "add", "-b", branch, executionCwd]);
+            await enterProjectRuntime(executionCwd);
+            const plans = join(executionCwd, "docs", "plans");
+            await fsMkdir(plans, { recursive: true });
+            const planPath = join(plans, "p.md");
+            const planMarkdown = `---\nplanId: plan-p\nclassification: PLANNED_CHANGE\nworkKind: FEATURE\nstatus: implemented\nexecutionBaselineTree: ${savedBaseline}\n---\n# Plan\n`;
+            await fsWriteFile(planPath, planMarkdown);
+            await fsWriteFile(join(executionCwd, "file.txt"), "First part of implementation.\n");
+            await git(executionCwd, ["add", "file.txt"]);
+            await git(executionCwd, ["commit", "-m", "Partially implement"]);
+            const staleSessionBaseline = await git(executionCwd, ["rev-parse", "HEAD^{tree}"]);
+            await fsWriteFile(join(executionCwd, "second.txt"), "Second part of implementation.\n");
+            const retainedPlan = await loadPlan(executionCwd, "p");
+            const saved = parsePlanFrontMatter(retainedPlan?.markdown || "").attrs;
+            assertEquals(saved.worktreeId, undefined);
+            assertEquals(saved.executionBaselineTree, savedBaseline);
+            assertEquals(await findById(projectRoot, attemptId), null);
+
+            const options = {
+                projectRoot,
+                planName: "p",
+                explicitContext: {
+                    planName: "p",
+                    executionMode: "worktree" as const,
+                    executionCwd,
+                    worktreeId: attemptId,
+                    worktreeBranch: branch,
+                    worktreeBaseBranch: "main",
+                    baselineTree: staleSessionBaseline,
+                },
+            };
+            const conflictingMarkdown = planMarkdown.replace(
+                "---\n",
+                `---\nworktreePath: ${JSON.stringify(join(parent, "different-missing-checkout"))}\n`,
+            );
+            await fsWriteFile(planPath, conflictingMarkdown);
+            const conflict = await resolveValidationExecutionContext(options);
+            assertEquals(conflict.kind, "blocked");
+            if (conflict.kind === "blocked") assertEquals(conflict.reason, "missing_registry_entry");
+            assertEquals(await findById(projectRoot, attemptId), null);
+            assertEquals(await fsReadFile(planPath, "utf8"), conflictingMarkdown);
+
+            await fsWriteFile(planPath, planMarkdown);
+            const result = await resolveValidationExecutionContext(options);
+
+            assertEquals(result.kind, "ok", result.kind === "blocked" ? result.message : undefined);
+            if (result.kind === "ok" && result.context.executionMode === "worktree") {
+                assertEquals(result.context.baselineTree, savedBaseline);
+                assertEquals(
+                    result.selfHealNotices?.some(({ kind }) => kind === "worktree_record_rebuilt"),
+                    true,
+                );
+            }
+            assertEquals((await findById(projectRoot, attemptId))?.executionBaselineTree, savedBaseline);
+        } finally {
+            await fsRm(projectRoot, { recursive: true });
+            await fsRm(parent, { recursive: true });
+        }
+    });
+});
+
 test("resolveValidationExecutionContext repairs a saved baseline that hides completed code", async () => {
     const projectRoot = await baseRepo.checkout();
     return await withRetainedPlanFixture(projectRoot, async () => {

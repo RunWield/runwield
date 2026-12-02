@@ -220,7 +220,9 @@ test("a failed hook retries without duplicate commits after successful setup", a
         const [attempt] = await listEntries(f.root);
         assert.equal((await readExecutionSetup(attempt.path))?.state, "ready");
         await writeFile(join(attempt.path, "node_modules/allow-hook"), "retry");
-        await f.start();
+        const workflow = await f.start();
+        assert(attempt.executionBaselineTree);
+        assert.equal(workflow.baselineTree, attempt.executionBaselineTree);
         assert.equal(await git(attempt.path, ["rev-list", "--count", `${attempt.baseCommit}..HEAD`]), "1");
     } finally {
         await f.cleanup();

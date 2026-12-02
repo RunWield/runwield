@@ -12,6 +12,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { defineGitFixture } from "../git-test-fixture.ts";
+import { createGitPort } from "../git-port.ts";
 import { SessionHost } from "@runwield/session-runtime/host";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
@@ -335,6 +336,7 @@ for (const revise of [false, true]) {
                 planName: "p",
                 planContent: plan.body,
                 triageMeta: plan.attrs,
+                git: createGitPort(),
                 localCI: {
                     run: () => {
                         ciRuns++;

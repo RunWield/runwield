@@ -849,20 +849,19 @@ async function startActiveExecutionWorkflowInScope({
                 await prepareExecutionSetup(hostedSession, worktree.path, materializedPlanPaths);
             const executionPlan = await planDocumentsForCheckout(worktree.path).load(planName);
             if (!executionPlan) throw new Error(`Plan not found in its execution worktree: ${planName}`);
-            // Re-entering an in-progress attempt must keep the tree from before the
-            // implementation began. Capturing the current tree here makes completed
-            // code disappear from the later review diff, especially after RunWield
-            // reconciles the Plan copy while resuming the worktree.
-            const recordedBaselineTree = continuingReusableWorktree
-                ? existing?.planName === planName && existing.executionCwd === worktree.path && existing.baselineTree
+            // The registry pins the baseline before preparation invokes any Git hook.
+            // A retry must keep that tree even if the setup receipt is still unfinished.
+            // For resumed implementation, check that older baselines do not hide code.
+            const pinnedBaselineTree = worktree.executionBaselineTree;
+            const resumedSessionBaselineTree =
+                existing?.planName === planName && existing.executionCwd === worktree.path
                     ? existing.baselineTree
-                    : "executionBaselineTree" in worktree && typeof worktree.executionBaselineTree === "string"
-                      ? worktree.executionBaselineTree
-                      : "baseTree" in worktree && typeof worktree.baseTree === "string"
-                        ? worktree.baseTree
-                        : undefined
-                : undefined;
+                    : undefined;
+            const recordedBaselineTree =
+                pinnedBaselineTree ||
+                (continuingReusableWorktree ? resumedSessionBaselineTree || worktree.baseTree : undefined);
             const recordedBaselineContainsExecution = Boolean(
+                continuingReusableWorktree &&
                 recordedBaselineTree &&
                 "baseTree" in worktree &&
                 typeof worktree.baseTree === "string" &&
@@ -915,6 +914,24 @@ async function startActiveExecutionWorkflowInScope({
                         purpose: "execution",
                         targetBranch: reusable.baseBranch,
                         baseRef: reusable.baseRef,
+                        executionBaselineTree: baselineTree,
+                    });
+                }
+                if (
+                    worktree.status !== "planning" &&
+                    pinnedBaselineTree &&
+                    recordedBaselineContainsExecution &&
+                    baselineTree === worktree.baseTree &&
+                    pinnedBaselineTree !== baselineTree
+                ) {
+                    // Older restarts could pin a tree that already contained the
+                    // implementation. Repair that observed registry value before
+                    // resuming, using the immutable worktree creation tree.
+                    await attempt.recordOutcome({
+                        planId: worktreePlanId,
+                        status: worktree.status,
+                        expectedStatus: worktree.status,
+                        expectedExecutionBaselineTree: pinnedBaselineTree,
                         executionBaselineTree: baselineTree,
                     });
                 }

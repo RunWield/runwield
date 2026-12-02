@@ -1214,6 +1214,76 @@ for (const action of ["abandon", "held_reset", "recreate"]) {
     }
 }
 
+for (const edit of ["before confirmation", "during confirmation", "no edit"] as const) {
+    test(`missing worktree recreation verifies the displayed primary Plan revision (${edit})`, async () => {
+        const project = await makeRealRecoveryProject();
+        await withRetainedPlanFixture(project.projectRoot, async () => {
+            const { plan, projectRoot } = project;
+            const id = "missing-reset";
+            const branch = "worktree/missing-reset";
+            const path = `${projectRoot}-missing-reset`;
+            const baseCommit = await runGit(projectRoot, ["rev-parse", "HEAD"]);
+            await addWorktreeRegistryEntry(projectRoot, {
+                id,
+                planId: "plan-1",
+                planName: plan.planName,
+                path,
+                branch,
+                baseBranch: "main",
+                baseRef: "main",
+                baseCommit,
+                status: "active",
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+            });
+            const ui = makeUi(["confirm"]);
+            const selected = await loadPlan(projectRoot, plan.planName);
+            if (!selected) throw new Error("The fixture Plan is missing.");
+            const context = await makeActionContext(projectRoot, { ...selected, planName: plan.planName }, ui);
+            let executionStarts = 0;
+            context.session.executePlan = () => {
+                executionStarts += 1;
+                return Promise.resolve({ result: "complete" });
+            };
+            context.session.runValidation = () => Promise.resolve({ status: "blocked" });
+            const before = await findWorktreeRegistryEntryById(projectRoot, id);
+            const newer = selected.markdown + "\nKeep this newer Plan note.\n";
+            if (edit === "before confirmation") await fsWriteFile(selected.path, newer);
+            if (edit === "during confirmation") {
+                const prompt = ui.promptSelect;
+                ui.promptSelect = async (...args) => {
+                    await fsWriteFile(selected.path, newer);
+                    return await prompt(...args);
+                };
+            }
+
+            assertEquals(await resetRecoveryPlan(context, false, "available"), {
+                kind: edit === "no edit" ? "handled" : "menu",
+            });
+            assertEquals(ui.prompts.length, edit === "before confirmation" ? 0 : 1);
+            assertEquals(
+                ui.messages.some((message) => message.includes("The selected Plan changed")),
+                edit !== "no edit",
+            );
+            assertEquals(executionStarts, edit === "no edit" ? 1 : 0);
+            if (edit === "no edit") {
+                const replacementId = context.worktreeContext?.id;
+                if (!replacementId || replacementId === id) throw new Error("Expected a replacement reservation.");
+                const replacement = await findWorktreeRegistryEntryById(projectRoot, replacementId);
+                if (!replacement) throw new Error("Expected a registered replacement checkout.");
+                assertEquals(replacement.baseCommit, baseCommit);
+                assertEquals(await fileExists(replacement.path), true);
+                assertEquals((await findWorktreeRegistryEntryById(projectRoot, id))?.status, "abandoned");
+            } else {
+                assertEquals(await findWorktreeRegistryEntryById(projectRoot, id), before);
+            }
+            assertEquals(await fsReadFile(selected.path, "utf8"), edit === "no edit" ? selected.markdown : newer);
+            assertEquals(await runGit(projectRoot, ["branch", "--list", branch]), "");
+            assertEquals(await fileExists(path), false);
+        });
+    });
+}
+
 test("recovery preserves a surviving attached HEAD when the checkout and branch are gone", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-attached-head-"));
     const worktreePath = join(root, "checkout");

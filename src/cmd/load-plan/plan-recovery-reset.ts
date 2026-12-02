@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { resetPlanExecutionMetadata, restoreRecreatedPlanExecution } from "../../plan-store/index.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { planDocumentsForCheckout, resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
 import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
@@ -197,7 +197,30 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
         uiAPI.appendSystemMessage(buildPlanRecoveryUserMessage({ kind: "recreate_base_missing" }), true, "RunWield");
         return null;
     }
+    const primaryPlan = await planDocumentsForCheckout(projectRoot).load(plan.planName);
+    if (!primaryPlan || primaryPlan.attrs.planId !== plan.attrs.planId) {
+        uiAPI.appendSystemMessage(
+            buildPlanRecoveryUserMessage({
+                kind: "worktree_cleanup_result",
+                failed: true,
+                detail: "The primary checkout does not have the recorded Plan.",
+            }),
+            true,
+            "RunWield",
+        );
+        return null;
+    }
+    const displayedRevision = plan.revision;
     const recordedPathExists = await pathExists(worktreeContext?.path);
+    const changedPlanMessage = "The selected Plan changed. Reload it before recreating the worktree.";
+    if (!recordedPathExists && displayedRevision !== primaryPlan.revision) {
+        uiAPI.appendSystemMessage(
+            buildPlanRecoveryUserMessage({ kind: "worktree_cleanup_result", failed: true, detail: changedPlanMessage }),
+            true,
+            "RunWield",
+        );
+        return null;
+    }
     const confirmed = recordedPathExists
         ? await confirmWorktreeAction(plan.planName, uiAPI, "Delete/recreate")
         : await confirmMissingWorktreeRecreate(plan.planName, worktreeContext, uiAPI);
@@ -221,8 +244,17 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
             planId: plan.attrs.planId,
             worktreeId: worktreeContext?.id,
             action: "recreate",
-            expectedRevision: plan.revision,
-            recover: async ({ markEffect }) => {
+            expectedRevision: primaryPlan.revision,
+            recover: async ({ beforePlan, markEffect }) => {
+                if (!recordedPathExists && beforePlan?.revision !== displayedRevision)
+                    throw new Error(changedPlanMessage);
+                // A retained execution copy can have a different revision from
+                // the primary Plan snapshot that the recovery transaction owns.
+                if (recordedPathExists && displayedRevision) {
+                    const location = await resolveWorkflowPlanLocation(projectRoot, plan.planName, { readOnly: true });
+                    if (location.plan?.revision !== displayedRevision || location.plan.attrs.planId !== planId)
+                        throw new Error(changedPlanMessage);
+                }
                 let original = await attempt.read();
                 if (!original?.planId) {
                     const recovered = await attempt.recover();

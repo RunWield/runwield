@@ -120,11 +120,7 @@ test("publication without a remote safely advances the local target branch", asy
 
         const userIgnore = `local-only\n${RUNWIELD_GITIGNORE_BLOCK}`;
         await fsWriteFile(`${projectRoot}/.gitignore`, userIgnore);
-        await assertRejects(
-            () => publishExecutionWorktreeIsolated(publication),
-            Error,
-            "user edits to .gitignore",
-        );
+        await assertRejects(() => publishExecutionWorktreeIsolated(publication), Error, "user edits to .gitignore");
         assertEquals(await fsReadFile(`${projectRoot}/.gitignore`, "utf8"), userIgnore);
         assertEquals(await git(projectRoot, ["rev-parse", "main"]), oldMain);
         await fsWriteFile(`${projectRoot}/.gitignore`, RUNWIELD_GITIGNORE_BLOCK);

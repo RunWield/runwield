@@ -15,7 +15,7 @@ import process from "node:process";
 import { ok as assert } from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
-import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
+import { findById, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt, git, makeRepo } from "../worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
@@ -64,22 +64,18 @@ export async function runCrashCase(mode: PublicationMode, crashAfter: string, ad
             await git(projectRoot, ["remote", "add", "origin", remoteRoot]);
             await git(projectRoot, ["push", "-u", "origin", "main"]);
         }
-        const worktree = await createTestWorktreeAttempt({ projectRoot, planName, worktreeRoot });
-        await fsWriteFile(`${worktree.path}/implementation.txt`, `${mode}-${crashAfter}\n`);
-        const targetHead = await git(projectRoot, ["rev-parse", "main"]);
-        await addEntry(projectRoot, {
-            id: "attempt-1",
-            planId: "plan-1",
+        const worktree = await createTestWorktreeAttempt({
+            projectRoot,
             planName,
+            planId: "plan-1",
+            attemptId: "attempt-1",
             baseBranch: "main",
             baseRef: "refs/heads/main",
-            baseCommit: targetHead,
-            branch: worktree.branch,
-            path: worktree.path,
-            status: "completed",
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            worktreeRoot,
         });
+        await fsWriteFile(`${worktree.path}/implementation.txt`, `${mode}-${crashAfter}\n`);
+        const targetHead = await git(projectRoot, ["rev-parse", "main"]);
+        await updateEntry(projectRoot, worktree.id, { status: "completed" });
         await fsWriteFile(`${projectRoot}/untracked-user-file.txt`, "do not touch\n");
         if (mode === "remote") await fsWriteFile(`${projectRoot}/README.md`, "dirty primary checkout\n");
         const primaryHead = await git(projectRoot, ["rev-parse", "HEAD"]);

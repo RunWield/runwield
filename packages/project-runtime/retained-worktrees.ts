@@ -1,6 +1,15 @@
 /** Directory-based adapters for existing hosts and retained pre-admission registries. */
 import { openCheckoutWorktrees, type CheckoutWorktree } from "./worktrees.ts";
 import { isSameFilesystemPath } from "./git-worktree-driver.ts";
+import { bindWorktree } from "./worktree-binding.ts";
+import {
+    inspectIntegration,
+    integrate,
+    type RetainedPublicationIntegrationRisk,
+    type WorktreeIntegrationCandidate,
+    type WorktreeIntegrationInspectionCandidate,
+    type WorktreeIntegrationResult,
+} from "./worktree-integration.ts";
 import { normalizePlanId } from "@runwield/plan-storage-format";
 import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
 import {
@@ -83,10 +92,18 @@ interface PublicationCheckoutReference {
     planName: string;
 }
 
+export interface PublicationCheckoutWorktree extends CheckoutWorktree {
+    inspectIntegration(candidate: WorktreeIntegrationInspectionCandidate): Promise<RetainedPublicationIntegrationRisk>;
+    integrate(
+        candidate: WorktreeIntegrationCandidate,
+        conflictPolicy?: "restore-primary",
+    ): Promise<WorktreeIntegrationResult>;
+}
+
 /** An omitted attempt ID cannot bypass an existing execution reservation. */
 export async function checkoutWorktreeForPublication(
     request: PublicationCheckoutReference,
-): Promise<CheckoutWorktree | undefined> {
+): Promise<PublicationCheckoutWorktree | undefined> {
     const entries = await readCheckoutWorktrees(request.projectRoot);
     const matching = [];
     for (const entry of entries) {
@@ -107,12 +124,18 @@ export async function checkoutWorktreeForPublication(
         !(await isSameFilesystemPath(entry.path, request.executionCwd))
     )
         throw new Error("The publication source does not match one registered execution worktree.");
-    const worktrees = await openHostCheckoutWorktrees(request.projectRoot);
-    const attempt = worktrees.forAttempt(entry.id);
+    const checkout = await projects.checkout.admit(request.projectRoot);
+    if (checkout.kind !== "existing") throw new ProjectIdentityEntryRequired(checkout);
+    const attempt = openCheckoutWorktrees(checkout.identity).forAttempt(entry.id);
     const git = await attempt.inspectGit();
     if (git.kind !== "attached")
         throw new Error("The publication source is no longer attached to the registered worktree.");
-    return attempt;
+    const binding = bindWorktree(checkout.identity, entry.id);
+    return {
+        ...attempt,
+        inspectIntegration: (candidate) => inspectIntegration(binding, candidate, "retained-publication"),
+        integrate: (candidate, conflictPolicy) => integrate(binding, candidate, conflictPolicy),
+    };
 }
 
 export { recoverDetachedCheckout, type ReattachWorktree } from "./worktree-reattach.ts";

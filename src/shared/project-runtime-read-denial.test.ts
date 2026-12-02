@@ -16,7 +16,7 @@ const fixture = defineCommittedGitFixture({
 });
 const retainedCheckoutUrl = import.meta.resolve("@runwield/plans/retained-checkout");
 const storeUrl = new URL("../plan-store.ts", import.meta.url).href;
-const registryUrl = new URL("./worktree-registry.ts", import.meta.url).href;
+const registryUrl = import.meta.resolve("@runwield/project-runtime/test-fixtures");
 const doctorUrl = new URL("../cmd/plans/doctor.ts", import.meta.url).href;
 
 async function tree(root: string): Promise<Record<string, string>> {

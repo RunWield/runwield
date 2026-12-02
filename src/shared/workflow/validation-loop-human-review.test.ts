@@ -517,6 +517,7 @@ for (const reportedFix of [false, true]) {
                 planName: "p",
                 planContent: "# p",
                 triageMeta: { classification: "QUICK_FIX", status: "reviewed", humanReviewMode: "always" },
+                git: createGitPort(),
                 localCI: {
                     run: () => {
                         ciRuns += 1;
@@ -539,7 +540,7 @@ for (const reportedFix of [false, true]) {
             });
             assertEquals(rounds, 2, JSON.stringify(result));
             assertEquals(ciRuns, 0);
-            assertEquals(result.kind, "verified");
+            assertEquals(result.kind, "verified", JSON.stringify(result));
             assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "verified");
         },
     );
@@ -643,6 +644,7 @@ test("a Code Review edit followed by a revert is reply-only", async () => {
         planName: "p",
         planContent: "# p",
         triageMeta,
+        git: createGitPort(),
         localCI: {
             run: () => {
                 ciRuns += 1;
@@ -659,7 +661,7 @@ test("a Code Review edit followed by a revert is reply-only", async () => {
     });
     assertEquals(rounds, 2, JSON.stringify(result));
     assertEquals(ciRuns, 0);
-    assertEquals(result.kind, "verified");
+    assertEquals(result.kind, "verified", JSON.stringify(result));
     assertEquals(await fsReadFile(join(projectRoot, "review-chat.ts"), "utf8"), source);
 });
 

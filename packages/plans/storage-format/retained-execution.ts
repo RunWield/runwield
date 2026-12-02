@@ -9,6 +9,7 @@ interface LegacyPlanDocument {
     status?: string;
     worktreeId?: string;
     worktreeBranch?: string;
+    worktreePath?: string;
     worktreeBaseBranch?: string;
     worktreeBaseCommit?: string;
     executionBaselineTree?: string;
@@ -58,6 +59,7 @@ export function parseRetainedPlanDocument(content: string): LegacyPlanDocument |
             planId: typeof attrs?.planId === "string" && isPlanId(attrs.planId) ? attrs.planId : undefined,
             worktreeId: typeof attrs?.worktreeId === "string" ? attrs.worktreeId : undefined,
             worktreeBranch: typeof attrs?.worktreeBranch === "string" ? attrs.worktreeBranch : undefined,
+            worktreePath: typeof attrs?.worktreePath === "string" ? attrs.worktreePath : undefined,
             worktreeBaseBranch: typeof attrs?.worktreeBaseBranch === "string" ? attrs.worktreeBaseBranch : undefined,
             worktreeBaseCommit: typeof attrs?.worktreeBaseCommit === "string" ? attrs.worktreeBaseCommit : undefined,
             executionBaselineTree:
@@ -109,6 +111,7 @@ interface RetainedControllerBinding {
         documentWorktreeId?: string | null;
         worktreeId?: string;
         worktreeBranch?: string;
+        worktreePath?: string;
         worktreeBaseCommit?: string;
     };
 }

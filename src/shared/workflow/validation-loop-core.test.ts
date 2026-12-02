@@ -564,7 +564,11 @@ for (const targetBranch of ["release/next", " origin/release/next ", undefined])
                     merge: "passed",
                 });
                 assertEquals(getCurrentValidationProgress(fixture.hostedSession)?.outcome, "verified");
-                assertEquals(await openPublication(fixture.projectRoot).attempt(fixture.worktree.id).load(), null);
+                assertEquals(
+                    await openPublication(fixture.projectRoot).attempt(fixture.worktree.id).load(),
+                    null,
+                    fixture.uiAPI.messages.join("\n"),
+                );
                 assertEquals(fixture.uiAPI.messages.join("\n").includes("could not finish adding"), false);
                 const expectedTarget = targetBranch ? "release/next" : "main";
                 assertEquals(

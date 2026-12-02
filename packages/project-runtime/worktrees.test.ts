@@ -297,6 +297,14 @@ worktreeBaseCommit: ${base}
         equal((await attempt.recover()).kind, "blocked");
         equal(await attempt.read(), null);
         await rm(join(plans, "duplicate.md"));
+        const conflicting = document.replace(
+            "---\n",
+            `---\nworktreePath: ${JSON.stringify(join(home, "different-missing-checkout"))}\n`,
+        );
+        await writeFile(join(plans, "legacy.md"), conflicting);
+        equal((await attempt.recover()).kind, "blocked");
+        equal(await attempt.read(), null);
+        equal(await readFile(join(plans, "legacy.md"), "utf8"), conflicting);
         await git(root, ["checkout", "-b", "diverged-base"]);
         await git(root, ["commit", "--allow-empty", "-m", "A base outside the attempt"]);
         const diverged = await git(root, ["rev-parse", "HEAD"]);
@@ -424,6 +432,110 @@ test("deliberate rescue rebinds a missing worktree to the verified replacement r
         ok(attachment.checkoutId);
         ok(attachment.checkoutId !== original.checkoutId);
         equal((await attempt.recover()).kind, "unchanged");
+    } finally {
+        await repository.cleanup();
+    }
+});
+
+for (const conflict of ["content", "checkout path"] as const) {
+    test(`a recorded branch with a conflicting Plan ${conflict} does not authorize reattachment`, async () => {
+        const repository = await openFixture();
+        try {
+            const { root, identity } = repository;
+            const attempt = openCheckoutWorktrees(identity).forAttempt("conflicting-rescue");
+            await mkdir(join(root, "docs", "plans"), { recursive: true });
+            await writeFile(
+                join(root, "docs", "plans", "rescue.md"),
+                `---\nplanId: ${planId}\nstatus: implemented\nworktreeId: conflicting-rescue\n---\n# Approved Plan\n`,
+            );
+            await git(root, ["add", "docs/plans/rescue.md"]);
+            await git(root, ["commit", "-m", "Save the approved Plan"]);
+            const worktree = await attempt.prepare({
+                planId,
+                planName: "rescue",
+                purpose: "execution",
+                targetBranch: "main",
+            });
+            await writeFile(
+                join(worktree.path, "docs", "plans", "rescue.md"),
+                conflict === "content"
+                    ? "---\nplanId: other-plan\nstatus: implemented\n---\n# Different Plan\n"
+                    : `---\nplanId: other-plan\nstatus: implemented\nworktreePath: ${join(root, "another-checkout")}\n---\n# Approved Plan\n`,
+            );
+            await git(worktree.path, ["add", "docs/plans/rescue.md"]);
+            await git(worktree.path, ["commit", "-m", "Save conflicting Plan"]);
+            const sourceCommit = await git(worktree.path, ["rev-parse", "HEAD"]);
+            await git(root, ["worktree", "remove", "--force", worktree.path]);
+
+            await rejects(
+                recoverDetachedCheckout(identity, {
+                    ...worktree,
+                    attemptId: worktree.id,
+                    planId,
+                    sourceRef: `refs/heads/${worktree.branch}`,
+                    sourceKind: "recorded",
+                }),
+                /does not prove this Plan attempt/,
+            );
+            await rejects(readFile(join(worktree.path, "docs", "plans", "rescue.md")), { code: "ENOENT" });
+            equal(await git(root, ["rev-parse", worktree.branch]), sourceCommit);
+        } finally {
+            await repository.cleanup();
+        }
+    });
+}
+
+test("conflicting retained controller evidence cannot be bypassed with an exact primary Plan pointer", async () => {
+    const repository = await openFixture();
+    try {
+        const { root, identity } = repository;
+        const attempt = openCheckoutWorktrees(identity).forAttempt("controller-conflict");
+        await mkdir(join(root, "docs", "plans"), { recursive: true });
+        await writeFile(
+            join(root, "docs", "plans", "rescue.md"),
+            `---\nplanId: ${planId}\nstatus: implemented\nworktreeId: controller-conflict\n---\n# Approved Plan\n`,
+        );
+        await git(root, ["add", "docs/plans/rescue.md"]);
+        await git(root, ["commit", "-m", "Save the approved Plan"]);
+        const worktree = await attempt.prepare({
+            planId,
+            planName: "rescue",
+            purpose: "execution",
+            targetBranch: "main",
+        });
+        await writeFile(
+            join(worktree.path, "docs", "plans", "rescue.md"),
+            "---\nplanId: stale-plan\nstatus: implemented\n---\n# Approved Plan\n",
+        );
+        await git(worktree.path, ["add", "docs/plans/rescue.md"]);
+        await git(worktree.path, ["commit", "-m", "Save the stale-ID Plan copy"]);
+        const sourceCommit = await git(worktree.path, ["rev-parse", "HEAD"]);
+        await git(root, ["worktree", "remove", "--force", worktree.path]);
+
+        const layout = resolveProjectRuntimeLayout(root, { context: identity });
+        await mkdir(layout.primary.controllerPlansDir, { recursive: true });
+        const controllerPath = join(layout.primary.controllerPlansDir, `${encodeURIComponent(planId)}.json`);
+        const request = {
+            ...worktree,
+            attemptId: worktree.id,
+            planId,
+            sourceRef: `refs/heads/${worktree.branch}`,
+            sourceKind: "recorded" as const,
+        };
+        for (const state of [
+            { worktreeId: "another-attempt" },
+            { documentWorktreeId: "another-attempt" },
+            { worktreePath: join(root, "another-checkout") },
+            { worktreeBranch: "worktree/other" },
+            { worktreeBaseCommit: sourceCommit },
+        ]) {
+            const bytes = JSON.stringify({ version: 1, planId, planName: worktree.planName, state });
+            await writeFile(controllerPath, bytes);
+            await rejects(recoverDetachedCheckout(identity, request), /does not prove this Plan attempt/);
+            equal(await readFile(controllerPath, "utf8"), bytes);
+        }
+        await rejects(readFile(join(worktree.path, "docs", "plans", "rescue.md")), { code: "ENOENT" });
+        equal(await git(root, ["rev-parse", worktree.branch]), sourceCommit);
     } finally {
         await repository.cleanup();
     }
