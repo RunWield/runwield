@@ -1,3 +1,4 @@
+import type { SequenceChildInput, SequenceReviewDecision, SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { join, resolve } from "node:path";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
@@ -55,7 +56,6 @@ import {
     applySharedPlanReviewDecision,
     resumeRetainedReviewWrite,
     StaleRetainedReviewWriteError,
-    type SharedPlanReviewDecision,
 } from "./review.ts";
 import { withOrderedTransitionResources } from "./transitions.ts";
 import { preparePlanReviewDocument } from "./review-snapshots.ts";
@@ -64,8 +64,6 @@ import {
     prepareSequenceReview,
     snapshotSequenceReview,
     validateSequenceReviewDecision,
-    type SequenceChildInput,
-    type SequenceReviewDecision,
 } from "./sequence-review.ts";
 
 interface PlanReviewPreparation {

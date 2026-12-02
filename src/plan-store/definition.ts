@@ -1,3 +1,6 @@
+import { PLAN_DEFINITION_FIELDS } from "@runwield/plans/format";
+import type { PlanDefinitionChanges } from "@runwield/plans/format";
+import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import {
@@ -13,32 +16,6 @@ import { updatePlanFrontMatter } from "../plan-store.ts";
 import { updatePackageWorkflowMetadata } from "./workflows.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 
-const definitionFields = [
-    "classification",
-    "type",
-    "summary",
-    "title",
-    "workKind",
-    "complexity",
-    "affectedPaths",
-    "executionAgent",
-    "collaborationRecommendation",
-    "frontend",
-    "devServerCommand",
-    "devServerUrl",
-    "devServerHmr",
-    "tickets",
-    "supersedes",
-    "parentPlan",
-    "dependencies",
-    "order",
-    "origin",
-    "targetBranch",
-    "deliveryBranch",
-    "epicBaseCommit",
-] as const;
-
-export type PlanDefinitionChanges = Partial<Pick<PlanFrontMatter, (typeof definitionFields)[number]>>;
 export interface PlanWritePrecondition {
     expectedRevision: string;
     expectedControllerRevision?: number;
@@ -53,7 +30,7 @@ export async function savePlanDefinition(
     precondition: PlanWritePrecondition,
 ) {
     for (const field of Object.keys(changes))
-        if (!definitionFields.some((allowed) => allowed === field))
+        if (!PLAN_DEFINITION_FIELDS.some((allowed) => allowed === field))
             throw new Error(`Plan definition cannot change protected field: ${field}`);
     if (managedPlanStoreActive())
         return await saveManagedDefinition(
@@ -120,11 +97,6 @@ export async function recordPlanDeviation(
     );
 }
 
-export interface PlanHumanReviewMetadata {
-    humanReviewMode: PlanFrontMatter["humanReviewMode"];
-    humanReviewDecision: PlanFrontMatter["humanReviewDecision"];
-    humanReviewedAt: string | null;
-}
 /** Record the Code Review outcome without exposing an arbitrary metadata transition. */
 export async function recordPlanHumanReview(
     cwd: string,

@@ -1,5 +1,5 @@
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
-import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
+import { ProjectStoreClient, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -21,7 +21,6 @@ import {
     readRecordingPublication,
     planDocumentsForCheckout,
 } from "../../plan-store/index.ts";
-import { ProjectStoreClient } from "./project-store-client.ts";
 import { runValidationAttempt } from "../workflow/validation-supervisor.ts";
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";

@@ -1,3 +1,4 @@
+import type { PlanResource } from "@runwield/plans/project-plan-catalog";
 import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
@@ -26,7 +27,7 @@ import {
     projectPlanDocumentFields,
     projectPlanFiles,
 } from "@runwield/plans/project-plan-files";
-import { editBoundLocalPlanBody, type PlanResource } from "../plan-store.ts";
+import { editBoundLocalPlanBody } from "../plan-store.ts";
 export { editBoundLocalPlanBody } from "../plan-store.ts";
 import { createSavedPlan, reviseSavedPlan, withLocalProjectAction, withLocalPlanWorkflow } from "./access.ts";
 import { canonicalizeStoredPlanName, hashPlanBody, planArtifactReference } from "@runwield/plans/format";

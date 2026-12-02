@@ -1,3 +1,4 @@
+import type { PlanListEntry } from "@runwield/plans/project-plan-catalog";
 import { StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
 import { join } from "node:path";
 import { mergeFrontMatterText } from "@runwield/plans/format";
@@ -6,7 +7,6 @@ import {
     listPlans as listLocalPlans,
     loadPlanStrict as loadLocalPlanStrict,
     inspectPlanStrict as inspectLocalPlanStrict,
-    type PlanListEntry,
 } from "../plan-store.ts";
 import { managedPlanStoreActive, readManagedPlan, listManagedPlans } from "./managed.ts";
 import { inspectLocalHomeStore } from "./access.ts";

@@ -1,3 +1,4 @@
+import type { WorkRecordAccessMode } from "@runwield/plans/work-records";
 import type { TextContent } from "@earendil-works/pi-ai/compat";
 import type { createSetSessionNameTool } from "../../../tools/set-session-name.ts";
 import type { createBackgroundTaskTool } from "../../../tools/background-task.ts";
@@ -44,8 +45,6 @@ import {
 import { createReviewDiffTool } from "../../workflow/review-diff-tool.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../../mcp/integration-fixture.ts";
-
-import type { WorkRecordAccessMode } from "../../work-records/search.ts";
 
 interface WorkRecordAccessDetails {
     accessMode: WorkRecordAccessMode;

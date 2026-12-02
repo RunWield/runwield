@@ -3,7 +3,7 @@ import type {
     ExecutionRecoveryEvidence,
     ExecutionRecoveryRequest,
     RecoveryExecutionRecord,
-} from "@runwield/plans/project-store-wire";
+} from "@runwield/plans/execution";
 import { projects } from "@runwield/projects";
 import { readFile, readdir, lstat, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";

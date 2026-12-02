@@ -1,3 +1,4 @@
+import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
 import { preparePlanInPlacePublication } from "../../plan-store/index.ts";
 import { preparePlanGeneratedArtifacts } from "../../plan-store/index.ts";
@@ -54,7 +55,6 @@ import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/own
 import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
 import { shouldContinueParentEpicAfterValidation } from "./validation-scope.ts";
 import type {
-    HumanReviewMetadata,
     PhaseContext,
     PublicationOutcome,
     ValidationLoopArgs,
@@ -269,7 +269,7 @@ async function prepareEpicChildManualQaArtifact(
 export async function runPublicationPhase(
     args: ValidationLoopArgs,
     context: PhaseContext,
-    humanReviewMetadata: HumanReviewMetadata,
+    humanReviewMetadata: PlanHumanReviewMetadata,
 ): Promise<PublicationOutcome> {
     for (let attempt = 1; ; attempt += 1) {
         try {
@@ -338,7 +338,7 @@ export async function runPublicationPhase(
 async function runLockedPublicationPhase(
     args: ValidationLoopArgs,
     context: PhaseContext,
-    humanReviewMetadata: HumanReviewMetadata,
+    humanReviewMetadata: PlanHumanReviewMetadata,
 ): Promise<PublicationOutcome> {
     if (context.nonGitInPlace || !context.worktreeBranch) {
         const manualQa = await prepareEpicChildManualQaArtifact(

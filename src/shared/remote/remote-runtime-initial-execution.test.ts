@@ -21,9 +21,8 @@ import {
     prepareDelivery,
     prepareDeliveryProject,
 } from "./remote-runtime-workflows-fixture.ts";
-import { ProjectStoreClient } from "./project-store-client.ts";
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
-import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
+import { ProjectStoreClient, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 
 for (const planSource of ["managed-owner", "retained-checkout"] as const) {
     for (const agentName of ["planner", "router"]) {

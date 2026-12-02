@@ -8,7 +8,7 @@ import {
     type LoadedPlanPackage,
 } from "./package-storage.ts";
 import { currentExecutionRecoveryObservation, projectPlanFiles } from "./project-plan-files.ts";
-import type { ExecutionRecreation } from "./project-store-wire.ts";
+import type { ExecutionRecreation } from "./execution.ts";
 import { StalePlanWriteError } from "./store-errors.ts";
 
 interface ManagedExecutionReplacement extends ExecutionRecreation {

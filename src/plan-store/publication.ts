@@ -1,3 +1,4 @@
+import type { PublicationOwnerClaim } from "@runwield/plans/publication-copies";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 import { decodePackageMarkdown } from "@runwield/plans/format";
@@ -714,10 +715,6 @@ export async function preparePackageCopyRetirement(
 }
 
 /** Refuse an inapplicable package reference before publication can change Git. */
-export type PublicationOwnerClaim = Pick<
-    PublicationAttempt,
-    "planName" | "planId" | "attemptId" | "packageInput" | "validatedCommit" | "publishedCommit" | "targetBranch"
->;
 export async function assertPackagePublicationOwner(attempt: PublicationOwnerClaim): Promise<void> {
     if (!attempt.packageInput) return;
     if (managedPlanStoreActive()) return await assertManagedPublicationOwner(attempt);

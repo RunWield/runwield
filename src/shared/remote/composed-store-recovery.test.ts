@@ -1,7 +1,11 @@
 import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
 import { test } from "node:test";
-import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
-import type { ProjectStoreReply } from "../../plan-store/index.ts";
+import {
+    type ProjectStoreBinding,
+    ProjectStoreClient,
+    type ProjectStoreReply,
+    type ProjectStoreRequest,
+} from "@runwield/plans/project-store-wire";
 import type { ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
 import type { PlanHistory } from "@runwield/plans/history";
 import { deepEqual, equal, notEqual, ok, rejects } from "node:assert/strict";
@@ -15,8 +19,6 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 import { git } from "../git-test-fixture.ts";
 import { serveHttp } from "../http-server.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { ProjectStoreClient } from "./project-store-client.ts";
-import type { ProjectStoreRequest } from "./project-store-protocol.ts";
 import { tree } from "../testing/plan-package-fixture.ts";
 import { readWorktreeRegistryAtPath, type WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import type { RecoveryJournal } from "../workflow/execution-recovery-proof.ts";

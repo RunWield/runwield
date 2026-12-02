@@ -1,3 +1,4 @@
+import type { PlanReviewPresentation } from "@runwield/plans/lifecycle";
 import { currentManagedPlanSelection } from "@runwield/plans/managed-plan-scope";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
@@ -104,15 +105,6 @@ export async function assertReadablePlanResource(root: string, resource: PlanRes
 }
 
 /** Present a coherent selected review document without exposing package metadata or bytes. */
-export interface PlanReviewPresentation {
-    planId: string;
-    plan: string;
-    planName: string;
-    frontmatter: import("@runwield/plans").PlanFrontMatter;
-    classification: import("@runwield/plans").PlanFrontMatter["classification"];
-    documentRevision: string;
-    linkedFiles: Record<string, string>;
-}
 export async function readPlanReviewPresentation(planId?: string): Promise<PlanReviewPresentation | undefined> {
     planId ||= currentPackageSelection()?.planId || currentManagedPlanSelection()?.planId;
     if (managedPlanStoreActive() && planId) return await readManagedReviewPresentation(planId);

@@ -1,9 +1,9 @@
+import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import { plans } from "@runwield/plans";
 import type { WorkflowProgress } from "@runwield/workflow";
 import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
-import type { PlanReadAvailability } from "../../../plan-store/index.ts";
 import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
 import type { ValidationCheckpointPhase } from "@runwield/plans/controller-state";
 import { getRunWieldSessionDir } from "../../../shared/session/root-session.ts";

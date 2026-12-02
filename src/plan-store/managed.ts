@@ -52,8 +52,18 @@ import {
     ProjectStorePreconditionError,
     PlanPushServerMismatchError,
     PlanUnshareAlreadyDeletedError,
+} from "@runwield/plans/store-errors";
+import {
+    ProjectStoreClient,
+    ProjectStoreRequestRefusedError,
+    parseHistoryList,
+    parseMilestoneDocuments,
     sameProjectStoreBinding,
+    validateProjectStoreRequest,
+    type ProjectStoreCommand,
+    type ProjectStoreReply,
 } from "@runwield/plans/project-store-wire";
+import type { PlanExecutionReservation, PlanWorkflowAttempt } from "@runwield/plans/execution";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects, type ProjectIdentity } from "@runwield/projects";
 /** Connection selection and durable requests stay inside the public Plan owner. */
@@ -61,12 +71,6 @@ import { randomUUID } from "node:crypto";
 import { join, relative, isAbsolute } from "node:path";
 import { mountedPersonalGlobalRoot, personalGlobalRoot } from "../shared/remote/personal-resources.ts";
 import { readFile } from "node:fs/promises";
-import { ProjectStoreClient, ProjectStoreRequestRefusedError } from "../shared/remote/project-store-client.ts";
-import {
-    parseHistoryList,
-    parseMilestoneDocuments,
-    validateProjectStoreRequest,
-} from "../shared/remote/project-store-protocol.ts";
 import {
     operationDigest,
     operationHash,
@@ -76,9 +80,7 @@ import {
     type SequenceReviewResult,
     type SharedPlanReviewActionResult,
 } from "@runwield/plans/operation-receipts";
-import type { ProjectStoreCommand, ProjectStoreReply, ProjectStoreWorkflowAttempt } from "./project-service.ts";
 import type { ManagedExecutionRecreationContext } from "./recovery.ts";
-import type { PlanExecutionReservation } from "./workflows.ts";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import type { UnsharePlanConfirmation, UnsharePlanOptions, UnsharePlanResult } from "@runwield/plans/sharing";
 import type { WorkflowIdentity } from "@runwield/plans/retained-checkout";
@@ -345,7 +347,7 @@ export async function readManagedExecution(cwd: string, planId: string, mode: "a
 export async function inspectManagedWorkflowAttempts(
     cwd: string,
     planIds: readonly PlanId[],
-): Promise<ProjectStoreWorkflowAttempt[]> {
+): Promise<PlanWorkflowAttempt[]> {
     if (!planIds.length) return [];
     const owner = await client(cwd);
     if (!owner) return [];
@@ -358,7 +360,7 @@ export async function inspectManagedWorkflowAttempts(
         if (!(error instanceof ProjectStoreRequestRefusedError) || error.status !== 400) throw error;
     }
     const active = new Set((await listManagedPlans(cwd, true)).map((item) => item.attrs.planId));
-    const attempts: ProjectStoreWorkflowAttempt[] = [];
+    const attempts: PlanWorkflowAttempt[] = [];
     for (const planId of planIds) {
         const retained = await readManagedRetainedExecution(cwd, planId);
         if (retained?.planId === planId && !retained.cleanupComplete && !retained.abandonmentComplete) {
@@ -522,7 +524,7 @@ export async function saveManagedValidationCheckpoint(
 export async function saveManagedDefinition(
     cwd: string,
     name: string,
-    changes: import("./definition.ts").PlanDefinitionChanges,
+    changes: import("@runwield/plans/format").PlanDefinitionChanges,
     expectedRevision: string,
     planId?: string,
 ) {
@@ -542,7 +544,9 @@ export async function saveManagedDefinition(
     });
 }
 
-export async function assertManagedPublicationOwner(claim: import("./publication.ts").PublicationOwnerClaim) {
+export async function assertManagedPublicationOwner(
+    claim: import("@runwield/plans/publication-copies").PublicationOwnerClaim,
+) {
     await (
         await client(managedExecutionRoot(), true)
     ).execute({
@@ -627,7 +631,7 @@ export async function readManagedRecordingContext(
     planName: string,
     automatic: boolean,
     pendingPublication = false,
-): Promise<import("./recording.ts").PlanRecordingContext | undefined> {
+): Promise<import("@runwield/plans/work-records").PlanRecordingContext | undefined> {
     return await withManagedProjectConnection(async () => {
         const cwd = managedExecutionRoot();
         const plan = await readManagedPlan(cwd, planName);
@@ -643,8 +647,8 @@ export async function readManagedRecordingContext(
 }
 function mountedRecordingSource(
     cwd: string,
-    source: import("../shared/work-records/generation.ts").WorkRecordSource,
-): import("../shared/work-records/generation.ts").WorkRecordSource {
+    source: import("@runwield/plans/work-records").WorkRecordSource,
+): import("@runwield/plans/work-records").WorkRecordSource {
     return {
         ...source,
         path: managedLocator(cwd, source.path),
@@ -655,7 +659,7 @@ export async function readManagedDeliverySources(
     cwd: string,
     reference: import("@runwield/plans/publication-copies").PackagePublicationReference,
     confirmed: boolean,
-): Promise<import("./published-source.ts").PublishedDeliverySources> {
+): Promise<import("@runwield/plans/work-records").PublishedDeliverySources> {
     const result = (
         await (
             await client(cwd, true)
@@ -671,7 +675,7 @@ export async function readManagedDeliverySources(
 }
 export async function generateManagedPreparedRecord(
     cwd: string,
-    source: import("../shared/work-records/generation.ts").WorkRecordSource,
+    source: import("@runwield/plans/work-records").WorkRecordSource,
     attemptId: string,
     options: import("../shared/work-records/generation.ts").WorkRecordGenerationOptions,
     reference: import("@runwield/plans/publication-copies").PackagePublicationReference,
@@ -764,7 +768,7 @@ export async function searchManagedWorkRecords(
     cwd: string,
     query: string,
     options: import("../shared/work-records/search.ts").WorkRecordSearchOptions,
-): Promise<import("../shared/work-records/search.ts").WorkRecordSearchResult> {
+): Promise<import("@runwield/plans/work-records").WorkRecordSearchResult> {
     const accessMode = options.includeAll ? "all" : options.accessMode || "current";
     const owner = await client(cwd);
     if (!owner) return { query, accessMode, records: [], staleRecordIds: [], bootstrapped: false, rebuild: null };
@@ -941,7 +945,7 @@ export async function readManagedReviewPresentation(planId: string) {
 export async function recordManagedHumanReview(
     cwd: string,
     name: string,
-    metadata: import("./definition.ts").PlanHumanReviewMetadata,
+    metadata: import("@runwield/plans/lifecycle").PlanHumanReviewMetadata,
 ): Promise<void> {
     return await withManagedProjectConnection(async () => {
         const selected = await selectManagedPlan(cwd, name);
@@ -1138,7 +1142,7 @@ export async function writeManagedRetainedController(
     cwd: string,
     identity: WorkflowIdentity,
     updates: import("@runwield/plans/controller-state").WorkflowControllerState,
-    options: import("./controllers.ts").ControllerWriteOptions,
+    options: import("@runwield/plans/controller-state").ControllerWriteOptions,
 ): Promise<import("@runwield/plans/controller-state").ControllerRecord> {
     return await withManagedProjectConnection(async () => {
         const selected = currentManagedRetainedExecution();
@@ -1309,7 +1313,7 @@ export async function settleRetainedExecutionRecording(cwd: string, attempt: Pub
 export async function authorManagedChildren(
     cwd: string,
     parentName: string,
-    children: import("../plan-store.ts").ChildFeaturePlanDescriptor[],
+    children: import("@runwield/plans/authoring").ChildFeaturePlanDescriptor[],
     options: import("../plan-store.ts").PlanWriteOptions,
     finalize: boolean,
 ): Promise<SavedChildFeaturePlan[]> {
@@ -1358,7 +1362,7 @@ export async function snapshotManagedSequence(cwd: string, name: string, planId?
 export async function prepareManagedSequence(
     cwd: string,
     name: string,
-    inputs?: import("./sequence-review.ts").SequenceChildInput[],
+    inputs?: import("@runwield/plans/lifecycle").SequenceChildInput[],
 ) {
     return await withManagedProjectConnection(async () => {
         const current = currentManagedPlanSelection();
@@ -1491,7 +1495,7 @@ export async function recordManagedDeviation(
     });
 }
 
-export async function shareManagedPlan(cwd: string, options: import("./collaboration/sharing.ts").PlanShareIntent) {
+export async function shareManagedPlan(cwd: string, options: import("@runwield/plans/sharing").PlanShareIntent) {
     return await withManagedProjectConnection(async () => {
         const { owner, checkout } = await clientAccess(cwd, true);
         const { assertOwnedPlanShareResult, resolveActivePlanName } = await import("./collaboration/sharing.ts");
@@ -1566,7 +1570,7 @@ export async function shareManagedPlan(cwd: string, options: import("./collabora
 }
 export async function pushManagedPlan(
     cwd: string,
-    intent: import("./collaboration/push.ts").PlanPushIntent,
+    intent: import("@runwield/plans/collaboration-push").PlanPushIntent,
 ): Promise<PushedPlanRevision> {
     return await withManagedProjectConnection(async () => {
         const { owner, checkout } = await clientAccess(cwd, true);
@@ -1677,7 +1681,7 @@ export async function pushManagedPlan(
 }
 export async function pullManagedPlan(
     cwd: string,
-    intent: import("./collaboration/pull.ts").PlanPullIntent,
+    intent: import("@runwield/plans/collaboration-pull").PlanPullIntent,
     expectedPlanId?: PlanId,
 ): Promise<import("./collaboration/pull.ts").OwnedPlanPullResult> {
     return await withManagedProjectConnection(async () => {
@@ -1980,7 +1984,7 @@ export async function reopenManagedPlanReview(
 export async function recoverManagedExecution(
     cwd: string,
     name: string,
-    action: Exclude<import("./project-service.ts").ProjectStoreRecoveryAction["action"], "recreate">,
+    action: Exclude<import("@runwield/plans/project-store-wire").ProjectStoreRecoveryAction["action"], "recreate">,
     expectedRevision?: string,
     attemptId?: string,
     controllerRevision?: number,
@@ -2046,7 +2050,7 @@ export async function writeManagedRelatedController(
     cwd: string,
     member: WorkflowIdentity,
     updates: import("@runwield/plans/controller-state").WorkflowControllerState,
-    options: import("./controllers.ts").ControllerWriteOptions,
+    options: import("@runwield/plans/controller-state").ControllerWriteOptions,
 ) {
     return await withManagedProjectConnection(async () => {
         const selected = currentManagedRetainedExecution();
@@ -2146,7 +2150,10 @@ export async function importManagedPlans(cwd: string, selection: string, options
     });
 }
 
-export async function inspectManagedOwner(cwd: string, repair: boolean): Promise<import("./doctor.ts").DoctorIssue[]> {
+export async function inspectManagedOwner(
+    cwd: string,
+    repair: boolean,
+): Promise<import("@runwield/plans/maintenance").DoctorIssue[]> {
     const owner = repair ? await client(cwd, true) : await client(cwd);
     if (!owner) return [];
     if (repair) {
@@ -2258,7 +2265,7 @@ export function requestManagedRetention(
 export function requestManagedRetention(
     cwd: string,
     command: ConfirmRetentionCommand,
-): Promise<import("./retention.ts").PruneResult>;
+): Promise<import("@runwield/plans/maintenance").PruneResult>;
 export async function requestManagedRetention(cwd: string, command: PreviewRetentionCommand | ConfirmRetentionCommand) {
     const owner = command.kind === "preview-retention" ? await client(cwd) : await client(cwd, true);
     if (!owner) {

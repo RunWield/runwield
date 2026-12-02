@@ -1,3 +1,4 @@
+import type { RetentionKind } from "@runwield/plans/maintenance";
 import {
     assertManagedProjectConnection,
     managedPersonalStoreActive,
@@ -12,7 +13,7 @@ import { checkedProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { openNativeFileLock } from "../shared/native-file-lock.ts";
 import { ensurePrivateDir, writeJsonAtomically } from "../shared/private-json-file.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { confirmRetention, type RetentionKind } from "./retention.ts";
+import { confirmRetention } from "./retention.ts";
 
 export interface ApprovedPrune {
     token: string;

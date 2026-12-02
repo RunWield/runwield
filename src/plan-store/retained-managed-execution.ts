@@ -1,3 +1,4 @@
+import type { RetainedCleanupRequest, RetainedControllerCheckpoint } from "@runwield/plans/managed-retained-execution";
 import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 /** Retained execution ownership is separate from canonical Plan catalog membership. */
 import { projects, type HomeProjectOwner } from "@runwield/projects";
@@ -268,14 +269,6 @@ async function inspectRetainedExecutions(
     return matches;
 }
 
-export interface RetainedControllerCheckpoint {
-    operationId: string;
-    planId: string;
-    attemptId: string;
-    expectedRevision: string;
-    updates: import("@runwield/plans/controller-state").WorkflowControllerState;
-    options: import("./controllers.ts").ControllerWriteOptions;
-}
 /** A retained execution writes only its admitted laptop controller under a native owner lock. */
 export async function checkpointRetainedManagedExecution(
     owner: HomeProjectOwner,
@@ -485,12 +478,6 @@ export async function checkpointRetainedManagedExecution(
     }
 }
 
-export interface RetainedCleanupRequest {
-    operationId: string;
-    planId: string;
-    attemptId: string;
-    expectedRevision: string;
-}
 /** Retire an original attempt only after the trusted host confirms both delivery and Git cleanup. */
 export async function settleRetainedManagedCleanup(
     owner: HomeProjectOwner,
@@ -546,7 +533,7 @@ export async function settleRetainedManagedCleanup(
 
 interface RetainedAbandonment {
     planId: string;
-    proof: import("@runwield/plans/project-store-wire").ExecutionRecoveryEvidence;
+    proof: import("@runwield/plans/execution").ExecutionRecoveryEvidence;
 }
 export async function settleRetainedManagedAbandonment(
     owner: HomeProjectOwner,

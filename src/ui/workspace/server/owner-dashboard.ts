@@ -1,7 +1,7 @@
+import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
 import type { ProjectId, ProjectRegistry, RegisteredProject } from "@runwield/projects";
 import { plans as planDomain, type PlanId } from "@runwield/plans";
 import { publicationPhaseAtLeast } from "@runwield/workflow/publication";
-import type { PlanReadAvailability } from "../../../plan-store/index.ts";
 import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
 /** @module ui/workspace/server/owner-dashboard */
 

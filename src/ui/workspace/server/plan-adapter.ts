@@ -1,9 +1,9 @@
+import type { PlanResource } from "@runwield/plans/project-plan-catalog";
 import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { plans } from "@runwield/plans";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import type { WorkRecordMnemotecaPort } from "../../../shared/work-records/mnemoteca-port.ts";
 import type { PlanActionName } from "../../../shared/workflow/plan-actions.ts";
-import { type PlanResource } from "../../../plan-store/index.ts";
 import { loadPlanDetail as readPlanDetail } from "../../../plan-store/index.ts";
 import { capturePlanReadContext } from "../../../plan-store/index.ts";
 

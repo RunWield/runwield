@@ -1,3 +1,4 @@
+import type { LegacySharePreferences, PlanShareIntent } from "@runwield/plans/sharing";
 import { plans, type PlanId } from "@runwield/plans";
 import { normalizePlanServerUrl } from "@runwield/plans/format";
 import { MAINTAINER_SCOPE, parseCollaborationUrl, REVIEWER_SCOPE } from "@runwield/plans/plan-server";
@@ -15,23 +16,12 @@ import { collaborationPlanLocation, prepareCollaborationPlan } from "./operation
 import { assertOwnedPlanPullResult, bindPlanPull, type OwnedPlanPullResult } from "./pull.ts";
 import { assertOwnedPlanPushResult, bindPlanPush } from "./push.ts";
 import { bindPlanUnshare } from "./unshare.ts";
-import {
-    assertShareServerMatches,
-    sharePreparedPlan,
-    type PlanSharePreferences,
-    type SharedPlanReviewLink,
-} from "./share.ts";
-
-type LegacySharePreferences = Pick<PlanSharePreferences, "planServer" | "projectSecrets" | "allowExisting">;
+import { assertShareServerMatches, sharePreparedPlan, type SharedPlanReviewLink } from "./share.ts";
 
 export interface SharePlanForReviewOptions extends LegacySharePreferences {
     target: string;
     cwd?: string;
 }
-
-export type PlanShareIntent =
-    | (LegacySharePreferences & { target: string; planId?: never })
-    | { target?: never; planId: PlanId; planServer?: string };
 
 /** Open sharing against an admitted Project. */
 export function openPlanSharing({ projectId }: OpenPlanSharingOptions): PlanSharing {

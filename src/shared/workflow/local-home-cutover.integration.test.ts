@@ -3,7 +3,7 @@ import { deepEqual, equal, notEqual, ok, rejects } from "node:assert/strict";
 import { plans } from "@runwield/plans";
 import { projects } from "@runwield/projects";
 import { LaptopProjectStoreService } from "../remote/project-store-service.ts";
-import { ProjectStoreClient } from "../remote/project-store-client.ts";
+import { ProjectStoreClient } from "@runwield/plans/project-store-wire";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";

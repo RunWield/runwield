@@ -1,3 +1,5 @@
+import type { PlanListEntry } from "@runwield/plans/project-plan-catalog";
+import type { PlanPushIntent, PlanPushTargetOptions } from "@runwield/plans/collaboration-push";
 /** Publish a shared Plan revision under its Project owner. */
 import { plans, type PlanId } from "@runwield/plans";
 import { projects } from "@runwield/projects";
@@ -16,10 +18,9 @@ import {
     redactSecrets,
     REVIEWER_SCOPE,
 } from "@runwield/plans/plan-server";
-import { PlanPushServerMismatchError } from "@runwield/plans/project-store-wire";
+import { PlanPushServerMismatchError } from "@runwield/plans/store-errors";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { CLI_BIN, getCwd } from "../../constants.ts";
-import type { PlanListEntry } from "../../plan-store.ts";
 import {
     getGlobalSecretStoreLocation,
     getProjectSecretStoreLocation,
@@ -31,16 +32,9 @@ import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/proj
 import { listPlans, listPlanResources } from "../queries.ts";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
 
-export interface PushPlanRevisionOptions {
+export interface PushPlanRevisionOptions extends PlanPushTargetOptions {
     cwd?: string;
-    target: string;
-    planServer?: string;
-    projectSecrets?: boolean;
 }
-
-export type PlanPushIntent =
-    | (Omit<PushPlanRevisionOptions, "cwd"> & { planId?: never })
-    | { planId: PlanId; target?: never; planServer?: never; projectSecrets?: never };
 
 async function secretPaths(cwd: string, projectSecrets: boolean) {
     const globalLocation = getGlobalSecretStoreLocation();

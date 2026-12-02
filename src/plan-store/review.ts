@@ -1,3 +1,4 @@
+import type { SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { IndividualReviewSource, SharedPlanReviewEvidence } from "@runwield/plans/live-review";
 import { managedPlanStoreActive, applyManagedReview } from "./managed.ts";
@@ -45,13 +46,7 @@ import { controllerStatesEqual, readControllerRecord, writeControllerState } fro
 import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
 import { resolveWorkflowPlanLocation } from "./index.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { PlanApprovalAction, PlanReviewContent, PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
-
-export interface SharedPlanReviewDecision extends PlanReviewContent {
-    approved?: boolean;
-    conversationTurn?: boolean;
-    approvalAction?: PlanApprovalAction;
-}
+import type { PlanApprovalAction, PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 
 export interface SharedPlanReviewActionOptions extends IndividualReviewSource {
     packageSelection?: PlanAccess;

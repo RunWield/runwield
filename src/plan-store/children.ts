@@ -1,3 +1,4 @@
+import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
@@ -15,12 +16,7 @@ import {
     isEpicPlan,
     isProjectPlan,
 } from "@runwield/plans/format";
-import {
-    loadPlan,
-    resolveChildPlanNames,
-    type ChildFeaturePlanDescriptor,
-    type PlanWriteOptions,
-} from "../plan-store.ts";
+import { loadPlan, resolveChildPlanNames, type PlanWriteOptions } from "../plan-store.ts";
 import { authoredPackageDefinition } from "@runwield/plans/project-plan-authoring";
 import { withLocalProjectAction } from "./access.ts";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";

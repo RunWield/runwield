@@ -1,3 +1,4 @@
+import type { WorkRecordIndexFailure, WorkRecordIndexRebuildResult } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
 import { readLocalHomeStore, workRecordsForCheckout } from "../../plan-store/index.ts";
 import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
@@ -28,20 +29,6 @@ export interface WorkRecordIndexSyncResult {
     action: "added" | "updated";
     recordId: string;
     documentId?: number;
-}
-
-export interface WorkRecordIndexFailure {
-    recordId: string;
-    path: string;
-    error: string;
-}
-
-export interface WorkRecordIndexRebuildResult {
-    collection: string;
-    total: number;
-    added: number;
-    failed: number;
-    failures: WorkRecordIndexFailure[];
 }
 
 const LOCATOR_PREFIX = "work-record:";

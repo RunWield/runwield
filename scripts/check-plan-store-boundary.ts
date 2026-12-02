@@ -52,7 +52,6 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/retention.ts": ["withWorkRecordMutation"],
     "src/plan-store/work-record-readers.ts": ["workRecordOwnerLayout"],
     "src/shared/publication-lifecycle.test.ts": ["withWorkRecordOwner"],
-    "src/shared/remote/project-store-protocol.ts": ["validateWorkRecordCreation"],
     "src/shared/work-records/generation.ts": ["currentWorkRecordOwner", "workRecordFiles"],
     "src/shared/work-records/import.ts": [
         "currentWorkRecordOwner",
@@ -167,6 +166,51 @@ const managedExecutionAdoption = "packages/plans/managed-execution-adoption.ts";
 const executionRecovery = "packages/plans/execution-recovery.ts";
 const projectPlanFiles = "packages/plans/project-plan-files.ts";
 const projectStoreService = "src/plan-store/project-service.ts";
+type NamedTypeImports = Readonly<Record<string, readonly string[]>>;
+const ownerTypeImports: Readonly<Record<string, NamedTypeImports>> = {
+    "packages/plans/project-plan-catalog.ts": {
+        "packages/plans/checkout-controller.ts": ["PendingControllerRepair"],
+    },
+    "packages/plans/project-store/messages.ts": {
+        "packages/plans/collaboration-operation-receipts.ts": [
+            "CollaborationIntent",
+            "CollaborationOperationResult",
+            "LegacyUnshareRecovery",
+        ],
+        [managedRetainedExecution]: [
+            "RetainedCleanupRequest",
+            "RetainedControllerCheckpoint",
+            "RetainedFamilyCheckpoint",
+            "RetainedFamilyRequest",
+            "RetainedManagedExecution",
+            "RetainedRecordingContext",
+        ],
+        "packages/plans/live-review.ts": ["SequenceReviewDocument"],
+        "packages/plans/operation-receipts.ts": [
+            "OperationOutcome",
+            "SavedChildFeaturePlan",
+            "SequenceReviewResult",
+            "SharedPlanReviewActionResult",
+        ],
+        [packageStorage]: ["PlanImportCommitted", "PlanImportOptions"],
+        [projectPlanDocuments]: ["PlanDocumentView", "PreparedPlanDocumentEdit"],
+    },
+    "src/plan-store/retained-family.ts": {
+        [managedRetainedExecution]: ["RetainedFamilyCheckpoint", "RetainedFamilyIdentity", "RetainedFamilyRequest"],
+    },
+    "src/plan-store/retained-managed-execution.ts": {
+        [managedRetainedExecution]: ["RetainedCleanupRequest", "RetainedControllerCheckpoint"],
+    },
+    "src/plan-store/retained-recording.ts": {
+        [managedRetainedExecution]: ["RetainedRecordingContext"],
+    },
+    "src/shared/remote/entry.ts": {
+        [managedRetainedExecution]: ["RetainedFamilyIdentity", "RetainedManagedExecution"],
+    },
+    "src/shared/remote/project-store-launch.ts": {
+        [managedRetainedExecution]: ["RetainedFamilyIdentity", "RetainedManagedExecution"],
+    },
+};
 const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     [projectStoreService]: ["projectPlanAuthoring"],
     "src/plan-store/access.ts": ["canonicalPlanAuthoring", "saveCanonicalPlan", "CanonicalPlanWrite"],
@@ -654,6 +698,19 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             resolved || path.startsWith(".") || isAbsolute(path)
                 ? relativeName(resolved ?? resolve(dirname(absolute), path))
                 : "";
+        const ownerTypes = ownerTypeImports[file]?.[target];
+        const allowedOwnerType = ownerTypes !== undefined && isAllowedNamedTypeImport(node, ownerTypes);
+        if (
+            (target === "packages/plans/project-store-wire.ts" || target.startsWith("packages/plans/project-store/")) &&
+            (file.startsWith("src/cmd/") || file.startsWith("src/ui/")) &&
+            !isTestCaller(file)
+        ) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "CLI and UI code must use Plan operations and domain types through their owners.",
+            });
+        }
         if (file.startsWith("packages/plans/") && target.startsWith("src/") && !isTestCaller(file))
             violations.push({
                 file,
@@ -702,6 +759,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         }
         if (target === managedRetainedExecution) {
             const allowed =
+                allowedOwnerType ||
                 isAllowedNamedImport(node, managedRetainedExecutionImports[file]) ||
                 (managedRetainedExecutionTypeConsumers.has(file) &&
                     isAllowedNamedTypeImport(node, ["RetainedManagedExecution"]));
@@ -737,7 +795,11 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             });
             return;
         }
-        if (target === projectPlanDocuments && !isAllowedNamedImport(node, planDocumentImports[file])) {
+        if (
+            target === projectPlanDocuments &&
+            !isAllowedNamedImport(node, planDocumentImports[file]) &&
+            !allowedOwnerType
+        ) {
             violations.push({
                 file,
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
@@ -811,6 +873,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 (target === liveReviewTransport || target === liveReviewEvidence) &&
                 isLiveReviewTransportImport(file, target, node)
             ) &&
+            !allowedOwnerType &&
             !PLAN_STORE_QUALIFICATIONS[file]?.modules.includes(target)
         )
             violations.push({

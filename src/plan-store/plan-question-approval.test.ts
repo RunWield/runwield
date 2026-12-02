@@ -1,3 +1,4 @@
+import type { SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { withLocalPlanWorkflow } from "./index.ts";
 import { capturePlanReviewInput } from "../shared/testing/plan-query-fixture.ts";
@@ -9,7 +10,6 @@ import { makeValidationProjectRoot } from "../shared/workflow/validation-test-he
 import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 
 import { applySharedPlanReviewDecision } from "./review.ts";
-import type { SharedPlanReviewDecision } from "../shared/testing/plan-query-fixture.ts";
 
 const body =
     '# Plan\n\nBefore.\n\n```wld-question\n{"id":"scope","type":"multiple_choice","prompt":"Who can export?","choices":[{"value":"admins","label":"Admins only"},{"value":"all","label":"All members"}],"default":"admins"}\n```\n\nBetween.\n\n```wld-question\n{"id":"keep","type":"yes_no","prompt":"Keep old links?","default":true}\n```\n\nAfter.\n';

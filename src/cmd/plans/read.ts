@@ -1,10 +1,10 @@
+import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
 /**
  * @module cmd/plans/read
  * Open active or archived Plan markdown in a read-only browser view.
  */
 
 import { CLI_BIN, getCwd } from "../../constants.ts";
-import { type PlanReadAvailability } from "../../plan-store/index.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "../../shared/browser-port.ts";

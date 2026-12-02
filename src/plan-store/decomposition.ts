@@ -1,3 +1,4 @@
+import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import { managedPlanStoreActive } from "./managed.ts";
 import { loadPlan, findPlansByParent } from "./queries.ts";
@@ -7,7 +8,6 @@ import {
     resolveChildPlanNames,
     withPlanCatalogLock,
     writePlanMarkdownWithRevision,
-    type ChildFeaturePlanDescriptor,
     type PlanWriteOptions,
 } from "../plan-store.ts";
 import { isPlannedChangeClassification, isEpicPlan } from "@runwield/plans/format";

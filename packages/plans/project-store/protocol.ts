@@ -1,8 +1,10 @@
-import { plans, type PlanId } from "@runwield/plans";
-import { assertPackagePublicationReference } from "@runwield/plans/publication-copies";
-import { isEpicArtifactName, normalizePlanServerUrl } from "@runwield/plans/format";
-import type { UnsharePlanConfirmation } from "@runwield/plans/sharing";
-import { validateWorkRecordCreation } from "@runwield/plans/work-record-files";
+import { assertPackagePublicationReference, isPlanId, type PlanId } from "@runwield/plan-storage-format";
+import { isEpicArtifactName } from "../format/artifacts.ts";
+import { normalizePlanServerUrl } from "../format/collaboration.ts";
+import { isPlanMilestone, isPlanMilestoneVersion, type PackageDocuments, type PlanHistory } from "../history.ts";
+import type { UnsharePlanConfirmation } from "../sharing.ts";
+import { validateWorkRecordCreation } from "../work-records/creation-input.ts";
+import type { ProjectStoreCommand, ProjectStoreReply } from "./messages.ts";
 import {
     PROJECT_STORE_MAX_BYTES,
     sameProjectStoreBinding,
@@ -10,14 +12,8 @@ import {
     type PlanPushReplayAssertion,
     type PlanShareReplayAssertion,
     type ProjectStoreBinding,
-} from "@runwield/plans/project-store-wire";
-import {
-    isPlanMilestone,
-    isPlanMilestoneVersion,
-    type PackageDocuments,
-    type PlanHistory,
-} from "@runwield/plans/history";
-import type { ProjectStoreCommand, ProjectStoreReply } from "../../plan-store/index.ts";
+} from "./wire.ts";
+
 // Six bytes per UTF-16 code unit covers JSON escaping in the response envelope.
 export const HISTORY_PAGE_CHARS = 128 * 1024;
 export const PROJECT_STORE_PLAN_REVISION_HEADER = "X-RunWield-Plan-Revision";
@@ -68,7 +64,7 @@ function validateUnshareOptions(
             ? ["planId", "confirmation", "approved", "planServer", "projectSecrets"]
             : ["planId", "planServer", "projectSecrets"];
         if (
-            !plans.identity.isValid(options.planId) ||
+            !isPlanId(options.planId) ||
             Object.keys(options).some((key) => !allowed.includes(key)) ||
             (options.planServer !== undefined && (typeof options.planServer !== "string" || !options.planServer)) ||
             (options.projectSecrets !== undefined && typeof options.projectSecrets !== "boolean") ||
@@ -131,7 +127,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         shareAssertion !== undefined &&
         (command.kind !== "collaboration" ||
             command.intent?.action !== "share" ||
-            !plans.identity.isValid(shareAssertion?.planId) ||
+            !isPlanId(shareAssertion?.planId) ||
             (command.planId !== undefined && command.planId !== shareAssertion.planId) ||
             typeof shareAssertion.serverUrl !== "string" ||
             !shareAssertion.serverUrl ||
@@ -142,7 +138,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         pushAssertion !== undefined &&
         (command.kind !== "collaboration" ||
             command.intent?.action !== "push" ||
-            !plans.identity.isValid(pushAssertion?.planId) ||
+            !isPlanId(pushAssertion?.planId) ||
             (command.planId !== undefined && command.planId !== pushAssertion.planId) ||
             (pushAssertion.serverUrl !== undefined &&
                 (typeof pushAssertion.serverUrl !== "string" || !pushAssertion.serverUrl)) ||
@@ -162,7 +158,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             command.kind === "recover-legacy-unshare" ||
             command.kind === "save-epic-artifact" ||
             command.kind === "append-epic-qa";
-        const valid = durablePlanId ? plans.identity.isValid(command.planId) : identity(command.planId);
+        const valid = durablePlanId ? isPlanId(command.planId) : identity(command.planId);
         if (!valid) throw new Error("Invalid Plan identity.");
     }
     const common = ["kind", "planId", "operationId", "expectedRevision"];
@@ -316,7 +312,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
     if (command.kind === "read-workflow-attempts") {
         if (
             !Array.isArray(command.planIds) ||
-            !command.planIds.every(plans.identity.isValid) ||
+            !command.planIds.every(isPlanId) ||
             new Set(command.planIds).size !== command.planIds.length
         )
             throw new Error("Invalid Workflow attempt identities.");
@@ -333,7 +329,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         if (!options) throw new Error("Invalid managed Plan push intent.");
         if (options.planId !== undefined) {
             if (
-                !plans.identity.isValid(options.planId) ||
+                !isPlanId(options.planId) ||
                 options.planId !== command.planId ||
                 Object.keys(options).some((key) => key !== "planId")
             )
@@ -341,7 +337,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         } else if (
             typeof options.target !== "string" ||
             !options.target ||
-            (command.planId !== undefined && !plans.identity.isValid(command.planId)) ||
+            (command.planId !== undefined && !isPlanId(command.planId)) ||
             Object.keys(options).some((key) => !["target", "planServer", "projectSecrets"].includes(key)) ||
             (options.planServer !== undefined && (typeof options.planServer !== "string" || !options.planServer)) ||
             (options.projectSecrets !== undefined && typeof options.projectSecrets !== "boolean")
@@ -441,7 +437,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         throw new Error("Invalid Epic artifact.");
     if (
         command.kind === "append-epic-qa" &&
-        (!plans.identity.isValid(command.childPlanId) ||
+        (!isPlanId(command.childPlanId) ||
             command.childPlanId === command.planId ||
             !/^[a-f0-9]{64}$/.test(command.childRevision) ||
             typeof command.childHeading !== "string" ||
@@ -870,28 +866,27 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
         if (
             !("legacyUnshare" in result) ||
             !["completed", "retired", "uncertain"].includes(result.legacyUnshare?.status) ||
-            (result.legacyUnshare.status === "completed" && !plans.identity.isValid(result.legacyUnshare.value?.planId))
+            (result.legacyUnshare.status === "completed" && !isPlanId(result.legacyUnshare.value?.planId))
         )
             throw new Error("Invalid legacy unshare recovery result.");
     } else if (request.command.kind === "read-collaboration-result") {
         if (
             !("collaborationResult" in result) ||
             !["share", "share-gone", "push", "pull", "unshare"].includes(result.collaborationResult.action) ||
-            (result.collaborationResult.action === "share-gone" &&
-                !plans.identity.isValid(result.collaborationResult.value?.planId))
+            (result.collaborationResult.action === "share-gone" && !isPlanId(result.collaborationResult.value?.planId))
         )
             throw new Error("Invalid collaboration result.");
     } else if (request.command.kind === "inspect-share-identity") {
         if (
             !("sharePlanId" in result) ||
-            (result.sharePlanId !== null && !plans.identity.isValid(result.sharePlanId)) ||
+            (result.sharePlanId !== null && !isPlanId(result.sharePlanId)) ||
             typeof result.shareEffectStarted !== "boolean"
         )
             throw new Error("Invalid retained share identity.");
     } else if (request.command.kind === "inspect-push-identity") {
         if (
             !("pushPlanId" in result) ||
-            (result.pushPlanId !== null && !plans.identity.isValid(result.pushPlanId)) ||
+            (result.pushPlanId !== null && !isPlanId(result.pushPlanId)) ||
             typeof result.pushEffectStarted !== "boolean"
         )
             throw new Error("Invalid retained push identity.");
@@ -1120,7 +1115,7 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
             Object.keys(result).sort().join(",") !== "operationId,planId,revision,status" ||
             result.operationId !== request.command.operationId ||
             result.status !== "completed" ||
-            !plans.identity.isValid(result.planId) ||
+            !isPlanId(result.planId) ||
             ("planId" in request.command && result.planId !== request.command.planId) ||
             typeof result.revision !== "string" ||
             !/^[a-f0-9]{64}$/.test(result.revision)
@@ -1156,7 +1151,7 @@ export function parseHistoryList(text: string, expectedPlanId?: string) {
     const history: PlanHistory = JSON.parse(text);
     if (
         !history ||
-        !plans.identity.isValid(history.planId) ||
+        !isPlanId(history.planId) ||
         (expectedPlanId !== undefined && history.planId !== expectedPlanId) ||
         !/^[a-f0-9]{64}$/.test(history.revision) ||
         !Array.isArray(history.milestones) ||

@@ -22,17 +22,7 @@ export {
     clearPlanCollaborationMetadata,
     PlanFileIssueError,
 } from "../plan-store.ts";
-export type {
-    ChildFeaturePlanDescriptor,
-    PlanBodyResource,
-    PlanResource,
-    PlanListEntry,
-    ArchivedPlanEntry,
-    PlanReadAvailability,
-    PlanTextLoaded,
-    PlanWriteOptions,
-    PlanDocumentDiagnostic,
-} from "../plan-store.ts";
+export type { PlanBodyResource, PlanWriteOptions } from "../plan-store.ts";
 export { authorPackageChildren, saveChildFeaturePlans, type SavedChildFeaturePlan } from "./children.ts";
 export { readLocalHomeStore, withLocalPlanWorkflow, withLocalProjectAction } from "./access.ts";
 export { continueMissingPlanExecution } from "./access.ts";
@@ -79,17 +69,10 @@ export {
     savePlanDefinition,
     savePlanValidationCheckpoint,
     saveEpicIntegrationReview,
-    type PlanDefinitionChanges,
     type PlanWritePrecondition,
 } from "./definition.ts";
 
-export {
-    reservePlanExecution,
-    readFrozenPlanExecutionDocuments,
-    type PlanExecutionReservation,
-    type PlanExecutionHost,
-    type FrozenPlanExecutionDocuments,
-} from "./workflows.ts";
+export { reservePlanExecution, readFrozenPlanExecutionDocuments, type PlanExecutionHost } from "./workflows.ts";
 
 export {
     stageValidationPassedInExecutionWorktree,
@@ -101,9 +84,6 @@ export {
 export { capturePlanExecutionContext, readPlanExecutionAttemptId, type PlanExecutionContext } from "./workflows.ts";
 
 export { assertAuthorizedPlanPath, assertReadablePlanResource, readPlanReviewPresentation } from "./resources.ts";
-
-export type { SharedPlanReviewDecision } from "./review.ts";
-export type { SequenceReviewDecision } from "./sequence-review.ts";
 
 export { withPlanExecutionAdmission, preparePlanValidationInput } from "./workflows.ts";
 export { prepareEditedSiblingPlans } from "./sibling-scopes.ts";
@@ -140,7 +120,7 @@ export { readPlanResource, type PlanDocumentIdentity } from "./documents.ts";
 export { withPlanReadScope } from "./access.ts";
 export { loadPlanDetail } from "./resources.ts";
 
-export { runPlansDoctor, type DoctorIssue } from "./doctor.ts";
+export { runPlansDoctor } from "./doctor.ts";
 
 // Publication commands own Plan evidence and copy persistence; Git publication remains with its state machine.
 export { settlePackagePublication, settlePlanPublicationRecording, settlePackageInPlace } from "./publication.ts";
@@ -192,7 +172,7 @@ export {
     type MaterializePlanChildrenOptions,
 } from "./decomposition.ts";
 
-export { recordPlanHumanReview, type PlanHumanReviewMetadata } from "./definition.ts";
+export { recordPlanHumanReview } from "./definition.ts";
 
 export {
     readControllerWorktree as readPlanExecution,
@@ -249,13 +229,7 @@ export type { PlanDeliveryBackup } from "./delivery-backup.ts";
 
 export { renamePlan } from "./names.ts";
 
-export {
-    PreparedProjectStore,
-    type ProjectStoreCommand,
-    type ProjectStoreReply,
-    type ProjectStoreDocument,
-    type ProjectStoreWorkflowAttempt,
-} from "./project-service.ts";
+export { PreparedProjectStore } from "./project-service.ts";
 
 export { receiveManagedRuntimeTransfer, acknowledgeManagedRuntimeRetirement } from "./runtime-adoption.ts";
 
@@ -276,8 +250,6 @@ export { settleRetainedExecutionCleanup } from "./managed.ts";
 
 export { generateManagedRetainedRecord as generateRetainedPlanRecord } from "./managed.ts";
 
-export type { PublishedDeliverySources } from "./published-source.ts";
-
 export { settleRetainedExecutionRecording } from "./managed.ts";
 
 export { openPlanSharing, sharePlanForReview, type SharePlanForReviewOptions } from "./collaboration/sharing.ts";
@@ -294,11 +266,7 @@ export {
     type UnsharedPlan,
 } from "./collaboration/unshare.ts";
 
-export {
-    inspectRetainedFamilyMember,
-    type RetainedFamilyIdentity,
-    type RetainedFamilyMember,
-} from "./retained-family.ts";
+export { inspectRetainedFamilyMember, type RetainedFamilyMember } from "./retained-family.ts";
 
 export { ensurePlanIdentity } from "./queries.ts";
 

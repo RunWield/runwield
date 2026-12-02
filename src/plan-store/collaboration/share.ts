@@ -1,9 +1,11 @@
+import type { PlanResource } from "@runwield/plans/project-plan-catalog";
+import type { LegacySharePreferences } from "@runwield/plans/sharing";
 import { plans } from "@runwield/plans";
 import { COLLABORATION_STATE_REMOTE_CANONICAL, hashPlanBody, normalizePlanServerUrl } from "@runwield/plans/format";
-import { PlanShareServerMismatchError } from "@runwield/plans/project-store-wire";
+import { PlanShareServerMismatchError } from "@runwield/plans/store-errors";
 import { openShareAttemptJournal, type ShareAttempt } from "@runwield/plans/share-attempt-journal";
 import type { ProjectStoreIdentity } from "@runwield/projects";
-import { updatePlanCollaborationMetadata, type PlanResource } from "../../plan-store.ts";
+import { updatePlanCollaborationMetadata } from "../../plan-store.ts";
 import {
     MAINTAINER_SCOPE,
     REVIEWER_SCOPE,
@@ -38,10 +40,7 @@ import { loadPlan } from "../queries.ts";
 export type SharedPlanReviewLink = Awaited<ReturnType<typeof sharePreparedPlan>>;
 
 /** Sharing preferences used by the active Plan owner. */
-export interface PlanSharePreferences {
-    planServer?: string;
-    projectSecrets?: boolean;
-    allowExisting?: boolean;
+export interface PlanSharePreferences extends LegacySharePreferences {
     /** Checked after choosing the saved or initial destination. */
     assertedServer?: string;
 }

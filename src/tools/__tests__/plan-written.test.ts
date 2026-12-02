@@ -1,3 +1,4 @@
+import type { SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { legacyPlanFixturePath } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
@@ -32,7 +33,6 @@ import {
     type RuntimeInteractionResponse,
 } from "@runwield/session-runtime/interactions";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
-import { type SharedPlanReviewDecision } from "../../shared/testing/plan-query-fixture.ts";
 
 type InteractionMetadata = NonNullable<RuntimeInteractionResponse["_meta"]>;
 

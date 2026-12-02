@@ -1,16 +1,8 @@
+import type { CollaborationIntent } from "@runwield/plans/collaboration-operation-receipts";
 /** Named personal-owner collaboration operations. Network capabilities never come from the execution checkout. */
 import type { CollaborationResult } from "@runwield/plans/collaboration-operation-receipts";
 import type { PlanId } from "@runwield/plans";
 import { projects } from "@runwield/projects";
-import type { PlanShareIntent } from "./sharing.ts";
-import type { PlanPushIntent } from "./push.ts";
-import type { PlanPullIntent } from "./pull.ts";
-import type { PlanUnshareIntent } from "./unshare.ts";
-export type CollaborationIntent =
-    | { action: "share"; options: PlanShareIntent }
-    | { action: "push"; options: PlanPushIntent }
-    | { action: "pull"; options: PlanPullIntent }
-    | { action: "unshare"; options: PlanUnshareIntent };
 export async function executeCollaborationIntent(
     cwd: string,
     intent: CollaborationIntent,

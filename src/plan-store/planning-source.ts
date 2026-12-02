@@ -1,3 +1,4 @@
+import type { PlanDocumentDiagnostic } from "@runwield/plans/project-plan-catalog";
 import { projects } from "@runwield/projects";
 import { TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
 import {
@@ -9,7 +10,6 @@ import {
     parsePlanFrontMatter,
 } from "@runwield/plans/format";
 import type { PlanFrontMatterWithCustomFields } from "@runwield/plans";
-import type { PlanDocumentDiagnostic } from "./index.ts";
 
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { readFile as fsReadFile } from "node:fs/promises";

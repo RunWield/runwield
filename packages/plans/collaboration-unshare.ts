@@ -1,3 +1,4 @@
+import type { UnsharePlanConfirmation } from "./sharing.ts";
 /** Read and delete a Shared Space using its owner's saved binding. */
 import type { PlanId } from "@runwield/plan-storage-format";
 import { normalizePlanServerUrl } from "./format.ts";
@@ -107,3 +108,23 @@ export function openSharedPlanUnshare({ planId, serverUrl, spaceId, ...credentia
         },
     };
 }
+
+export interface PlanUnshareTargetOptions {
+    target: string;
+    planServer?: string;
+    projectSecrets?: boolean;
+    force?: boolean;
+    confirmation?: string;
+}
+
+export type PlanUnshareIntent =
+    | (PlanUnshareTargetOptions & { planId?: never; approved?: never })
+    | {
+          planId: PlanId;
+          target?: never;
+          confirmation?: string;
+          approved?: UnsharePlanConfirmation;
+          force?: never;
+          planServer?: string;
+          projectSecrets?: boolean;
+      };

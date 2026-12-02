@@ -1,23 +1,26 @@
-import { PlanServerUpgradeRequiredError } from "@runwield/plans/plan-server";
+import { PlanServerUpgradeRequiredError } from "../plan-server/client.ts";
 import {
+    PlanNotFoundError,
     PlanShareServerMismatchError,
     PlanPushServerMismatchError,
     PlanUnshareAlreadyDeletedError,
     ProjectStorePreconditionError,
+    StalePlanWriteError,
+} from "../store-errors.ts";
+import {
     readProjectStoreBody,
     type PlanShareReplayAssertion,
     type PlanPushReplayAssertion,
     type ProjectStoreBinding,
     type RequestManagedPlanStore,
-} from "@runwield/plans/project-store-wire";
-import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
-import type { ProjectStoreCommand, ProjectStoreReply } from "../../plan-store/index.ts";
+} from "./wire.ts";
+import type { ProjectStoreCommand, ProjectStoreReply } from "./messages.ts";
 import {
     PROJECT_STORE_PLAN_REVISION_HEADER,
     isProjectStoreLifecycleMutation,
     validateProjectStoreRequest,
     validateProjectStoreReply,
-} from "./project-store-protocol.ts";
+} from "./protocol.ts";
 
 export class ProjectStoreRequestRefusedError extends Error {
     constructor(readonly status: number) {

@@ -56,6 +56,47 @@ test("Plan boundary permits public operations, pure formatting and explicit priv
     );
 });
 
+test("managed wire messages can only import named data types from private Plan storage", () => {
+    const messages = "packages/plans/project-store/messages.ts";
+    const source = 'import type { OperationOutcome } from "../operation-receipts.ts";';
+    equal(inspectPlanStoreImports(messages, source).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/project-store/client.ts", source).length, 1);
+    for (const invalid of [
+        'import { OperationOutcome } from "../operation-receipts.ts";',
+        'import type { OperationOutcome, runReceiptedOperation } from "../operation-receipts.ts";',
+        'type Receipt = typeof import("../operation-receipts.ts").runReceiptedOperation;',
+        'await import("../operation-receipts.ts");',
+    ]) {
+        equal(inspectPlanStoreImports(messages, invalid).length, 1, invalid);
+    }
+});
+
+test("CLI and UI cannot import managed SSH wire types", () => {
+    const entry = "@runwield/plans/project-store-wire";
+    equal(
+        inspectPlanStoreImports(
+            "src/cmd/plans/index.ts",
+            'import type { ProjectStoreReply } from "../../../packages/plans/project-store/messages.ts";',
+        ).length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports("src/cmd/plans/index.ts", `import type { ProjectStoreReply } from "${entry}";`).length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports("src/ui/tui/example.ts", `type Reply = import("${entry}").ProjectStoreReply;`).length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "src/shared/remote/project-store-service.ts",
+            `import type { ProjectStoreReply } from "${entry}";`,
+        ).length,
+        0,
+    );
+});
+
 test("direct lifecycle writes cannot be reexported through the Plan store", () => {
     const surface = "src/plan-store/index.ts";
     equal(inspectPlanStoreImports(surface, 'export { archivePlan as archive } from "./queries.ts";').length, 1);

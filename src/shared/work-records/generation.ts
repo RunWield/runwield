@@ -1,5 +1,5 @@
+import type { WorkRecordSource } from "@runwield/plans/work-records";
 import { workRecordFiles, currentWorkRecordOwner } from "@runwield/plans/work-record-files";
-import type { RecordingPreparation } from "@runwield/plans/work-record-files";
 import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
 import { createHash } from "node:crypto";
 import { recordPlanWorkRecord, ensureArchivedPlanIdentity } from "../../plan-store/index.ts";
@@ -23,7 +23,6 @@ import {
     isPlannedChangeClassification,
     type PlanFrontMatter,
     type PlanTextLoaded,
-    type PlanDeviation,
     compareChildPlansByOrder,
     isChildFeaturePlan,
     isProjectPlan,
@@ -57,33 +56,6 @@ const DONE_ENOUGH_TEXT = "The Epic was closed as done enough.";
 const USER_VERIFIED_TEXT = "The user attested verification; RunWield Workflow Validation did not establish this result";
 
 type GeneratedWorkRecordScope = Extract<WorkRecordScope, "planned_change" | "epic">;
-
-export interface WorkRecordSource {
-    recordingAttemptId?: string;
-    preparation?: Pick<RecordingPreparation, "attemptId" | "recordId">;
-    deliveryCheckpoint?: ValidationCheckpoint | null;
-    /** Explicit artifact preparation, never ordinary backfill eligibility. */
-    pendingPublication?: boolean;
-    sourceKind: "active" | "archived";
-    name: string;
-    relativePath: string;
-    path: string;
-    planId: string;
-
-    /** Expected local document revision when recording a published source. */
-    documentRevision?: string;
-    attrs: PlanFrontMatter;
-    planDeviations?: PlanDeviation[];
-    body: string;
-    markdown: string;
-    scope?: GeneratedWorkRecordScope;
-    completionMode?: WorkRecordCompletionMode;
-    closureReason?: string;
-    executionReport?: string;
-    children?: WorkRecordSource[];
-    skipReason?: string;
-    existingRecord?: WorkRecordResource;
-}
 
 export interface GenerationOptions {
     /** Cancellation of the recording operation. */

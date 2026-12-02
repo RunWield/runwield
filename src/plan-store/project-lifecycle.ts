@@ -1,3 +1,4 @@
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { plans, type PlanEvent, type PlanEventDetails, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import type {
@@ -39,7 +40,6 @@ import {
     refreshPlanReviewVersion,
     type InternalProjectPlanReviewEventResult,
 } from "./lifecycle-review.ts";
-import type { SequenceReviewDecision } from "./sequence-review.ts";
 import { checkRevision, openPlanStoreForCheckout, requirePlanId, requireRevision } from "./project-plans.ts";
 
 type ReviewEvent = ApplyProjectPlanReviewEvent["event"];

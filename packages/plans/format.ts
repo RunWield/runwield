@@ -1,3 +1,5 @@
+import type { PlanFrontMatter } from "./document.ts";
+
 /** Pure Plan text, presentation and compatibility helpers; this interface performs no storage operations. */
 export {
     OBSOLETE_OBJECTIVE_CHECK_FRONT_MATTER_KEYS,
@@ -101,3 +103,30 @@ export {
     normalizeServerUrl,
     type CollaborationFrontMatter,
 } from "./format/collaboration.ts";
+
+export const PLAN_DEFINITION_FIELDS = [
+    "classification",
+    "type",
+    "summary",
+    "title",
+    "workKind",
+    "complexity",
+    "affectedPaths",
+    "executionAgent",
+    "collaborationRecommendation",
+    "frontend",
+    "devServerCommand",
+    "devServerUrl",
+    "devServerHmr",
+    "tickets",
+    "supersedes",
+    "parentPlan",
+    "dependencies",
+    "order",
+    "origin",
+    "targetBranch",
+    "deliveryBranch",
+    "epicBaseCommit",
+] as const;
+
+export type PlanDefinitionChanges = Partial<Pick<PlanFrontMatter, (typeof PLAN_DEFINITION_FIELDS)[number]>>;

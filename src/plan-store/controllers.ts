@@ -1,3 +1,4 @@
+import type { ControllerWriteOptions } from "@runwield/plans/controller-state";
 import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import {
@@ -224,13 +225,6 @@ async function atomicWrite(path: string, record: ControllerRecord): Promise<void
             if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
         });
     }
-}
-
-export interface ControllerWriteOptions {
-    expectedRevision?: number;
-    /** Import only once. Old Plan copies can never overwrite a controller record. */
-    initializeOnly?: boolean;
-    recovery?: WorkflowWorktreeContext | null;
 }
 
 /** Move pre-onboarding state to its stable identity exactly once. */

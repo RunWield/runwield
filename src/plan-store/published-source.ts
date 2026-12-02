@@ -1,3 +1,4 @@
+import type { PublishedDeliverySources } from "@runwield/plans/work-records";
 import { currentPackageSelection, currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { samePackagePublicationReference, type PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { decodePackageMarkdown } from "@runwield/plans/format";
@@ -42,7 +43,7 @@ export async function withConfirmedPublication<T>(attempt: PublicationAttempt, r
     return await confirmedDeliveries.run(attempt, run);
 }
 
-type WorkRecordSource = import("../shared/work-records/generation.ts").WorkRecordSource;
+type WorkRecordSource = import("@runwield/plans/work-records").WorkRecordSource;
 
 async function git(root: string, args: string[]): Promise<string> {
     const result = await captureForegroundProcess("git", { cwd: root, args });
@@ -185,11 +186,6 @@ export async function loadPublishedWorkRecordSource(root: string, planName: stri
         if (child.attrs.parentPlan === source.name) children.push(child);
     }
     return attachEpicChildren([source, ...children])[0];
-}
-
-export interface PublishedDeliverySources {
-    delivered: WorkRecordSource;
-    workRecordOwner?: WorkRecordSource;
 }
 
 /** Read-only delivery facts: keep child identity distinct from the Epic recording owner. */

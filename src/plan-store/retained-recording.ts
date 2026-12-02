@@ -1,7 +1,7 @@
+import type { RetainedRecordingContext } from "@runwield/plans/managed-retained-execution";
 import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 /** Recording for an admitted original execution never imports its repository Plan into the catalog. */
 import { workRecords, type GeneratedWorkRecordSections } from "@runwield/plans/work-records";
-import type { RecordingPreparation } from "@runwield/plans/work-record-files";
 import { type HomeProjectOwner } from "@runwield/projects";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
@@ -19,7 +19,6 @@ import {
     generatePreparedPackageRecord,
     settlePreparedRecord,
 } from "../shared/work-records/package-recording.ts";
-import type { WorkRecordSource } from "../shared/work-records/generation.ts";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../shared/work-records/mnemoteca-port.ts";
 interface RetainedRecordingIdentity {
@@ -58,13 +57,6 @@ async function readJson<T>(path: string): Promise<T | undefined> {
             if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
             throw error;
         });
-}
-export interface RetainedRecordingContext {
-    execution: RetainedManagedExecution;
-    proof: PublicationAttempt;
-    source?: WorkRecordSource;
-    preparation?: RecordingPreparation;
-    recordCopy?: import("@runwield/plans/publication-copies").DeliveryCopy;
 }
 export async function readRetainedRecordingContext(
     owner: HomeProjectOwner,

@@ -106,3 +106,13 @@ export async function prepareSharedPlanPush(intent: SharedPlanPush) {
         },
     };
 }
+
+export interface PlanPushTargetOptions {
+    target: string;
+    planServer?: string;
+    projectSecrets?: boolean;
+}
+
+export type PlanPushIntent =
+    | (PlanPushTargetOptions & { planId?: never })
+    | { planId: PlanId; target?: never; planServer?: never; projectSecrets?: never };
