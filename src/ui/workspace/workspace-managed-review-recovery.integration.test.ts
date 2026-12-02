@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { getHomeDir } from "../../constants.ts";
 import { composedRemoteFixture } from "../../shared/remote/composed-store-fixture.ts";
-import type { ProjectStoreBinding, ProjectStoreRequest } from "../../shared/remote/project-store-protocol.ts";
+import type { ProjectStoreBinding, ProjectStoreRequest } from "@runwield/plans/project-store-wire";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 

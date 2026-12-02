@@ -1,5 +1,5 @@
+import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
 import type { PlanCardActions, PlanCardDragActions } from "./PlanCard.tsx";
-import type { PlanReadAvailability } from "../../../plan-store/index.ts";
 import { detailHref } from "./PlanCard.tsx";
 import { RunWieldCard } from "../../design-system/components/react/RunWieldPrimitives.tsx";
 

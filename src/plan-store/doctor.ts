@@ -1,3 +1,4 @@
+import type { DoctorIssue } from "@runwield/plans/maintenance";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { inspectWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
 import { readControllerRecordAtPath, TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
@@ -60,21 +61,6 @@ import { verifyRecordedPublication } from "../shared/workflow/validation-merge-v
 
 /** A registry attempt as stored, before doctor proves anything about it. */
 type RegistryEntry = Awaited<ReturnType<typeof inspectWorktreeRegistryAtPath>>["entries"][number];
-
-export interface DoctorIssue {
-    kind: string;
-    message: string;
-    planName?: string;
-    worktreeId?: string;
-    repairable?: boolean;
-    /**
-     * Commands for this exact occurrence, ready to paste. Instance-specific paths
-     * and ids belong here; `IssueGuidance.nextSteps` covers the general advice.
-     */
-    commands?: string[];
-    /** What --repair did, or would do. Printed so the action is never a surprise. */
-    repairSummary?: string;
-}
 
 function migrationRefusalGuidance(blocked: ProjectRuntimeMigrationBlockedResult): string[] {
     switch (blocked.reason) {

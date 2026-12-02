@@ -25,7 +25,7 @@ import { retainWorkRecordLocation, workRecordDigest } from "./import.ts";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 import type { WorkRecordMnemotecaPort } from "./mnemoteca-port.ts";
 
-type Source = import("./generation.ts").WorkRecordSource;
+type Source = import("@runwield/plans/work-records").WorkRecordSource;
 type Options = import("./generation.ts").WorkRecordGenerationOptions;
 export async function readPreparedPackageRecord(attemptId: string): Promise<RecordingPreparation | null> {
     const state = await requireOwnedWorkRecordFiles().readPreparation(attemptId);

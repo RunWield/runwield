@@ -4,7 +4,7 @@
  */
 
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { SequenceReviewDecision } from "../../src/plan-store/index.ts";
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import type { SessionArtifactKind } from "../../src/shared/session/file-session-store-types.ts";
 import type { GuidedReviewPolicy } from "../../src/shared/workflow/guided-review.ts";

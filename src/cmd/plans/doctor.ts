@@ -1,5 +1,6 @@
+import type { DoctorIssue } from "@runwield/plans/maintenance";
 import { inspectWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
-import { runPlansDoctor, type DoctorIssue } from "../../plan-store/index.ts";
+import { runPlansDoctor } from "../../plan-store/index.ts";
 export { runPlansDoctor } from "../../plan-store/index.ts";
 import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
 import { confirmMissingManagedProjectDirectory, confirmProjectDirectory } from "../../ui/tui/directory-warning.ts";
@@ -12,7 +13,6 @@ import { parseArgs } from "../../shared/cli-args.ts";
 import { CLI_BIN, getCwd } from "../../constants.ts";
 import { inspectProjectRuntimeLayout, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { doctorCheckMessage, doctorCleanMessage, doctorNeedsHelpMessage } from "./doctor-messages.ts";
-
 
 interface IssueGuidance {
     category: string;

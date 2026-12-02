@@ -14,29 +14,24 @@ import {
 import { withWorkRecordOwner, workRecordFiles } from "@runwield/plans/work-record-files";
 import { parseProjectId, projects, type HomeProjectOwner } from "@runwield/projects";
 import { constants, tmpdir } from "node:os";
-import {
-    parseHistoryList,
-    parseMilestoneDocuments,
-    validateProjectStoreReply,
-    validateProjectStoreRequest,
-} from "../shared/remote/project-store-protocol.ts";
 import { test } from "node:test";
 import { equal, deepEqual, ok, rejects, throws } from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { readFile, writeFile, unlink, mkdir, mkdtemp, rm, rename, symlink, stat, utimes } from "node:fs/promises";
-import {
-    PreparedProjectStore,
-    authorLocalPlan,
-    saveChildFeaturePlans,
-    savePlanProse,
-    type ProjectStoreReply,
-} from "./index.ts";
+import { PreparedProjectStore, authorLocalPlan, saveChildFeaturePlans, savePlanProse } from "./index.ts";
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import {
     PROJECT_STORE_MAX_BYTES,
     PROJECT_STORE_REVIEW_ANSWER_HEADER,
+    ProjectStoreClient,
+    parseHistoryList,
+    parseMilestoneDocuments,
+    validateProjectStoreReply,
+    validateProjectStoreRequest,
     type ProjectStoreBinding,
+    type ProjectStoreReply,
+    type ProjectStoreRequest,
 } from "@runwield/plans/project-store-wire";
 import { LaptopProjectStoreService } from "../shared/remote/project-store-service.ts";
 import type {
@@ -47,8 +42,6 @@ import type {
     UnsharePlanResult,
 } from "@runwield/plans/sharing";
 import { PlanNotFoundError, StalePlanWriteError, type ProjectPlanDocument } from "@runwield/plans/store";
-import type { ProjectStoreRequest } from "../shared/remote/project-store-protocol.ts";
-import { ProjectStoreClient } from "../shared/remote/project-store-client.ts";
 import type { composedRemoteFixture } from "../shared/remote/composed-store-fixture.ts";
 import { withCollaborationServer } from "../cmd/plans/collaboration-command-test-fixture.ts";
 import { loadPlan, prepareSequenceReview } from "../shared/testing/plan-query-fixture.ts";
@@ -4531,7 +4524,6 @@ test("a managed multi-file retry syncs a truncated source and settles later edit
 test("managed artifact retries replay unresolved receipts and fresh calls receive a new disposition", async () => {
     const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
     const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
-    const { ProjectStoreClient } = await import("../shared/remote/project-store-client.ts");
     const { operationDigest } = await import("@runwield/plans/operation-receipts");
     await withProcessGlobalTestLock(async () => {
         const f = await composedRemoteFixture();
@@ -4543,7 +4535,7 @@ test("managed artifact retries replay unresolved receipts and fresh calls receiv
             if (operationId) requests.push(operationId);
             if (!dropReply || !response.ok) return response;
             dropReply = false;
-            const reply: import("./index.ts").ProjectStoreReply = await response.json();
+            const reply: ProjectStoreReply = await response.json();
             if ("revision" in reply.result) lostRevision = reply.result.revision!;
             return new Response(null, { status: 503 });
         });
@@ -4651,7 +4643,7 @@ test("managed Work Record creation recovers a lost reply with the owner's exact 
     await withProcessGlobalTestLock(async () => {
         const f = await composedRemoteFixture();
         let writeRequests = 0;
-        let lost: import("../shared/remote/project-store-protocol.ts").ProjectStoreRequest | undefined;
+        let lost: ProjectStoreRequest | undefined;
         const proxy = Bun.serve({
             port: 0,
             hostname: "127.0.0.1",
@@ -4659,8 +4651,7 @@ test("managed Work Record creation recovers a lost reply with the owner's exact 
                 const path = new URL(request.url).pathname;
                 const forward = () => fetch(new Request(new URL(path, f.endpoint), request));
                 if (path === "/project-store") {
-                    const payload: import("../shared/remote/project-store-protocol.ts").ProjectStoreRequest =
-                        await request.clone().json();
+                    const payload: ProjectStoreRequest = await request.clone().json();
                     if (payload.command.kind === "create-project-work-record") writeRequests++;
                     if (!lost && payload.command.kind === "create-project-work-record") {
                         const reply = await forward();
@@ -4693,7 +4684,7 @@ test("managed Work Record creation recovers a lost reply with the owner's exact 
             const read = async () => {
                 const response = await send({ binding, command: { kind: "record-catalog" } });
                 equal(response.status, 200);
-                const { result }: import("./index.ts").ProjectStoreReply = await response.json();
+                const { result }: ProjectStoreReply = await response.json();
                 if (!("recordResources" in result)) throw new Error("Missing canonical Work Record catalog.");
                 return result.recordResources.map((record) => record.attrs.recordId);
             };

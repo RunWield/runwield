@@ -1,24 +1,24 @@
 import { PlanServerUpgradeRequiredError } from "@runwield/plans/plan-server";
 import {
     PROJECT_STORE_MAX_BYTES,
+    PROJECT_STORE_PLAN_REVISION_HEADER,
     PROJECT_STORE_REVIEW_ANSWER_HEADER,
+    isProjectStoreLifecycleMutation,
+    readProjectStoreBody,
+    sameProjectStoreBinding,
+    validateProjectStoreRequest,
+    type ProjectStoreRequest,
+} from "@runwield/plans/project-store-wire";
+import {
     ProjectStorePreconditionError,
     PlanShareServerMismatchError,
     PlanPushServerMismatchError,
     PlanUnshareAlreadyDeletedError,
-    readProjectStoreBody,
-    sameProjectStoreBinding,
-} from "@runwield/plans/project-store-wire";
+} from "@runwield/plans/store-errors";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import { type HomeProjectOwner } from "@runwield/projects";
 import type { ManagedProjectStoreLaunch } from "./project-store-launch.ts";
 import { PreparedProjectStore, type PlanExecutionHost } from "../../plan-store/index.ts";
-import {
-    PROJECT_STORE_PLAN_REVISION_HEADER,
-    isProjectStoreLifecycleMutation,
-    validateProjectStoreRequest,
-    type ProjectStoreRequest,
-} from "./project-store-protocol.ts";
 
 export class LaptopProjectStoreService {
     private readonly owner: PreparedProjectStore;

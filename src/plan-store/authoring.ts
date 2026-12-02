@@ -1,9 +1,10 @@
+import type { PlanDefinitionChanges } from "@runwield/plans/format";
 import { canonicalizeStoredPlanName } from "@runwield/plans/format";
 import type { ProjectPlanDocument } from "@runwield/plans/store";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import type { PlanAuthoringInput } from "@runwield/plans/store";
 import { withLocalPlanWorkflow } from "./access.ts";
-import { savePlanDefinition, type PlanDefinitionChanges } from "./definition.ts";
+import { savePlanDefinition } from "./definition.ts";
 import { recordPlanEvent, type RecordPlanEventRequest } from "./events.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { admitPlanStoreForCheckout, openPlanStoreForCheckout, planDocumentsForCheckout } from "./project-plans.ts";

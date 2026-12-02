@@ -137,3 +137,15 @@ export async function readSharedPlanRevision(source: PlanPullSource, requestedRe
     }
     return { space, revision, planPayload, comments: decryptedComments };
 }
+
+export interface PlanPullTargetOptions {
+    target: string;
+    projectSecrets?: boolean;
+    to?: string;
+}
+
+/** The managed wire keeps the historical server hint as a binding assertion for retries. */
+export interface PlanPullIntent extends PlanPullTargetOptions {
+    planServer?: string;
+    requireSelectedServer?: true;
+}

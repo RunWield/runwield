@@ -19,6 +19,7 @@ import {
     type WorkRecordFrontMatter,
     type WorkRecordResource,
 } from "./work-records/documents.ts";
+import { validateWorkRecordCreation } from "./work-records/creation-input.ts";
 import { retainedFiles } from "./work-records/retained-files.ts";
 
 export { WorkRecordReadError } from "./work-records/canonical-files.ts";
@@ -52,33 +53,6 @@ export interface OwnedProjectWorkRecords extends ProjectWorkRecords {
     ): Promise<ProjectWorkRecord>;
     /** Read the original creation result from its completed receipt, even after changes to the record. */
     readOperationRecord(operation: WorkRecordCreationOperation): Promise<ProjectWorkRecord | null>;
-}
-
-const creationFields = new Set<keyof CreateProjectWorkRecord>([
-    "body",
-    "status",
-    "scope",
-    "workKind",
-    "origin",
-    "completionMode",
-    "createdAt",
-    "tickets",
-    "supersedes",
-    "supersessionProposal",
-    "provenance",
-]);
-
-export function validateWorkRecordCreation(input: CreateProjectWorkRecord): void {
-    for (const field of Object.keys(input))
-        if (!creationFields.has(field as keyof CreateProjectWorkRecord))
-            throw new Error(`Work Record creation cannot set protected field: ${field}`);
-    if (typeof input.body !== "string" || /^\s*\ufeff?---\s*\r?\n/.test(input.body))
-        throw new Error("Work Record creation requires a Markdown body without front matter.");
-    if (
-        input.createdAt !== undefined &&
-        (typeof input.createdAt !== "string" || Number.isNaN(Date.parse(input.createdAt)))
-    )
-        throw new Error("Work Record creation requires a valid createdAt timestamp.");
 }
 
 function recordingCreation(

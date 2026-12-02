@@ -1,3 +1,4 @@
+import type { PlanUnshareTargetOptions, PlanUnshareIntent } from "@runwield/plans/collaboration-unshare";
 /** Remove a saved Shared Space and settle its collaboration state under the Project owner. */
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { plans, type PlanId } from "@runwield/plans";
@@ -18,7 +19,7 @@ import { COLLABORATION_STATE_REMOTE_CANONICAL, normalizeCollaborationFrontMatter
 import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
 import { operationDigest } from "@runwield/plans/operation-receipts";
 import { redactSecrets } from "@runwield/plans/plan-server";
-import { PlanUnshareAlreadyDeletedError, ProjectStorePreconditionError } from "@runwield/plans/project-store-wire";
+import { PlanUnshareAlreadyDeletedError, ProjectStorePreconditionError } from "@runwield/plans/store-errors";
 import type {
     UnsharePlanConfirmation,
     UnsharePlanOptions as PublicUnshareOptions,
@@ -43,26 +44,9 @@ import { collaborationPlanLocation, prepareCollaborationPlan } from "./operation
 
 export type UnsharedPlan = Awaited<ReturnType<typeof unshareCheckoutPlan>>;
 
-export interface UnsharePlanOptions {
-    target: string;
+export interface UnsharePlanOptions extends PlanUnshareTargetOptions {
     cwd?: string;
-    planServer?: string;
-    projectSecrets?: boolean;
-    force?: boolean;
-    confirmation?: string;
 }
-
-export type PlanUnshareIntent =
-    | (Omit<UnsharePlanOptions, "cwd"> & { planId?: never; approved?: never })
-    | {
-          planId: PlanId;
-          target?: never;
-          confirmation?: string;
-          approved?: UnsharePlanConfirmation;
-          force?: never;
-          planServer?: string;
-          projectSecrets?: boolean;
-      };
 
 type PlanResource = Awaited<ReturnType<typeof listPlanResources>>[number];
 type Confirm = PublicUnshareOptions["confirm"];

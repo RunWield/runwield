@@ -1,3 +1,7 @@
+import type { PlanPullIntent } from "./collaboration-pull.ts";
+import type { PlanPushIntent } from "./collaboration-push.ts";
+import type { PlanUnshareIntent } from "./collaboration-unshare.ts";
+import type { PlanShareIntent } from "./sharing.ts";
 /** Owner-private sidecars for managed Plan collaboration and its recovery. */
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { syncParentDirectory, writeJsonAtomically } from "@runwield/resources/fs";
@@ -165,6 +169,8 @@ interface RetainedGoneShareOperationResult extends GoneShareOperationResult {
     requestId: string;
 }
 
+export type CollaborationOperationResult = CollaborationResult | GoneShareOperationResult;
+
 type RetainedCollaborationOperationResult = CollaborationResult | RetainedGoneShareOperationResult;
 
 /** Save the result beside the active owner receipt before completing it. */
@@ -193,7 +199,7 @@ export function readCollaborationOperationResult(
     operationId: string,
     projectId: string,
     requestDigest?: string,
-): CollaborationResult | GoneShareOperationResult {
+): CollaborationOperationResult {
     if (inspectOperationReceipt(directory, operationId, projectId, requestDigest).status !== "completed")
         throw new Error("Collaboration operation has not completed.");
     const result = inspectCollaborationOperationResult(directory, operationId);
@@ -254,3 +260,9 @@ export function inspectCollaborationMutation(
 ): CollaborationMutation | undefined {
     return collaborationEffect(directory, operationId).mutation;
 }
+
+export type CollaborationIntent =
+    | { action: "share"; options: PlanShareIntent }
+    | { action: "push"; options: PlanPushIntent }
+    | { action: "pull"; options: PlanPullIntent }
+    | { action: "unshare"; options: PlanUnshareIntent };

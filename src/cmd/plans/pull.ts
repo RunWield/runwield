@@ -11,7 +11,7 @@ import {
     summarizePullPlanningOutcome,
 } from "../../shared/workflow/collaboration-pull.ts";
 
-export { pullPlanForRevision, type PullPlanForRevisionOptions } from "../../plan-store/index.ts";
+export { pullPlanForRevision } from "../../plan-store/index.ts";
 export type { OwnedPlanPullResult as PulledPlanRevision } from "../../plan-store/index.ts";
 
 interface PlansPullArgs {

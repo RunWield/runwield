@@ -1,3 +1,4 @@
+import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { requiresPlanWorkflow } from "../../plan-store/index.ts";
 
 import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
@@ -21,7 +22,6 @@ import { resolveValidationExecutionContext } from "./execution-context.ts";
 import { normalizeLedger } from "./review-ledger.ts";
 import type { ValidationPhaseName } from "./validation-ports.ts";
 import type {
-    HumanReviewMetadata,
     PhaseContext,
     PlanEvent,
     PlanEventStatus,
@@ -193,7 +193,7 @@ export function preserveValidationContinuationState(args: ValidationLoopArgs, co
     args.session.setActiveWorkflow({ ...context.workflowBase });
 }
 
-export function readHumanReviewMetadata(meta: Partial<PlanFrontMatter>): HumanReviewMetadata {
+export function readHumanReviewMetadata(meta: Partial<PlanFrontMatter>): PlanHumanReviewMetadata {
     return {
         humanReviewMode: meta.humanReviewMode || "none",
         humanReviewDecision: meta.humanReviewDecision || "not_required",

@@ -4,7 +4,7 @@ import { hasPlanDeliveryEvidence } from "../../plan-store/index.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { workRecordsForCheckout } from "../../plan-store/index.ts";
 import { isPlanExecutionRuntimeAgent } from "../../shared/workflow/execution-agent.ts";
-import { type PlanResource as LoadedPlan, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 
 import { getCustomSetting } from "../../shared/settings.ts";
 import type { UiAPI } from "./api.ts";
@@ -22,7 +22,7 @@ type TutorialExplanation = {
 };
 
 type VerifiedTutorialPlan = {
-    plan: LoadedPlan;
+    planPath: string;
 };
 
 type PresentTutorialEventOptions = {
@@ -141,7 +141,7 @@ async function readVerifiedTutorialPlan(
     if (!plan || plan.planName !== association.planName || plan.attrs.planId !== planId) return null;
     if (plan.attrs.status !== "verified") return null;
     if (!(await hasPlanDeliveryEvidence(projectRoot, association.planName, planId))) return null;
-    return { plan };
+    return { planPath: plan.path };
 }
 
 async function buildRecap(
@@ -151,7 +151,7 @@ async function buildRecap(
     projectRoot: string,
 ): Promise<string> {
     const lines: string[] = [];
-    lines.push(`Plan: ${verifiedPlan.plan.path}`);
+    lines.push(`Plan: ${verifiedPlan.planPath}`);
     try {
         const records = await workRecordsForCheckout(projectRoot).list();
         const workRecord = records.find((record) => record.attrs.provenance?.sourcePlans?.includes(planId));

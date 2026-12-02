@@ -1,3 +1,16 @@
+import type {
+    ArchivedPlanDocument,
+    ArchivedPlanEntry,
+    LoadedPlan,
+    PlanDocumentDiagnostic,
+    PlanListEntry,
+    PlanResource,
+    PlanTextLoaded,
+    ReadPlanResourceCatalogResult,
+} from "@runwield/plans/project-plan-catalog";
+import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
+import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
+import type { ChildPlanWriteOptions } from "@runwield/plans/authoring";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
@@ -90,8 +103,6 @@ type OnboardExternalPlanOptions = { idGenerator?: () => string; now?: () => Date
 
 type OnboardExternalPlanResult = { resource: PlanResource; onboarded: boolean };
 
-type ReadPlanResourceCatalogResult = { resources: PlanResource[]; diagnostics: PlanDocumentDiagnostic[] };
-
 type ResolvePlanResult = {
     path: string;
     markdown: string;
@@ -112,55 +123,6 @@ interface StoredPlanLocation extends StoredPlanName {
     filePath: string;
 }
 
-export interface ChildFeaturePlanDescriptor {
-    /** Human-readable child plan title. */
-    title: string;
-    /** Brief child FEATURE summary. */
-    summary: string;
-    /** Files that the child FEATURE expects to touch. */
-    affectedPaths: string[];
-    /** Canonical child execution owner. */
-    executionAgent?: "engineer" | "frontend-engineer";
-    /** Suggested execution style. */
-    collaborationRecommendation?: "pair" | "autonomous";
-    /** Legacy child UI/UX marker; new child descriptors should use executionAgent. */
-    frontend?: boolean;
-    /** Project dev/preview command for browser verification, if known. */
-    devServerCommand?: string | null;
-    /** Local URL expected for browser verification, if known. */
-    devServerUrl?: string | null;
-    /** Whether the dev server is expected to support hot module reload. */
-    devServerHmr?: boolean | null;
-    /** Target branch this child FEATURE should execute from and merge back into. */
-    worktreeBaseBranch?: string | null;
-    /** Recorded base commit for worktree recovery. */
-    worktreeBaseCommit?: string | null;
-    /** User-selected target branch for this child. */
-    targetBranch?: string;
-    /** Sibling child plan names or identifiers required first. */
-    dependencies: string[];
-    /** Direct child Ticket References; omitted preserves existing child references, [] clears. */
-    tickets?: PlanFrontMatter["tickets"];
-    /** Planner-format markdown body for the child planned change. */
-    content: string;
-    /** Optional child Work Kind. */
-    workKind?: PlanFrontMatter["workKind"];
-    /** Optional execution order stored in front matter, independent of the file name. */
-    order?: number;
-    /** Deprecated alias for order. */
-    sequence?: number;
-}
-
-export interface PlanReadAvailability {
-    kind: "ready" | "pending";
-    message?: string;
-}
-
-export interface PlanTextLoaded extends ParsedPlanText {
-    readAvailability?: PlanReadAvailability;
-    pendingControllerRepairs?: PendingControllerRepair[];
-}
-
 interface PlanFileIssue {
     message?: string;
     error?: Error;
@@ -169,12 +131,8 @@ interface PlanFileIssue {
 
 type WrittenPlanRevisions = Pick<LoadedPlan, "revision" | "frontMatterRevision">;
 
-export interface PlanWriteOptions {
+export interface PlanWriteOptions extends ChildPlanWriteOptions {
     collaborationLockBypass?: symbol;
-    expectedRevision?: string;
-    expectedControllerRevision?: number;
-    expectedPlanId?: string;
-    expectedRevisions?: Record<string, string>;
     onChildPlanWritten?: (result: SavedChildFeaturePlan) => Promise<void> | void;
 }
 
@@ -188,18 +146,6 @@ interface ValidatedChildPlan extends Pick<StoredPlanLocation, "name" | "filePath
     child: ChildFeaturePlanDescriptor;
 }
 
-type LoadedPlan = Omit<PlanTextLoaded, "kind" | "pendingControllerRepairs" | "frontMatterRevision" | "hasFrontMatter"> &
-    Partial<Pick<PlanTextLoaded, "frontMatterRevision" | "hasFrontMatter">>;
-
-export interface PlanListEntry {
-    /** Canonical plan name relative to docs/plans/ without .md. */
-    name: string;
-    /** Absolute markdown path. */
-    path: string;
-    attrs: PlanFrontMatter;
-    readAvailability?: PlanReadAvailability;
-}
-
 export interface PlanResourceEntry extends PlanListEntry {
     /** Alias for name used by resource consumers. */
     planName: string;
@@ -211,15 +157,6 @@ export interface PlanResourceEntry extends PlanListEntry {
     body?: string;
     /** Full markdown when loaded by identity helpers. */
     markdown?: string;
-}
-
-export interface PlanDocumentDiagnostic {
-    name: string;
-    path: string;
-    kind: "malformed" | "not_file" | "unreadable";
-    message: string;
-    /** Trusted registry identity only. */
-    planId?: string;
 }
 
 export interface PlanParseIssue {
@@ -239,18 +176,6 @@ export interface ArchivePlanOptions {
     expectedRevision?: string;
 }
 
-export interface ArchivedPlanEntry {
-    name: string;
-    planName: string;
-    relativePath: string;
-    path: string;
-    attrs: PlanFrontMatter;
-    status: string;
-    summary: string;
-    planId?: string;
-    readAvailability?: PlanReadAvailability;
-}
-
 export interface BulkArchivePlanEntry {
     name: string;
     relativePath: string;
@@ -263,29 +188,6 @@ export interface BulkArchivePlansResult {
     archived: BulkArchivePlanEntry[];
     failed: BulkArchivePlanFailure[];
 }
-
-export interface ArchivedPlanDocument {
-    name: string;
-    path: string;
-    markdown: string;
-    attrs: PlanFrontMatter;
-    body: string;
-    revision: string;
-    readAvailability?: PlanReadAvailability;
-}
-
-export type PlanResource = {
-    planName: string;
-    name: string;
-    relativePath: string;
-    path: string;
-    planId: string;
-    attrs: PlanFrontMatter;
-    body: string;
-    markdown: string;
-    revision: string;
-    readAvailability?: PlanReadAvailability;
-};
 
 export type PlanBodyResource = PlanResource & { bodyHash: string };
 
@@ -307,7 +209,6 @@ export interface PlanDependencyState extends Partial<Pick<SiblingPlan, "planName
 
 import {
     type PlanId,
-    type PlanTextLoaded as ParsedPlanText,
     type PlanTextMalformed,
     canonicalizeStoredPlanName,
     PLAN_FRONT_MATTER_KEY_ORDER,

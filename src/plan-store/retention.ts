@@ -1,3 +1,4 @@
+import type { PruneCopy, PruneResult, RetentionKind } from "@runwield/plans/maintenance";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
@@ -41,18 +42,6 @@ import {
 } from "@runwield/plans/managed-project-connection";
 import { requestManagedRetention } from "./managed.ts";
 
-export type RetentionKind = "plans" | "records";
-export interface PruneCopy {
-    repositoryId: string;
-    path: string;
-    digest: string;
-    sourcePath?: string;
-}
-export interface PruneResult {
-    deleted: boolean;
-    indexWarning?: string;
-    copies: PruneCopy[];
-}
 export interface RecordCandidate {
     recordId: string;
     title: string;

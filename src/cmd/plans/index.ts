@@ -1,3 +1,4 @@
+import type { PlanListEntry as PlanEntry } from "@runwield/plans/project-plan-catalog";
 import { readLocalHomeStore } from "../../plan-store/index.ts";
 import { runPlansHistoryCommand } from "./history.ts";
 import { runPlansImportCommand } from "./import.ts";
@@ -11,7 +12,7 @@ import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-en
 import { parseArgs } from "../../shared/cli-args.ts";
 import { getCwd } from "../../constants.ts";
 import { countChildPlanProgress, groupPlanHierarchy } from "@runwield/plans/format";
-import { type PlanListEntry as PlanEntry, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { printCommandHelp } from "../help/index.ts";
 import { runPlansArchiveCommand } from "./archive.ts";
 import { runPlansDoctorCommand } from "./doctor.ts";

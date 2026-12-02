@@ -120,7 +120,7 @@ function restoreFailedSlicerContextPhase(boundary) {
  * @param {Object} opts
  * @param {string} opts.cwd - Project root.
  * @param {string} opts.epicPlanName - Parent Epic plan name.
- * @param {import('../../plan-store/index.ts').ChildFeaturePlanDescriptor[]} opts.children
+ * @param {import("@runwield/plans/authoring").ChildFeaturePlanDescriptor[]} opts.children
  * @param {string} [opts.parentTargetBranch]
  * @param {import('../../plan-store/index.ts').PlanWriteOptions} [opts.writeOptions]
  * @returns {ReturnType<typeof materializePlanChildren>}

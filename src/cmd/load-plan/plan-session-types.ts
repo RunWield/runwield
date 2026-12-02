@@ -1,3 +1,4 @@
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 /**
  * @module cmd/load-plan/plan-session-types
@@ -11,7 +12,6 @@ import type { PlanFrontMatter, PlanId } from "@runwield/plans";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { PlanActionRequest, PlanActionResult } from "../../shared/workflow/plan-actions.ts";
-import type { SequenceReviewDecision } from "../../plan-store/index.ts";
 import type { EpicIntegrationGateResult } from "../../shared/workflow/epic-integration.ts";
 
 /** An image attached to a review decision. */

@@ -1,3 +1,8 @@
+import type {
+    RetainedFamilyCheckpoint,
+    RetainedFamilyIdentity,
+    RetainedFamilyRequest,
+} from "@runwield/plans/managed-retained-execution";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 /** Original family controllers stay with the admitted laptop owner during legacy continuation. */
 import { type HomeProjectOwner } from "@runwield/projects";
@@ -12,7 +17,6 @@ import {
     CONTROLLER_STATE_FIELDS,
     type WorkflowControllerState,
 } from "@runwield/plans/controller-state";
-import type { ControllerWriteOptions } from "./controllers.ts";
 import type { ControllerRecord } from "@runwield/plans/controller-state";
 import { readControllerRecordAtPath } from "@runwield/plans/retained-checkout";
 import {
@@ -31,24 +35,10 @@ import {
 } from "@runwield/plans/operation-receipts";
 import { openNativeFileLock } from "../shared/native-file-lock.ts";
 import type { ManagedProjectStoreLaunch } from "../shared/remote/project-store-launch.ts";
-export interface RetainedFamilyIdentity {
-    planName: string;
-    planId?: string;
-}
 export interface RetainedFamilyMember {
     planName: string;
     planId: string;
     state: WorkflowControllerState;
-}
-export interface RetainedFamilyRequest {
-    executionPlanId: string;
-    attemptId: string;
-    member: RetainedFamilyIdentity;
-}
-export interface RetainedFamilyCheckpoint extends RetainedFamilyRequest {
-    operationId: string;
-    updates: WorkflowControllerState;
-    options: ControllerWriteOptions;
 }
 function directory(owner: HomeProjectOwner) {
     return join(

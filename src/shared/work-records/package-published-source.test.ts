@@ -1,3 +1,4 @@
+import type { WorkRecordSource } from "@runwield/plans/work-records";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { renamePlan } from "../../plan-store/index.ts";
 import { findPlanById } from "../testing/plan-query-fixture.ts";
@@ -12,7 +13,6 @@ import { read } from "../testing/plan-package-fixture.ts";
 
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { readPublishedDeliverySources } from "../../plan-store/index.ts";
-import type { WorkRecordSource } from "./generation.ts";
 
 async function renameCurrentPlan(cwd: string, planId: string, name: string): Promise<void> {
     const current = await findPlanById(cwd, planId);

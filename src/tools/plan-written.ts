@@ -1,3 +1,4 @@
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { planSessionArtifactAlias } from "../plan-store/index.ts";
 import { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOptions } from "../plan-store/index.ts";
@@ -18,7 +19,6 @@ import {
     snapshotSequenceReviewPresentation,
     prepareSequenceReviewVersion,
 } from "../plan-store/index.ts";
-import type { SequenceReviewDecision } from "../plan-store/index.ts";
 import { applySequencePlanReviewForWorkflow } from "../plan-store/project-lifecycle.ts";
 /**
  * @module plan-written

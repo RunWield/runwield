@@ -1,3 +1,4 @@
+import type { SequenceReviewDecision, SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { readPlanApprovalAction } from "../../../shared/workflow/plan-approval.ts";
 import type {
     RuntimeInteractionAdapter,
@@ -14,11 +15,9 @@ import type {
 import type { LiveSessionInfo } from "../../../shared/session/live-session-connection.ts";
 import type { BrowserNotificationPolicy } from "../../../shared/session/notification-content.ts";
 import type { OwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
-import type { SequenceReviewDecision } from "../../../plan-store/index.ts";
 import type { PlanReviewVersion } from "@runwield/plans/lifecycle";
 import { plans, type PlanFrontMatter } from "@runwield/plans";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
-import type { SharedPlanReviewDecision } from "../../../plan-store/index.ts";
 import type { ReviewImageDecision } from "@runwield/plans/lifecycle";
 import type { ThinkingLevel } from "../../../shared/session/named-invocation.ts";
 export interface CodeReviewRefreshContext {

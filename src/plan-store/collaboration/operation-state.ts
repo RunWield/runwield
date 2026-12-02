@@ -1,7 +1,7 @@
+import type { CollaborationIntent } from "@runwield/plans/collaboration-operation-receipts";
 /** Private recovery for local collaboration effects after an external response has been accepted. */
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { plans, type PlanId } from "@runwield/plans";
-import type { CollaborationIntent } from "./operations.ts";
 import { hashPlanBody, normalizeCollaborationFrontMatter, normalizePlanServerUrl } from "@runwield/plans/format";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";

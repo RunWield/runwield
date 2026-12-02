@@ -123,3 +123,13 @@ export interface PlanSharing {
     /** Remove the active Plan's saved Shared Space after the caller confirms its current state. */
     unshare(planId: PlanId, options: UnsharePlanOptions): Promise<UnsharePlanResult>;
 }
+
+export type LegacySharePreferences = {
+    planServer?: string;
+    projectSecrets?: boolean;
+    allowExisting?: boolean;
+};
+
+export type PlanShareIntent =
+    | (LegacySharePreferences & { target: string; planId?: never })
+    | { target?: never; planId: PlanId; planServer?: string };

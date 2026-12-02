@@ -1,3 +1,4 @@
+import type { PlanWorkflowAttempt } from "@runwield/plans/execution";
 import {
     currentManagedRetainedExecution,
     type RetainedManagedExecution,
@@ -14,7 +15,6 @@ import type { PackagePublicationReference } from "@runwield/plans/publication-co
 import { validatedRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { PlanNotFoundError, type ProjectPlanReadAvailability } from "@runwield/plans/store";
 import { readRetainedManagedExecutionBatch } from "./retained-managed-execution.ts";
-import type { ProjectStoreWorkflowAttempt } from "./project-service.ts";
 import {
     inspectManagedWorkflowAttempts,
     managedPlanStoreActive,
@@ -127,7 +127,7 @@ function ownedReservation(owner: ProjectStoreIdentity, metadata: PlanPackageMeta
 export async function readOwnerWorkflowAttempts(
     owner: ProjectStoreIdentity,
     planIds: readonly PlanId[],
-): Promise<ProjectStoreWorkflowAttempt[]> {
+): Promise<PlanWorkflowAttempt[]> {
     if (!planIds.length) return [];
     const retained = projects.home.isOwner(owner)
         ? await readRetainedManagedExecutionBatch(owner, planIds)
@@ -136,7 +136,7 @@ export async function readOwnerWorkflowAttempts(
         owner,
         planIds.filter((planId) => !retained.has(planId)),
     );
-    const result: ProjectStoreWorkflowAttempt[] = [];
+    const result: PlanWorkflowAttempt[] = [];
     for (const planId of planIds) {
         const original = retained.get(planId);
         if (original) {

@@ -38,3 +38,26 @@ export class TargetBranchSnapshotUnavailableError extends Error {
         this.name = "TargetBranchSnapshotUnavailableError";
     }
 }
+
+/** A replay selected a different server from the retained share. */
+export class PlanShareServerMismatchError extends Error {
+    constructor() {
+        super("This Plan has a share on a different Plan Server.");
+    }
+}
+
+export class PlanPushServerMismatchError extends Error {
+    constructor() {
+        super("Retained push belongs to a different Plan Server.");
+    }
+}
+
+/** A rejected owner mutation that can be submitted again with a fresh observation. */
+export class ProjectStorePreconditionError extends Error {}
+
+/** The original confirmation no longer applies because the remote space disappeared. */
+export class PlanUnshareAlreadyDeletedError extends ProjectStorePreconditionError {
+    constructor() {
+        super("Shared Space was already deleted; confirm local cleanup.");
+    }
+}

@@ -1,3 +1,4 @@
+import type { PlanRecordingContext } from "@runwield/plans/work-records";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
@@ -24,12 +25,6 @@ import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/pac
 import { loadPublishedWorkRecordSource, verifyPackageRecordingDelivery } from "./published-source.ts";
 import { getPlanDocumentRoot } from "../plan-store.ts";
 
-export interface PlanRecordingContext {
-    preparation?: PackagePublicationReference;
-    autoGenerateRecords?: boolean;
-    publishedReference?: PackagePublicationReference;
-    preparedRecord?: import("@runwield/plans/work-record-files").RecordingPreparation;
-}
 export async function readPlanRecordingContext(
     planName: string,
     automatic: boolean,

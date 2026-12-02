@@ -1,3 +1,4 @@
+import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { readDeliveryEvidence, recordDeliveryEvidence } from "./delivery-evidence.ts";
 /**
  * @module shared/workflow/validation-human-review
@@ -9,13 +10,7 @@ import { getCodeReviewMode, getGuidedReviewMode } from "../settings.ts";
 import { AGENTS } from "../session/agent-registry.ts";
 import { recordPlanHumanReview } from "../../plan-store/index.ts";
 import { type ValidationInteractionResponse, ValidationInteractionTypes } from "./validation-ports.ts";
-import type {
-    HumanReviewMetadata,
-    PhaseContext,
-    UserActionPause,
-    ValidationLoopArgs,
-    ValidationPhaseResult,
-} from "./validation-types.ts";
+import type { PhaseContext, UserActionPause, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
 import { getPlanAttrs, readSemanticRoundState, recordLifecycleEvent, recordMetric } from "./validation-context.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { emitProgress } from "./validation-emit.ts";
@@ -524,7 +519,7 @@ export function formatCodeReviewAnnotations(annotations: HumanReviewAnnotations)
 export async function persistHumanReviewMetadata(
     args: ValidationLoopArgs,
     projectRoot: string,
-    metadata: HumanReviewMetadata,
+    metadata: PlanHumanReviewMetadata,
 ): Promise<void> {
     await recordPlanHumanReview(projectRoot, args.planName, metadata);
 }

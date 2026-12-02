@@ -6,8 +6,8 @@ import { enter } from "@runwield/project-runtime";
 import { invalidateProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { ensurePrivateDir, openNativeFileLock, syncParentDirectory, writeJsonAtomically } from "@runwield/resources/fs";
 import { assertManagedProjectConnection, matchesManagedOwner } from "./managed-project-connection.ts";
+import { ProjectStorePreconditionError } from "./store-errors.ts";
 import {
-    ProjectStorePreconditionError,
     sameProjectStoreBinding,
     validateProjectStoreBinding,
     type LegacyManagedPlanAuthoring,

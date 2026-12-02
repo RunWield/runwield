@@ -1,3 +1,4 @@
+import type { PublicationAttempt } from "@runwield/workflow-publication-format";
 import {
     assertPublicationMetadataFields,
     PlanPackageError,
@@ -89,3 +90,8 @@ export function samePackagePublicationReference(
         left.digest === right.digest,
     );
 }
+
+export type PublicationOwnerClaim = Pick<
+    PublicationAttempt,
+    "planName" | "planId" | "attemptId" | "packageInput" | "validatedCommit" | "publishedCommit" | "targetBranch"
+>;

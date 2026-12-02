@@ -1,3 +1,4 @@
+import type { FrozenPlanExecutionDocuments, PlanExecutionReservation } from "@runwield/plans/execution";
 import type { ManualQaSection, PackageWorkflowInput } from "@runwield/plans/store";
 import {
     assertEpicPackageFamily,
@@ -218,7 +219,7 @@ export async function readPackageWorkflowGeneration(planName: PackagePlanTarget)
 
 export async function loadPackageWorkflowPlan(
     planName: PackagePlanTarget,
-): Promise<import("../plan-store.ts").PlanTextLoaded> {
+): Promise<import("@runwield/plans/project-plan-catalog").PlanTextLoaded> {
     if (managedPlanStoreActive())
         return await loadManagedWorkflowPlan(typeof planName === "string" ? planName : planName.planId);
     return await projectPlanFiles.forOwner(currentPackageProject()!).readWorkflow(planName, currentPackageSelection());
@@ -391,12 +392,6 @@ export class PackageExecutionContinuation extends Error {
         this.name = "PackageExecutionContinuation";
     }
 }
-export interface PlanExecutionReservation {
-    targetBranch?: string;
-    suggestedAttemptId?: string;
-    executionMode?: "non_git_in_place";
-    expectedRevision?: string;
-}
 
 /** Select, bind the resolved target, and reserve the reviewed input in one owner transaction. */
 export async function reservePlanExecution(planName: string, request: PlanExecutionReservation): Promise<string> {
@@ -464,11 +459,6 @@ export async function capturePlanExecutionContext(planName: string): Promise<Pla
             packageInput: structuredClone(attempt.input),
         };
     });
-}
-
-export interface FrozenPlanExecutionDocuments {
-    planBody: string;
-    approvedMarkdown: string;
 }
 
 /** Read only the reserved immutable inputs, never substitute today's editable documents. */

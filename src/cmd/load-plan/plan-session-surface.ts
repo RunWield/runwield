@@ -1,3 +1,4 @@
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 /**
  * @module cmd/load-plan/plan-session-surface
  * The command-local view of a runtime session, and the agent handoffs around it.
@@ -17,7 +18,6 @@ import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/sess
 import type { UiAPI } from "../../ui/tui/api.ts";
 import { plans, type PlanFrontMatter } from "@runwield/plans";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
-import type { SequenceReviewDecision } from "../../plan-store/index.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
 

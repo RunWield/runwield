@@ -1,11 +1,10 @@
-import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
+import type { RetainedFamilyIdentity, RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
+import { sameProjectStoreBinding, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 import {
-    sameProjectStoreBinding,
     validateExecutionRecoveryEvidence,
     type ExecutionRecoveryEvidence,
     type ExecutionRecoveryRequest,
-    type ProjectStoreBinding,
-} from "@runwield/plans/project-store-wire";
+} from "@runwield/plans/execution";
 import type { PreparedPlanImport } from "@runwield/plans/store";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { projects, type HomeProjectOwner, type ProjectIdentity } from "@runwield/projects";
@@ -229,7 +228,7 @@ export async function proveManagedRetainedPublication(
 
 export interface RetainedRecordingProof {
     proof: PublicationAttempt;
-    sources: import("../../plan-store/index.ts").PublishedDeliverySources;
+    sources: import("@runwield/plans/work-records").PublishedDeliverySources;
     recordCopy: import("@runwield/plans/publication-copies").DeliveryCopy | null;
 }
 /** Source bytes are read by the trusted execution process from the independently proven commit. */
@@ -300,7 +299,7 @@ export async function proveManagedExecutionRecovery(
 export async function proveManagedRetainedFamily(
     launch: ManagedProjectStoreLaunch,
     execution: RetainedManagedExecution,
-    member: import("../../plan-store/index.ts").RetainedFamilyIdentity,
+    member: RetainedFamilyIdentity,
     signal?: AbortSignal,
 ): Promise<import("../../plan-store/index.ts").RetainedFamilyMember | null> {
     const recovery: ExecutionRecoveryRequest = {

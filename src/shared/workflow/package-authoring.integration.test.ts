@@ -1,9 +1,10 @@
+import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { equal, deepEqual, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
-import { saveChildFeaturePlans, type ChildFeaturePlanDescriptor } from "../../plan-store/index.ts";
+import { saveChildFeaturePlans } from "../../plan-store/index.ts";
 import { archivePlan, loadPlan, listPlans, restoreArchivedPlan } from "../testing/plan-query-fixture.ts";
 
 import { packageFixture } from "../testing/plan-package-fixture.ts";

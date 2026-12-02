@@ -1,3 +1,5 @@
+import { MANAGED_LIFECYCLE_DECISIONS } from "@runwield/plans/lifecycle";
+import type { ManagedExecutionCheckpoint, ManagedLifecycleDecision } from "@runwield/plans/lifecycle";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
@@ -173,39 +175,6 @@ async function packageEventWorkflow(planName: string, event: PlanEvent) {
     return await projectPlanFiles.forOwner(owner).prepareLifecycleEvidence(planName, currentPackageSelection(), event);
 }
 
-export const MANAGED_LIFECYCLE_DECISIONS = [
-    "manual_status_change",
-    "manual_closed_without_verification",
-    "manual_user_verified",
-    "plan_held",
-    "hold_resumed",
-    "validation_invalidated",
-    "recovery_continue",
-    "review_reopened",
-    "epic_done_enough",
-    "epic_children_delivered",
-    "epic_integration_passed",
-    "epic_integration_failed",
-    "epic_integration_stale",
-] as const;
-export interface ManagedLifecycleDecision {
-    event: (typeof MANAGED_LIFECYCLE_DECISIONS)[number];
-    details: Pick<
-        PlanEventDetails,
-        | "manualTargetStatus"
-        | "holdReason"
-        | "closedWithoutVerificationReason"
-        | "closedWithoutVerificationAt"
-        | "userVerificationNote"
-        | "holdStalenessBaseline"
-        | "heldFromStatus"
-        | "epicDoneEnoughSummary"
-        | "epicDeliveryTargetBranch"
-        | "integrationCommit"
-        | "integrationReport"
-        | "failureReason"
-    >;
-}
 export function managedLifecycleDetails(details: PlanEventDetails): ManagedLifecycleDecision["details"] {
     const {
         manualTargetStatus,
@@ -238,32 +207,6 @@ export function managedLifecycleDetails(details: PlanEventDetails): ManagedLifec
 }
 export function isManagedLifecycleDecision(event: string): event is ManagedLifecycleDecision["event"] {
     return MANAGED_LIFECYCLE_DECISIONS.some((allowed) => allowed === event);
-}
-export interface ManagedExecutionCheckpoint {
-    event:
-        | "validation_checkpoint_saved"
-        | "execution_started"
-        | "execution_failed"
-        | "implementation_finished"
-        | "mechanical_validation_failed"
-        | "mechanical_validation_passed"
-        | "semantic_review_feedback"
-        | "semantic_review_passed"
-        | "validation_passed"
-        | "validation_failed";
-    details: Pick<
-        PlanEventDetails,
-        | "failureReason"
-        | "executionReport"
-        | "executionBaselineTree"
-        | "validationCiAttempts"
-        | "validationSemanticRounds"
-        | "mechanicalFailureKind"
-        | "validationCheckpoint"
-        | "humanReviewMode"
-        | "humanReviewDecision"
-        | "humanReviewedAt"
-    >;
 }
 /** Checkpoints retain reserved input; Git publication and non-Git settlement prove completion separately. */
 export async function recordManagedExecutionCheckpoint(

@@ -1,3 +1,4 @@
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 /**
  * @module shared/workflow/plan-review-recovery
  * Adapter-neutral recovery helpers for interrupted Plan Review flows.
@@ -10,7 +11,6 @@ import {
     type RuntimeInteractionResponse,
 } from "@runwield/session-runtime/interactions";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import type { SequenceReviewDecision } from "../../plan-store/index.ts";
 
 export const SESSION_COMPLETE_GUIDANCE =
     "This session is complete. To work on something new, make a new session with `/new` or close `wld`.";

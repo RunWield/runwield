@@ -1,41 +1,34 @@
-import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
-import type {
-    ExecutionRecoveryAction,
-    LegacyManagedPlanAuthoring,
-    ManagedPlanCreation,
-    ManagedPlanRevision,
-    PlanShareReplayAssertion,
-    PlanPushReplayAssertion,
-    ProjectStoreBinding,
+import {
+    HISTORY_PAGE_CHARS,
+    isProjectStoreLifecycleMutation,
+    type HistoryCursor,
+    type PlanPushReplayAssertion,
+    type PlanShareReplayAssertion,
+    type ProjectStoreBinding,
+    type ProjectStoreCollaborationCommand,
+    type ProjectStoreCommand,
+    type ProjectStoreDocument,
+    type ProjectStoreLegacyUnshareResult,
+    type ProjectStoreReply,
+    type ProjectStoreReviewDecision,
+    type ProjectStoreSequenceDecision,
+    type StoreTextPage,
 } from "@runwield/plans/project-store-wire";
-import { PlanPushServerMismatchError, ProjectStorePreconditionError } from "@runwield/plans/project-store-wire";
+import { PlanPushServerMismatchError, ProjectStorePreconditionError } from "@runwield/plans/store-errors";
 import { adoptManagedExecutionReplacement, withManagedExecutionRecovery } from "@runwield/plans/managed-store-host";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 import { openShareAttemptJournal } from "@runwield/plans/share-attempt-journal";
-import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
-import type { ExecutionPublicationPolicy, PackagePublicationReference } from "@runwield/plans/publication-copies";
+import { PlanNotFoundError, StalePlanWriteError, type PlanAuthoringInput } from "@runwield/plans/store";
 import { projects, type HomeProjectOwner } from "@runwield/projects";
-import { plans, type PlanId } from "@runwield/plans";
+import { plans } from "@runwield/plans";
 import { isEpicArtifactName, normalizePlanServerUrl } from "@runwield/plans/format";
 import { openPlanStoreForCheckout, requirePlanId } from "./project-plans.ts";
-import { HISTORY_PAGE_CHARS, isProjectStoreLifecycleMutation } from "../shared/remote/project-store-protocol.ts";
-import { listPlanPackages, type PlanImportOptions } from "@runwield/plans/package-storage";
 import { projectPlanAuthoring } from "@runwield/plans/project-plan-authoring";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { archiveProjectCatalogPlan } from "./archiving.ts";
-import type { RetainedFamilyRequest, RetainedFamilyCheckpoint } from "./retained-family.ts";
-import { readPlanRecordingContext, type PlanRecordingContext } from "./recording.ts";
-import type {
-    CreateProjectWorkRecord,
-    PackagePublicationManifest,
-    PackageWorkflowInput,
-    PlanAuthoringInput,
-    ProjectWorkRecord,
-} from "@runwield/plans/store";
-import type { GeneratedWorkRecordSections } from "@runwield/plans/work-records";
-import type { PublishedDeliverySources } from "./published-source.ts";
+import { readPlanRecordingContext } from "./recording.ts";
 import type { ManagedProjectStoreLaunch } from "../shared/remote/project-store-launch.ts";
 import { confirmManagedPublication } from "./retained-proof.ts";
 import { loadPlan, listPlanDocuments, listPlans } from "../plan-store.ts";
@@ -55,10 +48,8 @@ import {
     packageController,
     reservePlanExecution,
     readFrozenPlanExecutionDocuments,
-    type FrozenPlanExecutionDocuments,
     withPackageExecutionHost,
     type PlanExecutionHost,
-    type PlanExecutionReservation,
 } from "./workflows.ts";
 import {
     readPublishedDeliverySources,
@@ -84,26 +75,20 @@ import {
     settlePackagePublication,
     assertPackagePublicationOwner,
     settlePackageInPlace,
-    type PublicationOwnerClaim,
 } from "./publication.ts";
 import {
+    listPlanPackages,
     readPlanPackageInput,
     readPlanPackagePublication,
     withPlanPackageCatalogDiscovery,
     withPlanPackageCatalogRead,
-    type PlanImportCommitted,
 } from "@runwield/plans/package-storage";
-/** Prepared owner service. Only trusted local registration supplies the Project location. */
 import { inspectLocalHomeStore, withLocalPlanWorkflow, readLocalHomeStore } from "./access.ts";
 import { packageWorkflowLocks, selectedPackage } from "./workflows.ts";
-import {
-    projectPlanDocuments,
-    type PlanDocumentView,
-    type PreparedPlanDocumentEdit,
-} from "@runwield/plans/project-plan-documents";
+import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 import { readPlanDocuments, savePlanProse } from "./documents.ts";
-import { savePlanDefinition, type PlanDefinitionChanges } from "./definition.ts";
-import { recordProjectPlanEvent, recordManagedExecutionCheckpoint, type ManagedExecutionCheckpoint } from "./events.ts";
+import { savePlanDefinition } from "./definition.ts";
+import { recordProjectPlanEvent, recordManagedExecutionCheckpoint } from "./events.ts";
 import {
     hasCommittedManagedReviewAnswer,
     individualReviewDocumentRevision,
@@ -119,467 +104,15 @@ import {
     retainSequenceOperationResult,
     runReceiptedOperation,
     sequenceReviewDocumentRevision,
-    type OperationOutcome,
     type ReviewAnswerReceipt,
-    type SavedChildFeaturePlan,
-    type SequenceReviewResult,
-    type SharedPlanReviewActionResult,
 } from "@runwield/plans/operation-receipts";
 
-export interface ProjectStorePublicationSettlement extends PlanMutation {
-    kind: "settle-publication";
-    reference: PackagePublicationReference;
-}
-export interface ProjectStoreInPlaceSettlement extends PlanMutation {
-    kind: "settle-in-place";
-    attemptId: string;
-}
-export interface ProjectStorePublicationCheck {
-    kind: "check-publication-owner";
-    planId: string;
-    claim: PublicationOwnerClaim;
-}
-export interface ProjectStorePublicationRead {
-    kind: "read-publication";
-    planId: string;
-    reference: PackagePublicationReference;
-}
-export interface ProjectStorePublication {
-    manifest: PackagePublicationManifest;
-}
-export interface ProjectStoreExecutionRead {
-    kind: "read-execution";
-    planId: string;
-}
-export interface ProjectStoreExecutionDocumentsRead {
-    kind: "read-execution-documents";
-    planId: string;
-    input: PackageWorkflowInput;
-}
-export interface ProjectStoreExecution {
-    execution: { attemptId: string; input: PackageWorkflowInput } | null;
-}
-export interface ProjectStoreWorkflowAttemptsRead {
-    kind: "read-workflow-attempts";
-    planIds: PlanId[];
-}
-export interface ProjectStoreWorkflowAttempt {
-    planId: PlanId;
-    attemptId?: string;
-    repositoryRoot?: string;
-    retainedCheckoutId?: string;
-    deliveredInput?: PackagePublicationReference;
-}
-export interface ProjectStoreWorkflowAttempts {
-    workflowAttempts: ProjectStoreWorkflowAttempt[];
-}
-export interface ProjectStoreExecutionDocuments {
-    documents: FrozenPlanExecutionDocuments;
-}
-export interface ProjectStoreResolve {
-    kind: "resolve-plan";
-    reference: string;
-}
-export type ProjectStoreList = { kind: "list-plans" } | { kind: "list-plan-documents" };
-export interface ProjectStorePlan {
-    plan: Awaited<ReturnType<typeof loadPlan>>;
-}
-export interface ProjectStoreCatalog {
-    plans: Awaited<ReturnType<typeof listPlans>>;
-}
-export interface ProjectStoreDocumentsRead {
-    kind: "read-documents";
-    planId: string;
-    resource: string;
-}
-export interface ProjectStoreDocumentView {
-    documentView: PlanDocumentView;
-}
-export interface ProjectStoreRead {
-    kind: "read";
-    planId: string;
-    resource: string;
-}
-interface PlanMutation {
-    operationId: string;
-    planId: string;
-    expectedRevision: string;
-}
-export interface ProjectStoreDocumentWrite extends PlanMutation {
-    kind: "save-document";
-    resource: string;
-    body: string;
-}
-interface ProjectStoreHistoryRestore extends PlanMutation {
-    kind: "restore-history";
-    version: string;
-}
-interface HistoryCursor {
-    offset: number;
-    snapshot: string;
-}
-type HistoryPlanTarget = { planId: string; reference?: never } | { reference: string; planId?: never };
-type ProjectStoreHistoryList = HistoryCursor & HistoryPlanTarget & { kind: "list-history" };
-type ProjectStoreHistoryShow = HistoryCursor & HistoryPlanTarget & { kind: "show-history"; version: string };
-export interface ProjectStoreProseWrite extends PlanMutation {
-    kind: "save-prose";
-    body: string;
-}
-export interface ProjectStoreDefinitionWrite extends PlanMutation {
-    kind: "save-definition";
-    changes: PlanDefinitionChanges;
-}
-export interface ProjectStoreEventWrite extends PlanMutation {
-    kind: "record-event";
-    event: "review_approved" | "review_feedback" | "hold_reset_to_draft" | "readiness_passed" | "epic_readiness_passed";
-}
-export interface ProjectStoreCheckpoint extends PlanMutation {
-    kind: "execution-checkpoint";
-    attemptId: string;
-    checkpoint: ManagedExecutionCheckpoint;
-}
-export interface ProjectStoreReconcile {
-    kind: "reconcile";
-    planId: string;
-    operationId: string;
-}
-export interface ProjectStoreReserveExecution extends PlanMutation {
-    kind: "reserve-execution";
-    reservation: PlanExecutionReservation;
-}
-export interface ProjectStorePublicationPolicy extends PlanMutation {
-    kind: "freeze-publication-policy";
-    attemptId: string;
-    policy: ExecutionPublicationPolicy;
-}
-export interface ProjectStoreSeal extends PlanMutation {
-    kind: "seal-publication";
-    preparation?: boolean;
-    attemptId: string;
-    validatedCommit: string;
-    targetBranch: string;
-}
-export interface ProjectStoreFrozenRead {
-    kind: "read-frozen";
-    planId: string;
-    snapshotId: string;
-    snapshotDigest: string;
-    attemptId: string;
-    resource: string;
-}
-export interface ProjectStoreRecordingVerification {
-    kind: "verify-recording-delivery";
-    planId: string;
-    reference: PackagePublicationReference;
-}
-export interface ProjectStoreRecordingContextRead {
-    kind: "read-recording-context";
-    planId: string;
-    automatic: boolean;
-    pendingPublication: boolean;
-}
-export interface ProjectStoreDeliverySourcesRead {
-    kind: "read-delivery-sources";
-    planId: string;
-    reference: PackagePublicationReference;
-    confirmed: boolean;
-}
-export interface ProjectStoreRecordingReservation extends PlanMutation {
-    kind: "reserve-recording";
-    attemptId: string;
-    reference?: PackagePublicationReference;
-}
-export interface ProjectStoreRecordingWrite extends PlanMutation {
-    kind: "prepare-record";
-    attemptId: string;
-    reference?: PackagePublicationReference;
-    sections: GeneratedWorkRecordSections;
-}
-export interface ProjectStoreRecordingContext {
-    recording: PlanRecordingContext | null;
-}
-export interface ProjectStoreDeliverySources {
-    sources: PublishedDeliverySources;
-}
-export interface ProjectStoreRecordSave extends PlanMutation {
-    kind: "save-record";
-    title: string;
-    summary: string;
-}
-export interface ProjectStoreFamilyControllerRead extends RetainedFamilyRequest {
-    kind: "read-retained-family-controller";
-}
-export interface ProjectStoreFamilyControllerCheckpoint extends RetainedFamilyCheckpoint {
-    kind: "checkpoint-retained-family-controller";
-}
-export interface ProjectStoreFamilyControllerResult {
-    familyController: import("@runwield/plans/controller-state").ControllerRecord | null;
-}
-export interface ProjectStoreLifecycleDecision extends PlanMutation {
-    kind: "lifecycle-decision";
-    decision: import("./events.ts").ManagedLifecycleDecision;
-}
-export interface ProjectStoreRecoveryAction {
-    kind: "recover-execution";
-    operationId: string;
-    planId: string;
-    expectedRevision: string;
-    attemptId: string | null;
-    replacementAttemptId?: string;
-    action: "non-git" | ExecutionRecoveryAction;
-    controllerRevision: number | null;
-}
-export interface ProjectStoreReopenReview {
-    kind: "reopen-review";
-    operationId: string;
-    planId: string;
-    expectedRevision: string;
-    attemptId: string;
-}
-export interface ProjectStoreUnsharePreview {
-    kind: "unshare-preview";
-    options: import("./collaboration/unshare.ts").PlanUnshareIntent;
-}
-export interface ProjectStoreUnsharePreviewResult {
-    unsharePreview: {
-        confirmation: string;
-        message: string;
-        alreadyDeleted: boolean;
-        details?: import("@runwield/plans/sharing").UnsharePlanConfirmation;
-    };
-}
 interface ExecuteProjectStoreOptions {
     retainReviewAnswer?: boolean;
     shareAssertion?: PlanShareReplayAssertion;
     pushAssertion?: PlanPushReplayAssertion;
 }
-export interface ProjectStoreCollaborationCommand {
-    kind: "collaboration";
-    operationId: string;
-    planId?: PlanId;
-    intent: import("./collaboration/operations.ts").CollaborationIntent;
-}
-export interface ProjectStoreCollaborationResultRead {
-    kind: "read-collaboration-result";
-    operationId: string;
-}
-export type ProjectStoreLegacyUnshareRecovery = {
-    kind: "recover-legacy-unshare";
-    operationId: string;
-    options: Omit<import("./collaboration/unshare.ts").UnsharePlanOptions, "cwd">;
-} & ({ planId: PlanId; reference?: never } | { reference: string; planId?: never });
-export interface ProjectStoreLegacyUnshareResult {
-    legacyUnshare: import("@runwield/plans/collaboration-operation-receipts").LegacyUnshareRecovery;
-}
-export interface ProjectStoreCollaborationResult {
-    collaborationResult: ReturnType<
-        typeof import("@runwield/plans/collaboration-operation-receipts").readCollaborationOperationResult
-    >;
-}
-export interface ProjectStoreShareIdentityRead {
-    kind: "inspect-share-identity";
-    operationId: string;
-}
-export interface ProjectStoreShareIdentity {
-    sharePlanId: PlanId | null;
-    shareEffectStarted: boolean;
-}
-export interface ProjectStorePushIdentityRead {
-    kind: "inspect-push-identity";
-    operationId: string;
-}
-export interface ProjectStorePushIdentity {
-    pushPlanId: PlanId | null;
-    pushEffectStarted: boolean;
-}
-export interface ProjectStoreEpicArtifact extends PlanMutation {
-    kind: "save-epic-artifact";
-    resource: string;
-    body: string;
-}
-export interface ProjectStoreEpicQa extends PlanMutation {
-    kind: "append-epic-qa";
-    childPlanId: string;
-    childRevision: string;
-    childHeading: string;
-    checklistMarkdown: string;
-}
-export interface ProjectStoreEpicProjection {
-    kind: "epic-projection";
-    operationId: string;
-    planId: string;
-    expectedRevision: string;
-    childPlanId: string;
-    childRevision: string;
-    projection: "deviations" | "notes";
-    notes: import("@runwield/tools").ReviewIntegrationNote[];
-}
-export interface ProjectStoreDeviation {
-    kind: "record-deviation";
-    operationId: string;
-    planId: string;
-    expectedRevision: string;
-    proposal: import("@runwield/plans/format").PlanDeviationProposal;
-}
-export interface ProjectStoreSequenceSnapshot {
-    kind: "sequence-snapshot";
-    planId: string;
-}
-export interface ProjectStoreSequencePrepare {
-    kind: "prepare-sequence";
-    planId: string;
-    operationId: string;
-    expectedRevision: string;
-    inputs: import("./sequence-review.ts").SequenceChildInput[] | null;
-}
-export interface ProjectStoreSequenceDecision {
-    kind: "sequence-decision";
-    planId: string;
-    operationId: string;
-    expectedRevision: string;
-    documents: import("@runwield/plans/live-review").SequenceReviewDocument[];
-    decision: import("./sequence-review.ts").SequenceReviewDecision;
-}
-export interface ProjectStoreSequenceResultRead {
-    kind: "read-sequence-result";
-    planId: string;
-    operationId: string;
-    projection?: "review";
-}
-export interface ProjectStoreSequenceDocuments {
-    sequenceDocuments: import("@runwield/plans/live-review").SequenceReviewDocument[];
-}
-export interface ProjectStoreSequenceResult {
-    sequenceResult: SequenceReviewResult;
-}
-export interface ProjectStoreSequenceReviewResult {
-    sequenceReview: import("@runwield/plans/lifecycle").ProjectPlanReviewEventResult;
-}
-export interface ProjectStoreAuthorChildren {
-    kind: "author-children";
-    operationId: string;
-    planId: string;
-    expectedRevision: string;
-    children: import("../plan-store.ts").ChildFeaturePlanDescriptor[];
-    options: Omit<import("../plan-store.ts").PlanWriteOptions, "onChildPlanWritten" | "collaborationLockBypass">;
-    finalize: boolean;
-}
-export interface ProjectStoreChildrenResultRead {
-    kind: "read-children-result";
-    planId: string;
-    operationId: string;
-}
-export interface ProjectStoreChildrenResult {
-    children: SavedChildFeaturePlan[];
-}
-export interface ProjectStoreRetainedRecordingSettle extends importRetainedCleanup {
-    kind: "settle-retained-record";
-}
-export interface ProjectStoreRetainedRecordingRead {
-    kind: "read-retained-recording";
-    reference: string;
-    pendingPublication: boolean;
-}
-export interface ProjectStoreRetainedRecordingPrepare extends importRetainedCleanup {
-    kind: "prepare-retained-record";
-    pendingPublication: boolean;
-    sections: GeneratedWorkRecordSections | null;
-}
-export interface ProjectStoreRetainedRecordingResult {
-    retainedRecording: import("./retained-recording.ts").RetainedRecordingContext | null;
-}
-export interface ProjectStoreRetainedAbandonment extends importRetainedCleanup {
-    kind: "settle-retained-abandonment";
-}
-export interface ProjectStoreRetainedCleanup extends importRetainedCleanup {
-    kind: "settle-retained-cleanup";
-}
-export interface ProjectStoreRetainedCheckpoint extends importRetainedCheckpoint {
-    kind: "checkpoint-retained-execution";
-}
-type importRetainedCleanup = import("./retained-managed-execution.ts").RetainedCleanupRequest;
-type importRetainedCheckpoint = import("./retained-managed-execution.ts").RetainedControllerCheckpoint;
-export interface ProjectStoreRetainedRead {
-    kind: "read-retained-execution";
-    reference: string;
-    attemptId: string | null;
-}
-export interface ProjectStoreRetained {
-    retainedExecution: RetainedManagedExecution | null;
-}
-export interface ProjectStoreArchiveCatalogRead {
-    kind: "archive-catalog";
-}
-export interface ProjectStoreArchiveCatalog {
-    archives: Awaited<ReturnType<typeof import("../plan-store.ts").listArchivedPlans>>;
-}
-export interface ProjectStoreArchivedRead {
-    kind: "read-archive";
-    reference: string;
-}
-export interface ProjectStoreArchived {
-    archived: Awaited<ReturnType<typeof import("../plan-store.ts").loadArchivedPlan>>;
-}
-export interface ProjectStoreArchive extends PlanMutation {
-    kind: "archive-plan";
-    reason: string;
-    force: boolean;
-    now: string;
-}
-export interface ProjectStoreRestore extends PlanMutation {
-    kind: "restore-plan";
-}
-export interface ProjectStoreRename extends PlanMutation {
-    kind: "rename-plan";
-    name: string;
-}
-export interface ProjectStoreResourceCatalogRead {
-    kind: "plan-resource-catalog";
-}
-export interface ProjectStoreResourceCatalog {
-    resourceCatalog: Awaited<ReturnType<typeof import("../plan-store.ts").readPlanResourceCatalog>>;
-}
-export interface ProjectStorePlanResourceRead {
-    kind: "plan-resource";
-    planId: string;
-}
-export interface ProjectStorePlanResource {
-    planResource: Awaited<ReturnType<typeof import("../plan-store.ts").findPlanEvidenceById>>;
-}
-export interface ProjectStoreReviewPresentationRead {
-    kind: "review-presentation";
-    planId: string;
-}
-export interface ProjectStoreReviewPresentation {
-    presentation: Exclude<Awaited<ReturnType<typeof import("./resources.ts").readPlanReviewPresentation>>, undefined>;
-}
-export interface ProjectStoreHumanReview extends PlanMutation {
-    kind: "record-human-review";
-    metadata: import("./definition.ts").PlanHumanReviewMetadata;
-}
-export interface ProjectStoreEpicReview extends PlanMutation {
-    kind: "save-epic-review";
-    review: import("@runwield/plans").PlanFrontMatter["epicIntegrationReview"];
-}
-export interface ProjectStoreReviewCapture {
-    kind: "capture-review";
-    planId: string;
-    expectedRevision: string;
-}
-export interface ProjectStoreReviewInput {
-    reviewInput: PackageWorkflowInput;
-}
-export interface ProjectStoreReviewDecision extends PlanMutation {
-    kind: "review-decision";
-    sourceStatus: import("@runwield/plans").PlanFrontMatter["status"];
-    sourceMarkdown: string;
-    controllerRevision: number | null;
-    sourceWorktree?: import("@runwield/plans/lifecycle").PlanWorktreeExpectation;
-    input: PackageWorkflowInput;
-    decision: import("./review.ts").SharedPlanReviewDecision;
-    classification: import("@runwield/plans").PlanFrontMatter["classification"];
-    workKind: import("@runwield/plans").PlanFrontMatter["workKind"] | null;
-}
+
 function reviewAnswerReceipt(
     binding: ProjectStoreBinding,
     command: ProjectStoreReviewDecision | ProjectStoreSequenceDecision,
@@ -607,193 +140,6 @@ function reviewAnswerReceipt(
     };
 }
 
-/** Read proof for a saved managed review using only its identity and digests. */
-export interface ProjectStoreReviewDecisionLookup {
-    kind: "lookup-review-decision";
-    planId: string;
-    reviewOperationId: string;
-    documentRevision: string;
-    decisionDigest: string;
-}
-export interface ProjectStoreRecordCreate {
-    kind: "create-project-work-record";
-    operationId: string;
-    input: CreateProjectWorkRecord;
-}
-export interface ProjectStoreRecordCreated {
-    operationId: string;
-    createdRecord: Pick<ProjectWorkRecord, "markdown" | "relativePath">;
-}
-export interface ProjectStoreRecordCatalog {
-    kind: "record-catalog";
-}
-export interface ProjectStoreRecordQuery {
-    kind: "record-query";
-    query: string;
-    limit: number;
-    accessMode: "current" | "all";
-}
-export interface ProjectStoreRecordResources {
-    recordResources: import("@runwield/plans/work-records").WorkRecordResource[];
-}
-export interface ProjectStoreRecordQueryResult {
-    recordSearch: import("../shared/work-records/search.ts").WorkRecordSearchResult;
-}
-export interface ProjectStoreRecordRead {
-    kind: "read-record";
-    planId: string;
-    recordId: string;
-}
-export interface ProjectStoreRecordSearch {
-    kind: "search-records";
-    planId: string;
-    query: string;
-    limit: number;
-}
-export interface ProjectStoreRecordIndex extends PlanMutation {
-    kind: "reconcile-record-index";
-    recordId: string;
-}
-export interface ProjectStoreRecord {
-    recordId: string;
-    markdown: string;
-}
-export interface ProjectStoreRecords {
-    records: ProjectStoreRecord[];
-}
-export interface ProjectStoreCollaborationRead {
-    kind: "read-collaboration";
-    planId: string;
-}
-export interface ProjectStoreCollaboration {
-    planId: string;
-    spaceId: string;
-    latestRevision: number;
-}
-export interface ProjectStoreInspectOwner {
-    kind: "inspect-owner";
-}
-export interface ProjectStoreRepairOwner {
-    kind: "repair-owner";
-    operationId: string;
-}
-export interface ProjectStoreOwnerDiagnostics {
-    ownerDiagnostics: import("./doctor.ts").DoctorIssue[];
-}
-export interface ProjectStoreImport extends PlanImportOptions {
-    kind: "import-plans";
-    operationId: string;
-    selection: string;
-}
-export interface ProjectStoreImportRead {
-    kind: "read-import-result";
-    operationId: string;
-}
-export interface ProjectStoreImportResult {
-    importResult: PlanImportCommitted;
-}
-export type ProjectStoreCommand =
-    | ProjectStoreInspectOwner
-    | ProjectStoreRepairOwner
-    | ProjectStoreImport
-    | ProjectStoreImportRead
-    | ProjectStorePublicationSettlement
-    | ProjectStoreInPlaceSettlement
-    | ProjectStorePublicationCheck
-    | ProjectStorePublicationRead
-    | ProjectStoreExecutionRead
-    | ProjectStoreWorkflowAttemptsRead
-    | ProjectStoreExecutionDocumentsRead
-    | LegacyManagedPlanAuthoring
-    | ManagedPlanCreation
-    | ManagedPlanRevision
-    | ProjectStoreResolve
-    | ProjectStoreList
-    | ProjectStoreCollaborationRead
-    | ProjectStoreRecordingVerification
-    | ProjectStoreRecordingContextRead
-    | ProjectStoreDeliverySourcesRead
-    | ProjectStoreRecordingReservation
-    | ProjectStoreRecordingWrite
-    | ProjectStoreRecordSave
-    | ProjectStoreFamilyControllerRead
-    | ProjectStoreFamilyControllerCheckpoint
-    | ProjectStoreLifecycleDecision
-    | ProjectStoreRecoveryAction
-    | ProjectStoreReopenReview
-    | ProjectStoreUnsharePreview
-    | ProjectStoreCollaborationCommand
-    | ProjectStoreCollaborationResultRead
-    | ProjectStoreLegacyUnshareRecovery
-    | ProjectStoreShareIdentityRead
-    | ProjectStorePushIdentityRead
-    | ProjectStoreEpicArtifact
-    | ProjectStoreEpicQa
-    | ProjectStoreEpicProjection
-    | ProjectStoreDeviation
-    | ProjectStoreSequenceSnapshot
-    | ProjectStoreSequencePrepare
-    | ProjectStoreSequenceDecision
-    | ProjectStoreSequenceResultRead
-    | ProjectStoreAuthorChildren
-    | ProjectStoreChildrenResultRead
-    | ProjectStoreRetainedRecordingSettle
-    | ProjectStoreRetainedRecordingRead
-    | ProjectStoreRetainedRecordingPrepare
-    | ProjectStoreRetainedAbandonment
-    | ProjectStoreRetainedCleanup
-    | ProjectStoreRetainedCheckpoint
-    | ProjectStoreRetainedRead
-    | ProjectStoreArchiveCatalogRead
-    | ProjectStoreArchivedRead
-    | ProjectStoreArchive
-    | ProjectStoreRestore
-    | ProjectStoreRename
-    | ProjectStoreResourceCatalogRead
-    | ProjectStorePlanResourceRead
-    | ProjectStoreReviewPresentationRead
-    | ProjectStoreHumanReview
-    | ProjectStoreEpicReview
-    | ProjectStoreReviewCapture
-    | ProjectStoreReviewDecision
-    | ProjectStoreReviewDecisionLookup
-    | ProjectStoreRecordCreate
-    | ProjectStoreRecordCatalog
-    | ProjectStoreRecordQuery
-    | ProjectStoreRecordRead
-    | ProjectStoreRecordSearch
-    | ProjectStoreRecordIndex
-    | ProjectStoreReserveExecution
-    | ProjectStorePublicationPolicy
-    | ProjectStoreSeal
-    | ProjectStoreFrozenRead
-    | ProjectStoreDocumentsRead
-    | ProjectStoreRead
-    | (PlanMutation & { kind: "edit-documents"; edits: PreparedPlanDocumentEdit[] })
-    | ProjectStoreDocumentWrite
-    | ProjectStoreHistoryRestore
-    | ({ kind: "preview-retention" } & HistoryCursor)
-    | { kind: "settle-prune-copies"; target: import("./retention.ts").RetentionKind; token: string }
-    | { kind: "confirm-retention"; target: import("./retention.ts").RetentionKind; token: string }
-    | ProjectStoreHistoryList
-    | ProjectStoreHistoryShow
-    | ProjectStoreProseWrite
-    | ProjectStoreDefinitionWrite
-    | ProjectStoreCheckpoint
-    | ProjectStoreEventWrite
-    | ProjectStoreReconcile;
-export interface ProjectStoreDocument {
-    planId: string;
-    resource: string;
-    revision: string;
-    body: string;
-    writable: boolean;
-}
-interface StoreTextPage {
-    text: string;
-    snapshot: string;
-    complete: boolean;
-}
 function pageStoreText(serialized: string, cursor: HistoryCursor): StoreTextPage {
     const snapshot = operationHash(serialized);
     if ((cursor.offset && snapshot !== cursor.snapshot) || cursor.offset >= serialized.length)
@@ -801,55 +147,8 @@ function pageStoreText(serialized: string, cursor: HistoryCursor): StoreTextPage
     const text = serialized.slice(cursor.offset, cursor.offset + HISTORY_PAGE_CHARS);
     return { text, snapshot, complete: cursor.offset + text.length === serialized.length };
 }
-export interface ProjectStoreReply {
-    binding: ProjectStoreBinding;
-    result:
-        | ProjectStoreOwnerDiagnostics
-        | ProjectStoreImportResult
-        | ProjectStorePublication
-        | ProjectStoreExecution
-        | ProjectStoreWorkflowAttempts
-        | ProjectStoreExecutionDocuments
-        | { retentionPage: StoreTextPage }
-        | { pruneResult: import("./retention.ts").PruneResult }
-        | { historyPage: StoreTextPage }
-        | ProjectStoreDocumentView
-        | ProjectStoreDocument
-        | (OperationOutcome & {
-              reviewResult?: SharedPlanReviewActionResult;
-              pushResultDigest?: string;
-              unshareResultDigest?: string;
-          })
-        | ProjectStoreRecordingContext
-        | ProjectStoreDeliverySources
-        | ProjectStoreFamilyControllerResult
-        | ProjectStoreRetained
-        | ProjectStoreUnsharePreviewResult
-        | ProjectStoreCollaborationResult
-        | ProjectStoreLegacyUnshareResult
-        | ProjectStoreShareIdentity
-        | ProjectStorePushIdentity
-        | ProjectStoreSequenceDocuments
-        | ProjectStoreSequenceResult
-        | ProjectStoreSequenceReviewResult
-        | ProjectStoreChildrenResult
-        | ProjectStoreRetainedRecordingResult
-        | ProjectStoreArchiveCatalog
-        | ProjectStoreArchived
-        | ProjectStoreResourceCatalog
-        | ProjectStorePlanResource
-        | ProjectStoreReviewPresentation
-        | ProjectStoreReviewInput
-        | { reviewCommitted: boolean }
-        | ProjectStoreRecordCreated
-        | ProjectStoreRecordResources
-        | ProjectStoreRecordQueryResult
-        | ProjectStoreRecords
-        | ProjectStoreCollaboration
-        | ProjectStorePlan
-        | ProjectStoreCatalog;
-}
 
+/** Prepared owner service. Only trusted local registration supplies the Project location. */
 export class PreparedProjectStore {
     readonly binding: ProjectStoreBinding;
     private readonly cwd: string;

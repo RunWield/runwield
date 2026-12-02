@@ -5,7 +5,7 @@ import { remoteProjectOwner } from "../shared/remote/personal-resources.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { ensurePrivateDir, writeJsonAtomically, syncParentDirectory } from "../shared/private-json-file.ts";
 import { openNativeFileLock } from "../shared/native-file-lock.ts";
-import { ProjectStorePreconditionError } from "@runwield/plans/project-store-wire";
+import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
 import {
     lstat,
     open,

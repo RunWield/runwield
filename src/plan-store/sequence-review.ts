@@ -1,3 +1,4 @@
+import type { SequenceChildInput, SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { SequenceReviewDocument } from "@runwield/plans/live-review";
 import type { ReviewDocumentEquivalence } from "@runwield/plans/project-plan-files";
@@ -50,23 +51,9 @@ import { runSequenceReviewTransition } from "./transitions.ts";
 import { reviewSourceStillMatches } from "@runwield/plans/review-markdown";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import type { PlanApprovalAction, PlanSequenceDocumentDecision } from "@runwield/plans/lifecycle";
-
-export interface SequenceChildInput {
-    planName: string;
-    executionAgent?: "engineer" | "frontend-engineer";
-    collaborationRecommendation?: "autonomous" | "pair";
-}
+import type { PlanSequenceDocumentDecision } from "@runwield/plans/lifecycle";
 
 export type SequenceDocumentDecision = PlanSequenceDocumentDecision;
-
-export interface SequenceReviewDecision {
-    conversationTurn?: boolean;
-    approved?: boolean;
-    approvalAction?: PlanApprovalAction;
-    feedback?: string;
-    documents?: SequenceDocumentDecision[];
-}
 
 type StoredPlan = NonNullable<Awaited<ReturnType<typeof loadPlan>>> & { name: string };
 const UNSTARTED = new Set(["draft", "approved", "ready_for_work", "ready_for_decomposition"]);

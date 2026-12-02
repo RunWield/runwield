@@ -5,7 +5,7 @@ import { mkdir, stat, writeFile, readFile, mkdtemp, rename, symlink, unlink, lin
 import { dirname, join } from "node:path";
 import { activateRemoteProjectOwner, connectRemotePlanOwner } from "./managed-project-owner.ts";
 import type { RemoteInteractiveConfig } from "./entry.ts";
-import type { ProjectStoreRequest } from "./project-store-protocol.ts";
+import type { ProjectStoreRequest } from "@runwield/plans/project-store-wire";
 
 const [command, json] = process.argv.slice(2);
 interface ComposedRemoteInput extends Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> {
@@ -165,7 +165,7 @@ async function qualifyManagedFileEdit(phase: ManagedEditDisconnectPhase): Promis
         },
     }));
     if (phase === "validated-reply") {
-        const { ProjectStoreClient } = await import("./project-store-client.ts");
+        const { ProjectStoreClient } = await import("@runwield/plans/project-store-wire");
         const execute = ProjectStoreClient.prototype.execute;
         ProjectStoreClient.prototype.execute = async function (command, signal) {
             const reply = await execute.call(this, command, signal);

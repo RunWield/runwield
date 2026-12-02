@@ -1,3 +1,8 @@
+import type {
+    WorkRecordAccessMode,
+    WorkRecordHydratedResult,
+    WorkRecordSearchResult,
+} from "@runwield/plans/work-records";
 import {
     searchOwnedWorkRecords as searchWorkRecords,
     readLocalHomeStore,
@@ -19,26 +24,8 @@ import {
     runMnemotecaWorkRecordCommand,
 } from "./index-adapter.ts";
 
-import type { TicketReference } from "@runwield/plans/format";
 import type { ProjectWorkRecord } from "@runwield/plans/store";
-import type { WorkRecordIndexOptions, WorkRecordIndexRebuildResult } from "./index-adapter.ts";
-
-export type WorkRecordAccessMode = "current" | "all";
-
-export interface WorkRecordHydratedResult {
-    recordId: string;
-    title: string;
-    summary: string;
-    status: string;
-    scope: string;
-    workKind?: string;
-    origin: string;
-    completionMode: string;
-    sourcePlans: string[];
-    tickets: TicketReference[];
-    path: string;
-    notices: string[];
-}
+import type { WorkRecordIndexOptions } from "./index-adapter.ts";
 
 export interface WorkRecordSearchOptions extends WorkRecordIndexOptions {
     accessMode?: WorkRecordAccessMode;
@@ -53,15 +40,6 @@ export interface WorkRecordReadOptions {
 export interface WorkRecordSearchCandidate {
     recordId: string;
     raw: unknown;
-}
-
-export interface WorkRecordSearchResult {
-    query: string;
-    accessMode: WorkRecordAccessMode;
-    records: WorkRecordHydratedResult[];
-    staleRecordIds: string[];
-    bootstrapped: boolean;
-    rebuild: WorkRecordIndexRebuildResult | null;
 }
 
 interface WorkRecordDocumentSearchResult extends Omit<WorkRecordSearchResult, "records"> {

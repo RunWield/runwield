@@ -13,10 +13,14 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
 import { writeManagedStoreSshFixture } from "./managed-store-ssh-fixture.ts";
-import { ProjectStoreClient } from "./project-store-client.ts";
-import { PROJECT_STORE_REVIEW_ANSWER_HEADER, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
-import type { ProjectStoreRequest } from "./project-store-protocol.ts";
-import type { ProjectStoreCommand, ProjectStoreReply } from "../../plan-store/index.ts";
+import {
+    PROJECT_STORE_REVIEW_ANSWER_HEADER,
+    type ProjectStoreBinding,
+    ProjectStoreClient,
+    type ProjectStoreCommand,
+    type ProjectStoreReply,
+    type ProjectStoreRequest,
+} from "@runwield/plans/project-store-wire";
 
 const gitFixture = defineCommittedGitFixture({ "README.md": "Remote source\n" });
 

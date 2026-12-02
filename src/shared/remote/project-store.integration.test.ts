@@ -1,4 +1,8 @@
-import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
+import {
+    type ProjectStoreBinding,
+    ProjectStoreClient,
+    type ProjectStoreCommand,
+} from "@runwield/plans/project-store-wire";
 import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
 import { parseProjectId, projects, type HomeProjectOwner } from "@runwield/projects";
 import { createServer } from "node:http";
@@ -11,10 +15,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { packageFixture } from "../testing/plan-package-fixture.ts";
-import { authorLocalPlan, PreparedProjectStore, type ProjectStoreCommand } from "../../plan-store/index.ts";
+import { authorLocalPlan, PreparedProjectStore } from "../../plan-store/index.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
-import { ProjectStoreClient } from "./project-store-client.ts";
 const build = { buildId: "a".repeat(64), protocol: 1 };
 async function admit(endpoint: string, credential: string) {
     for (const action of ["handshake", "readiness"]) {

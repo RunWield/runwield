@@ -143,8 +143,6 @@ export type SemanticRoundState = {
     lastRepairReport: string;
 };
 
-export type HumanReviewMetadata = import("../../plan-store/index.ts").PlanHumanReviewMetadata;
-
 export type PublicationOutcome = {
     result: ValidationPhaseResult;
     recorded: boolean;

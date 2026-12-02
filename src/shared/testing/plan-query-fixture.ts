@@ -24,7 +24,6 @@ export {
     applyPlanReviewForExecution,
     applySharedPlanReviewDecision,
     type SharedPlanReviewActionOptions,
-    type SharedPlanReviewDecision,
 } from "../../plan-store/review.ts";
 export { capturePlanReviewInput, preparePlanReviewDocument } from "../../plan-store/review-snapshots.ts";
 // The interruption and managed-owner process drivers still exercise the underlying transaction.
@@ -33,9 +32,7 @@ export {
     prepareSequenceReview,
     snapshotSequenceReview,
     validateSequenceReviewDecision,
-    type SequenceChildInput,
     type SequenceDocumentDecision,
-    type SequenceReviewDecision,
 } from "../../plan-store/sequence-review.ts";
 
 export { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";

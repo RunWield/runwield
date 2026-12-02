@@ -1,3 +1,4 @@
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import {
     applyPlanReviewConversation,
     openPlanLifecycleForCheckout,
@@ -12,7 +13,6 @@ import {
 import type { PlanReviewApproval, PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { type LoadedReviewImage, loadReviewFeedbackImages } from "../../shared/workflow/review-feedback-images.ts";
 import type { ReviewAnnotationInput, ReviewImageInput } from "@runwield/plans/lifecycle";
-import type { SequenceReviewDecision } from "../../plan-store/index.ts";
 /**
  * @module ui/review/plan-review
  * Browser plan-review consumer used by the terminal runtime adapter.

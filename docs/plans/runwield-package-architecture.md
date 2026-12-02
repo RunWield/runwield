@@ -360,6 +360,11 @@ the switch between them. Desktop, TUI, ACP and worker callers continue to use `s
 The same driver lists active Plans and looks up archived Plans by ID. The public catalog returns logical Plan
 references and diagnostics. The CLI computes checkout-relative paths when it displays archived resources.
 
+The managed client and the SSH service use `@runwield/plans/project-store-wire` for the existing command and reply
+formats. Plans checks the Project binding and validates each reply against the request that produced it. The host
+authenticates the connection, owns its lifetime, and dispatches accepted commands to the store.
+[Managed Plan store protocol](../../packages/plans/project-store-wire.ts)
+
 The SSH host opens the Plans authoring filesystem driver for the admitted Project. It calls `createPlan(request)`
 or `revisePlan(request)` after authenticating and validating the wire command. A fresh create carries the content
 and operation ID. The driver reserves its Plan ID with that operation. A revise carries the existing Plan ID and

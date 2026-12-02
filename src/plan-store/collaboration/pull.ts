@@ -1,3 +1,4 @@
+import type { PlanPullIntent, PlanPullTargetOptions } from "@runwield/plans/collaboration-pull";
 /** Synchronize a locked Plan under its Project owner. */
 import { plans, type PlanId } from "@runwield/plans";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
@@ -55,17 +56,10 @@ export interface OwnedPlanPullResult extends PulledPlanRevision {
 type PlanResource = Awaited<ReturnType<typeof listPlanResources>>[number];
 type PlanAttrs = PlanResource["attrs"];
 
-export interface PullPlanForRevisionOptions {
-    cwd?: string;
-    target: string;
-    projectSecrets?: boolean;
-    to?: string;
-}
-
 /** The managed wire keeps the historical server hint as a binding assertion for retries. */
-export interface PlanPullIntent extends Omit<PullPlanForRevisionOptions, "cwd"> {
-    planServer?: string;
-    requireSelectedServer?: true;
+
+export interface PullPlanForRevisionOptions extends PlanPullTargetOptions {
+    cwd?: string;
 }
 
 /** Resolve the CLI's checkout and name or ID at the collaboration boundary. */

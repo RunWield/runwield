@@ -1,3 +1,4 @@
+import type { ArchivedPlanEntry, PlanListEntry as PlanEntry } from "@runwield/plans/project-plan-catalog";
 import { readLocalHomeStore } from "../../plan-store/index.ts";
 import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
 import { discoverPlanDocumentRoot } from "../../plan-store/index.ts";
@@ -18,11 +19,7 @@ import {
     type ObservedCheckoutPlan,
 } from "../../plan-store/index.ts";
 import { isChildFeaturePlan } from "@runwield/plans/format";
-import {
-    type ArchivedPlanEntry,
-    type PlanListEntry as PlanEntry,
-    planDocumentsForCheckout,
-} from "../../plan-store/index.ts";
+import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { formatArchiveRetentionNudge } from "../../shared/plan-archive-retention.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import {

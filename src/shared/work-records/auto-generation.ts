@@ -32,7 +32,7 @@ import {
     generateWorkRecordForSource,
 } from "./generation.ts";
 
-type WorkRecordSource = import("./generation.ts").WorkRecordSource;
+type WorkRecordSource = import("@runwield/plans/work-records").WorkRecordSource;
 type WorkRecordSupersessionCandidate = import("@runwield/plans/work-records").WorkRecordSupersessionCandidate;
 
 export interface WorkRecordAutoGenerationResult {
