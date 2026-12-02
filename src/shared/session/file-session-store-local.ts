@@ -4,7 +4,7 @@ import { requireLocalSessionWriter } from "../remote/personal-resources.ts";
 import { openNativeFileLock } from "../native-file-lock.ts";
 import { readFileSync, statSync } from "node:fs";
 import { stat, unlink } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { createFileSessionControl } from "./file-session-control.ts";
 import {
@@ -37,6 +37,7 @@ import {
 import type {
     CatalogedTranscriptLocator,
     FileSessionManifest,
+    FileSessionProject,
     FileSessionStore,
     HeldFileLock,
     LocatedSegmentLineage,
@@ -63,14 +64,13 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
         locator: import("./file-session-store-types.ts").EnsureSessionCatalogOptions,
         activationOptions?: import("./file-session-store-types.ts").InitialSessionActivationOptions,
     ) {
-        const project = findProject(baseDir, locator.projectId);
+        const sessionPath = executionAccountStoragePath(locator.transcriptPath);
+        const sessionDir = dirname(sessionPath);
+        const project = relatedSessionProjects(baseDir, locator.projectId).find(
+            (candidate) => sessionDirForProject(baseDir, candidate) === sessionDir,
+        );
         if (!project) throw new Error("Session project is unavailable");
-        const sessionDir = sessionDirForProject(baseDir, project);
-        const safe = await readCatalogSafeRootSessionLocator({
-            cwd: locator.transcriptCwd,
-            sessionDir,
-            sessionPath: executionAccountStoragePath(locator.transcriptPath),
-        });
+        const safe = await readCatalogSafeRootSessionLocator({ cwd: locator.transcriptCwd, sessionDir, sessionPath });
         const catalogLock = openNativeFileLock(catalogLockPath(sessionDir, safe.sessionPath));
         if (!catalogLock.tryLockSync(true)) {
             catalogLock.close();
@@ -115,10 +115,9 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
     }
 
     async function listStoredProjectSessions(
-        projectId: string,
+        project: FileSessionProject | undefined,
         sessionOptions: import("./file-session-store-types.ts").ListSessionOptions = {},
     ) {
-        const project = store.getProjectById(projectId);
         if (!project) {
             return {
                 sessions: [],
@@ -130,6 +129,7 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
                 hasPrevious: false,
             };
         }
+        const { projectId } = project;
         const sessionDir = sessionDirForProject(baseDir, project);
         const diagnostics: Array<{ sessionPath: string; code: string; message: string }> = [];
         if (sessionOptions.catalog !== false) {
@@ -374,13 +374,10 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
             return { session: result.session, segment: result.segment, proof: result.proof };
         },
         async listProjectSessions(projectId, sessionOptions = {}) {
-            const projects = relatedSessionProjects(baseDir, projectId);
-            if (projects.length <= 1)
-                return listStoredProjectSessions(projects[0]?.projectId ?? projectId, sessionOptions);
+            const projects = relatedSessionProjects(baseDir, projectId).filter((project) => !project.remote);
+            if (projects.length <= 1) return listStoredProjectSessions(projects[0], sessionOptions);
             const listed = await Promise.all(
-                projects.map((project) =>
-                    listStoredProjectSessions(project.projectId, { ...sessionOptions, all: true }),
-                ),
+                projects.map((project) => listStoredProjectSessions(project, { ...sessionOptions, all: true })),
             );
             const diagnostics = listed.flatMap((result) => result.diagnostics);
             const byId = new Map<string, import("./file-session-store-types.ts").CatalogedSession>();

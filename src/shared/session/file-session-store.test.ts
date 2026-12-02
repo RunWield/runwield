@@ -138,6 +138,40 @@ test(
     },
 );
 
+test("a new Session can start in the current store when an older store shares its Project ID", async () => {
+    const fixture = await makeFixture();
+    const store = openFileSessionStore({ baseDir: fixture.sessionBaseDir });
+    try {
+        const oldRoot = join(fixture.rootDir, "old-project");
+        await mkdir(oldRoot);
+        const previous = store.ensureRuntimeProject({ root: oldRoot, now: () => TIMESTAMP });
+        const oldTranscript = await writeTranscript(sessionDirForRoot(store.path, oldRoot), oldRoot, "old-session");
+        const project = store.ensureRuntimeProject({
+            root: fixture.projectRoot,
+            idFactory: () => previous.projectId,
+            now: () => "2026-01-02T00:00:00.000Z",
+        });
+        const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "new-session");
+        const { session, proof } = await store.ensureSessionCatalogRecordAndAcquire({
+            locator: {
+                projectId: project.projectId,
+                piSessionId: "new-session",
+                transcriptPath,
+                transcriptCwd: fixture.projectRoot,
+                source: "created",
+            },
+            activation: { ownerInstanceId: "creator", ownerProcessKind: "test" },
+        });
+        store.releaseUnchangedActivation(proof);
+        assertEquals(session.transcriptPath, transcriptPath);
+        const { sessions } = await store.listProjectSessions(project.projectId);
+        assertEquals(sessions.map((item) => item.transcriptPath).sort(), [oldTranscript, transcriptPath].sort());
+    } finally {
+        store.close();
+        await rm(fixture.rootDir, { recursive: true });
+    }
+});
+
 test("Core catalogs every local Session without creating a Workspace database", async () => {
     const fixture = await makeFixture();
     try {
