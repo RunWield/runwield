@@ -175,7 +175,9 @@ export interface ProjectPlanStore {
     list(): Promise<ProjectPlanCatalog>;
     read(planId: PlanId): Promise<ProjectPlanDocument>;
     readArchived(planId: PlanId): Promise<ProjectPlanDocument>;
+    /** Create a Plan with a store-assigned ID and return the document this write committed. */
     create(input: CreateProjectPlan): Promise<ProjectPlanDocument>;
+    /** Revise the observed Plan generation and return the document this write committed. */
     revise(planId: PlanId, input: ReviseProjectPlan): Promise<ProjectPlanDocument>;
     editBody(planId: PlanId, input: EditProjectPlanBody): Promise<ProjectPlanDocument>;
 }

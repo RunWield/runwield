@@ -38,6 +38,8 @@ export type ManagedPlanStoreRequest =
     | { route: "/project-store/inspect" | "/project-store/admit"; body?: never }
     | { route: "/project-store"; body: string; retainReviewAnswer?: true };
 
+/** The owner can look up the committed document from an authoring receipt. */
+export const PROJECT_STORE_AUTHORING_RESULT_HEADER = "X-RunWield-Authoring-Result";
 export const PROJECT_STORE_REVIEW_ANSWER_HEADER = "X-RunWield-Retain-Review-Answer";
 
 /** Assert a Plan Server during replay without changing the original operation digest. */

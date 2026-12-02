@@ -403,6 +403,12 @@ export interface ProjectStoreAuthorChildren {
     options: ChildPlanWriteOptions;
     finalize: boolean;
 }
+export interface ProjectStoreAuthoringResultRead extends HistoryCursor {
+    kind: "read-authoring-result";
+    planId: PlanId;
+    authoringOperationId: string;
+    revision: string;
+}
 export interface ProjectStoreChildrenResultRead {
     kind: "read-children-result";
     planId: string;
@@ -648,6 +654,7 @@ export type ProjectStoreCommand =
     | ProjectStoreSequenceResultRead
     | ProjectStoreAuthorChildren
     | ProjectStoreChildrenResultRead
+    | ProjectStoreAuthoringResultRead
     | ProjectStoreRetainedRecordingSettle
     | ProjectStoreRetainedRecordingRead
     | ProjectStoreRetainedRecordingPrepare
@@ -717,6 +724,7 @@ export interface ProjectStoreReply {
         | { retentionPage: StoreTextPage }
         | { pruneResult: PruneResult }
         | { historyPage: StoreTextPage }
+        | { authoringPage: StoreTextPage | null }
         | ProjectStoreDocumentView
         | ProjectStoreDocument
         | (OperationOutcome & {

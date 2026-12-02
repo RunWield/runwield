@@ -3,6 +3,7 @@ export {
     HISTORY_PAGE_CHARS,
     PROJECT_STORE_PLAN_REVISION_HEADER,
     isProjectStoreLifecycleMutation,
+    parseCommittedPlanDocument,
     parseHistoryList,
     parseMilestoneDocuments,
     validateProjectStoreReply,
@@ -22,6 +23,7 @@ export type {
     StoreTextPage,
 } from "./project-store/messages.ts";
 export {
+    PROJECT_STORE_AUTHORING_RESULT_HEADER,
     PROJECT_STORE_MAX_BYTES,
     PROJECT_STORE_REVIEW_ANSWER_HEADER,
     readProjectStoreBody,

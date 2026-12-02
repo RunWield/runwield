@@ -370,7 +370,8 @@ or `revisePlan(request)` after authenticating and validating the wire command. A
 and operation ID. The driver reserves its Plan ID with that operation. A revise carries the existing Plan ID and
 expected revision. The driver hashes the original command with its bound Project identity and writes the Plan
 and its durable receipt under the existing locks. A retained `author-plan` request keeps both recorded IDs and
-its original payload. A completed retry returns the saved result even after a later edit.
+its original payload. New authoring receipts retain the document the operation committed. A retry returns that document even after a
+later revision, rename or archive. Receipts written before document retention keep their original replay behavior.
 The public store and `plan_written` keep their create and revise methods. Local authoring and the legacy local
 save path use the same canonical write. [Authoring filesystem driver](../../packages/plans/project-plan-authoring.ts)
 

@@ -22,6 +22,7 @@ import { readFile, writeFile, unlink, mkdir, mkdtemp, rm, rename, symlink, stat,
 import { PreparedProjectStore, authorLocalPlan, saveChildFeaturePlans, savePlanProse } from "./index.ts";
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import {
+    HISTORY_PAGE_CHARS,
     PROJECT_STORE_MAX_BYTES,
     PROJECT_STORE_REVIEW_ANSWER_HEADER,
     ProjectStoreClient,
@@ -1710,6 +1711,90 @@ function historicalAuthoringDigest(
 function completedAuthoring({ result }: ProjectStoreReply) {
     ok("status" in result && result.status === "completed" && result.planId && result.revision);
     return { planId: result.planId, revision: result.revision };
+}
+
+for (const interruptedAt of ["before-metadata", "before-receipt"] as const) {
+    test(`owner authoring recovers its exact result after interruption ${interruptedAt}`, async () => {
+        const fixture = await packageFixture();
+        try {
+            const owner = new PreparedProjectStore(fixture.root);
+            const planName = "interrupted-authoring-result";
+            const { planId, revision } = completedAuthoring(
+                await owner.execute({
+                    kind: "create-plan",
+                    operationId: randomUUID(),
+                    input: { planName, contextMarkdown: "# Initial draft\n" },
+                }),
+            );
+            ok(plans.identity.isValid(planId));
+            const active = await loadPlan(fixture.root, planName);
+            ok(active);
+            const metadataPath = join(dirname(active.path), "plan.wld.json");
+            const validationPath = join(dirname(active.path), "validation.md");
+            const originalMetadata = await readFile(metadataPath, "utf8");
+            const originalValidation = await readFile(validationPath, "utf8");
+            const command = {
+                kind: "revise-plan" as const,
+                operationId: randomUUID(),
+                planId,
+                expectedRevision: revision,
+                input: { contextMarkdown: "# Committed revision\n", validationMarkdown: "# New verification\n" },
+            };
+            const outcome = await owner.execute(command);
+            const query = {
+                kind: "read-authoring-result" as const,
+                authoringOperationId: command.operationId,
+                planId,
+                revision: completedAuthoring(outcome).revision,
+                offset: 0,
+                snapshot: "",
+            };
+            const committed = await owner.execute(query);
+            ok("authoringPage" in committed.result && committed.result.authoringPage?.complete);
+            const document: ProjectPlanDocument = JSON.parse(committed.result.authoringPage.text);
+            equal(document.body, command.input.contextMarkdown);
+            equal(document.revision, query.revision);
+            const committedMetadata = await readFile(metadataPath, "utf8");
+            const directory = planOperationReceiptDirectory(fixture.identity);
+            const batchPath = join(directory, "batch.json");
+            const receiptPath = join(directory, "operations", `${command.operationId}.json`);
+            const batch = JSON.parse(await readFile(batchPath, "utf8"));
+            const { authoringDocumentDigest, ...receipt } = JSON.parse(await readFile(receiptPath, "utf8"));
+            equal(batch.operation.authoringDocumentDigest, authoringDocumentDigest);
+
+            // Retain the actual pending journal and stage the files present at the interruption.
+            await writeFile(batchPath, JSON.stringify({ ...batch, phase: "pending" }));
+            await writeFile(
+                receiptPath,
+                JSON.stringify({ ...receipt, outcome: { operationId: command.operationId, status: "unstarted" } }),
+            );
+            const laterBody = "# Outside editor after publication\n";
+            if (interruptedAt === "before-metadata") {
+                await writeFile(validationPath, originalValidation);
+                await writeFile(metadataPath, originalMetadata);
+                equal(await readFile(active.path, "utf8"), command.input.contextMarkdown);
+            } else {
+                await writeFile(active.path, laterBody);
+            }
+
+            const restarted = new PreparedProjectStore(fixture.root);
+            await rejects(restarted.execute(query), /no matching completed receipt/);
+            deepEqual(await restarted.execute(command), outcome);
+            equal(await readFile(metadataPath, "utf8"), committedMetadata);
+            equal(await readFile(validationPath, "utf8"), command.input.validationMarkdown);
+            deepEqual(await restarted.execute(query), committed);
+            const current = await loadPlan(fixture.root, planName);
+            if (interruptedAt === "before-metadata") {
+                equal(current?.body, document.body);
+                equal(current?.revision, document.revision);
+            } else {
+                equal(current?.body, laterBody);
+                ok(current?.revision !== document.revision);
+            }
+        } finally {
+            await fixture.cleanup();
+        }
+    });
 }
 
 test("checkout-backed authoring prepares the runtime only when an admitted request needs to write", async () => {
@@ -3443,31 +3528,45 @@ test("a managed CLI share refused before publication does not block Desktop from
     );
 });
 
-test("managed Plan creation reuses its owner receipt when either the write reply or subsequent read is lost", async () => {
+test("managed Plan creation keeps its committed document after lost write and result replies", async () => {
     const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
     const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
     await withProcessGlobalTestLock(async () => {
         const f = await composedRemoteFixture();
-        const requests: ProjectStoreRequest[] = [];
+        const writes: ProjectStoreRequest[] = [];
+        const resultReads: ProjectStoreRequest[] = [];
         let lost: ProjectStoreReply | undefined;
-        let lostResourcePlanId: string | undefined;
+        let committedDocument: ProjectPlanDocument | undefined;
+        const laterBody = "# Independent edit after creation\n";
         const proxy = observeOwnerResponse(f.endpoint, async (kind, response, _operationId, payload) => {
-            if (kind === "create-plan" || kind === "author-plan") requests.push(payload);
+            if (kind === "create-plan" || kind === "author-plan") writes.push(payload);
             if (kind === "create-plan" && response.ok && !lost) {
                 lost = await response.json();
-                return new Response("lost", { status: 503 });
+                ok(lost);
+                const { planId, revision } = completedAuthoring(lost);
+                const { client } = await connectAuthoringOwner(f);
+                committedDocument = JSON.parse(await f.run("managed-author-read", undefined, planId));
+                await client.execute({
+                    kind: "revise-plan",
+                    operationId: randomUUID(),
+                    planId,
+                    expectedRevision: revision,
+                    input: { contextMarkdown: laterBody },
+                });
+                return new Response("lost write reply", { status: 503 });
             }
-            if (payload.command.kind === "plan-resource" && response.ok && lost && !lostResourcePlanId) {
-                lostResourcePlanId = payload.command.planId;
-                return new Response("lost Plan resource", { status: 503 });
+            if (kind === "read-authoring-result" && response.ok) {
+                resultReads.push(payload);
+                if (resultReads.length === 1) return new Response("lost authoring result", { status: 503 });
             }
+            if (kind === "plan-resource") return new Response("unexpected current Plan read", { status: 503 });
             return response;
         });
         try {
-            const first = await f.runRaw("managed-author", proxy.port);
+            const first = await f.runRaw("managed-author-create", proxy.port);
             equal(first.code, 1, new TextDecoder().decode(first.stderr));
-            ok(lost);
-            const [request] = requests;
+            ok(lost && committedDocument);
+            const [request] = writes;
             const { command } = request;
             ok(command.kind === "create-plan");
             deepEqual(command, {
@@ -3483,26 +3582,32 @@ test("managed Plan creation reuses its owner receipt when either the write reply
             equal((await send({ ...command, planId: randomUUID() })).status, 400);
             equal((await send({ ...command, input: { ...command.input, planId: randomUUID() } })).status, 400);
             equal((await send({ ...command, input: { ...command.input, contextMarkdown: "Changed" } })).status, 409);
-            const readFailed = await f.runRaw("managed-author", proxy.port);
+            const readFailed = await f.runRaw("managed-author-create", proxy.port);
             equal(readFailed.code, 1, new TextDecoder().decode(readFailed.stderr));
-            equal(lostResourcePlanId, created.planId);
-            const original = await f.run("managed-author", proxy.port);
-            equal(original, created.planId);
-            deepEqual(requests.slice(0, 3), [request, request, request]);
-            const duplicate = await f.runRaw("managed-author", proxy.port);
+            equal(resultReads.length, 1);
+            const original: ProjectPlanDocument = JSON.parse(await f.run("managed-author-create", proxy.port));
+            deepEqual(original, committedDocument);
+            deepEqual(resultReads, [resultReads[0], resultReads[0]]);
+            deepEqual(writes.slice(0, 3), [request, request, request]);
+            const current = await client.execute({ kind: "plan-resource", planId: original.planId });
+            ok("planResource" in current.result);
+            equal(current.result.planResource.body, laterBody);
+            ok(current.result.planResource.revision !== original.revision);
+
+            const duplicate = await f.runRaw("managed-author-create", proxy.port);
             ok(duplicate.code !== 0);
             ok(new TextDecoder().decode(duplicate.stderr).includes("Plan already exists."));
-            equal(await f.run("managed-author-rename"), original);
-            const next = await f.run("managed-author", proxy.port);
-            ok(original !== next);
-            equal(requests.length, 5);
-            equal(new Set(requests.map(({ command }) => "operationId" in command && command.operationId)).size, 3);
+            equal(await f.run("managed-author-rename"), original.planId);
+            const next: ProjectPlanDocument = JSON.parse(await f.run("managed-author-create", proxy.port));
+            ok(original.planId !== next.planId);
+            equal(writes.length, 5);
+            equal(new Set(writes.map(({ command }) => "operationId" in command && command.operationId)).size, 3);
             deepEqual(await client.execute(command), lost);
             const { result } = await client.execute({ kind: "list-plans" });
             ok("plans" in result);
             deepEqual(result.plans.map((plan) => [plan.name, plan.attrs.planId]).sort(), [
-                ["renamed", original],
-                ["repeatable", next],
+                ["renamed", original.planId],
+                ["repeatable", next.planId],
             ]);
         } finally {
             proxy.stop(true);
@@ -3511,7 +3616,85 @@ test("managed Plan creation reuses its owner receipt when either the write reply
     });
 });
 
-test("managed Plan revision requires an exact ID and revision and replays after an independent edit", async () => {
+test("managed Plan creation rejects a corrupt saved result and replays a large document across result pages", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    await withProcessGlobalTestLock(async () => {
+        const f = await composedRemoteFixture();
+        const contextMarkdown = "# Large original\n\n" + "Plan prose — 世界 💡\n".repeat(11_000);
+        const draft = { planName: "large-authoring-result", contextMarkdown, definition: { title: "Original title" } };
+        const draftPath = join(f.root, "authoring-input.json");
+        const writes: string[] = [];
+        const resultStatuses: number[] = [];
+        const offsets: number[] = [];
+        let currentReads = 0;
+        let saved: { path: string; bytes: string; reply: ProjectStoreReply } | undefined;
+        const proxy = observeOwnerResponse(f.endpoint, async (kind, response, operationId, { binding, command }) => {
+            if (kind === "plan-resource") currentReads++;
+            if (command.kind === "read-authoring-result") {
+                resultStatuses.push(response.status);
+                offsets.push(command.offset);
+            }
+            if (kind === "create-plan" && response.ok && operationId) {
+                writes.push(operationId);
+                if (!saved) {
+                    const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+                    const path = join(
+                        planOperationReceiptDirectory(owner),
+                        "plan-authoring-documents",
+                        `${operationId}.json`,
+                    );
+                    const bytes = await readFile(path, "utf8");
+                    saved = { path, bytes, reply: await response.clone().json() };
+                    await writeFile(path, bytes.replace("Original title", "Tampered title"));
+                }
+            }
+            return response;
+        });
+        try {
+            ok(contextMarkdown.length > HISTORY_PAGE_CHARS);
+            await writeFile(draftPath, JSON.stringify(draft));
+            const first = await f.runRaw("managed-author-create", proxy.port, draftPath);
+            equal(first.code, 1, new TextDecoder().decode(first.stderr));
+            ok(saved);
+            equal(currentReads, 0);
+            equal(resultStatuses.length, 1);
+            ok(resultStatuses[0] >= 400);
+            await writeFile(saved.path, saved.bytes);
+
+            const { client } = await connectAuthoringOwner(f);
+            const { planId, revision } = completedAuthoring(saved.reply);
+            const laterBody = "# Independent edit\n";
+            await client.execute({
+                kind: "revise-plan",
+                operationId: randomUUID(),
+                planId,
+                expectedRevision: revision,
+                input: { contextMarkdown: laterBody },
+            });
+            const replay: ProjectPlanDocument = JSON.parse(await f.run("managed-author-create", proxy.port, draftPath));
+            deepEqual(replay, JSON.parse(saved.bytes));
+            equal(replay.planId, planId);
+            equal(replay.revision, revision);
+            equal(replay.body, contextMarkdown);
+            equal(replay.attrs.title, draft.definition.title);
+            deepEqual(writes, [writes[0], writes[0]]);
+            ok(offsets.length >= 3);
+            equal(offsets[0], 0);
+            equal(offsets[1], 0);
+            equal(offsets[2], HISTORY_PAGE_CHARS);
+            equal(currentReads, 0);
+            const current = await client.execute({ kind: "read", planId, resource: "context.md" });
+            ok("body" in current.result);
+            equal(current.result.body, laterBody);
+        } finally {
+            proxy.stop(true);
+            await f.cleanup();
+        }
+    });
+});
+
+test("managed Plan revision requires an exact ID and revision and replays after edit, rename, and archive", async () => {
     const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
     const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
     await withProcessGlobalTestLock(async () => {
@@ -3550,9 +3733,13 @@ test("managed Plan revision requires an exact ID and revision and replays after 
                 expectedRevision: before.revision,
                 input: { contextMarkdown },
             });
+            const originalOperationId = command.operationId;
             const revised = completedAuthoring(lost);
             equal(revised.planId, planId);
             deepEqual(await read(), { body: contextMarkdown, revision: revised.revision });
+            const committedDocument: ProjectPlanDocument = JSON.parse(
+                await f.run("managed-author-read", undefined, planId),
+            );
 
             const { expectedRevision: _revision, ...withoutRevision } = command;
             const { planId: _planId, ...withoutPlanId } = command;
@@ -3584,11 +3771,6 @@ test("managed Plan revision requires an exact ID and revision and replays after 
                     input: { contextMarkdown: laterBody },
                 }),
             );
-            const retry: ProjectPlanDocument = JSON.parse(
-                await f.run("managed-author-revise", proxy.port, JSON.stringify(changes)),
-            );
-            equal(retry.planId, planId);
-            deepEqual(requests, [request, request]);
             deepEqual(await Promise.all([client.execute(command), client.execute(command)]), [lost, lost]);
             deepEqual(await read(), { body: laterBody, revision: later.revision });
             const wrongName = await f.runRaw(
@@ -3598,7 +3780,7 @@ test("managed Plan revision requires an exact ID and revision and replays after 
             );
             equal(wrongName.code, 1);
             ok(new TextDecoder().decode(wrongName.stderr).includes("The bound Plan identity changed."));
-            deepEqual(requests, [request, request]);
+            deepEqual(requests, [request]);
             const stale = await f.runRaw(
                 "managed-author-revise",
                 proxy.port,
@@ -3608,11 +3790,19 @@ test("managed Plan revision requires an exact ID and revision and replays after 
             ok(/revision|stale/i.test(new TextDecoder().decode(stale.stderr)));
             deepEqual(await read(), { body: laterBody, revision: later.revision });
 
+            const renamed = await client.execute({
+                kind: "rename-plan",
+                operationId: randomUUID(),
+                planId,
+                expectedRevision: later.revision,
+                name: "renamed-after-revision",
+            });
+            ok("status" in renamed.result && renamed.result.status === "completed" && renamed.result.revision);
             const archived = await client.execute({
                 kind: "archive-plan",
                 operationId: randomUUID(),
                 planId,
-                expectedRevision: later.revision,
+                expectedRevision: renamed.result.revision,
                 reason: "Test retained receipts",
                 force: true,
                 now: "",
@@ -3623,6 +3813,18 @@ test("managed Plan revision requires an exact ID and revision and replays after 
             equal(archivedPlan.result.archived.body, laterBody);
             equal(archivedPlan.result.archived.attrs.archiveReason, "Test retained receipts");
             equal(archivedPlan.result.archived.revision, archived.result.revision);
+            const retry: ProjectPlanDocument = JSON.parse(
+                await f.run("managed-author-revise", proxy.port, JSON.stringify(changes)),
+            );
+            deepEqual(retry, committedDocument);
+            deepEqual(
+                requests.filter(
+                    ({ command }) => "operationId" in command && command.operationId === originalOperationId,
+                ),
+                [request, request],
+            );
+            deepEqual(await client.execute({ kind: "read-archive", reference: planId }), archivedPlan);
+
             const fresh = {
                 ...command,
                 operationId: randomUUID(),
@@ -4258,13 +4460,9 @@ test("managed authoring delivers unsent legacy create and revise journals and re
                     const [delivery] = deliveries.splice(0);
                     equal(delivery.body, body);
                     const receipt = await readFile(receiptPath, "utf8");
-                    deepEqual(JSON.parse(receipt), {
-                        version: 1,
-                        operationId,
-                        digest,
-                        planId,
-                        outcome: delivery.reply.result,
-                    });
+                    const { authoringDocumentDigest, ...saved } = JSON.parse(receipt);
+                    ok(/^[a-f0-9]{64}$/.test(authoringDocumentDigest));
+                    deepEqual(saved, { version: 1, operationId, digest, planId, outcome: delivery.reply.result });
                     deepEqual(JSON.parse(await readFile(identityPath, "utf8")), { digest });
                     return { receipt, ...completedAuthoring(delivery.reply) };
                 };
@@ -4307,11 +4505,144 @@ test("managed authoring delivers unsent legacy create and revise journals and re
             );
             const retry: ProjectPlanDocument = JSON.parse(await f.run("managed-author-revise", proxy.port, changes));
             equal(retry.planId, planId);
+            equal(retry.body, contextMarkdown);
+            equal(retry.revision, revised.revision);
             deepEqual(await verifyRevisionDelivery(), revised);
             const { result } = await client.execute({ kind: "read", planId, resource: "context.md" });
             ok("body" in result);
             equal(result.body, laterBody);
             equal(result.revision, later.revision);
+        } finally {
+            proxy.stop(true);
+            await f.cleanup();
+        }
+    });
+});
+
+test("saved legacy authoring receipts replay their original outcomes and preserve the historical document read", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    await withProcessGlobalTestLock(async () => {
+        const f = await composedRemoteFixture();
+        const replayed = new Map<string, ProjectStoreReply>();
+        const writes: ProjectStoreRequest[] = [];
+        let failReadAtJournal: string | undefined;
+        const heldThroughLiveRead: boolean[] = [];
+        const proxy = observeOwnerResponse(f.endpoint, async (kind, response, operationId, request) => {
+            if (kind === "author-plan" || kind === "create-plan" || kind === "revise-plan") writes.push(request);
+            if (kind === "author-plan" && response.ok && operationId)
+                replayed.set(operationId, await response.clone().json());
+            if (kind === "plan-resource" && response.ok && failReadAtJournal) {
+                const lock = openNativeFileLock(`${failReadAtJournal}.lock`, false);
+                try {
+                    heldThroughLiveRead.push(!lock.tryLockSync(true));
+                } finally {
+                    lock.close();
+                }
+                failReadAtJournal = undefined;
+                return new Response("lost legacy live read", { status: 503 });
+            }
+            return response;
+        });
+        try {
+            const { client, binding } = await connectAuthoringOwner(f);
+            const journalDirectory = await f.run("managed-author-legacy-directory");
+            const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+            const receiptDirectory = planOperationReceiptDirectory(owner);
+            const retain = async (command: LegacyAuthoringFixture, revision: string) => {
+                const { kind, operationId, planId, input } = command;
+                const intent = input.expectedRevision === undefined ? { kind, input } : { kind, planId, input };
+                const intentKey = historicalAuthoringDigest(binding, intent);
+                const journalPath = join(journalDirectory, `managed-operation-${intentKey}.json`);
+                const request = JSON.stringify({ binding, command });
+                await writeFile(journalPath, request);
+                // A completed pre-upgrade receipt had a revision without a saved document.
+                const digest = historicalAuthoringDigest(binding, command);
+                const outcome = { operationId, status: "completed", planId, revision };
+                const receiptPath = join(receiptDirectory, "operations", `${operationId}.json`);
+                const receipt = JSON.stringify({ version: 1, operationId, digest, planId, outcome });
+                await writeFile(receiptPath, receipt);
+                await writeFile(
+                    join(receiptDirectory, "operation-identities", `${operationId}.json`),
+                    JSON.stringify({ digest }),
+                );
+                return {
+                    journalPath,
+                    request,
+                    async verify() {
+                        deepEqual(replayed.get(operationId), { binding, result: outcome });
+                        equal(await readFile(receiptPath, "utf8"), receipt);
+                    },
+                };
+            };
+
+            const input = { planName: "repeatable", contextMarkdown: "# New Plan\n" };
+            const created = completedAuthoring(
+                await client.execute({ kind: "create-plan", operationId: randomUUID(), input }),
+            );
+            const { planId } = created;
+            const legacyCreation = await retain(
+                { kind: "author-plan", operationId: randomUUID(), planId, input },
+                created.revision,
+            );
+            const changes = { contextMarkdown: "# Old client revision\n", expectedRevision: created.revision };
+            const revised = completedAuthoring(
+                await client.execute({
+                    kind: "revise-plan",
+                    operationId: randomUUID(),
+                    planId,
+                    expectedRevision: changes.expectedRevision,
+                    input: { contextMarkdown: changes.contextMarkdown },
+                }),
+            );
+            const legacyRevision = await retain(
+                {
+                    kind: "author-plan",
+                    operationId: randomUUID(),
+                    planId,
+                    input: { ...changes, planName: input.planName },
+                },
+                revised.revision,
+            );
+            const laterBody = "# Current independent edit\n";
+            const latest = completedAuthoring(
+                await client.execute({
+                    kind: "revise-plan",
+                    operationId: randomUUID(),
+                    planId,
+                    expectedRevision: revised.revision,
+                    input: { contextMarkdown: laterBody },
+                }),
+            );
+
+            failReadAtJournal = legacyCreation.journalPath;
+            equal((await f.runRaw("managed-author-create", proxy.port)).code, 1);
+            deepEqual(heldThroughLiveRead, [true]);
+            equal(await readFile(legacyCreation.journalPath, "utf8"), legacyCreation.request);
+            const creation: ProjectPlanDocument = JSON.parse(await f.run("managed-author-create", proxy.port));
+            deepEqual(JSON.parse(await readFile(legacyCreation.journalPath, "utf8")), {
+                ...JSON.parse(legacyCreation.request),
+                acknowledged: true,
+            });
+
+            const payload = JSON.stringify({ planId, ...changes });
+            failReadAtJournal = legacyRevision.journalPath;
+            equal((await f.runRaw("managed-author-revise", proxy.port, payload)).code, 1);
+            deepEqual(heldThroughLiveRead, [true, false]);
+            equal(await readFile(legacyRevision.journalPath, "utf8"), legacyRevision.request);
+            const revision: ProjectPlanDocument = JSON.parse(await f.run("managed-author-revise", proxy.port, payload));
+            deepEqual(creation, revision);
+            equal(revision.planId, planId);
+            equal(revision.body, laterBody);
+            equal(revision.revision, latest.revision);
+            deepEqual(writes, [
+                JSON.parse(legacyCreation.request),
+                JSON.parse(legacyCreation.request),
+                JSON.parse(legacyRevision.request),
+                JSON.parse(legacyRevision.request),
+            ]);
+            await legacyCreation.verify();
+            await legacyRevision.verify();
         } finally {
             proxy.stop(true);
             await f.cleanup();

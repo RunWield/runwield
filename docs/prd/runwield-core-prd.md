@@ -462,8 +462,11 @@ can recover the same outcome under its retained operation ID.
 **Acceptance: Author a Plan over SSH.** A create request carries the proposed Plan and a retry ID. The personal
 Plan store assigns the Plan ID and returns that same ID if the request is replayed after a lost response. A revision
 names the existing Plan ID and the revision the author edited. A fresh stale revision leaves the Plan untouched.
-Retrying a previously committed revision preserves any subsequent edit. Requests saved by an older client finish
-with their recorded operation and Plan IDs.
+Both local and managed `create` and `revise` return the document they committed, including its name, body, metadata
+and revision. If a reply is lost and another writer edits, renames or archives the Plan, replaying a new managed
+write returns its original document and preserves the later change. Historical receipts that contain only an ID and
+revision keep their existing replay behavior. Requests saved by an older client finish with their recorded operation
+and Plan IDs. A fresh read still returns the current document.
 
 **Acceptance: Recover a Plan whose execution lives on an SSH host.** The laptop reads the saved Plan without
 contacting the execution host. During recovery, the authenticated host reports what happened to the requested

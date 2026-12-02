@@ -1,8 +1,9 @@
 import { assertPackagePublicationReference, isPlanId, type PlanId } from "@runwield/plan-storage-format";
-import { isEpicArtifactName } from "../format/artifacts.ts";
+import { isEpicArtifactName, planArtifactReference } from "../format/artifacts.ts";
 import { normalizePlanServerUrl } from "../format/collaboration.ts";
 import { isPlanMilestone, isPlanMilestoneVersion, type PackageDocuments, type PlanHistory } from "../history.ts";
 import type { UnsharePlanConfirmation } from "../sharing.ts";
+import type { ProjectPlanDocument } from "../store.ts";
 import { validateWorkRecordCreation } from "../work-records/creation-input.ts";
 import type { ProjectStoreCommand, ProjectStoreReply } from "./messages.ts";
 import {
@@ -151,6 +152,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             command.kind === "show-history" ||
             command.kind === "restore-history" ||
             command.kind === "revise-plan" ||
+            command.kind === "read-authoring-result" ||
             command.kind === "plan-resource" ||
             command.kind === "lookup-review-decision" ||
             command.kind === "read-documents" ||
@@ -237,6 +239,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         "create-plan": ["kind", "operationId", "input"],
         "revise-plan": [...common, "input"],
         "author-plan": ["kind", "operationId", "planId", "input"],
+        "read-authoring-result": ["kind", "planId", "authoringOperationId", "revision", "offset", "snapshot"],
         "resolve-plan": ["kind", "reference"],
         "list-plans": ["kind"],
         "list-plan-documents": ["kind"],
@@ -404,12 +407,23 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
     )
         throw new Error("Invalid history version.");
     if (
-        (command.kind === "list-history" || command.kind === "show-history" || command.kind === "preview-retention") &&
+        (command.kind === "list-history" ||
+            command.kind === "show-history" ||
+            command.kind === "preview-retention" ||
+            command.kind === "read-authoring-result") &&
         (!Number.isSafeInteger(command.offset) ||
             command.offset < 0 ||
             (command.offset === 0 ? command.snapshot !== "" : !/^[a-f0-9]{64}$/.test(command.snapshot)))
     )
         throw new Error("Invalid history cursor.");
+    if (
+        command.kind === "read-authoring-result" &&
+        (typeof command.authoringOperationId !== "string" ||
+            !/^[a-f0-9-]{36}$/.test(command.authoringOperationId) ||
+            typeof command.revision !== "string" ||
+            !/^[a-f0-9]{64}$/.test(command.revision))
+    )
+        throw new Error("Invalid Plan authoring result request.");
     if (
         (command.kind === "confirm-retention" || command.kind === "settle-prune-copies") &&
         (!["plans", "records"].includes(command.target) || !/^[a-f0-9]{64}$/.test(command.token))
@@ -805,6 +819,7 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
     if ("retentionPage" in result) allowed = ["retentionPage"];
     if ("pruneResult" in result) allowed = ["pruneResult"];
     if ("historyPage" in result) allowed = ["historyPage"];
+    if ("authoringPage" in result) allowed = ["authoringPage"];
     if ("archives" in result) allowed = ["archives"];
     if ("archived" in result) allowed = ["archived"];
     if ("resourceCatalog" in result) allowed = ["resourceCatalog"];
@@ -945,12 +960,16 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
     } else if (
         request.command.kind === "list-history" ||
         request.command.kind === "show-history" ||
-        request.command.kind === "preview-retention"
+        request.command.kind === "preview-retention" ||
+        request.command.kind === "read-authoring-result"
     ) {
         const page =
             request.command.kind === "preview-retention"
                 ? "retentionPage" in result && result.retentionPage
-                : "historyPage" in result && result.historyPage;
+                : request.command.kind === "read-authoring-result"
+                  ? "authoringPage" in result && result.authoringPage
+                  : "historyPage" in result && result.historyPage;
+        if (request.command.kind === "read-authoring-result" && page === null && request.command.offset === 0) return;
         if (
             !page ||
             typeof page.text !== "string" ||
@@ -961,7 +980,7 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
             !/^[a-f0-9]{64}$/.test(page.snapshot) ||
             (request.command.offset > 0 && page.snapshot !== request.command.snapshot)
         )
-            throw new Error("Invalid Plan history page.");
+            throw new Error("Invalid Project store page.");
     } else if (request.command.kind === "archive-catalog") {
         if (!("archives" in result) || !Array.isArray(result.archives)) throw new Error("Invalid archive catalog.");
     } else if (request.command.kind === "read-archive") {
@@ -1145,6 +1164,39 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
         (result.status === "completed" && !/^[a-f0-9]{64}$/.test(result.revision || ""))
     )
         throw new Error("Invalid operation reply.");
+}
+
+export function parseCommittedPlanDocument(text: string, planId: PlanId, revision: string): ProjectPlanDocument {
+    const document: ProjectPlanDocument = JSON.parse(text);
+    if (
+        !document ||
+        typeof document !== "object" ||
+        Array.isArray(document) ||
+        Object.keys(document).some(
+            (key) => !["name", "planId", "relativePath", "attrs", "body", "revision", "readAvailability"].includes(key),
+        ) ||
+        document.planId !== planId ||
+        document.revision !== revision ||
+        typeof document.name !== "string" ||
+        !document.name ||
+        document.relativePath !== planArtifactReference(planId) ||
+        typeof document.body !== "string" ||
+        !document.attrs ||
+        typeof document.attrs !== "object" ||
+        Array.isArray(document.attrs) ||
+        document.attrs.planId !== planId ||
+        typeof document.attrs.status !== "string" ||
+        "worktreePath" in document.attrs ||
+        "archivedFromPath" in document.attrs ||
+        "restoredFromPath" in document.attrs ||
+        (document.readAvailability !== undefined &&
+            (!document.readAvailability ||
+                !["ready", "pending"].includes(document.readAvailability.kind) ||
+                (document.readAvailability.message !== undefined &&
+                    typeof document.readAvailability.message !== "string")))
+    )
+        throw new Error("Invalid committed Plan document.");
+    return { ...document, readAvailability: document.readAvailability };
 }
 
 export function parseHistoryList(text: string, expectedPlanId?: string) {

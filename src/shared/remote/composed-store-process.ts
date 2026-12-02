@@ -1,5 +1,5 @@
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
-import type { ReviseProjectPlan } from "@runwield/plans/store";
+import type { CreateProjectPlan, ReviseProjectPlan } from "@runwield/plans/store";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { mkdir, stat, writeFile, readFile, mkdtemp, rename, symlink, unlink, link, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -854,6 +854,21 @@ try {
             );
             ok(planId);
             console.log(planId);
+        } else if (command === "managed-author-create") {
+            const { enterProjectRuntime } = await import("@runwield/project-runtime/layout");
+            await enterProjectRuntime(input.cwd);
+            const store = openPlanStoreForCheckout(input.cwd);
+            ok(store);
+            const draft: CreateProjectPlan = input.attemptId
+                ? JSON.parse(await readFile(input.attemptId, "utf8"))
+                : { planName: "repeatable", contextMarkdown: "# New Plan\n" };
+            console.log(JSON.stringify(await store.create(draft)));
+        } else if (command === "managed-author-read") {
+            const { plans } = await import("@runwield/plans");
+            const store = openPlanStoreForCheckout(input.cwd);
+            const planId = plans.identity.parse(input.attemptId || "");
+            ok(store && planId);
+            console.log(JSON.stringify(await store.read(planId)));
         } else if (command === "managed-author-revise" || command === "managed-author-by-reference") {
             const { plans } = await import("@runwield/plans");
             const store = openPlanStoreForCheckout(input.cwd);

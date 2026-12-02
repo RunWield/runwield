@@ -1933,6 +1933,20 @@ export interface PlanPackageBatchWrite {
     documents: PackageDocuments;
     before: { metadata: PlanPackageMetadata; documents: PackageDocuments } | null;
 }
+
+/** Project the exact bytes and metadata a package batch will publish. */
+export function authoredPlanPackage(identity: ProjectIdentity, write: PlanPackageBatchWrite): LoadedPlanPackage {
+    const encoder = new TextEncoder();
+    const metadata = parseMetadata(encoder.encode(JSON.stringify(write.metadata)));
+    const documents = resources.flatMap((name) => {
+        const body = write.documents[name];
+        if (body === undefined) return [];
+        const bytes = encoder.encode(body);
+        return [{ name, role: packageResourceRoles[name], bytes, hash: digest(bytes) }];
+    });
+    return { kind: "loaded", path: join(localPackageLayout(identity).plans, metadata.name), metadata, documents };
+}
+
 /** Retain every reviewed document so a crash or an outside editor cannot authorize stale input. */
 export interface PackageReviewCommit {
     inputs: Array<{ name: string; reference: PackageInputReference }>;
@@ -2047,7 +2061,34 @@ async function recoverAuthoringBatch(paths: PackageLayout, batch: ImportBatch, r
             JSON.stringify(writes.map((write) => ({ planId: write.metadata.planId, name: write.metadata.name })))
     )
         fail("pending_recovery", "Authoring batch membership changed.");
+    const operation = batch.operation;
+    let authored: LoadedPlanPackage | undefined;
+    let alreadyPublished = false;
+    if (operation?.authoringDocumentDigest !== undefined) {
+        const write = writes[0]!;
+        if (batch.review || writes.length !== 1 || operation.planId !== write.metadata.planId)
+            fail("pending_recovery", "Authoring document belongs to a different package generation.");
+        authored = authoredPlanPackage(paths.identity, write);
+        // Metadata is the final resource replaced. An edit to Markdown after publication
+        // belongs to a later generation, even if the receipt still needs to settle.
+        const metadata = await file(paths.home, join(authored.path, "plan.wld.json"));
+        alreadyPublished =
+            metadata !== null &&
+            decodePackageMarkdown(metadata) === batchBytes(write.metadata, write.documents)["plan.wld.json"];
+    }
     if (batch.review) return await recoverReviewedBatch(paths, batch, writes[0]!, reportStale);
+    if (!alreadyPublished) await publishAuthoringBatchWrites(paths, writes);
+    if (operation) {
+        const member = writes.find((write) => write.metadata.planId === operation.planId);
+        if (!member) fail("pending_recovery", "Authoring receipt belongs to another Plan.");
+        const committed = authored ?? (await inspectAt(paths, member.metadata.name));
+        if (committed.kind !== "loaded") fail(committed.kind, committed.message);
+        settleBatchOperation(paths.internal, operation, packageWorkflowRevision(committed));
+    }
+    writeJsonAtomically(paths.batch, { ...batch, phase: "committed" } satisfies ImportBatch);
+}
+
+async function publishAuthoringBatchWrites(paths: PackageLayout, writes: PlanPackageBatchWrite[]): Promise<void> {
     // Verify the whole generation before replacing any remaining resource. Outside edits are never rollback fodder.
     for (const write of writes) {
         metadataFrom(write.metadata);
@@ -2083,15 +2124,6 @@ async function recoverAuthoringBatch(paths: PackageLayout, batch: ImportBatch, r
             } else writeTextAtomically(path, after[name]);
         }
     }
-    if (batch.operation) {
-        if (!writes.some((write) => write.metadata.planId === batch.operation!.planId))
-            fail("pending_recovery", "Authoring receipt belongs to another Plan.");
-        const member = writes.find((write) => write.metadata.planId === batch.operation!.planId)!;
-        const committed = await inspectAt(paths, member.metadata.name);
-        if (committed.kind !== "loaded") fail(committed.kind, committed.message);
-        settleBatchOperation(paths.internal, batch.operation, packageWorkflowRevision(committed));
-    }
-    writeJsonAtomically(paths.batch, { ...batch, phase: "committed" } satisfies ImportBatch);
 }
 
 /** Commit an authored family as one visible generation, with crash recovery and exact preconditions. */
