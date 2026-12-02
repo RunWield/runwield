@@ -10,6 +10,18 @@ export class StalePlanWriteError extends Error {
     }
 }
 
+export class StalePlanBodyError extends Error {
+    declare expectedBodyHash: string;
+    declare currentBodyHash: string;
+
+    constructor(expectedBodyHash: string, currentBodyHash: string) {
+        super("Plan body changed on disk after this editor loaded.");
+        this.name = "StalePlanBodyError";
+        this.expectedBodyHash = expectedBodyHash;
+        this.currentBodyHash = currentBodyHash;
+    }
+}
+
 export class PlanNotFoundError extends Error {
     constructor(planId: string) {
         super(`Plan not found for planId: ${planId}`);

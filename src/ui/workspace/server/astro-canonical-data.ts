@@ -1,5 +1,6 @@
 // Compiled Workspace injects its bundled adapter. Astro dev can fall back to a native dynamic import
 import { stat } from "node:fs/promises";
+import { StalePlanBodyError } from "@runwield/plans/store";
 import { getCwd } from "../../../constants.ts";
 // so both surfaces use the canonical adapter without reimplementing it.
 
@@ -188,7 +189,7 @@ export async function saveCanonicalDevPlanBody(cwd: string, planId: string, body
     if (plan.capabilities?.bodyEditing === false) {
         throw new Error("Epic Plan bodies are not editable in the workspace body editor.");
     }
-    if (plan.bodyHash !== expectedBodyHash) throw new adapter.StalePlanBodyError(expectedBodyHash, plan.bodyHash);
+    if (plan.bodyHash !== expectedBodyHash) throw new StalePlanBodyError(expectedBodyHash, plan.bodyHash);
     const bodyHash = await sha256Hex(body);
     const resource = {
         ...plan,

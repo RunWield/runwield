@@ -22,7 +22,6 @@ import {
 import {
     editCheckoutPlanBody,
     openProjectPlanStore,
-    StalePlanBodyError,
     openRegisteredPlanDocuments,
     planDocumentsForCheckout,
     readCheckoutPlanDisplayCatalog,
@@ -958,8 +957,6 @@ export async function applyWorkspaceLifecycleAction(
         },
     };
 }
-
-export { StalePlanBodyError };
 
 function hierarchyForPlans<T extends BoardPlan>(plans: T[], statuses: string[]) {
     const hierarchy = groupPlanHierarchy(plans);

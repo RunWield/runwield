@@ -20,7 +20,6 @@ export {
     createPulledCollaborationPlan,
     updatePlanCollaborationMetadata,
     clearPlanCollaborationMetadata,
-    StalePlanBodyError,
     PlanFileIssueError,
 } from "../plan-store.ts";
 export type {

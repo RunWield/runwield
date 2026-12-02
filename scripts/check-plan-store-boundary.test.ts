@@ -135,10 +135,10 @@ test("the application facade keeps child receipts private and exposes the child 
 test("only the designated Plan document adapters can import the canonical document driver", () => {
     const entry = "@runwield/plans/project-plan-documents";
     const driver = `import { projectPlanDocuments as documents } from "${entry}";`;
-    for (const file of ["agent-files.ts", "documents.ts", "project-service.ts"])
+    for (const file of ["agent-files.ts", "documents.ts", "project-plans.ts", "project-service.ts"])
         equal(inspectPlanStoreImports(`src/plan-store/${file}`, driver).length, 0, file);
-    for (const file of ["managed.ts", "project-plans.ts"])
-        equal(inspectPlanStoreImports(`src/plan-store/${file}`, driver).length, 1, file);
+    equal(inspectPlanStoreImports("src/plan-store/managed.ts", driver).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", `await import("${entry}");`).length, 1);
     const managed = "src/plan-store/managed.ts";
     equal(inspectPlanStoreImports(managed, `await import("${entry}");`).length, 1);
     equal(
@@ -240,10 +240,10 @@ test("the public Project Plan store excludes driver values", async () => {
         equal(inspectPlanStoreImports(file, source).length, 1, source);
     }
     equal(inspectPlanStoreImports(file, 'export type { PackageWorkflowInput } from "./package-storage.ts";').length, 0);
-    const errors = 'export { PlanNotFoundError, StalePlanWriteError } from "./store-errors.ts";';
+    const errors = 'export { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";';
     equal(inspectPlanStoreImports(file, errors).length, 0);
     const store = await import("@runwield/plans/store");
-    equal(Object.keys(store).sort().join(","), "PlanNotFoundError,StalePlanWriteError");
+    equal(Object.keys(store).sort().join(","), "PlanNotFoundError,StalePlanBodyError,StalePlanWriteError");
     equal("PlanNotFoundError" in (await import("@runwield/plans")), false);
 });
 

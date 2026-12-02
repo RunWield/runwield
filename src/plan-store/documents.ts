@@ -79,15 +79,27 @@ export async function readPlanResource(cwd: string, identity: PlanDocumentIdenti
 export async function savePlanProse(cwd: string, name: string, body: string, expectedRevision: string) {
     if (managedPlanStoreActive()) return await saveManagedProse(cwd, name, body, expectedRevision);
     const { loadPlan, writePlanMarkdownWithRevisionLocked } = await import("../plan-store.ts");
-    const { withLocalPlanWorkflow } = await import("./access.ts");
+    const { readLocalHomeStore, withLocalPlanWorkflow } = await import("./access.ts");
     const { splitPlanMarkdownBody } = await import("@runwield/plans/format");
     return await withLocalPlanWorkflow(cwd, name, async () => {
+        if (currentPackageProject()) {
+            return await readLocalHomeStore(
+                cwd,
+                () =>
+                    projectPlanDocuments
+                        .forOwner(currentPackageProject()!)
+                        .saveProse(name, body, expectedRevision, currentPackageSelection()),
+                () => {
+                    throw new StalePlanWriteError(expectedRevision, "missing");
+                },
+            );
+        }
         const current = await loadPlan(cwd, name);
         if (!current || current.revision !== expectedRevision)
             throw new StalePlanWriteError(expectedRevision, current?.revision || "missing");
         assertSharedPlanWriteAllowed(current.attrs);
-        const prefix = currentPackageProject() ? "" : splitPlanMarkdownBody(current.markdown).frontMatterBlock;
-        const markdown = prefix ? `${prefix}${body}` : body;
+        const { frontMatterBlock } = splitPlanMarkdownBody(current.markdown);
+        const markdown = `${frontMatterBlock}${body}`;
         return await writePlanMarkdownWithRevisionLocked(cwd, name, current.path, markdown, expectedRevision);
     });
 }

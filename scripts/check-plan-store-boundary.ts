@@ -121,7 +121,7 @@ const receiptDrivers = new Set([
     "packages/plans/operation-receipts.ts",
     "packages/plans/collaboration-operation-receipts.ts",
 ]);
-const publicStoreErrors = new Set(["PlanNotFoundError", "StalePlanWriteError"]);
+const publicStoreErrors = new Set(["PlanNotFoundError", "StalePlanBodyError", "StalePlanWriteError"]);
 const privateMembers = new Set([
     projectStoreSurface,
     "packages/plans/catalog-lifecycle.ts",
@@ -177,6 +177,7 @@ const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store.ts": ["projectPlanDocuments"],
     "src/plan-store/agent-files.ts": ["projectPlanDocuments", "PreparedPlanDocumentEdit"],
     "src/plan-store/documents.ts": ["projectPlanDocuments", "PlanDocumentView"],
+    "src/plan-store/project-plans.ts": ["projectPlanDocuments"],
     "src/plan-store/managed.ts": ["PlanDocumentView", "PreparedPlanDocumentEdit"],
 };
 const collaborationBypassCallers = new Set([

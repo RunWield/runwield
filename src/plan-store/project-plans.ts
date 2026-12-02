@@ -1,12 +1,14 @@
 import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
+import { projectPlanDocuments as canonicalPlanDocuments } from "@runwield/plans/project-plan-documents";
+import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
 import { projectPlanDocuments } from "./checkout-documents.ts";
 import { projectPlanArtifacts } from "./artifacts.ts";
 
 import { currentRetainedCheckoutSource, hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { plans, type PlanId } from "@runwield/plans";
 import type {
+    EditProjectPlanBody,
     ProjectPlanCatalog,
     ProjectPlanDocument,
     ProjectPlanStore,
@@ -27,7 +29,7 @@ import {
 } from "@runwield/plans/project-plan-files";
 import type { PlanResource } from "../plan-store.ts";
 import { createSavedPlan, reviseSavedPlan, withLocalProjectAction, withLocalPlanWorkflow } from "./access.ts";
-import { canonicalizeStoredPlanName, planArtifactReference } from "@runwield/plans/format";
+import { canonicalizeStoredPlanName, hashPlanBody, planArtifactReference } from "@runwield/plans/format";
 import {
     listLocalPlanHistory,
     readLocalPlanMilestone,
@@ -98,6 +100,12 @@ export async function readArchivedProjectPlan(cwd: string, planId: PlanId): Prom
 
 /** Internal review entry point for workflows that still use operational Plan evidence. */
 interface CoreProjectPlanStore extends ProjectPlanStore {
+    /** Keep the checkout client's body hash and revision together through the canonical write. */
+    editBodyWithHash(
+        planId: PlanId,
+        input: EditProjectPlanBody,
+        expectedBodyHash: string,
+    ): Promise<ProjectPlanDocument>;
     resolveHistoryPlan(reference: string): Promise<PlanId>;
     resolveAuthoredPlan(reference: string, expectedPlanId?: string): Promise<ProjectPlanDocument | undefined>;
     author(input: PlanAuthoringInput, expectedPlanId?: string): Promise<ProjectPlanDocument>;
@@ -219,6 +227,9 @@ function projectPlanStore(projectId: ProjectId, run: ReturnType<typeof bindProje
             run(async (cwd) => {
                 const planId = requirePlanId(id);
                 requireRevision(expectedRevision);
+                const owner = currentPackageProject();
+                if (owner && !managedPlanStoreActive())
+                    return await canonicalPlanDocuments.forOwner(owner).editBody(planId, { body, expectedRevision });
                 await readActiveProjectPlan(cwd, planId);
                 const current = await loadPlanBodyById(cwd, planId);
                 checkRevision(expectedRevision, current.revision);
@@ -238,6 +249,17 @@ export function openPlanStoreForCheckout(cwd: string): CoreProjectPlanStore | un
     const store = projectPlanStore(identity.projectId, run);
     return {
         ...store,
+        editBodyWithHash: (id, input, expectedBodyHash) =>
+            run(async (cwd) => {
+                const owner = currentPackageProject();
+                if (owner && !managedPlanStoreActive())
+                    return await canonicalPlanDocuments.forOwner(owner).editBody(id, input, { expectedBodyHash });
+                const current = await readActiveProjectPlan(cwd, id);
+                checkRevision(input.expectedRevision, current.revision);
+                const actual = await hashPlanBody(current.body);
+                if (actual !== expectedBodyHash) throw new StalePlanBodyError(expectedBodyHash, actual);
+                return await store.editBody(id, input);
+            }),
         resolveHistoryPlan: (reference) =>
             run(
                 (cwd) =>
