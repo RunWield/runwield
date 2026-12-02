@@ -28,7 +28,7 @@ import {
     publishExecutionWorktreeIsolated,
 } from "./isolated-publication.ts";
 import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helpers.ts";
-import { removeWorktreeGitArtifacts } from "./worktree.ts";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
 
 for (const change of ["formatting", "definition", "body", "staged", "committed"]) {
@@ -108,8 +108,7 @@ test("publication without a remote safely advances the local target branch", asy
         const sealedCommit = await git(worktree.path, ["rev-parse", "HEAD"]);
         const oldMain = await git(projectRoot, ["rev-parse", "main"]);
         const progress: IsolatedPublicationProgress[] = [];
-
-        const published = await publishExecutionWorktreeIsolated({
+        const publication = {
             projectRoot,
             executionCwd: worktree.path,
             executionBranch: worktree.branch,
@@ -117,6 +116,21 @@ test("publication without a remote safely advances the local target branch", asy
             planName: "local-delivery",
             sealedExecutionCommit: sealedCommit,
             allowedPlanPaths: [],
+        };
+
+        const userIgnore = `local-only\n${RUNWIELD_GITIGNORE_BLOCK}`;
+        await fsWriteFile(`${projectRoot}/.gitignore`, userIgnore);
+        await assertRejects(
+            () => publishExecutionWorktreeIsolated(publication),
+            Error,
+            "user edits to .gitignore",
+        );
+        assertEquals(await fsReadFile(`${projectRoot}/.gitignore`, "utf8"), userIgnore);
+        assertEquals(await git(projectRoot, ["rev-parse", "main"]), oldMain);
+        await fsWriteFile(`${projectRoot}/.gitignore`, RUNWIELD_GITIGNORE_BLOCK);
+
+        const published = await publishExecutionWorktreeIsolated({
+            ...publication,
             onProgress: (step) => progress.push(step),
         });
 

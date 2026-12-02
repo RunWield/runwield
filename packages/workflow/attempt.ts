@@ -8,7 +8,7 @@ import {
     withPlanAccess,
     type PlanAccess,
 } from "../../src/plan-store/index.ts";
-import { findActiveByPlanName, findById } from "../../src/shared/worktree-registry.ts";
+import { readLegacyActiveCheckoutWorktree, readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
 import { resolveExecutionOwner } from "../../src/shared/workflow/execution-collaboration.ts";
@@ -164,8 +164,8 @@ async function resumeSelectedAttempt(
     const entry = source
         ? await observeWorkflowAttempt(source)
         : attemptId
-          ? await findById(projectRoot, attemptId)
-          : await findActiveByPlanName(projectRoot, planName);
+          ? await readCheckoutWorktree(projectRoot, attemptId)
+          : await readLegacyActiveCheckoutWorktree(projectRoot, planName);
     if (
         entry &&
         ((!source && entry.planName !== planName) ||

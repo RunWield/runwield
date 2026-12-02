@@ -2,7 +2,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
-import { getReviewDiff, WorktreeReviewComparisonError } from "./git-snapshot.ts";
+import { getReviewDiff, WorktreeReviewComparisonError } from "@runwield/project-runtime/git-snapshot";
 
 const fixture = defineGitFixture(async (cwd) => {
     await writeFile(`${cwd}/shared.txt`, "base\n");

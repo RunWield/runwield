@@ -11,7 +11,7 @@ import { CLI_BIN } from "../../constants.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { isProjectPlan } from "@runwield/plans/format";
 import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
-import { listCommitsTouchingPathsSince } from "../../shared/workflow/git-snapshot.ts";
+import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workflow/validation-helpers.ts";
 import {
@@ -19,17 +19,13 @@ import {
     formatWorkRecordAutoGenerationResult,
 } from "../../shared/work-records/auto-generation.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../shared/work-records/mnemoteca-port.ts";
-import {
-    discardWorktreeGitArtifacts,
-    getWorktreeStatus,
-    inspectExecutionWorktreeMergeRisk,
-    validateWorktreeDiscard,
-} from "../../shared/worktree.ts";
+import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/project-runtime/retained-worktree-git";
 import { formatCommitHeadsUp } from "./plan-presentation.ts";
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
 import { formatEpicProgressSummary } from "./plan-epic-children.ts";
 import { confirmWorktreeAction, hasWorktreeContext, resolveRecoveryWorktree } from "./plan-recovery-worktree.ts";
-import { settleDiscardedRecoveryAttempt } from "./plan-recovery-discard.ts";
+import { cleanupConfirmedCheckoutWorktree, settleDiscardedRecoveryAttempt } from "./plan-recovery-discard.ts";
+import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { detachPlanExecution } from "../../plan-store/index.ts";
 
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
@@ -350,11 +346,17 @@ export async function runResumeCheck({
             try {
                 /** @type {string[]} */
                 const allowedDirtyPaths = [`docs/plans/${plan.planName}.md`];
-                const risk = await inspectExecutionWorktreeMergeRisk({
-                    projectRoot: projectRoot,
-                    branch: worktreeContext.branch,
-                    allowedDirtyPaths,
-                });
+                const attempt = worktreeContext.id
+                    ? inspectCheckoutWorktrees(projectRoot)?.forAttempt(worktreeContext.id)
+                    : undefined;
+                const risk =
+                    attempt && (await attempt.read())
+                        ? await attempt.inspectIntegration({ allowedDirtyPaths })
+                        : await inspectExecutionWorktreeMergeRisk({
+                              projectRoot,
+                              branch: worktreeContext.branch,
+                              allowedDirtyPaths,
+                          });
                 warnings.push(...risk.warnings);
                 failures.push(...risk.failures);
             } catch (error) {
@@ -425,14 +427,6 @@ export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHe
     }
 
     let cleanupMessage = "";
-    if (action === "reset_delete") {
-        try {
-            await validateWorktreeDiscard({ projectRoot, ...worktreeContext });
-        } catch (error) {
-            uiAPI.appendSystemMessage(error instanceof Error ? error.message : String(error), true, "RunWield");
-            return false;
-        }
-    }
     const transition = await runPlanRecoveryEffects({
         projectRoot,
         planName: plan.planName,
@@ -442,13 +436,19 @@ export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHe
         action: action === "reset_delete" ? "abandon" : "reset",
         recover: async ({ beforePlan, markEffect }) => {
             let retained = action === "reset_keep" && hasWorktreeContext(worktreeContext);
-            if (action === "reset_delete") {
-                for await (const cleanup of discardWorktreeGitArtifacts({ projectRoot, ...worktreeContext })) {
-                    if (cleanup.status === "blocked") throw new Error(cleanup.message);
-                    await markEffect(`recovery_discard_${cleanup.status}`, { ...worktreeContext, ...cleanup });
-                    retained = cleanup.status === "retained";
-                    cleanupMessage = cleanup.message;
-                }
+            if (action === "reset_delete" && worktreeContext) {
+                const cleanup = await cleanupConfirmedCheckoutWorktree(projectRoot, worktreeContext, {
+                    kind: "abandonment",
+                    planName: plan.planName,
+                    planId: plan.attrs.planId || "",
+                });
+                cleanupMessage = cleanup.details.join("\n");
+                if (cleanup.worktree !== "removed" || cleanup.branch === "blocked") throw new Error(cleanupMessage);
+                retained = cleanup.branch === "retained";
+                await markEffect(`recovery_discard_${retained ? "retained" : "complete"}`, {
+                    ...worktreeContext,
+                    ...cleanup,
+                });
             }
             await settleDiscardedRecoveryAttempt(
                 projectRoot,

@@ -662,7 +662,10 @@ async function readTransfer(
 }
 
 /** Pure inspection reads no locks and never finishes a transfer. */
-export async function inspectHomeProjectRuntime(identity: ProjectIdentity): Promise<ProjectRuntimeReadInspection> {
+export async function inspectHomeProjectRuntime(
+    identity: ProjectIdentity,
+    options: { registryDiagnostics?: true } = {},
+): Promise<ProjectRuntimeReadInspection> {
     const layout = homeProjectRuntimeLayout(identity);
     try {
         await assertSafePath(projectHome(identity), identity.executionAccountHome);
@@ -680,7 +683,28 @@ export async function inspectHomeProjectRuntime(identity: ProjectIdentity): Prom
                               executionAccountHome: identity.executionAccountHome,
                           },
                       });
-            if (known.kind !== "existing") return { kind: "pending", layout };
+            if (known.kind !== "existing") {
+                if (!options.registryDiagnostics) return { kind: "pending", layout };
+                // An unadmitted linked checkout prevents a full migration inventory.
+                // A retained registry or transfer journal can still be authoritative.
+                if (await info(layout.primary.layoutMigrationJournalPath)) return { kind: "pending", layout };
+                for (const candidate of roots) {
+                    const metadata = getRunWieldRuntimeDir(candidate);
+                    for (const source of [
+                        join(metadata, "worktrees.json"),
+                        join(metadata, "internal", "worktrees.json"),
+                    ]) {
+                        await assertSafePath(source, candidate);
+                        if (await info(source)) return { kind: "pending", layout };
+                    }
+                }
+                await assertSafePath(layout.primary.worktreeRegistryPath, projectHome(identity));
+                return {
+                    kind: "pending",
+                    layout,
+                    worktreeRegistry: await inspectWorktreeRegistryAtPath(layout.primary.worktreeRegistryPath),
+                };
+            }
             identities.push(known.identity);
         }
         const mappings = await sourceMappings(identity, identities);
@@ -692,10 +716,11 @@ export async function inspectHomeProjectRuntime(identity: ProjectIdentity): Prom
         for (const mapping of mappings) await inventory(mapping, files);
         const currentRegistry = await inspectWorktreeRegistryAtPath(layout.primary.worktreeRegistryPath);
         if (
-            currentRegistry.readError ||
-            currentRegistry.integrityIssues.some((issue) =>
-                ["malformed_registry", "unsupported_schema_version"].includes(issue.kind),
-            )
+            !options.registryDiagnostics &&
+            (currentRegistry.readError ||
+                currentRegistry.integrityIssues.some((issue) =>
+                    ["malformed_registry", "unsupported_schema_version"].includes(issue.kind),
+                ))
         )
             refuse(
                 "malformed_registry",
@@ -713,6 +738,13 @@ export async function inspectHomeProjectRuntime(identity: ProjectIdentity): Prom
         return {
             kind: pending ? "pending" : marker ? "ready" : "fresh",
             layout,
+            // Until registry transfer settles, neither side alone proves absence.
+            ...(pending &&
+            [...files, ...(journal?.files ?? [])].some(
+                (file) => file.destination === layout.primary.worktreeRegistryPath,
+            )
+                ? {}
+                : { worktreeRegistry: currentRegistry }),
             ...(marker ? { adoptedSelectedCheckoutRoots: marker.roots } : {}),
         };
     } catch (error) {

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { dirname } from "node:path";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 
-import { getWorktreeRegistryPath } from "../worktree-registry.ts";
+import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { executePlanAction, loadPlanActionEvidence } from "./plan-actions.ts";
 

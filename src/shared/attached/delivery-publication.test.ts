@@ -11,7 +11,7 @@ import { type CliRun, DENO_CONFIG_PATH, EVIDENCE, readRecordBytes, spawnAttached
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { findById } from "../worktree-registry.ts";
+import { findById } from "@runwield/project-runtime/test-fixtures";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
 import process from "node:process";
 import type { AttachedNextAction, AttachedOperationResult } from "./operations.ts";

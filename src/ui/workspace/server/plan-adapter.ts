@@ -1,3 +1,4 @@
+import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { plans } from "@runwield/plans";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import type { WorkRecordMnemotecaPort } from "../../../shared/work-records/mnemoteca-port.ts";
@@ -36,7 +37,7 @@ import {
     PLAN_STATUSES,
 } from "@runwield/plans/lifecycle";
 import { isSharedPlanLocked, SHARED_PLAN_LOCK_REPAIR, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
-import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "../../../shared/worktree.ts";
+import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/project-runtime/retained-worktree-git";
 import {
     autoGenerateWorkRecordForCompletedPlan,
     formatWorkRecordAutoGenerationResult,
@@ -714,7 +715,14 @@ export async function runWorkspaceResumeCheck(cwd: string, attrs: WorkspacePlanF
     }
 
     if (worktreeBranch) {
-        const risk = await inspectExecutionWorktreeMergeRisk({ projectRoot: cwd, branch: worktreeBranch });
+        const attempt =
+            typeof attrs.worktreeId === "string" && attrs.worktreeId
+                ? inspectCheckoutWorktrees(cwd)?.forAttempt(attrs.worktreeId)
+                : undefined;
+        const risk =
+            attempt && (await attempt.read())
+                ? await attempt.inspectIntegration({})
+                : await inspectExecutionWorktreeMergeRisk({ projectRoot: cwd, branch: worktreeBranch });
         const sensitivePaths = [cwd, worktreePath];
         warnings.push(...sanitizeWorkspaceMessages(risk.warnings, sensitivePaths));
         failures.push(...sanitizeWorkspaceMessages(risk.failures, sensitivePaths));

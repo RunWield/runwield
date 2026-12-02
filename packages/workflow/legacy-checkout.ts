@@ -23,9 +23,9 @@ export function openWorkflow({ cwd, planName, planId: requestedPlanId }: Checkou
             const status = attrs.status;
             if (status === "approved" || status === "ready_for_work") return { status, admission: "ready" };
             if (status !== "in_progress") return { status, admission: "unavailable" };
-            const { listEntries } = await import("../../src/shared/worktree-registry.ts");
+            const { readCheckoutWorktrees } = await import("@runwield/project-runtime/retained-worktrees");
             const canonical = "packageSelection" in source && source.packageSelection;
-            const active = (await listEntries(cwd)).some(
+            const active = (await readCheckoutWorktrees(cwd)).some(
                 (entry) =>
                     entry.planId === attrs.planId &&
                     entry.status === "active" &&

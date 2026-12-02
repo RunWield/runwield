@@ -17,7 +17,7 @@ import type {
     ValidationPhaseResult,
 } from "./validation-types.ts";
 import { getPlanAttrs, readSemanticRoundState, recordLifecycleEvent, recordMetric } from "./validation-context.ts";
-import { getWorktreeReviewDiff } from "./git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { emitProgress } from "./validation-emit.ts";
 import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
 import { dispatchReviewConversationTurn, dispatchReviewFeedbackRepair } from "./validation-semantic.ts";

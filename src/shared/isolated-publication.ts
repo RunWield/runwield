@@ -4,7 +4,7 @@ import {
     type PlanDeliveryBackup,
 } from "../plan-store/index.ts";
 import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
-import { resolvePublicationUpstream as resolveUpstream } from "./publication-target.ts";
+import { resolvePublicationUpstream as resolveUpstream } from "@runwield/project-runtime/git-upstream";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -16,14 +16,19 @@ import { mkdir as fsMkdir, rm as fsRm, stat as fsStat } from "node:fs/promises";
 
 import { basename, dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
-import { assertPreMergeCandidateUnchanged, mergeExecutionWorktree } from "./worktree.ts";
+import {
+    assertPublicationSourceCandidate,
+    mergeExternalPublicationCheckout,
+} from "@runwield/project-runtime/publication-git";
+import { checkoutWorktreeForPublication } from "@runwield/project-runtime/retained-worktrees";
+import type { CheckoutWorktree } from "@runwield/project-runtime";
 import { prepareProjectContextPublication, settleProjectContextPublication } from "./project-context-publication.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import {
     assertNoRuntimePathsInNewHistory,
     assertNoTrackedOrIndexedRuntimePaths,
     stageGitChangesExcludingRuntime,
-} from "./git-runtime-safety.ts";
+} from "@runwield/project-runtime/git-runtime-safety";
 import { finalizeLocalPublicationLifecycle, recoverLocalPublicationLifecycle } from "./publication-lifecycle.ts";
 import { recoverSealedPlanFormatting } from "../plan-store/index.ts";
 
@@ -37,6 +42,7 @@ export interface IsolatedPublicationArgs {
     packageInput?: PackagePublicationReference;
     projectRoot: string;
     executionCwd: string;
+    executionAttemptId?: string;
     executionBranch: string;
     targetBranch: string;
     planName: string;
@@ -46,6 +52,7 @@ export interface IsolatedPublicationArgs {
     publicationRoot?: string;
     repairedPublicationRoot?: string;
     recordedTargetBaseCommit?: string;
+    recordedTargetHeadAtSeal?: string;
     onProgress?: (progress: IsolatedPublicationProgress) => void;
     onIntegrated?: (evidence: PublicationIntegrationEvidence) => Promise<void>;
     onPublished?: (evidence: PublicationPublishedEvidence) => Promise<void>;
@@ -315,13 +322,10 @@ export async function publishExecutionWorktreeIsolated(
     args: IsolatedPublicationArgs,
 ): Promise<IsolatedPublicationResult> {
     await enterProjectRuntime(args.projectRoot);
+    const checkout = await checkoutWorktreeForPublication(args);
     args.onProgress?.("preparing");
     if (!args.packageInput) await recoverSealedPlanFormatting(args);
-    await assertPreMergeCandidateUnchanged({
-        worktreePath: args.executionCwd,
-        sealedExecutionCommit: args.sealedExecutionCommit,
-        allowedPlanPaths: [],
-    });
+    await assertPublicationSourceCandidate(args.executionCwd, args.sealedExecutionCommit);
     if (args.packageInput)
         await publicationCopiesForCheckout(args.projectRoot).assertIntegratedCandidate(
             args.executionCwd,
@@ -342,7 +346,7 @@ export async function publishExecutionWorktreeIsolated(
             retries: { retries: 60, factor: 1, minTimeout: 500, maxTimeout: 500 },
         });
         try {
-            return await publishToLocalTarget(args, executionMetadataCommit);
+            return await publishToLocalTarget(args, executionMetadataCommit, checkout);
         } finally {
             await release();
         }
@@ -613,9 +617,12 @@ export async function publishExecutionWorktreeIsolated(
         args.onProgress?.("combining_work");
         try {
             await assertNoRuntimePathsInNewHistory(publicationRoot, publicationHistoryBase, args.sealedExecutionCommit);
-            await mergeExecutionWorktree({
+            await mergeExternalPublicationCheckout({
+                kind: "staging_clone",
                 projectRoot: publicationRoot,
-                branch: args.executionBranch,
+                sourceRoot: args.projectRoot,
+                sealedExecutionCommit: args.sealedExecutionCommit,
+                executionBranch: args.executionBranch,
                 targetBranch: args.targetBranch,
                 preservePlanPaths: args.allowedPlanPaths,
             });
@@ -702,16 +709,26 @@ export async function publishExecutionWorktreeIsolated(
 async function publishToLocalTarget(
     args: IsolatedPublicationArgs,
     executionMetadataCommit: string,
+    checkout: CheckoutWorktree | undefined,
 ): Promise<LocalPublicationResult> {
-    if (args.repairedPublicationRoot) {
+    const savedRepair = await checkout?.inspectIntegration({
+        targetBranch: args.targetBranch,
+        sealedCommit: args.sealedExecutionCommit,
+        targetCommit: args.recordedTargetHeadAtSeal,
+    });
+    const repairingPrimary = savedRepair?.repairDirectory === args.projectRoot;
+    if (args.repairedPublicationRoot && savedRepair?.repairDirectory !== args.repairedPublicationRoot) {
         throw new IsolatedPublicationError(
             "RunWield cannot reuse a remote publication repair after the project changed to local publication.",
             { mergeFailureKind: "publication_target_changed" },
         );
     }
-    if (!args.packageInput)
+    if (!args.packageInput && !repairingPrimary)
         await recoverLocalPublicationLifecycle(args.projectRoot, args.targetBranch, args.sealedExecutionCommit);
-    const targetHeadBeforeMerge = await runGit(args.projectRoot, ["rev-parse", `refs/heads/${args.targetBranch}`]);
+    let targetHeadBeforeMerge =
+        args.recordedTargetHeadAtSeal ||
+        savedRepair?.targetBefore ||
+        (await runGit(args.projectRoot, ["rev-parse", `refs/heads/${args.targetBranch}`]));
     if (args.packageInput)
         await publicationCopiesForCheckout(args.projectRoot).assertTargetDestinations(
             args.projectRoot,
@@ -722,7 +739,7 @@ async function publishToLocalTarget(
     const updatedPrimaryCheckout = primaryBranch === args.targetBranch;
     let savedAuthoritativePlans: PlanDeliveryBackup | undefined;
     try {
-        if (updatedPrimaryCheckout) {
+        if (updatedPrimaryCheckout && !repairingPrimary) {
             await prepareProjectContextPublication(args.projectRoot, args.executionCwd, args.sealedExecutionCommit);
             const trackedChanges = (await runGitRaw(args.projectRoot, ["diff", "--name-only", "-z", "HEAD", "--"]))
                 .split("\0")
@@ -759,17 +776,43 @@ async function publishToLocalTarget(
         }
         args.onProgress?.("combining_work");
         await assertNoRuntimePathsInNewHistory(args.projectRoot, targetHeadBeforeMerge, args.sealedExecutionCommit);
-        await mergeExecutionWorktree({
-            projectRoot: args.projectRoot,
-            branch: args.executionBranch,
-            targetBranch: args.targetBranch,
-            worktreePath: args.executionCwd,
-            preservePlanPaths: [],
-            expectedTargetHead: targetHeadBeforeMerge,
-            sealedExecutionCommit: args.sealedExecutionCommit,
-            planName: args.planName,
-            planDescription: args.planDescription,
-        });
+        if (checkout) {
+            const integrated = await checkout.integrate({
+                targetBranch: args.targetBranch,
+                sealedCommit: args.sealedExecutionCommit,
+                targetCommit: targetHeadBeforeMerge,
+                integrationId: savedRepair?.integrationId,
+            });
+            if (integrated.kind === "repair") {
+                throw new IsolatedPublicationError(integrated.message, {
+                    repairCwd: integrated.repairDirectory,
+                    mergeWorktreePath: integrated.repairDirectory,
+                    mergeFailureKind: integrated.detached
+                        ? "detached_merge_conflict"
+                        : "current_checkout_merge_conflict",
+                });
+            }
+            if (integrated.kind !== "integrated") {
+                throw new IsolatedPublicationError(integrated.message, {
+                    mergeFailureKind: integrated.reason,
+                    blockingPaths: integrated.kind === "blocked" ? integrated.blockingPaths : undefined,
+                });
+            }
+            targetHeadBeforeMerge = integrated.targetBefore;
+        } else {
+            await mergeExternalPublicationCheckout({
+                kind: "unregistered_checkout",
+                projectRoot: args.projectRoot,
+                executionBranch: args.executionBranch,
+                targetBranch: args.targetBranch,
+                executionCwd: args.executionCwd,
+                preservePlanPaths: [],
+                targetCommit: targetHeadBeforeMerge,
+                sealedExecutionCommit: args.sealedExecutionCommit,
+                planName: args.planName,
+                planDescription: args.planDescription,
+            });
+        }
         args.onProgress?.("verifying");
         const publicationCommit = args.packageInput
             ? await runGit(args.projectRoot, ["rev-parse", `refs/heads/${args.targetBranch}`])
@@ -822,13 +865,29 @@ async function publishToLocalTarget(
             publicationCommit,
         };
     } catch (error) {
-        const mergeHead = await runGitResult(args.projectRoot, ["rev-parse", "--verify", "MERGE_HEAD"]);
-        if (updatedPrimaryCheckout && mergeHead.code === 0) await runGitResult(args.projectRoot, ["merge", "--abort"]);
+        const classified = error instanceof Error ? (error as IsolatedPublicationError) : undefined;
+        const rollbackPrimaryConflict =
+            updatedPrimaryCheckout &&
+            !args.executionAttemptId &&
+            !args.repairedPublicationRoot &&
+            !repairingPrimary &&
+            classified?.mergeFailureKind === "current_checkout_merge_conflict";
         const currentTargetHead = await runGitResult(args.projectRoot, [
             "rev-parse",
             `refs/heads/${args.targetBranch}`,
         ]);
         const targetMoved = currentTargetHead.code === 0 && currentTargetHead.stdout !== targetHeadBeforeMerge;
+        if (rollbackPrimaryConflict && classified && currentTargetHead.code === 0 && !targetMoved) {
+            const mergeHead = await runGitResult(args.projectRoot, ["rev-parse", "--verify", "MERGE_HEAD"]);
+            const currentBranch = await runGitResult(args.projectRoot, ["branch", "--show-current"]);
+            if (mergeHead.stdout === args.sealedExecutionCommit && currentBranch.stdout === args.targetBranch) {
+                await runGit(args.projectRoot, ["merge", "--abort"]);
+                classified.mergeFailureKind = "local_publication_conflict";
+                classified.repairCwd = undefined;
+                classified.mergeWorktreePath = undefined;
+            }
+        }
+        if (classified?.mergeFailureKind === "current_checkout_merge_conflict") throw error;
         let restorationError: Error | undefined;
         if (!targetMoved && savedAuthoritativePlans) {
             try {
@@ -843,14 +902,6 @@ async function publishToLocalTarget(
             restorationError = restoreError instanceof Error ? restoreError : new Error(String(restoreError));
         }
         if (restorationError) throw restorationError;
-        if (error instanceof IsolatedPublicationError || error instanceof Error) {
-            const classified = error as IsolatedPublicationError;
-            if (classified.mergeFailureKind === "current_checkout_merge_conflict") {
-                classified.mergeFailureKind = "local_publication_conflict";
-                classified.repairCwd = undefined;
-                classified.mergeWorktreePath = undefined;
-            }
-        }
         throw error;
     }
 }

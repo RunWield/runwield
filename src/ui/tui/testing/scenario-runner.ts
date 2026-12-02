@@ -581,7 +581,7 @@ import {
     PROJECT_INTERNAL_RUNTIME_DIR_NAME,
     WORKTREE_REGISTRY_FILE,
 } from "@runwield/project-runtime/legacy-paths";
-import { getWorktreeRegistryPath } from "../../../shared/worktree-registry.ts";
+import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { enterProjectRuntime, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { isCurrentProjectRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { PLAN_STATUSES, type PlanStatus } from "@runwield/plans/lifecycle";
@@ -2205,7 +2205,7 @@ async function runComposedTuiScenarioInScope(
                     } catch (error) {
                         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
                     }
-                    const { inspectWorktreeRegistry } = await import("../../../shared/worktree-registry.ts");
+                    const { inspectWorktreeRegistry } = await import("@runwield/project-runtime/test-fixtures");
                     const projectWorktreeRegistry = await inspectWorktreeRegistry(getCwd());
                     const plan = await loadPlan(getCwd(), "plan");
                     if (!plan) throw new Error("Expected the primary Plan locator for publication proof.");
@@ -2718,7 +2718,7 @@ async function runComposedTuiScenarioInScope(
                     const loaded = await loadPlan(getCwd(), planName);
                     if (!loaded) throw new Error(`Cannot seed worktree for missing Plan ${planName}`);
                     const { createTestWorktreeAttempt } = await import("../../../shared/worktree-test-helpers.ts");
-                    const { updateEntry } = await import("../../../shared/worktree-registry.ts");
+                    const { updateEntry } = await import("@runwield/project-runtime/test-fixtures");
                     const { updatePlanFrontMatter } = await import("../../../plan-store.ts");
                     const entry = await createTestWorktreeAttempt({
                         projectRoot: getCwd(),
@@ -2866,7 +2866,7 @@ async function runComposedTuiScenarioInScope(
                         { expectedRevision: loaded.revision },
                     );
                     if (clearWorktreeEvidence && loaded.attrs.worktreeId) {
-                        const { pruneEntry } = await import("../../../shared/worktree-registry.ts");
+                        const { pruneEntry } = await import("@runwield/project-runtime/test-fixtures");
                         await pruneEntry(getCwd(), loaded.attrs.worktreeId);
                     }
                     events.push(`project:primary-plan-status:${planName}:${status}`);
@@ -3235,7 +3235,7 @@ async function runComposedTuiScenarioInScope(
                 } else if (typed.type === "captureExecutionPlanState") {
                     const planName = String(typed.planName || "");
                     const registry = await (
-                        await import("../../../shared/worktree-registry.ts")
+                        await import("@runwield/project-runtime/test-fixtures")
                     ).inspectWorktreeRegistry(getCwd());
                     const entry = registry.entries.find((candidate) => candidate.planName === planName);
                     const executionPlan = entry?.path ? await loadPlan(entry.path, planName).catch(() => null) : null;
@@ -3296,7 +3296,7 @@ async function runComposedTuiScenarioInScope(
                 } else if (typed.type === "capturePendingPublicationState") {
                     const planName = String(typed.planName || "");
                     const registry = await (
-                        await import("../../../shared/worktree-registry.ts")
+                        await import("@runwield/project-runtime/test-fixtures")
                     ).inspectWorktreeRegistry(getCwd());
                     const entry = registry.entries.find((candidate) => candidate.planName === planName);
                     if (!entry) throw new Error(`Expected pending publication entry for ${planName}`);
@@ -3395,7 +3395,7 @@ async function runComposedTuiScenarioInScope(
                         getCwd(),
                     );
                     const registry = await (
-                        await import("../../../shared/worktree-registry.ts")
+                        await import("@runwield/project-runtime/test-fixtures")
                     ).inspectWorktreeRegistry(getCwd());
                     const baselineFiles = state.publicationBaseline?.files || {};
                     /** @type {Record<string, string | null>} */
@@ -3494,7 +3494,7 @@ async function runComposedTuiScenarioInScope(
                     const deliveredPath = String(typed.deliveredPath || "");
                     const plan = await loadPlan(getCwd(), planName);
                     const registry = await (
-                        await import("../../../shared/worktree-registry.ts")
+                        await import("@runwield/project-runtime/test-fixtures")
                     ).inspectWorktreeRegistry(getCwd());
                     const baselineFiles = state.publicationBaseline?.files || {};
                     /** @type {Record<string, string | null>} */

@@ -27,7 +27,7 @@ import {
 
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
-import { addEntry } from "../worktree-registry.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { getCwd } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { runPlansArchiveCommand } from "../../cmd/plans/archive.ts";

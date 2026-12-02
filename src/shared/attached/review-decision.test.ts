@@ -6,7 +6,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { join } from "node:path";
 
 import { loadPlan } from "../testing/plan-query-fixture.ts";
-import { listEntries } from "../worktree-registry.ts";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { executionInput } from "./execution-test-fixture.ts";
 
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows, writeAttachedWorkflowRecord } from "./record-store.ts";

@@ -1,3 +1,4 @@
+import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -18,7 +19,7 @@ import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 
-import { addEntry, findById, getWorktreeRegistryPath } from "../worktree-registry.ts";
+import { addEntry, findById, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 
@@ -121,6 +122,94 @@ test("resolveValidationExecutionContext preserves an explicit QUICK_FIX worktree
     });
 });
 
+test("validation rejects replacement checkout text before it can select quick fix mode", async () => {
+    const root = await baseRepo.checkout();
+    const parent = await fsMkdtemp(join(tmpdir(), "validation-replacement-"));
+    try {
+        await withRetainedPlanFixture(root, async () => {
+            await seedPlan(root, "p", "# Original Plan", {
+                planId: "stable-p",
+                classification: "PLANNED_CHANGE",
+                status: "implemented",
+            });
+            const runtime = await openHostCheckoutWorktrees(root);
+            const attempt = runtime.forAttempt("original-checkout");
+            const reservation = await attempt.prepare({
+                planId: requireWorktreePlanId("stable-p"),
+                planName: "p",
+                purpose: "execution",
+                targetBranch: "main",
+                worktreeRoot: parent,
+            });
+            await git(root, ["worktree", "remove", "--force", reservation.path]);
+            await git(root, ["worktree", "add", reservation.path, reservation.branch]);
+            const path = join(reservation.path, "docs/plans/p.md");
+            await fsMkdir(dirname(path), { recursive: true });
+            const text =
+                "---\nclassification: QUICK_FIX\nstatus: implemented\nplanId: stable-p\n---\n# Replacement checkout\n";
+            await fsWriteFile(path, text);
+            const before = await git(reservation.path, ["status", "--porcelain"]);
+            const result = await resolveValidationExecutionContext({ projectRoot: root, planName: "p" });
+            assertEquals(result.kind, "blocked");
+            if (result.kind === "blocked") assertEquals(result.reason, "worktree_recovery_blocked");
+            assertEquals(await fsReadFile(path, "utf8"), text);
+            assertEquals(await git(reservation.path, ["status", "--porcelain"]), before);
+        });
+    } finally {
+        await fsRm(parent, { recursive: true, force: true });
+        await fsRm(root, { recursive: true, force: true });
+    }
+});
+
+test("validation preserves a moved worktree whose Plan does not prove the recorded attempt", async () => {
+    const projectRoot = await baseRepo.checkout();
+    const parent = await fsMkdtemp(join(tmpdir(), "unproven-worktree-move-"));
+    const original = join(parent, "original");
+    const moved = join(parent, "moved");
+    const branch = "worktree/unproven";
+    try {
+        await withRetainedPlanFixture(projectRoot, async () => {
+            await seedPlan(projectRoot, "p", "# Implemented Plan\n", {
+                planId: "stable-p",
+                classification: "PLANNED_CHANGE",
+                status: "implemented",
+            });
+            await git(projectRoot, ["worktree", "add", "-b", branch, original, "HEAD"]);
+            const baseCommit = await git(original, ["rev-parse", "HEAD"]);
+            const baseTree = await git(original, ["rev-parse", "HEAD^{tree}"]);
+            const timestamp = new Date().toISOString();
+            await addEntry(projectRoot, {
+                id: "saved-attempt",
+                planId: "stable-p",
+                planName: "p",
+                baseBranch: "main",
+                baseRef: "refs/heads/main",
+                baseCommit,
+                baseTree,
+                branch,
+                path: original,
+                status: "completed",
+                createdAt: timestamp,
+                updatedAt: timestamp,
+            });
+            await git(projectRoot, ["worktree", "move", original, moved]);
+            const movedPlan = join(moved, "docs/plans/p.md");
+            await fsMkdir(dirname(movedPlan), { recursive: true });
+            await fsWriteFile(movedPlan, "---\nplanId: stable-p\nworktreeId: another-attempt\n---\n# Preserved\n");
+
+            const result = await resolveValidationExecutionContext({ projectRoot, planName: "p" });
+
+            assertEquals(result.kind, "blocked");
+            if (result.kind === "blocked") assertEquals(result.reason, "worktree_recovery_blocked");
+            assertEquals((await findById(projectRoot, "saved-attempt"))?.path, original);
+            assertStringIncludes(await fsReadFile(movedPlan, "utf8"), "another-attempt");
+        });
+    } finally {
+        await fsRm(parent, { recursive: true, force: true });
+        await fsRm(projectRoot, { recursive: true, force: true });
+    }
+});
+
 test("resolveValidationExecutionContext allows a legacy creation tree to differ from a retry baseline", async () => {
     const projectRoot = await baseRepo.checkout();
     return await withRetainedPlanFixture(projectRoot, async () => {
@@ -210,7 +299,7 @@ test("resolveValidationExecutionContext fixes a stale registry path from Git", a
 
             const result = await resolveValidationExecutionContext({ projectRoot, planName: "p" });
 
-            assertEquals(result.kind, "ok");
+            assertEquals(result.kind, "ok", result.kind === "blocked" ? result.message : undefined);
             if (result.kind === "ok") assertEquals(result.context.executionCwd, await fsRealpath(actualPath));
             const fixedPath = (await findById(projectRoot, "wt-stale"))?.path;
             assertEquals(fixedPath ? await fsRealpath(fixedPath) : null, await fsRealpath(actualPath));

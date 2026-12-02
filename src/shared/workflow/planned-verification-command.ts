@@ -5,7 +5,10 @@ import {
     setCustomSetting,
     setExactProjectCustomSetting,
 } from "../settings.ts";
-import { captureValidationSettingsWrite, recordValidationSettingsWrite } from "../worktree-project-context.ts";
+import {
+    captureValidationSettingsWrite,
+    recordValidationSettingsWrite,
+} from "@runwield/project-runtime/worktree-project-context";
 
 export interface PlannedVerificationCommand {
     command: string;

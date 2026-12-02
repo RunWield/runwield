@@ -46,7 +46,7 @@ import {
     resolveProjectRuntimeLayout,
     withProjectRuntimeReadScope,
 } from "@runwield/project-runtime/layout";
-import { inspectWorktreeRegistry } from "../shared/worktree-registry.ts";
+import { inspectCheckoutWorktreeRegistry } from "@runwield/project-runtime/retained-worktrees";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
@@ -328,7 +328,7 @@ export async function writeControllerState(
 
 /** Absence, history, and an unreadable registry have different import semantics. */
 export async function inspectControllerWorktree(cwd: string, identity: WorkflowIdentity) {
-    const registry = await inspectWorktreeRegistry(selectedRoot(cwd));
+    const registry = await inspectCheckoutWorktreeRegistry(selectedRoot(cwd));
     if (registry.readError) return { kind: "uncertain" as const };
     const candidates = registry.entries.filter((entry) =>
         identity.planId && entry.planId ? entry.planId === identity.planId : entry.planName === identity.planName,
@@ -372,11 +372,17 @@ async function isRolledBackAnonymousCreation(cwd: string, entry: WorktreeRegistr
     return document.code === 0 && !parsePlanFrontMatter(new TextDecoder().decode(document.stdout)).attrs.planId;
 }
 
-export type ControllerDocumentWorktree = WorktreeRegistryEntry & { documentUnavailable?: string };
+interface PlanDocumentLocation {
+    planName: string;
+    path: string;
+    documentUnavailable?: string;
+}
+
+export type ControllerDocumentWorktree = WorktreeRegistryEntry & PlanDocumentLocation;
 
 export class RegisteredPlanDocumentUnavailableError extends Error {
     readonly kind = "registered_plan_document_unavailable";
-    constructor(entry: ControllerDocumentWorktree) {
+    constructor(entry: PlanDocumentLocation) {
         super(
             `Registered Plan ${entry.planName} is unavailable at ${entry.path}: ${entry.documentUnavailable}. The primary copy will not be used.`,
         );
@@ -384,15 +390,15 @@ export class RegisteredPlanDocumentUnavailableError extends Error {
     }
 }
 
-export function assertControllerDocumentAvailable(entry: ControllerDocumentWorktree): void {
+export function assertControllerDocumentAvailable(entry: PlanDocumentLocation): void {
     if (entry.documentUnavailable) throw new RegisteredPlanDocumentUnavailableError(entry);
 }
 
 /** Validate registry authority against this project's attached worktrees before reading document bytes. */
-export async function inspectControllerDocumentWorktrees(
+export async function inspectControllerDocumentWorktrees<Entry extends PlanDocumentLocation>(
     cwd: string,
-    entries: WorktreeRegistryEntry[],
-): Promise<ControllerDocumentWorktree[]> {
+    entries: readonly Entry[],
+): Promise<(Entry & PlanDocumentLocation)[]> {
     if (!entries.length) return [];
     const output = await captureForegroundProcess("git", {
         cwd: projectRoot(cwd),
@@ -443,7 +449,7 @@ export async function inspectControllerDocumentWorktrees(
 /** Document candidates include reopened Plans, but never expose retired attempt IDs as live. */
 export async function listControllerDocumentWorktrees(cwd: string) {
     return await withProjectRuntimeReadScope(async () => {
-        const registry = await inspectWorktreeRegistry(projectRoot(cwd));
+        const registry = await inspectCheckoutWorktreeRegistry(projectRoot(cwd));
         const active = registry.entries.filter((entry) => entry.status !== "abandoned");
         const selected = new Set(active.map((entry) => entry.planName));
         const live = active.filter((entry) => !isPublicationCleanupPending(entry.publication));

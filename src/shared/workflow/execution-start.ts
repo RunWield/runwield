@@ -4,7 +4,7 @@ import { capturePlanExecutionContext, reservePlanExecution, savePlanDefinition }
 import { selectPlanAccess } from "../../plan-store/index.ts";
 import { withPlanExecutionAdmission, type PlanAccess } from "../../plan-store/index.ts";
 import { capturePlanAccess, hasCanonicalPlanAccess, withPlanAccess } from "../../plan-store/index.ts";
-import { prepareWorktreeRegistry } from "../worktree-registry.ts";
+import { prepareWorktreeRegistry } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import {
     prepareExecutionSetup,
@@ -15,7 +15,6 @@ import {
     recordExecutionSetupLifecycle,
 } from "./execution-setup.ts";
 import { isMissingExecutableError, captureForegroundProcess } from "@runwield/resources/process";
-import { stat as fsStat } from "node:fs/promises";
 import { prepareEditedSiblingPlans } from "../../plan-store/index.ts";
 import { CLI_BIN } from "../../constants.ts";
 import { getPlanFrontMatterRevisionForText, getPlanRevisionForText } from "@runwield/plans/format";
@@ -28,31 +27,25 @@ import {
     shouldAdoptPlanBranch,
 } from "./plan-branch.ts";
 import { resolveChildEpicExecutionBranch } from "./epic-branch.ts";
-import { probeGitRepository } from "../git.ts";
+import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { hasNonGitExecutionConsent, rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { requestHostedSessionInteraction, emitSystemStatus } from "@runwield/session-runtime/host";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import {
-    checkpointExecutionPreparation,
-    createWorktreeGitArtifacts,
-    deleteMergedWorktreeBranch,
-    findReusableWorktree,
     hasExecutionChangesSince,
     hasOnlyExecutionPreparationChangesSince,
     prepareTargetBranchRef,
-    removeWorktreeGitArtifacts,
     resolveCurrentCheckoutBranch,
     resolveRepositoryDefaultBranch,
     resolveTargetBranchName,
-    settleWorktreeAttempt,
-} from "../worktree.ts";
+} from "@runwield/project-runtime/retained-worktree-git";
 import {
-    findById as findWorktreeRegistryEntryById,
-    listEntries as listWorktreeRegistryEntries,
-    pruneEntry as pruneWorktreeRegistryEntry,
-    updateEntry as updateWorktreeRegistryEntry,
-} from "../worktree-registry.ts";
-import { captureWorktreeTree } from "./git-snapshot.ts";
+    findReusableCheckoutWorktree,
+    openHostCheckoutWorktrees,
+    readCheckoutWorktrees,
+    requireWorktreePlanId,
+} from "@runwield/project-runtime/retained-worktrees";
+import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { ensureExecutionPlanFile, loadCanonicalExecutionPlanSource } from "../../plan-store/index.ts";
 import {
     emitCreatedExecutionWorktree,
@@ -159,7 +152,7 @@ export function assertReusableWorktreeTargetMatches(reusableBaseBranch, targetBr
  * and this module never chooses.
  */
 export interface ExecutionStartPorts {
-    findReusableWorktree: typeof findReusableWorktree;
+    findReusableWorktree: typeof findReusableCheckoutWorktree;
     resolveCurrentCheckoutBranch: typeof resolveCurrentCheckoutBranch;
     resolveTargetBranchName: typeof resolveTargetBranchName;
     loadCanonicalExecutionPlanSource: typeof loadCanonicalExecutionPlanSource;
@@ -173,7 +166,7 @@ export interface ExecutionStartPorts {
 /** The real environment. Construct once at the edge and pass it down. */
 export function createExecutionStartPorts(): ExecutionStartPorts {
     return {
-        findReusableWorktree,
+        findReusableWorktree: findReusableCheckoutWorktree,
         resolveCurrentCheckoutBranch,
         resolveTargetBranchName,
         loadCanonicalExecutionPlanSource,
@@ -241,52 +234,63 @@ export async function reconcileExecutionPreparationLocation(
     if (options.expectedPlanId && source && source.attrs.planId !== options.expectedPlanId) {
         throw new Error("Workflow belongs to a different Plan.");
     }
-    const entries = await listWorktreeRegistryEntries(projectRoot);
+    const entries = await readCheckoutWorktrees(projectRoot);
     // Only an interrupted first preparation can use the approved source when its
     // selected worktree has no document yet. A worker's later deletion cannot.
     const unmaterialized =
         source?.attrs.status === "ready_for_work" &&
-        records.some((record) => {
-            if (record.operation !== "execution_preparation" || record.planName !== planName) return false;
-            const before = record.beforeFacts?.plan;
-            if (before?.revision !== source.revision || before?.status !== "ready_for_work") return false;
-            const effects = record.completedEffects || [];
-            if (
-                !effects.length ||
-                effects.some((effect) => !["git_worktree_created", "worktree_registry_settled"].includes(effect.effect))
-            )
-                return false;
-            return effects.some((effect) =>
-                entries.some(
-                    (entry) =>
-                        entry.planId === source.attrs.planId &&
-                        entry.status === "active" &&
-                        !entry.executionBaselineTree &&
-                        entry.id === effect.proof?.worktreeId &&
-                        entry.path === effect.proof?.path,
-                ),
+        entries.find(
+            (entry) =>
+                entry.planId === source.attrs.planId &&
+                entry.status === "active" &&
+                !entry.executionBaselineTree &&
+                records.some((record) => {
+                    if (record.operation !== "execution_preparation" || record.planName !== planName) return false;
+                    const before = record.beforeFacts?.plan;
+                    if (before?.revision !== source.revision || before?.status !== "ready_for_work") return false;
+                    const effects = record.completedEffects || [];
+                    if (
+                        effects.some(
+                            (effect) => !["git_worktree_created", "worktree_registry_settled"].includes(effect.effect),
+                        )
+                    )
+                        return false;
+                    return (
+                        effects.some(
+                            (effect) => entry.id === effect.proof?.worktreeId && entry.path === effect.proof?.path,
+                        ) ||
+                        (!effects.length &&
+                            record.beforeFacts?.worktreeRegistry?.some(
+                                (worktree) => worktree.id === entry.id && !worktree.entry,
+                            ))
+                    );
+                }),
+        );
+    if (unmaterialized?.creationContext) {
+        const attempt = (await openHostCheckoutWorktrees(projectRoot)).forAttempt(unmaterialized.id);
+        const recovered = await attempt.recover();
+        if (recovered.kind !== "recovered" && recovered.kind !== "unchanged")
+            throw new Error(
+                recovered.kind === "blocked" ? recovered.reason : "The saved execution checkout is missing.",
             );
-        });
+    }
     const healed = await healSettledTransitionRecords(projectRoot, {
         planName,
         evidenceProjectRoot: projectRoot,
         apply: !unmaterialized,
     });
-    if (healed.remaining.some((entry) => !entry.resolvable)) {
+    if (!unmaterialized && healed.remaining.some((entry) => !entry.resolvable)) {
         throw new Error(
             `RunWield still cannot confirm an interrupted execution setup for ${planName}. The execution files are safe.`,
         );
     }
     if (unmaterialized) {
-        const selected = entries.find((entry) => entry.planId === source.attrs.planId && entry.status === "active");
-        if (selected && !(await planDocumentsForCheckout(selected.path).load(planName))) {
-            return {
-                registryRoot: projectRoot,
-                documentRoot: cwd,
-                plan: source,
-                resumeInterruptedPreparation: true,
-            };
-        }
+        return {
+            registryRoot: projectRoot,
+            documentRoot: cwd,
+            plan: source,
+            resumeInterruptedPreparation: true,
+        };
     }
     await preparePlanWorkflow(projectRoot, planName);
     return await resolveWorkflowPlanLocation(cwd, planName, options);
@@ -540,7 +544,7 @@ async function startActiveExecutionWorkflowInScope({
         worktreeId: triageMeta.worktreeId || undefined,
     });
     const planningReusable = !activeReusable
-        ? (await listWorktreeRegistryEntries(projectRoot)).find(
+        ? (await readCheckoutWorktrees(projectRoot)).find(
               (entry) => entry.planId === stablePlanId && entry.planName === planName && entry.status === "planning",
           ) || null
         : null;
@@ -614,6 +618,9 @@ async function startActiveExecutionWorkflowInScope({
         suggestedAttemptId: reusable?.id || triageMeta.worktreeId,
         expectedRevision,
     });
+    const worktrees = await openHostCheckoutWorktrees(projectRoot);
+    const attempt = worktrees.forAttempt(attemptId);
+    const worktreePlanId = requireWorktreePlanId(stablePlanId);
     const authorityStatus = canonicalPlanForRevision?.attrs.status || currentStatus;
     const reusableBaseRef = reusable && (reusable.baseCommit || reusable.baseTree);
     const reusableHasExecutionChanges =
@@ -718,9 +725,14 @@ async function startActiveExecutionWorkflowInScope({
             lockedCanonicalPlanSource = canonicalPlanSource;
             const reusedWorktree = Boolean(reusable);
             let preparationCommit;
-            /** @type {any} */
             let worktree;
             if (reusable) {
+                const attached = await attempt.inspectGit();
+                if (attached.kind !== "attached") {
+                    throw new Error(
+                        attached.kind === "unattached" ? attached.reason : "The execution worktree is missing.",
+                    );
+                }
                 worktree = reusable;
                 emitReusingExecutionWorktree(hostedSession, {
                     worktreeBranch: worktree.branch,
@@ -737,62 +749,50 @@ async function startActiveExecutionWorkflowInScope({
                     ? await prepareTarget(projectRoot, implicitTargetBranch)
                     : { baseRef: "HEAD", baseBranch: "HEAD" };
                 emitCreatingExecutionWorktree(hostedSession, targetPreparation.baseBranch || targetPreparation.baseRef);
-                const worktreeOptions = {
-                    projectRoot,
-                    planName,
-                    planId: stablePlanId,
-                    attemptId,
-                    ...targetPreparation,
-                };
                 hostedSession?.getManagedOperationCapability?.()?.assertLive();
                 await addRunWieldOwnedGitignoreBlock(projectRoot, hostedSession);
-                const worktreeArtifacts = await createWorktreeGitArtifacts(worktreeOptions);
-                await addRunWieldOwnedGitignoreBlock(worktreeArtifacts.path, hostedSession);
-                emitCreatedExecutionWorktree(hostedSession, {
-                    worktreeBranch: worktreeArtifacts.branch,
-                    baseBranch: worktreeArtifacts.baseBranch || worktreeArtifacts.baseRef,
-                });
-                await runCymbalIndexForExecutionWorktree(hostedSession, worktreeArtifacts.path);
-                await markEffect("git_worktree_created", {
-                    worktreeId: worktreeArtifacts.id,
-                    path: worktreeArtifacts.path,
-                    branch: worktreeArtifacts.branch,
-                    baseRef: worktreeArtifacts.baseRef,
-                    baseCommit: worktreeArtifacts.baseCommit,
-                });
                 registerRollback("remove_clean_created_worktree_and_registry_entry", async () => {
-                    // Explicit setup commands can leave valuable output, even on failure.
-                    // Keep their directory and attempt for retry instead of force-removing it.
-                    if (await readExecutionSetup(worktreeArtifacts.path)) {
-                        await updateWorktreeRegistryEntry(projectRoot, worktreeArtifacts.id, {
-                            status: "execution_failed",
-                        });
+                    const created = await attempt.read();
+                    if (!created) return;
+                    // Setup commands can leave valuable output even on failure.
+                    if (await readExecutionSetup(created.path)) {
+                        await attempt.recordOutcome({ planId: worktreePlanId, status: "execution_failed" });
                         return;
                     }
-                    await removeWorktreeGitArtifacts({
-                        projectRoot,
-                        path: worktreeArtifacts.path,
-                        // No Agent turn has started yet. If preparation fails, this
-                        // checkout contains only RunWield's own materialized Plan
-                        // and baseline evidence, so it is safe to remove as a unit.
-                        force: true,
+                    const result = await attempt.cleanup({
+                        kind: "preparation_failed",
+                        planId: worktreePlanId,
+                        ownedPreparationCommit: preparationCommit,
                     });
-                    // Deleting the branch is irreversible, so it is its own proven step.
-                    if (worktreeArtifacts.branch) {
-                        await deleteMergedWorktreeBranch({
-                            projectRoot,
-                            branch: worktreeArtifacts.branch,
-                            baseCommit: worktreeArtifacts.baseCommit,
-                            ownedPreparationCommit: preparationCommit,
+                    if (result.worktree === "blocked") {
+                        await attempt.recordOutcome({
+                            planId: worktreePlanId,
+                            status: "execution_failed",
+                            expectedStatus: "active",
                         });
+                        throw new Error(result.details.join("\n"));
                     }
-                    await pruneWorktreeRegistryEntry(projectRoot, worktreeArtifacts.id);
                 });
-                worktree = await settleWorktreeAttempt(projectRoot, {
-                    ...worktreeArtifacts,
-                    planName: worktreeArtifacts.planName || planName,
-                    planId: worktreeArtifacts.planId || stablePlanId,
+                worktree = await attempt.prepare({
+                    planId: worktreePlanId,
+                    planName,
+                    purpose: "execution",
+                    targetBranch: targetPreparation.baseBranch,
+                    baseRef: targetPreparation.baseRef,
                 });
+                await markEffect("git_worktree_created", {
+                    worktreeId: worktree.id,
+                    path: worktree.path,
+                    branch: worktree.branch,
+                    baseRef: worktree.baseRef,
+                    baseCommit: worktree.baseCommit,
+                });
+                await addRunWieldOwnedGitignoreBlock(worktree.path, hostedSession);
+                emitCreatedExecutionWorktree(hostedSession, {
+                    worktreeBranch: worktree.branch,
+                    baseBranch: worktree.baseBranch || worktree.baseRef,
+                });
+                await runCymbalIndexForExecutionWorktree(hostedSession, worktree.path);
                 await markEffect("worktree_registry_settled", {
                     worktreeId: worktree.id,
                     path: worktree.path,
@@ -825,11 +825,6 @@ async function startActiveExecutionWorkflowInScope({
                         planFile.reason || planFile.kind
                     }`,
                 );
-                if (!reusedWorktree && worktree.id) {
-                    await updateWorktreeRegistryEntry(projectRoot, worktree.id, {
-                        status: "execution_failed",
-                    }).catch(() => null);
-                }
                 throw new Error(
                     reusedWorktree
                         ? `${preparationError.message}; the existing execution worktree was left at ${worktree.path}.`
@@ -907,13 +902,24 @@ async function startActiveExecutionWorkflowInScope({
             if (worktree.id) {
                 if (reusable?.status === "planning") {
                     registerRollback("restore_planning_registry_entry", async () => {
-                        await updateWorktreeRegistryEntry(projectRoot, worktree.id, {
+                        await attempt.recordOutcome({
+                            planId: worktreePlanId,
                             status: "planning",
-                            executionBaselineTree: undefined,
+                            expectedStatus: "active",
+                            expectedExecutionBaselineTree: baselineTree,
                         });
                     });
+                    await attempt.prepare({
+                        planId: worktreePlanId,
+                        planName,
+                        purpose: "execution",
+                        targetBranch: reusable.baseBranch,
+                        baseRef: reusable.baseRef,
+                        executionBaselineTree: baselineTree,
+                    });
                 }
-                await updateWorktreeRegistryEntry(projectRoot, worktree.id, {
+                await attempt.recordOutcome({
+                    planId: worktreePlanId,
                     status: "active",
                     executionBaselineTree: baselineTree,
                 });
@@ -971,16 +977,14 @@ async function startActiveExecutionWorkflowInScope({
                           : await prepareEditedSiblingPlans(worktree.path, planName, planFile.relativePath)),
                 ];
                 const preparationToken = await recordExecutionSetupCheckpoint(worktree.path, materializedPlanPaths);
-                const preparation = await checkpointExecutionPreparation({
+                const preparation = await attempt.checkpoint({
+                    phase: "preparation",
+                    planId: worktreePlanId,
                     preparationToken,
-                    worktreePath: worktree.path,
-                    branch: worktree.branch,
-                    baseCommit: worktree.baseCommit,
-                    planName,
                     planRelativePath: planFile.relativePath,
                     relatedPlanPaths,
                 });
-                preparationCommit = preparation.preparationCommit;
+                preparationCommit = preparation.commit;
                 await markEffect("execution_preparation_checkpoint_settled", {
                     preparationCommit,
                     worktreeId: worktree.id,
@@ -1025,15 +1029,15 @@ async function startActiveExecutionWorkflowInScope({
                 );
             }
             {
-                const worktreeStat = await fsStat(workflow.executionCwd).catch(() => null);
-                if (!worktreeStat?.isDirectory()) {
+                const git = await attempt.inspectGit();
+                if (git.kind !== "attached") {
                     throw new Error(
                         `Execution preparation worktree is not attached for ${planName}: ${workflow.executionCwd}`,
                     );
                 }
             }
             {
-                const registryEntry = await findWorktreeRegistryEntryById(projectRoot, workflow.worktreeId);
+                const registryEntry = await attempt.read();
                 if (!registryEntry) {
                     throw new Error(
                         `Execution preparation registry entry is missing for attempt ${workflow.worktreeId}.`,

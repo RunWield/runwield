@@ -1,3 +1,5 @@
+import type { WorktreeRegistryInspection } from "./registry-inspection.ts";
+
 export interface PrimaryProjectRuntimeLayout {
     checkoutRoot: string;
     internalRoot: string;
@@ -108,6 +110,7 @@ export interface ProjectRuntimeReadAccess {
     kind: "ready" | "fresh" | "pending";
     layout: ProjectRuntimeLayout;
     adoptedSelectedCheckoutRoots?: string[];
+    worktreeRegistry?: WorktreeRegistryInspection;
 }
 
 export type ProjectRuntimeReadInspection = ProjectRuntimeReadAccess | ProjectRuntimeMigrationBlockedResult;

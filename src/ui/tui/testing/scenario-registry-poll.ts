@@ -1,5 +1,5 @@
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
-import { inspectWorktreeRegistry } from "../../../shared/worktree-registry.ts";
+import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 
 /** Pending authority is not an empty registry and cannot satisfy a status wait. */
 export async function readScenarioRegistryForPoll(projectRoot: string) {

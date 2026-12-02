@@ -11,7 +11,7 @@ import { stat as fsStat } from "node:fs/promises";
  */
 
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { inspectWorktreeRegistry } from "../worktree-registry.ts";
+import { inspectCheckoutWorktreeRegistry } from "@runwield/project-runtime/retained-worktrees";
 import {
     type EffectProver,
     listTransitionRecoveryRecords,
@@ -29,7 +29,7 @@ interface SequenceJournalProof {
 }
 
 /** A registry attempt as stored, before anything about it is proven. */
-type RegistryEntry = Awaited<ReturnType<typeof inspectWorktreeRegistry>>["entries"][number];
+type RegistryEntry = Awaited<ReturnType<typeof inspectCheckoutWorktreeRegistry>>["entries"][number];
 
 /**
  * Effects a semantic transition marks once its own body finished successfully.
@@ -303,7 +303,7 @@ export async function healSettledTransitionRecords(
             return { closed: [], remaining: [] };
         }
     }
-    const inspection = await inspectWorktreeRegistry(evidenceProjectRoot);
+    const inspection = await inspectCheckoutWorktreeRegistry(evidenceProjectRoot);
     const gitWorktreePaths = await listGitWorktreePaths(evidenceProjectRoot);
     const proveEffect = buildEffectProver(evidenceProjectRoot, {
         registryEntries: inspection.entries,

@@ -26,7 +26,7 @@ import {
 } from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
-import { addEntry, findById, updateEntry } from "../worktree-registry.ts";
+import { addEntry, findById, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";

@@ -45,7 +45,7 @@ import {
     addEntry as addWorktreeRegistryEntry,
     findById as findWorktreeRegistryEntryById,
     getWorktreeRegistryPath,
-} from "../../shared/worktree-registry.ts";
+} from "@runwield/project-runtime/test-fixtures";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { type PlanFrontMatter } from "@runwield/plans/format";
 import { type UiAPI } from "../../ui/tui/api.ts";
@@ -958,12 +958,12 @@ test("recovery cancel at the first menu leaves unrelated repairable state untouc
     });
 });
 
-test("recovery abandon: deletes unchanged branch from Plan base commit when registry is missing", async () => {
+test("recovery abandon: deletes unchanged historical branch from Plan base commit when registry is missing", async () => {
     const project = await makeRealRecoveryProject({ status: "failed" });
     return await withRetainedPlanFixture(project.projectRoot, async () => {
         const root = project.projectRoot;
         const parent = await fsMkdtemp(join(tmpdir(), "rw-discard-missing-registry-"));
-        const branch = "worktree/missing-registry";
+        const branch = "runwield/worktree/missing-registry";
         const path = `${parent}/missing`;
         try {
             await runGit(root, ["switch", "-c", "target"]);

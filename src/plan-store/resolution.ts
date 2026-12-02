@@ -23,7 +23,8 @@ import { findPlanEvidenceById, loadPlan, resolvePlan } from "./queries.ts";
 import { type MissingExecutionWorktreeRecovery } from "./location.ts";
 import { resolveWorkflowPlanLocation } from "./index.ts";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
-import { listEntries, prepareWorktreeRegistry } from "../shared/worktree-registry.ts";
+import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import { prepareWorktreeRegistry } from "./worktree-identities.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
 
@@ -109,7 +110,7 @@ export async function resumePlanPublicationCleanup(
     await prepareWorktreeRegistry(projectRoot);
     const registryRoot = projects.checkout.primaryRoot(projectRoot);
     const planName = canonicalizeStoredPlanName(await normalizePlanArgument(projectRoot, planArg)).name;
-    const entries = (await listEntries(registryRoot)).filter(
+    const entries = (await readCheckoutWorktrees(registryRoot)).filter(
         (entry) => entry.status !== "abandoned" && entry.planName === planName,
     );
     if (entries.some((entry) => entries.filter((candidate) => candidate.planName === entry.planName).length > 1)) {

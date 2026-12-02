@@ -168,18 +168,16 @@ Commands that start with a directory resolve identity through Projects before en
 
 Runtime uses Workflow's private publication format to validate saved attempts during registry inspection and storage recovery. The format contains the saved schema, phases, and evidence checks. It uses Plans' private storage format for Plan IDs, frozen publication references, and copy policy. These dependencies give Runtime the validators without loading either domain's operations. Workflow owns phase transitions and publication decisions. Consumers still use the existing Plans and Workflow entry points. [Publication state machine](../adr/015-proof-bearing-publication-state-machine.md)
 
-### Project Runtime worktrees — proposed domain contract
+### Project Runtime worktrees
 
-Workflow currently opens the worktree registry, finds Git checkouts, checkpoints changes, and verifies cleanup through
-code in `src/shared`. Moving those calls needs one owner for the relationship between a reserved attempt, its
-registered worktree, and the physical Git checkout. The proposed consumer is the execution host or Workflow.
-The TUI, Desktop and Factory continue to use the Project-bound Workflow contract.
+Execution hosts and Workflow use `openCheckoutWorktrees(checkout: ProjectIdentity): CheckoutWorktrees`.
+Runtime owns the relationship between a reserved attempt, its registered worktree, and its physical Git checkout.
+TUI, Desktop and Factory use the Project-bound Workflow contract.
 
-Keep `enter(checkout)` for storage preparation and migration. Add a host entry
-`openCheckoutWorktrees(checkout: ProjectIdentity): CheckoutWorktrees`. Opening a handle or reading it is passive.
-A mutation verifies the admitted Project, repository, execution account and checkout and enters Runtime as needed.
-The owner resolves its own paths and lock order. A remote execution host opens this handle on the machine running Git.
-An in-place execution has no Git worktree and stays on the existing Workflow path.
+Opening or inspecting a handle is passive. A mutation verifies the admitted Project, repository, execution account and
+checkout. Runtime resolves its paths and acquires its locks. A remote execution host opens the handle on the machine
+running Git. In-place execution uses the existing Workflow path. `enter(checkout)` remains the storage preparation
+and migration operation.
 
 | Operation | What the caller supplies | What the owner returns or commits |
 | --- | --- | --- |
@@ -193,7 +191,7 @@ An in-place execution has no Git worktree and stays on the existing Workflow pat
 | `recreate(request)` | The confirmed old attempt, replacement reservation, and recorded base | A replacement checkout. Runtime records which Git steps finished and checks both identities on retry before removing or creating anything. |
 | `recover()`, `cleanup(decision)` | The bound attempt. Cleanup carries verified publication evidence, explicit abandonment, or the user’s separate confirmation to remove the checkout after a User Verified Plan is saved. | Recovery reconciles a provable interrupted Git or registry write. Cleanup reports removed, retained or blocked resources with a reason. The physical attachment and required evidence are rechecked before deletion. |
 
-The proposed entry points below use the operations and result fields described in the table.
+The checkout handle selects attempts by their durable reservation ID.
 
 ```ts
 interface CheckoutWorktrees {
@@ -227,7 +225,7 @@ copy of the registry or Git evidence to drive their next transition.
 Workflow chooses the execution, validation and publication transitions and owns the publication receipt.
 Runtime owns Git worktrees and their registry. Its filesystem driver can compare and persist a Workflow-owned
 publication revision alongside the registry entry using the existing owner-managed format. The Workflow publication
-adapter owns that transaction. Ordinary consumers never write arbitrary entry patches or submit a publication phase
+adapter owns that transaction. A planning refresh uses the Plans-owned document format to merge reviewed text against its previous base. Ordinary consumers never write arbitrary entry patches or submit a publication phase
 to the worktree API. The execution host retains its Git hosting credentials and performs external push or PR actions.
 
 **Compatibility and verification.** Preserve current registry layouts, retained checkouts and pre-registry legacy
@@ -236,7 +234,7 @@ creation, a repeated checkpoint after unrelated edits, a repair in the retained 
 an unattached or replaced worktree, ambiguous legacy identity, a dirty checkout, and an unmerged branch. Recovery may repair a moved checkout or adopt a stable Plan ID only from verified Git and Plan evidence. Preserve
 the existing conflict, preservation and user-confirmation behavior for those cases. The personal driver uses the
 existing registry and real Git. A database-backed Workflow still delegates physical worktree operations to its
-execution host. [Registry operations](../../src/shared/worktree-registry.ts) · [Git worktree operations](../../src/shared/worktree.ts) · [Publication owner](../../packages/workflow/publication-runtime.ts)
+execution host. [Host contract](../../packages/project-runtime/worktrees.ts) · [Registry storage](../../packages/project-runtime/registry-driver.ts) · [Publication owner](../../packages/workflow/publication-runtime.ts)
 
 
 ### Project identity and status
@@ -501,7 +499,7 @@ A client opens a Workflow for the selected Plan in its Project. Starting or resu
 | Tool adapters and Session runners | Publish, claim, wait for and settle typed reports through a Session-bound queue. An accepted root report stays in the existing Session outbox until settled. Isolated agent reports keep their invocation scope. |
 | Publication and recovery | Open the publication attempt in its Project to prepare copies, advance with evidence, reconcile or finish cleanup. Plans supplies the frozen documents. Workflow owns the publication transition and its receipt. |
 
-The interface pass retains the existing file-backed Plan checkpoints, Session outbox and publication receipts. New worktree completion receipts can also record the implementation commit. A retry of an older completed worktree with no recorded commit leaves later edits alone and returns no commit ID. Worktree and Git operations, Plan Store binding, the validation engine and Session execution still use runtime code under `src/`. The next pass moves those implementations to their owners. [Workflow events](../../packages/workflow/events.ts) · [Routing](../../packages/workflow/routing.ts) · [Publication](../../packages/workflow/publication-runtime.ts)
+The interface pass retains the existing file-backed Plan checkpoints, Session outbox and publication receipts. New worktree completion receipts can also record the implementation commit. A retry of an older completed worktree with no recorded commit leaves later edits alone and returns no commit ID. Project Runtime now owns the Git worktrees and their registry. Plan Store binding, the validation engine and Session execution still use runtime code under `src/`. The independence pass moves those implementations to their owners. [Workflow events](../../packages/workflow/events.ts) · [Routing](../../packages/workflow/routing.ts) · [Publication](../../packages/workflow/publication-runtime.ts)
 
 ### Project-bound Workflow contract
 

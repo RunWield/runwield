@@ -9,8 +9,8 @@ import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 
-import { listEntries } from "../worktree-registry.ts";
-import { removeWorktreeGitArtifacts } from "../worktree.ts";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { buildEffectProver } from "./transition-recovery.ts";
@@ -22,7 +22,7 @@ import {
     captureValidationSettingsWrite,
     recordValidationSettingsWrite,
     projectCommandSettingsContent,
-} from "../worktree-project-context.ts";
+} from "@runwield/project-runtime/worktree-project-context";
 
 const repo = defineCommittedGitFixture();
 const planName = "dependency-hook";

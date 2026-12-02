@@ -1,5 +1,5 @@
 import { captureForegroundProcess } from "@runwield/resources/process";
-import type { MergeRepairError } from "../worktree.ts";
+import type { MergeRepairError } from "@runwield/project-runtime/retained-worktree-git";
 /**
  * @module shared/workflow/validation-merge-repair
  * Merge failure classification and repair dispatch for the publication
@@ -19,7 +19,7 @@ import {
     assertNoRuntimePathsInNewHistory,
     assertNoTrackedOrIndexedRuntimePaths,
     stageGitChangesExcludingRuntime,
-} from "../git-runtime-safety.ts";
+} from "@runwield/project-runtime/git-runtime-safety";
 
 type GitCommandResult = { code: number; stdout: string; stderr: string };
 
@@ -292,5 +292,8 @@ export async function dispatchMergeRepair(
         cwd: repairCwd,
     });
     if (!outcome.completed) return false;
-    return await finalizeMergeRepair(repairCwd);
+    return (
+        ["detached_merge_conflict", "current_checkout_merge_conflict"].includes(getMergeFailureKind(failure) || "") ||
+        (await finalizeMergeRepair(repairCwd))
+    );
 }

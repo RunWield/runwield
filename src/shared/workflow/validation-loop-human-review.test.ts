@@ -28,7 +28,7 @@ import type { CodeReviewConversation } from "./validation-types.ts";
 import type { ValidationLoopArgs } from "./validation.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { createGitPort } from "../git-port.ts";
-import { getWorktreeReviewDiff } from "./git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { parseDiffFiles } from "./review-diff.ts";
 import { readDeliveryEvidence, recordDeliveryEvidence } from "./delivery-evidence.ts";
 import {

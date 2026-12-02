@@ -33,14 +33,14 @@ import {
     getWorktreeRegistryLockPath,
     getWorktreeRegistryPath,
     listEntries,
-    prepareWorktreeRegistry,
     pruneStaleEntries,
     refreshPlanningWorktreeBase,
     removeEntry,
     updateEntry,
     withWorktreeRegistryLock,
     withWorktreeRegistryLockAtPath,
-} from "./worktree-registry.ts";
+} from "@runwield/project-runtime/test-fixtures";
+import { prepareWorktreeRegistry } from "../plan-store/index.ts";
 
 type MigrationIssue = Pick<WorktreeRegistryEntry, "id"> &
     Pick<NonNullable<WorktreeRegistryEntry["migrationIssue"]>, "reason">;
@@ -500,7 +500,7 @@ test("worktree registry prunes entries whose paths are missing", async () => {
     }
 });
 
-test("worktree registry migration resolves unambiguous legacy plan names", async () => {
+test("worktree registry migration preserves name-only and unattached pointer evidence", async () => {
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     return await withRetainedPlanFixture(projectRoot, async () => {
         try {
@@ -526,11 +526,56 @@ test("worktree registry migration resolves unambiguous legacy plan names", async
             await listEntries(projectRoot);
             assertEquals(await fsReadFile(path, "utf8"), beforeRegistry);
             const entries = await prepareWorktreeRegistry(projectRoot);
-            assertEquals(entries[0].planId, "plan-1");
-            const stored = JSON.parse(await fsReadFile(path, "utf8"));
-            assertEquals(stored.version, 2);
+            assertEquals(entries[0].planId, undefined);
+            assertEquals(await fsReadFile(path, "utf8"), beforeRegistry);
             assertEquals(await fsReadFile(primaryPath, "utf8"), beforePlan);
+            await fsWriteFile(primaryPath, beforePlan.replace("---\n", `---\nworktreeId: ${entries[0].id}\n`));
+            const unattached = await prepareWorktreeRegistry(projectRoot);
+            assertEquals(unattached[0].planId, undefined);
+            assertEquals(await fsReadFile(path, "utf8"), beforeRegistry);
             assertEquals(await listPlans(projectRoot), []);
+        } finally {
+            await fsRm(projectRoot, { recursive: true });
+        }
+    });
+});
+
+test("worktree registry migration binds a proven attachment while preserving unresolved legacy rows", async () => {
+    const projectRoot = await gitFixture.checkout();
+    return await withRetainedPlanFixture(projectRoot, async () => {
+        try {
+            const attachedPath = join(projectRoot, "attached");
+            const branch = "runwield/worktree/attached";
+            await git(projectRoot, ["worktree", "add", "-b", branch, attachedPath]);
+            await enterProjectRuntime(projectRoot);
+            const baseCommit = await git(projectRoot, ["rev-parse", "HEAD"]);
+            const planPath = join(attachedPath, "docs", "plans", "demo-plan.md");
+            await fsMkdir(dirname(planPath), { recursive: true });
+            await fsWriteFile(
+                planPath,
+                `---\nplanId: verified-plan\nworktreeId: verified\nworktreeBranch: ${branch}\nworktreeBaseCommit: ${baseCommit}\n---\n# Attached\n`,
+            );
+            const registryPath = getWorktreeRegistryPath(projectRoot);
+            const unresolved = entry({ id: "unresolved", planId: undefined, planName: "missing-plan" });
+            await fsWriteFile(
+                registryPath,
+                JSON.stringify({
+                    version: 1,
+                    entries: [
+                        entry({ id: "verified", planId: undefined, path: attachedPath, branch, baseCommit }),
+                        unresolved,
+                    ],
+                }),
+            );
+            const entries = await prepareWorktreeRegistry(projectRoot);
+            assertEquals(
+                entries.map(({ planId }) => planId),
+                ["verified-plan", undefined],
+            );
+            const stored = JSON.parse(await fsReadFile(registryPath, "utf8"));
+            assertEquals(stored.version, 1);
+            assertEquals(stored.entries[0].planId, "verified-plan");
+            assertEquals(stored.entries[1], JSON.parse(JSON.stringify(unresolved)));
         } finally {
             await fsRm(projectRoot, { recursive: true });
         }

@@ -1,5 +1,5 @@
 import { projects } from "@runwield/projects";
-import type { WorktreeProjectContext } from "@runwield/project-runtime/registry-inspection";
+import type { WorktreeProjectContext } from "./registry-inspection.ts";
 import { mkdtemp, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -11,9 +11,11 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { parse as parseJsonc } from "@runwield/parsing/jsonc";
-import { basename, dirname, join } from "node:path";
-import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { ensureRunWieldOwnedGitignoreBlock, RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
+import { basename, dirname, join, relative } from "node:path";
+import { enterProjectRuntime, resolveProjectRuntimeLayout } from "./layout.ts";
+import { homeProjectRuntimeLayout } from "./home.ts";
+import { activeRegistryLayout } from "./registry-driver.ts";
+import { ensureRunWieldOwnedGitignoreBlock, RUNWIELD_GITIGNORE_BLOCK } from "./owned-paths.ts";
 
 /** Versionable setup artifacts; these are not disposable .wld/internal runtime state. */
 export const PROJECT_CONTEXT_PATHS = [".wld/settings.json", "docs/domain-language.md"] as const;
@@ -137,17 +139,35 @@ export async function materializeWorktreeProjectContext(
         await ensureRunWieldOwnedGitignoreBlock(root);
     }
     if (context.files.length > 0) {
-        await enterProjectRuntime(root);
+        const receipt = await materializedContextReceipt(root);
         const files = [];
         for (const file of context.files) {
             files.push({ path: file.path, digest: await digest(file.content), sourceDigest: file.sourceDigest });
         }
-        const receipt = receiptPath(root);
         const internalRoot = dirname(receipt);
         await readProjectContextFile(dirname(internalRoot), join(basename(internalRoot), basename(receipt)));
         await fsMkdir(dirname(receipt), { recursive: true });
         await fsWriteFile(receipt, JSON.stringify({ files }) + "\n");
     }
+}
+
+async function materializedContextReceipt(root: string): Promise<string> {
+    const held = activeRegistryLayout();
+    if (!held) {
+        await enterProjectRuntime(root);
+        return receiptPath(root);
+    }
+    // Runtime adoption takes the registry lock after the adoption lock. A fresh
+    // checkout needs only its Project binding to record these transferred bytes.
+    const admission = await projects.checkout.admit(root);
+    if (admission.kind !== "existing") throw new Error("The new worktree checkout could not be admitted.");
+    const layout = homeProjectRuntimeLayout(admission.identity);
+    if (layout.primary.worktreeRegistryPath !== held.primary.worktreeRegistryPath)
+        throw new Error("The new worktree checkout belongs to a different Project registry.");
+    const path = join(layout.selected.internalRoot, "worktree-project-context.json");
+    const home = admission.identity.executionAccountHome;
+    await readProjectContextFile(home, relative(home, path).split("\\").join("/"));
+    return path;
 }
 
 interface ContextReceiptFile {

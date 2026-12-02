@@ -10,7 +10,7 @@ import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 
-import { addEntry, getWorktreeRegistryPath } from "../worktree-registry.ts";
+import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { workflowEvents } from "@runwield/workflow/events";
 import { restoreExecutionWorkflow } from "./execution-workflow-recovery.ts";

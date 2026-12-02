@@ -23,15 +23,14 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import {
     checkpointExecutionPreparation,
-    createWorktreeGitArtifacts,
     hasExecutionChangesSince,
     removeWorktreeGitArtifacts,
-    settleWorktreeAttempt,
-} from "../worktree.ts";
-import { updateEntry as updateWorktreeRegistryEntry } from "../worktree-registry.ts";
+} from "@runwield/project-runtime/test-fixtures";
+import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
+import { updateEntry as updateWorktreeRegistryEntry } from "@runwield/project-runtime/test-fixtures";
 import { executePlan } from "./workflow.ts";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
-import { captureWorktreeTree } from "./git-snapshot.ts";
+import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { runInitCommand } from "../../cmd/init/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { recordTutorialContext } from "../session/tutorial-context-session.ts";

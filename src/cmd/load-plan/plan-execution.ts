@@ -11,11 +11,11 @@ import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts
 import { isPlannedChangeClassification, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
 import { AGENTS } from "../../shared/session/agent-registry.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { isGitRepositoryRequiredError } from "../../shared/git.ts";
+import { isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 import { applyObservedPlanEvent, applyObservedPlanEventCommit, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { decidePostExecution } from "@runwield/workflow/decisions";
 import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "../../shared/workflow/plan-actions.ts";
-import { listCommitsTouchingPathsSince } from "../../shared/workflow/git-snapshot.ts";
+import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
 import {
     type ExecutionContextCandidate,
     type ResolvedValidationContext,

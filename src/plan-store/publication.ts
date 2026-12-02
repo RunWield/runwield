@@ -57,7 +57,7 @@ import {
     type MaterializedPublicationCopies,
 } from "@runwield/plans/publication-copies";
 import { materializeDeliveryCopy } from "@runwield/plans/publication-files";
-import { gitStatusPaths } from "../shared/git-runtime-safety.ts";
+import { gitStatusPaths } from "@runwield/project-runtime/git-runtime-safety";
 import { isRunWieldOwnedRuntimePath } from "@runwield/project-runtime/owned-paths";
 
 async function git(root: string, args: string[]) {

@@ -30,7 +30,7 @@ import { createGitPort } from "../git-port.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { removeWorktreeGitArtifacts } from "../worktree.ts";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt, makeRepo } from "../worktree-test-helpers.ts";
 import { createEngineValidationArgs } from "./validation.ts";
 import { resolvePhaseContext } from "./validation-context.ts";

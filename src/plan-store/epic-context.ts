@@ -22,7 +22,7 @@ import {
 } from "@runwield/plans/format";
 import { findPlansByParent, loadPlan } from "./queries.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
-import { isGitRepository } from "../shared/git.ts";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { resolveWorkflowPlanLocation } from "./index.ts";
 import { prepareTargetBranchPlansByParent } from "../shared/workflow/planning-worktree.ts";
 import type { ReviewIntegrationNote } from "@runwield/tools";

@@ -34,9 +34,9 @@ import { resolveCodexRoleSettings } from "./codex-role-settings.ts";
 import { readTextPage } from "../text-page.ts";
 import { stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { probeGitRepository } from "../git.ts";
+import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { hasNonGitExecutionConsent, rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
-import { findActiveByPlanName, findById } from "../worktree-registry.ts";
+import { readLegacyActiveCheckoutWorktree, readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, relative } from "node:path";
 import { type PlanFrontMatter } from "@runwield/plans";
@@ -478,7 +478,7 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
         record.state === "validating" &&
         status === "verified" &&
         (plan?.attrs.deliveryEvidence?.mode === "non_git_in_place" ||
-            (await findActiveByPlanName(currentAttachedProjectRoot(record), record.plan.planName)))
+            (await readLegacyActiveCheckoutWorktree(currentAttachedProjectRoot(record), record.plan.planName)))
     )
         return record;
     if (record.state === "validating" && ["implemented", "validated_ci", "reviewed"].includes(status || "")) {
@@ -500,7 +500,7 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
         // checkpoint and registry settlement. Keep the issued action for retry.
         if (record.execution.executionMode === "worktree") {
             const entry = record.execution.worktreeId
-                ? await findById(currentAttachedProjectRoot(record), record.execution.worktreeId)
+                ? await readCheckoutWorktree(currentAttachedProjectRoot(record), record.execution.worktreeId)
                 : null;
             if (entry?.status !== "completed") return record;
         }
@@ -1274,7 +1274,7 @@ export async function taskCompleted(
                     if (!execution.worktreeId || !execution.executionCwd || !execution.worktreeBranch) {
                         throw new Error("Execution worktree authority is incomplete.");
                     }
-                    const entry = await findById(location.projectRoot, execution.worktreeId);
+                    const entry = await readCheckoutWorktree(location.projectRoot, execution.worktreeId);
                     if (
                         !entry ||
                         entry.planId !== current.plan.planId ||

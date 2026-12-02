@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
-import { addEntry, getWorktreeRegistryPath } from "../../shared/worktree-registry.ts";
+import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "./index.ts";

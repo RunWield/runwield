@@ -14,7 +14,7 @@ import { setExactProjectCustomSetting } from "../shared/settings.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../shared/session/session.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import { findById } from "../shared/worktree-registry.ts";
+import { findById } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt } from "../shared/worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { buildPlanEventUpdates, type PlanEvent, type PlanEventDetails } from "@runwield/plans/lifecycle";

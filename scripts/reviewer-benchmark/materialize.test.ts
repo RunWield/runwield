@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineGitFixture } from "../../src/shared/git-test-fixture.ts";
-import { getWorktreeReviewDiff } from "../../src/shared/workflow/git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { loadFixture } from "./fixtures.ts";
 import type { VariantId } from "./fixtures.ts";
 import { materializeFixture } from "./materialize.ts";

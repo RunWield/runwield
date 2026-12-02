@@ -24,7 +24,7 @@ import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { defineGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { enterProjectRuntime, WORKFLOW_DETAILS_PENDING } from "@runwield/project-runtime/layout";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
-import { addEntry } from "../../shared/worktree-registry.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { loadOwnerSidebar } from "./server/owner-dashboard.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 

@@ -10,7 +10,7 @@ import { getHomeDir } from "../../constants.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "../settings.ts";
 import { executeWorkflowTestTools, type WorkflowTestToolCall } from "../../testing/workflow-agent-tools.ts";
-import { captureWorktreeTree, getWorktreeReviewDiff } from "./git-snapshot.ts";
+import { captureWorktreeTree, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     parseDiffFiles,
     type ReviewDiffDetails,

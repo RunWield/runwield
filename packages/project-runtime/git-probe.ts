@@ -114,18 +114,16 @@ export async function readGitPromptState(cwd: string): Promise<GitPromptState | 
 }
 
 export function formatGitPromptState(state: GitPromptState): string {
-    return [
-        `- Git Branch: ${state.branch}`,
-        `- Git Work tree: ${state.dirty ? "dirty" : "clean"}`,
-    ].join("\n");
+    return [`- Git Branch: ${state.branch}`, `- Git Work tree: ${state.dirty ? "dirty" : "clean"}`].join("\n");
 }
 
 export function buildGitRequiredMessage(operation: string, probe: GitRepositoryProbe): string {
-    const reason = probe.state === "git_missing"
-        ? "Git was not found."
-        : probe.state === "bare_or_unsupported"
-        ? "This directory is not a supported Git work tree."
-        : "This directory is not a Git work tree.";
+    const reason =
+        probe.state === "git_missing"
+            ? "Git was not found."
+            : probe.state === "bare_or_unsupported"
+              ? "This directory is not a supported Git work tree."
+              : "This directory is not a Git work tree.";
     return `${operation} requires a Git repository. ${reason} RunWield uses Git for worktree isolation, diffs, baseline recovery, and merge-back for this operation.`;
 }
 
@@ -140,10 +138,10 @@ export async function assertGitRepository(cwd: string, operation: string): Promi
 }
 
 export function isGitRepositoryRequiredError<Value>(error: Value): boolean {
-    return error instanceof GitRepositoryRequiredError ||
-        Boolean(
-            error && typeof error === "object" && (error as NamedGitError).name === "GitRepositoryRequiredError",
-        );
+    return (
+        error instanceof GitRepositoryRequiredError ||
+        Boolean(error && typeof error === "object" && (error as NamedGitError).name === "GitRepositoryRequiredError")
+    );
 }
 
 export function formatGitRequiredMessage<Value>(error: Value): string {

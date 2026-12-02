@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { attachedValidationFixture } from "../../shared/attached/validation-test-fixture.ts";
 import { inspectSemantic } from "../../shared/attached/delivery-test-fixture.ts";
-import { getWorktreeReviewDiff } from "../../shared/workflow/git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { parseDiffFiles, readReviewDiff } from "../../shared/workflow/review-diff.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "../../shared/attached/record-store.ts";
 import {

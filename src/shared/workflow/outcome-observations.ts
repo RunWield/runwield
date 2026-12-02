@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { planAssociationAtTime } from "../session/plan-association.ts";
-import { findById } from "../worktree-registry.ts";
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { recordWorkflowMetric } from "./metrics.ts";
 
 export interface OutcomeSession {
@@ -65,7 +65,7 @@ export async function recordWorkflowOutcome(cwd: string, observation: WorkflowOu
                 store.close();
             }
         } else if (!planId && observation.attemptId) {
-            const entry = await findById(cwd, observation.attemptId);
+            const entry = await readCheckoutWorktree(cwd, observation.attemptId);
             if (entry && Date.parse(entry.createdAt) <= Date.parse(ts) && (!planName || entry.planName === planName)) {
                 planId = entry.planId;
             }

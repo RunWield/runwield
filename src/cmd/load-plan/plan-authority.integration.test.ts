@@ -12,7 +12,7 @@ import { runLoadPlanCommand } from "./index.ts";
 
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
-import { addEntry, findById } from "../../shared/worktree-registry.ts";
+import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../../shared/git-test-fixture.ts";
 import { resolveValidationExecutionContext } from "../../shared/workflow/execution-context.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";

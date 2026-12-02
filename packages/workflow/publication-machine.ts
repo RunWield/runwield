@@ -26,7 +26,7 @@ import {
 } from "../../src/plan-store/index.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { getDeliveryCopyPolicy, shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../../src/shared/settings.ts";
-import { resolvePublicationUpstream as resolveRemoteTarget } from "../../src/shared/publication-target.ts";
+import { resolvePublicationUpstream as resolveRemoteTarget } from "@runwield/project-runtime/git-upstream";
 import {
     SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
     type WorkRecordMnemotecaPort,
@@ -35,13 +35,13 @@ import { indexPublishedWorkRecords } from "../../src/shared/publication-lifecycl
 import { isTerminalWorkRecordParent } from "../../src/shared/work-records/auto-generation.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { resolveProjectRoot } from "@runwield/project-runtime/checkout";
-import { findById, pruneEntry, updatePublication } from "../../src/shared/worktree-registry.ts";
-import { existingPublicationSavedFiles, preserveUnregisteredPublicationFiles } from "./publication-leftover-files.ts";
 import {
-    deleteMergedWorktreeBranch,
-    deleteRemotelyPublishedWorktreeBranch,
-    removeWorktreeGitArtifacts,
-} from "../../src/shared/worktree.ts";
+    existingPublicationSavedFiles,
+    readPublicationRegistryEntry,
+    prunePublicationRegistryEntry,
+    updatePublication,
+} from "@runwield/project-runtime/publication-registry";
+import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
 import type { JournalResult } from "../../src/shared/workflow/metrics-journal.ts";
 import { recordWorkflowOutcome } from "../../src/shared/workflow/outcome-observations.ts";
@@ -334,7 +334,7 @@ export async function proveRetainedManagedPublication(
     candidateOnly = false,
     requireCleanup = false,
 ): Promise<PublicationAttempt> {
-    const live = await findById(projectRoot, retained.attempt.id);
+    const live = await readPublicationRegistryEntry(projectRoot, retained.attempt.id);
     if (
         live &&
         (live.planId !== retained.planId ||
@@ -392,7 +392,7 @@ export async function proveManagedPublication(
     manifest: PackagePublicationManifest,
     retained?: PublicationAttempt,
 ): Promise<PublicationAttempt> {
-    const entry = await findById(projectRoot, manifest.attemptId);
+    const entry = await readPublicationRegistryEntry(projectRoot, manifest.attemptId);
     const attempt =
         entry?.publication ?? (!entry && retained?.verifiedAt && retained.publishedCommit ? retained : undefined);
     if (
@@ -420,7 +420,7 @@ export async function loadPublicationAttempt(
 ): Promise<PublicationAttempt | null> {
     // Registry reads validate the runtime layout under their own read scope.
     // Do not repeat the same preflight immediately before entering that boundary.
-    const entry = await findById(projectRoot, attemptId);
+    const entry = await readPublicationRegistryEntry(projectRoot, attemptId);
     if (!entry?.publication) return null;
     assertPublicationAttempt(entry.publication);
     return entry.publication;
@@ -441,7 +441,7 @@ export async function readPublicationForResume(
     allowRetained = false,
 ): Promise<PublicationResume> {
     assertPublicationAttempt(snapshot);
-    const entry = await findById(projectRoot, snapshot.attemptId);
+    const entry = await readPublicationRegistryEntry(projectRoot, snapshot.attemptId);
     const current = entry?.publication;
     if (!entry && allowRetained && snapshot.phase === "cleanup_complete") {
         if (snapshot.packageInput) {
@@ -509,7 +509,7 @@ export type StartPublicationAttemptInput = {
 };
 
 export async function startPublicationAttempt(args: StartPublicationAttemptInput): Promise<PublicationAttempt> {
-    const entry = await findById(args.projectRoot, args.attemptId);
+    const entry = await readPublicationRegistryEntry(args.projectRoot, args.attemptId);
     if (!entry) throw new Error(`Worktree registry entry not found: ${args.attemptId}`);
     if (!entry.planId) throw new Error(`Worktree registry entry ${args.attemptId} has no Plan identity.`);
     if (entry.publication) {
@@ -887,7 +887,7 @@ export async function cleanupStoredPublication(
     if (attempt.phase === "cleanup_complete") {
         await observeConfirmedPublication(projectRoot, attempt, completion, planKinds.get(attempt.planId));
         await settleRetainedExecutionCleanup(projectRoot, attempt);
-        if (registered) await pruneEntry(projectRoot, attempt.attemptId);
+        if (registered) await prunePublicationRegistryEntry(projectRoot, attempt.attemptId);
         return { complete: true, attempt, worktreeKept: false, branchKept: false, details: [], preservedFiles };
     }
     if (attempt.phase !== "publication_verified") {
@@ -911,57 +911,17 @@ export async function cleanupStoredPublication(
     }
     await observeConfirmedPublication(projectRoot, attempt, completion, planKinds.get(attempt.planId));
     const details: string[] = [];
-    let worktreeKept = false;
-    let branchKept = false;
-    try {
-        const worktreeExists = await fsStat(attempt.executionCwd)
-            .then((value) => value.isDirectory())
-            .catch(() => false);
-        if (worktreeExists) {
-            preservedFiles = await preserveUnregisteredPublicationFiles(projectRoot, attempt.executionCwd);
-            if (!preservedFiles) {
-                await removeWorktreeGitArtifacts({ projectRoot, path: attempt.executionCwd, force: false });
-            }
-        }
-    } catch (error) {
-        if (!(error instanceof Error && (error.name === "NotFound" || ("code" in error && error.code === "ENOENT")))) {
-            worktreeKept = true;
-            details.push(
-                `Git kept worktree ${attempt.executionCwd}: ${error instanceof Error ? error.message : String(error)}`,
-            );
-        }
-    }
-    try {
-        const branchExists =
-            (await git(projectRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${attempt.executionBranch}`]))
-                .code === 0;
-        if (branchExists) {
-            const branchCleanup =
-                attempt.publicationMode === "remote" && attempt.upstreamRemote && attempt.upstreamBranch
-                    ? await deleteRemotelyPublishedWorktreeBranch({
-                          projectRoot,
-                          branch: attempt.executionBranch,
-                          remote: attempt.upstreamRemote,
-                          upstreamBranch: attempt.upstreamBranch,
-                          publicationCommit: attempt.publishedCommit || "",
-                          artifactCommit: attempt.artifactCommit,
-                      })
-                    : await deleteMergedWorktreeBranch({
-                          projectRoot,
-                          branch: attempt.executionBranch,
-                          targetBranch: attempt.targetBranch,
-                      });
-            if (!branchCleanup.deleted) {
-                branchKept = true;
-                details.push(branchCleanup.reason);
-            }
-        }
-    } catch (error) {
-        branchKept = true;
-        details.push(
-            `Git kept branch ${attempt.executionBranch}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-    }
+    const worktrees = await openHostCheckoutWorktrees(projectRoot);
+    const cleaned = await worktrees.forAttempt(attempt.attemptId).cleanup({
+        kind: "publication",
+        planId: attempt.planId,
+        publishedCommit: stillPublished.publishedCommit || attempt.publishedCommit || "",
+        targetBranch: attempt.targetBranch,
+    });
+    const worktreeKept = cleaned.worktree !== "removed";
+    const branchKept = cleaned.branch !== "removed";
+    details.push(...cleaned.details);
+    preservedFiles = cleaned.preservedFiles || preservedFiles;
     await fsRm(attempt.publicationRoot, { recursive: true }).catch((error) => {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
             details.push(`RunWield kept publication checkout ${attempt.publicationRoot}: ${String(error)}`);
@@ -974,7 +934,7 @@ export async function cleanupStoredPublication(
         cleanedAt: new Date().toISOString(),
     });
     await settleRetainedExecutionCleanup(projectRoot, attempt);
-    await pruneEntry(projectRoot, attempt.attemptId);
+    await prunePublicationRegistryEntry(projectRoot, attempt.attemptId);
     return { complete: true, attempt, worktreeKept: false, branchKept: false, details: [], preservedFiles };
 }
 

@@ -5,7 +5,7 @@ import { realpath } from "node:fs/promises";
 import { isPathInside, readContainedTextFile } from "../../../../shared/contained-text-file.ts";
 import { isAbsolute, relative, resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { readWorktreeReviewBaseFile, WorktreeReviewComparisonError } from "../../../../shared/workflow/git-snapshot.ts";
+import { readWorktreeReviewBaseFile, WorktreeReviewComparisonError } from "@runwield/project-runtime/git-snapshot";
 import { getCwd } from "../../../../constants.ts";
 
 export interface WorkspaceFile {

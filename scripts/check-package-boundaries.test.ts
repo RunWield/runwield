@@ -470,3 +470,16 @@ test("follows a triple-slash type directive through a package symlink", async (c
         },
     ]);
 });
+
+test("production callers cannot use raw worktree test drivers", async (context) => {
+    const { lint } = await makeRepository(context, {
+        "packages/project-runtime/package.json": JSON.stringify({
+            name: "@runwield/project-runtime",
+            exports: { "./test-fixtures": "./test-fixtures.ts" },
+        }),
+        "packages/project-runtime/test-fixtures.ts": "export {};",
+    });
+    const source = 'import "@runwield/project-runtime/test-fixtures";';
+    assert.match(lint(source, "src/worker.ts")[0].message, /only to qualification and test code/);
+    assert.deepEqual(lint(source, "src/worker.test.ts"), []);
+});

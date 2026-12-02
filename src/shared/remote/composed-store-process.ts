@@ -1162,7 +1162,7 @@ try {
         equal(document.attrs.status, "in_progress");
         equal(document.attrs.worktreeStatus, undefined);
         const { resolveProjectRuntimeLayout } = await import("@runwield/project-runtime/layout");
-        const { findById } = await import("../worktree-registry.ts");
+        const { findById } = await import("@runwield/project-runtime/test-fixtures");
         const layout = resolveProjectRuntimeLayout(input.cwd);
         const original = await findById(input.cwd, state.worktreeId);
         ok(original);
@@ -1191,7 +1191,7 @@ try {
             JSON.stringify(await recreateManagedFixturePlan(input.cwd, "recovery", confirmation, input.connection)),
         );
     } else if (command === "managed-recovery-abandon") {
-        const { updateEntry } = await import("../worktree-registry.ts");
+        const { updateEntry } = await import("@runwield/project-runtime/test-fixtures");
         ok(input.attemptId);
         await updateEntry(input.cwd, input.attemptId, { status: "abandoned" });
     } else if (command === "managed-route-import") {

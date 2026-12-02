@@ -5,7 +5,7 @@ import { mkdir, writeFile, readFile, realpath, rename, rm } from "node:fs/promis
 import { join } from "node:path";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { readAttachedAction } from "./coordinator.ts";
-import { listEntries } from "../worktree-registry.ts";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { importPlans } from "../../plan-store/index.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";

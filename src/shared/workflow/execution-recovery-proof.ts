@@ -9,7 +9,7 @@ import { readFile, readdir, lstat, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { assertManagedRuntimePath } from "../project-runtime-managed.ts";
-import { findById } from "../worktree-registry.ts";
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { captureForegroundProcess } from "@runwield/resources/process";
 export interface ManagedRecreateIntent {
     originalAttemptId: string;
@@ -161,7 +161,7 @@ export async function proveRetiredExecution(cwd: string, entry: RecoveryExecutio
 /** Prove a settled registry entry is the fresh, attached checkout of this repository at the recorded base. */
 export async function proveRecreatedExecution(
     cwd: string,
-    entry: WorktreeRegistryEntry,
+    entry: Omit<WorktreeRegistryEntry, "publication">,
     journal: ManagedRecreateJournal,
 ): Promise<void> {
     const { intent, original } = journal;
@@ -256,7 +256,7 @@ async function inspectRecreatedExecution(
         replacement.baseCommit !== saved.intent.baseCommit
     )
         throw new Error("The host operation does not link the discarded and replacement attempts.");
-    const original = await findById(cwd, request.attemptId);
+    const original = await readCheckoutWorktree(cwd, request.attemptId);
     if (
         original
             ? original.planId !== request.planId ||
@@ -269,7 +269,7 @@ async function inspectRecreatedExecution(
     )
         throw new Error("The original execution is not proven abandoned.");
     await proveRetiredExecution(cwd, saved.original, discard.retained);
-    const entry = await findById(cwd, recreate.replacementAttemptId);
+    const entry = await readCheckoutWorktree(cwd, recreate.replacementAttemptId);
     if (
         !entry ||
         entry.path !== created.path ||
@@ -279,7 +279,8 @@ async function inspectRecreatedExecution(
     )
         throw new Error("The replacement execution differs from the host journal.");
     await proveRecreatedExecution(cwd, entry, saved);
-    return { request, entry, transitionId: saved.operationId, observedAt: new Date().toISOString() };
+    const { publication: _publication, ...recovery } = entry;
+    return { request, entry: recovery, transitionId: saved.operationId, observedAt: new Date().toISOString() };
 }
 
 export async function inspectExecutionRecoveryEvidence(
@@ -295,7 +296,7 @@ export async function inspectExecutionRecoveryEvidence(
     )
         throw new Error("Execution recovery owner changed.");
     if (request.recreate) return await inspectRecreatedExecution(cwd, request);
-    const entry = await findById(cwd, request.attemptId);
+    const entry = await readCheckoutWorktree(cwd, request.attemptId);
     if (entry) {
         if (
             entry.planId !== request.planId ||
@@ -303,7 +304,8 @@ export async function inspectExecutionRecoveryEvidence(
             (request.purpose === "abandoned" ? entry.status !== "abandoned" : entry.status === "abandoned")
         )
             throw new Error("Execution recovery registry does not prove the requested state.");
-        return { request, entry, observedAt: new Date().toISOString() };
+        const { publication: _publication, ...recovery } = entry;
+        return { request, entry: recovery, observedAt: new Date().toISOString() };
     }
     if (request.purpose !== "abandoned") throw new Error("Original execution registry is unavailable.");
     const directory = resolveProjectRuntimeLayout(cwd).selected.transitionJournalsDir;

@@ -3,8 +3,8 @@ import {
     PROJECT_INTERNAL_RUNTIME_DIR_NAME,
     PROJECT_SECRET_STORE_RELATIVE_PATH,
     RUNWIELD_DIR_NAME,
-} from "@runwield/project-runtime/legacy-paths";
-import { isRunWieldOwnedRuntimePath } from "@runwield/project-runtime/owned-paths";
+} from "./legacy-paths.ts";
+import { isRunWieldOwnedRuntimePath } from "./owned-paths.ts";
 import { recordedProjectContextPaths } from "./worktree-project-context.ts";
 
 interface CommandResult {
@@ -44,7 +44,7 @@ async function runGitResult(cwd: string, args: string[]): Promise<CommandResult>
     const output = await captureForegroundProcess("git", {
         cwd,
         args,
-        env: { GIT_LITERAL_PATHSPECS: "1" },
+        env: { GIT_LITERAL_PATHSPECS: "1", GIT_OPTIONAL_LOCKS: "0" },
     });
     const decoder = new TextDecoder();
     return {

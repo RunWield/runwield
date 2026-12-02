@@ -25,7 +25,7 @@ export async function reconcileRemoteWorkflow(
     const { withProjectRuntimeReadScope } = await import("@runwield/project-runtime/layout");
     return await withProjectRuntimeReadScope(async () => {
         const { healSettledTransitionRecords } = await import("../workflow/transition-recovery.ts");
-        const { listEntries } = await import("../worktree-registry.ts");
+        const { readCheckoutWorktrees } = await import("@runwield/project-runtime/retained-worktrees");
         const { openPublication } = await import("@runwield/workflow/publication-runtime");
         let verified = false;
         let status = context.status;
@@ -35,7 +35,7 @@ export async function reconcileRemoteWorkflow(
                 apply: false,
             });
             const plan = await loadPlanActionEvidence(cwd, context.planId!);
-            const attempts = (await listEntries(cwd)).filter((entry) => entry.planId === context.planId);
+            const attempts = (await readCheckoutWorktrees(cwd)).filter((entry) => entry.planId === context.planId);
             const publication =
                 attempts.length === 1 && attempts[0].publication
                     ? await openPublication(cwd).resume(attempts[0].publication).reconcile({ apply: false })

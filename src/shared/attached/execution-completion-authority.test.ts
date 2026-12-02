@@ -9,7 +9,7 @@ import process from "node:process";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
 import { loadPlan } from "../testing/plan-query-fixture.ts";
-import { findById } from "../worktree-registry.ts";
+import { findById } from "@runwield/project-runtime/test-fixtures";
 import { withProject } from "./attached-test-fixture.ts";
 import { completionInput, implementing } from "./execution-test-fixture.ts";
 import type { AttachedOperationResult } from "./operations.ts";

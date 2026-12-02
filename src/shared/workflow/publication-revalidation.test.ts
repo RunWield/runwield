@@ -23,13 +23,13 @@ import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
-import { findById, retirePublicationForRevalidation, updatePublication } from "../worktree-registry.ts";
+import { findById, retirePublicationForRevalidation, updatePublication } from "@runwield/project-runtime/test-fixtures";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { candidateIdentity } from "./validation-scope.ts";
-import { getWorktreeReviewDiff } from "./git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
-import { assertPreMergeCandidateUnchanged } from "../worktree.ts";
+import { assertPreMergeCandidateUnchanged } from "@runwield/project-runtime/test-fixtures";
 import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
 import { makeRecordedSession, makeUi, NO_ISOLATED_AGENT_PORT, runValidationPhase } from "./validation-test-helpers.ts";
 

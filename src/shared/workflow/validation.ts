@@ -16,7 +16,7 @@ import { resumePlanAttempt } from "../../plan-store/index.ts";
 import * as engine from "./validation-engine.ts";
 import { runValidationAttempt, type ValidationTrigger } from "./validation-supervisor.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { findActiveByPlanName as findWorktreeByPlanName } from "../worktree-registry.ts";
+import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { emitProgress, emitStatus } from "./validation-emit.ts";
 import { getCurrentValidationProgress } from "./validation-progress.ts";
@@ -153,7 +153,7 @@ function validationProjectRoot(args: ContinueWorkflowValidationArgs): string {
 }
 
 async function validationPlanCwd(projectRoot: string, planName: string): Promise<string> {
-    const attempt = await findWorktreeByPlanName(projectRoot, planName);
+    const attempt = await readLegacyActiveCheckoutWorktree(projectRoot, planName);
     if (attempt) return attempt.path;
     return (await resolveWorkflowPlanLocation(projectRoot, planName)).documentRoot;
 }

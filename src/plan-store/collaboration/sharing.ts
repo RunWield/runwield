@@ -7,7 +7,7 @@ import { parseMaintainerPullLink } from "@runwield/plans/collaboration-pull";
 import { PlanNotFoundError, type ProjectPlanStoreOptions } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
 import { CLI_BIN, getCwd } from "../../constants.ts";
-import { prepareWorktreeRegistry } from "../../shared/worktree-registry.ts";
+import { prepareWorktreeRegistry } from "../worktree-identities.ts";
 import { admitManagedPlanCheckout, shareManagedPlan } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "../project-binding.ts";
 import { ensurePlanIdentity, listPlans } from "../queries.ts";

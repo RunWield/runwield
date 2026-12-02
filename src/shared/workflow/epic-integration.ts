@@ -3,7 +3,7 @@ import { saveEpicIntegrationReview } from "../../plan-store/index.ts";
 import { capturePlanAccess, hasCanonicalPlanAccess, selectPlanAccess, withPlanAccess } from "../../plan-store/index.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
-import { REVIEW_DIFF_FORMAT_ARGS } from "./git-snapshot.ts";
+import { REVIEW_DIFF_FORMAT_ARGS } from "@runwield/project-runtime/git-snapshot";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
 import { captureForegroundProcess, spawnForegroundShell } from "@runwield/resources/process";
@@ -29,7 +29,7 @@ import { saveChildFeaturePlans, planDocumentsForCheckout } from "../../plan-stor
 import type { PlanFrontMatter } from "@runwield/plans";
 import { AGENTS } from "../session/agent-registry.ts";
 import { isCommitPublishedToTarget } from "../isolated-publication.ts";
-import { isGitRepository } from "../git.ts";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { getCodeReviewMode, getCustomSetting, getExactProjectCustomSetting } from "../settings.ts";
 import {
     captureProcessStreamTail,

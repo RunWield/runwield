@@ -13,7 +13,7 @@ import {
     readMissingExecutionPlan,
 } from "../../shared/workflow/execution-worktree-rescue.ts";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
-import { probeGitRepository } from "../../shared/git.ts";
+import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { createGitPort } from "../../shared/git-port.ts";
 import {
     buildPlanRecoveryUserMessage,

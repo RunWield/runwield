@@ -11,9 +11,9 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes } from "../testing/assertions.ts";
 import { join } from "node:path";
 import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helpers.ts";
-import { removeWorktreeGitArtifacts } from "./worktree.ts";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { ensureRunWieldOwnedGitignoreBlock, RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
-import { recordInitializedProjectContext } from "./worktree-project-context.ts";
+import { recordInitializedProjectContext } from "@runwield/project-runtime/worktree-project-context";
 import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
 import { prepareProjectContextPublication, settleProjectContextPublication } from "./project-context-publication.ts";
 

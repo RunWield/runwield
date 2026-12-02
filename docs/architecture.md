@@ -121,9 +121,9 @@ second core boundary used by Session workflows and Workspace. Workflow binds a P
 | Pi integration              | Build configured `AgentSession` objects, assemble prompts, wire tools, translate Pi events, run prompts, reuse roots | `src/shared/session/session.ts`                                                                                                                          |
 | Workflow application logic  | Bind execution attempts, interpret tool outcomes, route requests, and advance validation and publication                             | `packages/workflow/`, `src/shared/session/agent-handler.ts`, `src/shared/workflow/orchestrator.ts`                                         |
 | Plan domain                 | Canonical Markdown persistence, identities, hierarchy, lifecycle state machine, Plan Server transport and encryption    | `src/plan-store.ts`, `packages/plans/lifecycle.ts`, `@runwield/plans/plan-server`                                                             |
-| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata              | `src/shared/workflow/workflow.ts`, `src/shared/workflow/validation.ts`, `src/shared/worktree.ts`                                                         |
+| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata              | `src/shared/workflow/workflow.ts`, `src/shared/workflow/validation.ts`, `packages/project-runtime/worktrees.ts`                                                         |
 | Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                    | `packages/agents/registry.ts`, `src/shared/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                  |
-| Local platform services     | Git probing, worktree registry, metrics, collaboration locks and secret storage, binary preflight                   | `src/shared/git.ts`, `src/shared/worktree-registry.ts`, `src/shared/workflow/metrics.ts`, `src/shared/collaboration/`, `src/shared/runtime-preflight.ts` |
+| Local platform services     | Git probing, worktree registry, metrics, collaboration locks and secret storage, binary preflight                   | `packages/project-runtime/git-probe.ts`, `packages/project-runtime/registry-driver.ts`, `src/shared/workflow/metrics.ts`, `src/shared/collaboration/`, `src/shared/runtime-preflight.ts` |
 
 Presentation details, terminal widgets, ACP wire types, HTTP routes, Astro/React components, and browser review
 rendering are outside this boundary. They may call core services, subscribe to core events, or implement interaction
@@ -1117,7 +1117,7 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 | Validation and repair                     | `src/shared/workflow/validation.ts`                                           |
 | Plan lifecycle                            | `packages/plans/lifecycle.ts`                                       |
 | Plan persistence                          | `src/plan-store.ts`, `src/plan-front-matter.ts`                               |
-| Worktree operations and registry          | `src/shared/worktree.ts`, `src/shared/worktree-registry.ts`                   |
+| Worktree operations and registry          | `packages/project-runtime/worktrees.ts`, `packages/project-runtime/registry-driver.ts`                   |
 | Settings and models                       | `src/shared/settings.ts`, `src/shared/models/`                                |
 | Tool inventory and Agent permissions      | `packages/tools/registry.ts`, `packages/agents/tool-policy.ts` and Agent definitions       |
 | TUI adapter                               | `src/ui/tui/chat-session.ts`, `src/ui/tui/runtime-adapter.ts`                 |

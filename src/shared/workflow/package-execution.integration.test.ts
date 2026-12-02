@@ -6,7 +6,7 @@ import { openProjectWorkflows } from "@runwield/workflow";
 import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
 import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-database";
 import { updatePlanPackageMetadata } from "@runwield/plans/package-storage";
-import { getWorktreeRegistryPath } from "../worktree-registry.ts";
+import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { settleDiscardedRecoveryAttempt } from "../../cmd/load-plan/plan-recovery-discard.ts";
 import { openProjectPlanStore, preparePlanWorkflow } from "../../plan-store/index.ts";
 import { createGitPort } from "../git-port.ts";
@@ -27,7 +27,7 @@ import { loadPackageWorkflowPlan } from "../../plan-store/workflows.ts";
 import { withPackageWorkflow } from "../../plan-store/workflows.ts";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
-import { inspectWorktreeRegistry } from "../worktree-registry.ts";
+import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../git-test-fixture.ts";
 
 test("package execution prepares an isolated code worktree without materializing the Plan", async () => {

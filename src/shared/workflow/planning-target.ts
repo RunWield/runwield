@@ -1,7 +1,7 @@
 import { TargetBranchSnapshotUnavailableError } from "@runwield/plans";
 import { stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { resolvePublicationUpstream } from "../publication-target.ts";
+import { resolvePublicationUpstream } from "@runwield/project-runtime/git-upstream";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
 
 export interface PlanningPlanAttributes {

@@ -10,8 +10,8 @@ import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWr
 import process from "node:process";
 import { publishExecutionWorktreeIsolated } from "../../isolated-publication.ts";
 
-import { checkpointExecutionWorktree } from "../../worktree.ts";
-import { findById, updatePublication } from "../../worktree-registry.ts";
+import { checkpointExecutionWorktree } from "@runwield/project-runtime/test-fixtures";
+import { findById, updatePublication } from "@runwield/project-runtime/test-fixtures";
 
 type DriverConfig = {
     projectRoot: string;

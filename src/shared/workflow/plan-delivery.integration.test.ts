@@ -17,7 +17,7 @@ import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { setCustomSetting } from "../settings.ts";
 import { createGitPort } from "../git-port.ts";
-import { listEntries } from "../worktree-registry.ts";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { loadPublishedWorkRecordSource } from "../../plan-store/index.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";

@@ -16,7 +16,7 @@ import {
 import { getPlanReviewOperationReference } from "../../plan-store/lifecycle-review.ts";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 import { configureFixtureIdentity, git } from "../../shared/git-test-fixture.ts";
-import { getWorktreeRegistryPath } from "../../shared/worktree-registry.ts";
+import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import assert from "node:assert/strict";

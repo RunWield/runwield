@@ -163,6 +163,7 @@
       "name": "@runwield/plans",
       "dependencies": {
         "@runwield/parsing": "workspace:*",
+        "@runwield/plan-document-format": "workspace:*",
         "@runwield/plan-storage-format": "workspace:*",
         "@runwield/project-runtime": "workspace:*",
         "@runwield/projects": "workspace:*",
@@ -172,12 +173,28 @@
         "quikdown": "1.2.23",
       },
     },
+    "packages/plans/document-format": {
+      "name": "@runwield/plan-document-format",
+      "dependencies": {
+        "@runwield/parsing": "workspace:*",
+        "@runwield/plan-storage-format": "workspace:*",
+        "@runwield/resources": "workspace:*",
+        "@runwield/tools": "workspace:*",
+        "@runwield/workflow-publication-format": "workspace:*",
+      },
+    },
     "packages/plans/storage-format": {
       "name": "@runwield/plan-storage-format",
+      "dependencies": {
+        "@runwield/parsing": "workspace:*",
+      },
     },
     "packages/project-runtime": {
       "name": "@runwield/project-runtime",
       "dependencies": {
+        "@runwield/parsing": "workspace:*",
+        "@runwield/plan-document-format": "workspace:*",
+        "@runwield/plan-storage-format": "workspace:*",
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",
         "@runwield/workflow-publication-format": "workspace:*",
@@ -829,6 +846,8 @@
     "@runwield/parsing": ["@runwield/parsing@workspace:packages/parsing"],
 
     "@runwield/pi-ai": ["@runwield/pi-ai@workspace:packages/pi-ai"],
+
+    "@runwield/plan-document-format": ["@runwield/plan-document-format@workspace:packages/plans/document-format"],
 
     "@runwield/plan-storage-format": ["@runwield/plan-storage-format@workspace:packages/plans/storage-format"],
 

@@ -12,7 +12,7 @@ import {
     migrateLegacyProjectRuntimeState,
     resolveProjectRuntimeLayout,
 } from "@runwield/project-runtime/layout";
-import { withWorktreeRegistryLockAtPath } from "../worktree-registry.ts";
+import { withWorktreeRegistryLockAtPath } from "@runwield/project-runtime/test-fixtures";
 
 interface LegacyPlanLockRecord {
     token: string;

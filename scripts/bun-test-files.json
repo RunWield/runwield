@@ -37,6 +37,8 @@
     "packages/plans/retained-checkout.test.ts",
     "packages/plans/share-attempt-journal.test.ts",
     "packages/plans/work-records.test.ts",
+    "packages/project-runtime/worktree-git-operations.test.ts",
+    "packages/project-runtime/worktrees.test.ts",
     "packages/projects/checkout.test.ts",
     "packages/projects/directory.test.ts",
     "packages/projects/identity.integration.test.ts",

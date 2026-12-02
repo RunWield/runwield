@@ -22,10 +22,10 @@ import {
     restoreWorktreeTree,
     WorktreeReviewComparisonError,
     WorktreeReviewTargetError,
-} from "./git-snapshot.ts";
+} from "@runwield/project-runtime/git-snapshot";
 import { parseDiffFiles } from "./review-diff-tool.ts";
-import { getWorktreeStatus } from "../worktree.ts";
-import { GitRepositoryRequiredError } from "../git.ts";
+import { getWorktreeStatus } from "@runwield/project-runtime/test-fixtures";
+import { GitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 
 async function git(cwd: string, args: string[]): Promise<string> {
     const { code, stdout, stderr } = await captureForegroundProcess("git", { cwd, args });

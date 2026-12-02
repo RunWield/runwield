@@ -19,7 +19,7 @@ import {
 } from "../../shared/testing/plan-query-fixture.ts";
 
 import { runPlansCommand } from "./index.ts";
-import { addEntry } from "../../shared/worktree-registry.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { join } from "node:path";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";

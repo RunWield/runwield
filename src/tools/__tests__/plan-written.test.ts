@@ -23,7 +23,7 @@ import { createPlanWrittenTool, type PlanWrittenToolResult } from "../plan-writt
 import type { TriageMeta } from "@runwield/workflow/state";
 import { applySharedPlanReviewDecision } from "../../shared/testing/plan-query-fixture.ts";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
-import { addEntry as addRegistryEntry } from "../../shared/worktree-registry.ts";
+import { addEntry as addRegistryEntry } from "@runwield/project-runtime/test-fixtures";
 import { join } from "node:path";
 import { type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {

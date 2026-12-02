@@ -30,7 +30,7 @@ import { create, packageFixture, read } from "../../shared/testing/plan-package-
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { PlanningNotStartedError } from "../../plan-store/index.ts";
-import { listEntries } from "../../shared/worktree-registry.ts";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import {
     generateBearerCapability,

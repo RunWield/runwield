@@ -24,8 +24,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { getRunWieldRuntimeDir, PLAN_STAGING_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { addEntry, findById, updatePublication } from "../worktree-registry.ts";
-import { createTestWorktreeAttempt, git, makeRepo } from "../worktree-test-helpers.ts";
+import {
+    addEntry,
+    createWorktreeGitArtifacts,
+    findById,
+    updatePublication,
+} from "@runwield/project-runtime/test-fixtures";
+import { git, makeRepo } from "../worktree-test-helpers.ts";
 import { createPublicationAttempt } from "@runwield/workflow/publication";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
@@ -37,7 +42,7 @@ type Fixture = {
     worktreeRoot: string;
     configPath: string;
     planName: string;
-    worktree: Awaited<ReturnType<typeof createTestWorktreeAttempt>>;
+    worktree: Awaited<ReturnType<typeof createWorktreeGitArtifacts>>;
     initialTarget: string;
 };
 
@@ -73,22 +78,18 @@ async function makeFixture(planName: string, remote = true): Promise<Fixture> {
         await git(projectRoot, ["remote", "add", "origin", remoteRoot]);
         await git(projectRoot, ["push", "-u", "origin", "main"]);
     }
-    const worktree = await createTestWorktreeAttempt({ projectRoot, planName, worktreeRoot });
-    await fsWriteFile(`${worktree.path}/implementation.txt`, `${planName}\n`);
-    const initialTarget = await git(projectRoot, ["rev-parse", "main"]);
-    await addEntry(projectRoot, {
-        id: "attempt-1",
-        planId: "plan-1",
+    const worktree = await createWorktreeGitArtifacts({
+        projectRoot,
         planName,
+        planId: "plan-1",
         baseBranch: "main",
         baseRef: "refs/heads/main",
-        baseCommit: initialTarget,
-        branch: worktree.branch,
-        path: worktree.path,
-        status: "completed",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        attemptId: "attempt-1",
+        worktreeRoot,
     });
+    await fsWriteFile(`${worktree.path}/implementation.txt`, `${planName}\n`);
+    const initialTarget = await git(projectRoot, ["rev-parse", "main"]);
+    await addEntry(projectRoot, { ...worktree, status: "completed" });
     await fsWriteFile(
         configPath,
         JSON.stringify({

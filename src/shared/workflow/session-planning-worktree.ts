@@ -3,10 +3,10 @@ import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { getPlanRevisionForText, mergeFrontMatterText, planDocumentMarkdown } from "@runwield/plans/format";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { findActiveByPlanName } from "../worktree-registry.ts";
+import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { executionWorktreePathExists, recoverMissingExecutionWorktree } from "./execution-worktree-rescue.ts";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
-import { isGitRepository } from "../git.ts";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { ensureExecutionPlanFile } from "../../plan-store/index.ts";
 import { ensureEpicBranch } from "./epic-branch.ts";
 import { needsSessionPlanningWorktree, resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
@@ -17,7 +17,7 @@ export async function prepareSessionPlanningWorktree(projectRoot: string, planNa
     if (hasCanonicalPlanAccess()) return await preparePlanWorkflow(projectRoot, planName);
     await preparePlanWorkflow(projectRoot, planName);
     const registryRoot = projects.checkout.primaryRoot(projectRoot);
-    const attempt = await findActiveByPlanName(registryRoot, planName);
+    const attempt = await readLegacyActiveCheckoutWorktree(registryRoot, planName);
     if (
         attempt &&
         !isPublicationCleanupPending(attempt.publication) &&

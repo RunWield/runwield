@@ -15,7 +15,7 @@ import { getDeclaredPlanStatus } from "@runwield/plans/format";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { createTestWorktreeAttempt, makeRepo } from "../../shared/worktree-test-helpers.ts";
-import { removeWorktreeGitArtifacts } from "../../shared/worktree.ts";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 
 test("load-plan reads the execution Plan without recreating a missing primary Plan", async () => {

@@ -17,7 +17,7 @@ import { join } from "node:path";
 
 import { inspectPlanTextStrict, getStoredPlanPath, withPlanCatalogLock } from "../plan-store.ts";
 import { loadPlan } from "./queries.ts";
-import { listEntries as listWorktreeRegistryEntries } from "../shared/worktree-registry.ts";
+import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
 import { ensureExecutionPlanFile } from "./index.ts";
 import {
@@ -311,7 +311,7 @@ export async function withPlanningPlanIdentity<T>(
     prepare: (planId: string) => Promise<T>,
 ): Promise<T> {
     return await withPlanCatalogLock(cwd, async () => {
-        const registered = (await listWorktreeRegistryEntries(cwd)).find(
+        const registered = (await readCheckoutWorktrees(cwd)).find(
             (entry) => entry.planName === name && entry.status !== "abandoned",
         );
         let planId = registered?.planId;
@@ -327,8 +327,8 @@ export async function withPlanningPlanIdentity<T>(
 }
 
 export async function assertPlanningDocumentAvailable(cwd: string, attemptId: string): Promise<void> {
-    const { findById } = await import("../shared/worktree-registry.ts");
-    const entry = await findById(cwd, attemptId);
+    const { readCheckoutWorktree } = await import("@runwield/project-runtime/retained-worktrees");
+    const entry = await readCheckoutWorktree(cwd, attemptId);
     if (!entry) throw new Error("Planning execution is no longer registered.");
     const [checked] = await inspectControllerDocumentWorktrees(cwd, [entry]);
     assertControllerDocumentAvailable(checked);
@@ -340,8 +340,8 @@ export async function bindPlanningDocument(
     planId: string,
     attemptId: string,
 ): Promise<void> {
-    const { findById } = await import("../shared/worktree-registry.ts");
-    const entry = await findById(cwd, attemptId);
+    const { readCheckoutWorktree } = await import("@runwield/project-runtime/retained-worktrees");
+    const entry = await readCheckoutWorktree(cwd, attemptId);
     if (!entry || entry.planId !== planId || entry.planName !== name || entry.status !== "planning")
         throw new Error("Planning document execution identity changed.");
     await assertPlanningDocumentAvailable(cwd, attemptId);

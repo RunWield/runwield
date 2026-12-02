@@ -16,7 +16,7 @@ import { StaleControllerWriteError } from "../../plan-store/index.ts";
 import { runPlansDoctor } from "../../cmd/plans/doctor.ts";
 import { isRecordedProcessAlive, readProcessIdentity } from "../process-identity.ts";
 import { getLockHostname } from "@runwield/resources/locks";
-import { findActiveByPlanName as findWorktreeByPlanName } from "../worktree-registry.ts";
+import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { hostSemanticRepairPrompt, requestHostRepair } from "./validation-host-state.ts";
 import { runValidationLoop } from "./validation-engine.ts";
 import { type ValidationLoopArgs, type WorkflowValidationResult } from "./validation-types.ts";
@@ -30,7 +30,7 @@ import { retryValidationLater } from "./validation-recovery.ts";
 import { logValidationFailure, ValidationStateError } from "./validation-state-errors.ts";
 import { validationUserMessage } from "./validation-user-messages.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
-import { getWorktreeReviewDiff } from "./git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { claimReviewFixes, renderOpenItems } from "./review-ledger.ts";
 import { PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
@@ -107,7 +107,7 @@ async function validationPlanCwd(args: RunValidationAttemptArgs): Promise<string
     // Validation's execution-context boundary verifies Git and repairs legacy
     // Plan IDs. Select its registered directory here without rejecting those
     // repairable IDs first, and never substitute a cached Session directory.
-    const attempt = await findWorktreeByPlanName(projectRoot, args.planName);
+    const attempt = await readLegacyActiveCheckoutWorktree(projectRoot, args.planName);
     if (args.expectedWorktreeId && attempt?.id !== args.expectedWorktreeId)
         throw new ValidationHostRejected("The recorded execution attempt changed.");
     if (attempt) return attempt.path;
@@ -131,7 +131,7 @@ async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimRes
         }
         let phase = validationPhaseForStatus(plan.attrs.status, plan.attrs.validationPhase);
         if (!phase && plan.attrs.status === "validated" && planCwd !== projectRoot) {
-            const pendingPublication = await findWorktreeByPlanName(projectRoot, args.planName);
+            const pendingPublication = await readLegacyActiveCheckoutWorktree(projectRoot, args.planName);
             if (pendingPublication) phase = "delivery";
         }
         if (!phase) {
@@ -629,7 +629,7 @@ async function continueValidationAttempt(
                 ? cachedWorkflow
                 : null;
         const durableReview = readValidationReviewState(claim.checkpoint);
-        const registryEntry = await findWorktreeByPlanName(projectRoot, args.planName);
+        const registryEntry = await readLegacyActiveCheckoutWorktree(projectRoot, args.planName);
         const policy = resolvePlanExecutionPolicy(claim.triageMeta);
         engineArgs.session.setActiveWorkflow({
             ...(activeWorkflow || {}),

@@ -6,7 +6,7 @@ import {
     type RetainedManagedExecution,
 } from "../../src/plan-store/index.ts";
 import type { WorkRecordMnemotecaPort } from "../../src/shared/work-records/mnemoteca-port.ts";
-import { withWorktreeRegistryLock } from "../../src/shared/worktree-registry.ts";
+import { withWorktreeRegistryLock } from "@runwield/project-runtime/publication-registry";
 import type {
     PublicationAttempt,
     PublicationFailureInput,

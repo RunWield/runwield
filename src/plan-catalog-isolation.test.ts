@@ -7,7 +7,7 @@ import { assertEquals, assertRejects } from "./testing/assertions.ts";
 import { ensurePlanIdentity } from "./plan-store/index.ts";
 import { listPlans } from "./shared/testing/plan-query-fixture.ts";
 
-import { addEntry, listEntries } from "./shared/worktree-registry.ts";
+import { addEntry, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { defineCommittedGitFixture, git } from "./shared/git-test-fixture.ts";
 import { resolveWorkflowPlanLocation } from "./plan-store/index.ts";
 

@@ -47,6 +47,7 @@ export {
     recordIntegrationNotes,
     type EpicReviewContext,
 } from "./epic-context.ts";
+export { prepareWorktreeRegistry } from "./worktree-identities.ts";
 export { inspectPlanIdentityDocuments } from "./diagnostics.ts";
 export {
     loadCanonicalExecutionPlanSource,
@@ -247,13 +248,6 @@ export {
     selectedPublicationCopies,
 } from "./publication-copies.ts";
 export type { PlanDeliveryBackup } from "./delivery-backup.ts";
-
-export {
-    mergePlanningDocumentBlobs,
-    preparePlanningMergeDocuments,
-    applyPlanningMergeDocuments,
-    type PlanningMergeDocuments,
-} from "./planning-merge.ts";
 
 export { renamePlan } from "./names.ts";
 

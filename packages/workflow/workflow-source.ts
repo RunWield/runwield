@@ -1,8 +1,7 @@
 import type { PlanId } from "@runwield/plans";
 import { projects, type ProjectIdentity, type ProjectId, type ProjectStoreIdentity } from "@runwield/projects";
 import { readWorkflowPlanEvidence, type WorkflowPlanEvidence } from "../../src/plan-store/index.ts";
-import { findById } from "../../src/shared/worktree-registry.ts";
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 
 export interface WorkflowLocation {
     cwd: string;
@@ -50,11 +49,13 @@ export async function readWorkflowSource(cwd: string, planId: PlanId): Promise<W
     };
 }
 
-export async function observeWorkflowAttempt(source: WorkflowSource): Promise<WorktreeRegistryEntry | null> {
+export async function observeWorkflowAttempt(
+    source: WorkflowSource,
+): Promise<Awaited<ReturnType<typeof readCheckoutWorktree>>> {
     if (source.retainedAttempt) return source.retainedAttempt;
     if (!source.registryRoot || !source.attemptId) return null;
     const { planId } = source.location;
-    const entry = await findById(source.registryRoot, source.attemptId);
+    const entry = await readCheckoutWorktree(source.registryRoot, source.attemptId);
     if (entry && entry.planId !== planId) throw new Error("Recorded execution belongs to a different Plan.");
     return entry?.status === "planning" || entry?.status === "abandoned" ? null : entry;
 }

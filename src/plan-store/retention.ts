@@ -68,7 +68,9 @@ export function retentionPolicies(cwd: string): RetentionPolicies {
 }
 export async function readExecutionRetention(cwd: string) {
     const policy = retentionPolicies(cwd);
-    const registry = await (await import("../shared/worktree-registry.ts")).inspectWorktreeRegistry(cwd);
+    const registry = await (
+        await import("@runwield/project-runtime/retained-worktrees")
+    ).inspectCheckoutWorktreeRegistry(cwd);
     if (registry.readError || registry.integrityIssues.length)
         throw new Error("Cannot verify retention while the execution registry needs repair.");
     const { isPublicationAttemptCleanupComplete } = await import("@runwield/workflow/publication");

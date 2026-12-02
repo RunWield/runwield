@@ -221,9 +221,9 @@ async function runWithManagedPlan<T>(cwd: string, selection: ManagedPlanSelectio
     if (current.retainedAttemptId) {
         const retained = await readManagedRetainedExecution(cwd, current.planId, current.retainedAttemptId);
         if (!retained) throw new Error("Retained execution is unavailable.");
-        const { findById } = await import("../shared/worktree-registry.ts");
+        const { readCheckoutWorktree } = await import("@runwield/project-runtime/retained-worktrees");
         await enterProjectRuntime(cwd);
-        const live = await findById(cwd, retained.attempt.id);
+        const live = await readCheckoutWorktree(cwd, retained.attempt.id);
         if (
             !live ||
             live.planId !== retained.planId ||

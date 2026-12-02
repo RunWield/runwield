@@ -43,6 +43,7 @@
     },
     "dependencies": {
         "@runwield/parsing": "workspace:*",
+        "@runwield/plan-document-format": "workspace:*",
         "@runwield/plan-storage-format": "workspace:*",
         "@runwield/project-runtime": "workspace:*",
         "@runwield/projects": "workspace:*",

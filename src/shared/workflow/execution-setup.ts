@@ -23,11 +23,11 @@ import {
     isTransferredProjectContext,
     projectCommandSettingsContent,
     recordedProjectContextPaths,
-} from "../worktree-project-context.ts";
+} from "@runwield/project-runtime/worktree-project-context";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { requestHostedSessionInteraction, emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
-import { captureWorktreeTree } from "./git-snapshot.ts";
+import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import {
     captureProcessStreamTail,
     formatCapturedProcessOutput,

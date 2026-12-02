@@ -16,7 +16,10 @@ import {
     setExactProjectCustomSetting,
 } from "../settings.ts";
 import { spawnForegroundShell } from "@runwield/resources/process";
-import { captureValidationSettingsWrite, recordValidationSettingsWrite } from "../worktree-project-context.ts";
+import {
+    captureValidationSettingsWrite,
+    recordValidationSettingsWrite,
+} from "@runwield/project-runtime/worktree-project-context";
 import { captureProcessOutput } from "./process-output.ts";
 import { openValidationLog, formatValidationOutput, VALIDATION_OUTPUT_LIMIT_BYTES } from "./validation-log.ts";
 import {

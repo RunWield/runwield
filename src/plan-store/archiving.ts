@@ -216,7 +216,7 @@ export async function archivePlansByStatus(
         throw new Error(`Unknown Plan status for bulk archive: ${status}`);
     }
 
-    if (!managedPlanStoreActive()) await (await import("../shared/worktree-registry.ts")).prepareWorktreeRegistry(cwd);
+    if (!managedPlanStoreActive()) await (await import("./worktree-identities.ts")).prepareWorktreeRegistry(cwd);
     const { preparePlanWorkflow } = await import("./preparation.ts");
     for (const plan of await listPlans(cwd)) await preparePlanWorkflow(cwd, plan.name);
     const plans = await listPlans(cwd);

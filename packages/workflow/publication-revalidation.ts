@@ -7,7 +7,7 @@ import {
     rename as fsRename,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import {
     planDocumentsForCheckout,
@@ -18,14 +18,14 @@ import {
     withPlanPublication,
     workRecordsForCheckout,
 } from "../../src/plan-store/index.ts";
-import { checkpointExecutionWorktree } from "../../src/shared/worktree.ts";
+import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { resolveTargetedWorkRecordSource } from "../../src/shared/work-records/auto-generation.ts";
-import { gitStatusPaths } from "../../src/shared/git-runtime-safety.ts";
+import { gitStatusPaths } from "@runwield/project-runtime/git-runtime-safety";
 import { isRunWieldOwnedRuntimePath } from "@runwield/project-runtime/owned-paths";
-import { retirePublicationForRevalidation, updatePublication } from "../../src/shared/worktree-registry.ts";
+import { retirePublicationForRevalidation, updatePublication } from "@runwield/project-runtime/publication-registry";
 import { candidateIdentity } from "../../src/shared/workflow/validation-scope.ts";
-import { getWorktreeReviewDiff } from "../../src/shared/workflow/git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import type { PublicationAttempt } from "./publication-attempt.ts";
 import { reconcileStoredPublication } from "./publication-machine.ts";
 
@@ -77,16 +77,19 @@ async function exists(path: string): Promise<boolean> {
 /** Retain the candidate before removing its proven copies commit from the branch. */
 async function retirePublicationCopies(projectRoot: string, attempt: PublicationAttempt): Promise<void> {
     if (!attempt.packageInput) return;
+    if (!attempt.revalidation) throw new Error("The publication revalidation is missing its saved identity.");
     const retirement = await publicationCopiesForCheckout(projectRoot).prepareRetirement(attempt);
     if (!retirement) return;
     const cwd = attempt.executionCwd;
-    const checkpoint = await checkpointExecutionWorktree({
-        worktreePath: cwd,
-        branch: attempt.executionBranch,
-        planName: attempt.planName,
+    const checkout = await openHostCheckoutWorktrees(projectRoot);
+    const checkpoint = await checkout.forAttempt(attempt.attemptId).checkpoint({
+        phase: "candidate",
+        checkpointId: `retirement-${basename(attempt.revalidation.archiveRoot).slice(-36)}`,
+        planId: requireWorktreePlanId(attempt.planId),
     });
+    if (!checkpoint.commit) throw new Error("Revalidation checkpoint did not record a Git commit.");
     const backup = `refs/runwield/revalidation/${attempt.packageInput.inputId}`;
-    if (!(await git(cwd, ["update-ref", backup, checkpoint.executionCommit])).success)
+    if (!(await git(cwd, ["update-ref", backup, checkpoint.commit])).success)
         throw new Error("Cannot retain the code candidate before revalidation.");
     const rebased = await git(cwd, [
         "rebase",

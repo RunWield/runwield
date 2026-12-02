@@ -1,4 +1,4 @@
-import { resolvePublicationUpstream } from "../publication-target.ts";
+import { resolvePublicationUpstream } from "./git-upstream.ts";
 import { isMissingExecutableError, captureForegroundProcess } from "@runwield/resources/process";
 import { open } from "node:fs/promises";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -8,7 +8,7 @@ import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "no
  */
 
 import { dirname, isAbsolute, join } from "node:path";
-import { assertGitRepository, GitRepositoryRequiredError } from "../git.ts";
+import { assertGitRepository, GitRepositoryRequiredError } from "./git-probe.ts";
 
 /** Stable headers and paths for every locally produced review patch. */
 export const REVIEW_DIFF_FORMAT_ARGS = [

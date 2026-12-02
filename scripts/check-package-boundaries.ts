@@ -68,6 +68,7 @@ const INDEPENDENT_PACKAGES = new Set([
     "@runwield/agents",
     "@runwield/projects",
     "@runwield/project-runtime",
+    "@runwield/plan-document-format",
     "@runwield/plan-storage-format",
     "@runwield/workflow-publication-format",
 ]);
@@ -83,6 +84,7 @@ const EXTRACTED_DOMAIN_PACKAGES = new Set([
     "@runwield/project-runtime",
     "@runwield/pi-ai",
     "@runwield/plans",
+    "@runwield/plan-document-format",
     "@runwield/plan-storage-format",
     "@runwield/session-runtime",
     "@runwield/workflow",
@@ -390,6 +392,19 @@ function isTestFile(file: string): boolean {
     return /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);
 }
 
+/** These two subprocesses exercise interrupted transfers in the remote qualification suite. */
+function mayUseWorktreeFixtures(file: string): boolean {
+    return (
+        isTestFile(file) ||
+        file.split(/[\\/]/).includes("testing") ||
+        file.startsWith("test-support/") ||
+        file.endsWith("-test-helpers.ts") ||
+        file === "src/shared/remote/remote-runtime-test-client.ts" ||
+        file === "src/shared/remote/managed-store-client.ts" ||
+        file === "src/shared/remote/composed-store-process.ts"
+    );
+}
+
 function checkPackageCycles(
     root: string,
     boundary: PackageBoundary,
@@ -534,6 +549,18 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             const line = source.slice(0, offset).split("\n").length;
             const target = actual ? packageAt(actual) : undefined;
             const applicationReexport = reexport && contains(rootSource, importer);
+            if (
+                (specifier.split(/[?#]/)[0] === "@runwield/project-runtime/test-fixtures" ||
+                    (target?.name === "@runwield/project-runtime" &&
+                        actual === join(target.directory, "test-fixtures.ts"))) &&
+                !mayUseWorktreeFixtures(file)
+            ) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Worktree test fixtures are available only to qualification and test code.",
+                });
+            }
             const reported = new Set<PackageBoundary>();
             const checkImport = (boundary: PackageBoundary, isPublic: boolean) => {
                 if (boundary === owner || reported.has(boundary)) return;
