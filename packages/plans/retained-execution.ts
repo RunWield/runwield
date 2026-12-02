@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { projects, type ProjectIdentity } from "@runwield/projects";
@@ -11,7 +12,7 @@ import {
     isNonterminalWorktreeStatus,
     type WorktreeRegistryEntry,
 } from "@runwield/project-runtime/registry-inspection";
-import { assertContainedPath } from "@runwield/resources/fs";
+import { assertContainedPath, type ContainedFileSnapshot } from "@runwield/resources/fs";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { isPlanId, PlanPackageError, type PlanId } from "@runwield/plan-storage-format";
 import { PLANS_DIR_NAME } from "./classification.ts";
@@ -22,8 +23,18 @@ import {
 } from "./checkout-controller.ts";
 import { effectivePlanLifecycleAttrs } from "./controller-state.ts";
 import { readMissingExecutionPlan } from "./execution-git-snapshot.ts";
-import { canonicalizeStoredPlanName, parsePlanTextStrict, type PlanTextLoaded } from "./format.ts";
-import { readPlanImportEvidence, readPlanPackage, type LoadedPlanPackage } from "./package-storage.ts";
+import {
+    canonicalizeStoredPlanName,
+    parsePlanTextStrict,
+    splitPlanMarkdownBody,
+    type PlanTextLoaded,
+} from "./format.ts";
+import {
+    packageWorkflowRevision,
+    readPlanImportEvidence,
+    readPlanPackage,
+    type LoadedPlanPackage,
+} from "./package-storage.ts";
 import { PlanNotFoundError } from "./store-errors.ts";
 import type { ProjectPlanReadAvailability } from "./store.ts";
 
@@ -34,8 +45,9 @@ function unavailable(): never {
 async function inspectCheckoutPath(path: string) {
     if (!isAbsolute(path) || resolve(path) !== path) unavailable();
     try {
-        if (!(await lstat(path)).isDirectory()) unavailable();
-        return await realpath(path);
+        const entry = await lstat(path, { bigint: true });
+        if (!entry.isDirectory()) unavailable();
+        return { path: await realpath(path), device: String(entry.dev), inode: String(entry.ino) };
     } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
         throw error;
@@ -57,7 +69,7 @@ async function verifyWorktree(
     repositoryRoot: string,
     attempt: WorktreeRegistryEntry,
     existingPath: string | undefined,
-): Promise<void> {
+): Promise<ProjectIdentity | undefined> {
     const listed = await readGitEvidence(repositoryRoot, ["worktree", "list", "--porcelain", "-z"]);
     if (listed === undefined) unavailable();
 
@@ -116,16 +128,26 @@ async function verifyWorktree(
         if ((await realpath(resolve(dirname(backlink), target))) !== gitEntry)
             throw new Error("Imported execution checkout path or branch changed.");
     }
+    return actual.identity;
 }
 
 interface RetainedExecutionDocument extends PlanTextLoaded {
     readAvailability: ProjectPlanReadAvailability;
     pendingControllerRepairs: PendingControllerRepair[];
+    projectRevision: string;
+    planName: string;
+    /** A verified, unfinished original whose document is present in its checkout. */
+    checkout?: ProjectIdentity;
+}
+
+interface RetainedExecutionEditTarget extends ContainedFileSnapshot {
+    projectRevisionFor(documentRevision: string): string;
 }
 
 export interface RetainedExecutionRead {
     selected: LoadedPlanPackage;
     retained?: RetainedExecutionDocument;
+    editTarget?: RetainedExecutionEditTarget;
 }
 
 /** Keep the selected package and its retained execution projection in the same read generation. */
@@ -149,7 +171,8 @@ export async function projectRetainedExecutionPlan(
     if (!isPlanId(planId)) throw new Error("Invalid Plan ID.");
     const { references, workflow, archive } = selected.metadata;
     if (!references.legacyImport || workflow?.legacySettlement || (archive && !archive.restoredAt)) return { selected };
-    const retained = await readPlanImportEvidence(checkout, references.legacyImport, planId);
+    const importReference = references.legacyImport;
+    const retained = await readPlanImportEvidence(checkout, importReference, planId);
     if (!retained.attempts.length) return { selected };
     if (retained.repositoryId !== checkout.repositoryId)
         throw new Error("Imported execution belongs to another repository.");
@@ -159,10 +182,11 @@ export async function projectRetainedExecutionPlan(
     const prior = unfinished[0] || retained.attempts.at(-1)!;
     if (prior.planId !== planId) throw new Error("Imported execution Plan identity changed.");
 
-    const document = await withProjectRuntimeReadScope(async () => {
+    return await withProjectRuntimeReadScope(async () => {
         const repositoryRoot = projects.checkout.primaryRoot(checkout.checkoutRoot);
-        const checkoutPath = await inspectCheckoutPath(prior.path);
-        await verifyWorktree(checkout, repositoryRoot, prior, checkoutPath);
+        const directory = await inspectCheckoutPath(prior.path);
+        const checkoutPath = directory?.path;
+        const original = await verifyWorktree(checkout, repositoryRoot, prior, checkoutPath);
         const layout = await projects.launch.withContext(checkout, () =>
             checkedProjectRuntimeLayout(checkout.checkoutRoot),
         );
@@ -194,11 +218,15 @@ export async function projectRetainedExecutionPlan(
         const { name, segments } = canonicalizeStoredPlanName(live.planName);
         if (name !== live.planName) unavailable();
         let plan;
+        let target: ContainedFileSnapshot | undefined;
         if (checkoutPath) {
             const path = join(live.path, PLANS_DIR_NAME, ...segments) + ".md";
             await assertContainedPath(live.path, path);
             try {
-                if (!(await lstat(path)).isFile()) unavailable();
+                const parent = await lstat(dirname(path), { bigint: true });
+                const file = await lstat(path, { bigint: true });
+                if (!parent.isDirectory() || !file.isFile()) unavailable();
+                target = { parent, file };
                 plan = await parsePlanTextStrict(await readFile(path, "utf8"), path);
             } catch (error) {
                 if (error instanceof Error && "code" in error && error.code === "ENOENT") unavailable();
@@ -223,15 +251,54 @@ export async function projectRetainedExecutionPlan(
             plan.attrs,
             checkoutPath ?? checkout.checkoutRoot,
         );
+        const writableCheckout =
+            original &&
+            unfinished.length &&
+            !["validated", "abandoned"].includes(live.status) &&
+            (plan.attrs.archivedAt === undefined || plan.attrs.restoredAt)
+                ? original
+                : undefined;
+        const source = [
+            "retained-execution",
+            checkout.projectId,
+            checkout.repositoryId,
+            checkout.personalOwner.kind,
+            checkout.personalOwner.identity,
+            importReference.recordId,
+            packageWorkflowRevision(selected),
+            live.id,
+            live.branch,
+            live.path,
+            live.baseBranch,
+            live.baseCommit,
+            live.status,
+            original?.checkoutId,
+            directory,
+            target?.parent.dev.toString(),
+            target?.parent.ino.toString(),
+            target?.parent.birthtimeNs.toString(),
+            plan.path,
+        ];
+        const projectRevisionFor = (documentRevision: string) =>
+            createHash("sha256")
+                .update(JSON.stringify([...source, documentRevision, view.revision]))
+                .digest("hex");
         return {
-            ...plan,
-            attrs: effectivePlanLifecycleAttrs(plan.attrs, view.state, view.publicationConfirmed),
-            controllerRevision: view.revision,
-            readAvailability: view.pendingRepairs.length
-                ? { kind: "pending" as const, message: WORKFLOW_DETAILS_PENDING }
-                : { kind: "ready" as const },
-            pendingControllerRepairs: view.pendingRepairs,
+            selected,
+            editTarget: writableCheckout && target ? { ...target, projectRevisionFor } : undefined,
+            retained: {
+                ...plan,
+                body: splitPlanMarkdownBody(plan.markdown).body,
+                projectRevision: projectRevisionFor(plan.revision),
+                planName: live.planName,
+                checkout: writableCheckout,
+                attrs: effectivePlanLifecycleAttrs(plan.attrs, view.state, view.publicationConfirmed),
+                controllerRevision: view.revision,
+                readAvailability: view.pendingRepairs.length
+                    ? { kind: "pending" as const, message: WORKFLOW_DETAILS_PENDING }
+                    : { kind: "ready" as const },
+                pendingControllerRepairs: view.pendingRepairs,
+            },
         };
     });
-    return { selected, retained: document };
 }

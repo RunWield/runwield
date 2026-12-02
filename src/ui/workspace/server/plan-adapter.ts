@@ -536,7 +536,10 @@ function serializeNonEpicDetail(plan: WorkspacePlanDetail, plans: WorkspacePlanS
 }
 
 export function serializePlanError<ErrorValue>(error: ErrorValue): SerializePlanErrorResult {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = (error instanceof Error ? error.message : String(error)).replace(
+        /(^|[\s("'`=:])(?:[A-Za-z]:)?[\\/][^\s"'`<>)]*/g,
+        "$1[workspace path]",
+    );
     if (error instanceof SharedPlanLockError) {
         return { error: message, blockedReason: error.blockedReason, repair: error.repair };
     }
@@ -655,7 +658,7 @@ export async function saveWorkspacePlanBody(
             workspaceKey: await sha256Hex(cwd),
             capabilities: { bodyEditing: true },
         },
-        summarizePlanResources(resources),
+        summarizePlanResources([...resources.filter((current) => current.planId !== planId), resource]),
     );
 }
 

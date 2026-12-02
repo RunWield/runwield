@@ -293,6 +293,8 @@ decisions; evidence links use the same authorized document context as the review
 It shows Plans by stage, separates active, held, and finished work, and presents Epics as top-level cards with child
 progress. Opening a Plan is read-first; editing has a clear action and saves explicitly. Refresh recovers an unsaved
 draft. Body edits keep Markdown usable from the CLI and keep lifecycle fields as they were.
+An unfinished imported Plan opens the original execution document for editing when Core verifies its live checkout.
+A Plan opened from a Git snapshot remains readable with editing disabled. See [Core execution and recovery](runwield-core-prd.md#execution-validation-and-recovery).
 
 Manual board moves record the owner's choices without claiming automated review or verification. Users can reflect
 externally started or completed work, close without verification, or hold work. Failure and hold offer recovery or
@@ -322,6 +324,8 @@ and an empty column shows one consistent empty message. Drag-and-drop feedback a
   parse explanation. Correcting or deleting a document clears its warning on refresh without repairing files during a read.
 - Given a Plan opened from the board, when the owner edits its body and saves, the Markdown stays usable from the CLI
   and lifecycle fields are unchanged.
+- Given an unfinished imported Plan opened from its original checkout, the browser saves the body there. If the
+  displayed revision becomes stale before save, the browser reports the conflict and keeps the draft.
 - When the owner moves or manually closes work, the board records that choice without claiming verification; failure
   and hold offer recovery or resume.
 - When a Plan or Epic is renamed, its existing links resolve and child progress stays visible.

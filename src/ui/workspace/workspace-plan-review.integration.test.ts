@@ -1,8 +1,13 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { hashPlanBody } from "@runwield/plans/format";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { openOwnerCoordinationDatabase } from "@runwield/resources/owner-database";
+import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import type { PlanReviewDecisionInput } from "@runwield/plans/lifecycle";
 import {
@@ -23,9 +28,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { seedPlan as savePlan, seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
+import { importUnfinishedPlanFixture, withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { withExistingRuntimeInteraction } from "./testing/live-interaction-fixture.ts";
+import { packageFixture } from "../../shared/testing/plan-package-fixture.ts";
 
 // Real owner Session, HTTP routes and Plan reads; only the model turn waits at its boundary.
 test("Workspace Plan review carries revision history, returns feedback to Core, and settles into Plan home", async () => {
@@ -387,6 +393,117 @@ test("owner Sequence review refuses changed siblings and returns the complete cu
     });
 });
 
+test("owner Workspace edits the original document of an unfinished imported Plan", async () => {
+    const fixture = await packageFixture();
+    const store = openOwnerCoordinationStore({ dbPath: ":memory:" });
+    try {
+        const { planId, checkoutPath } = await importUnfinishedPlanFixture(fixture.root, "legacy");
+        const original = await readFile(checkoutPath, "utf8");
+        const project = store.projects.register({ root: fixture.root, displayName: "Imported Plan project" });
+        const pairing = store.createPairingRequest();
+        store.approvePairingRequest(pairing.code);
+        const device = store.claimPairingRequest(pairing.proof);
+        const origin = "http://127.0.0.1:8787";
+        const { createOwnerWorkspaceApp } = await import("./server.ts");
+        const app = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: origin, store });
+        try {
+            const headers = {
+                origin,
+                cookie: `rw_owner_device=${device.credential}; rw_owner_csrf=${device.csrf}`,
+                "x-runwield-csrf": device.csrf,
+                "content-type": "application/json",
+            };
+            const url = `${origin}/api/owner/projects/${project.projectId}/plans/${planId}/documents/context.md`;
+            const handler = app.handler();
+            const opened = await handler(new Request(url, { headers }));
+            assertEquals(opened.status, 200, await opened.clone().text());
+            const observed = await opened.json();
+            assertEquals(observed.writable, true);
+            assertStringIncludes(observed.body, "Use the retained checkout requirements.");
+            assertEquals(observed.bodyHash, await hashPlanBody(observed.body));
+            const body = "# Owner browser edit\n";
+            const save = (body: string, revision: string, expectedBodyHash?: string) =>
+                handler(
+                    new Request(url, {
+                        method: "POST",
+                        headers,
+                        body: JSON.stringify({ body, revision, expectedBodyHash }),
+                    }),
+                );
+            assertEquals((await save(body, observed.revision, "stale-hash")).status, 409);
+            assertEquals(await readFile(checkoutPath, "utf8"), original);
+            const saved = await save(body, observed.revision, observed.bodyHash);
+            assertEquals(saved.status, 200, await saved.clone().text());
+            const document = await saved.json();
+            assertEquals(document.body, body);
+            assertEquals(document.bodyHash, await hashPlanBody(body));
+            assert(document.revision !== observed.revision);
+            assertEquals(await readFile(checkoutPath, "utf8"), original.replace(observed.body, body));
+            assertEquals((await save(body, observed.revision)).status, 409);
+            const followUp = "# Next owner edit\n";
+            const updated = await save(followUp, document.revision);
+            assertEquals(updated.status, 200, await updated.clone().text());
+            assertEquals(await readFile(checkoutPath, "utf8"), original.replace(observed.body, followUp));
+            if (process.platform !== "win32") {
+                // Search invalidation runs after the atomic Plan write. Park it before the response.
+                const marker = await getWorkspaceSearchRefreshMarker(fixture.root);
+                await mkdir(dirname(marker), { recursive: true });
+                await rm(marker, { force: true });
+                execFileSync("mkfifo", [marker]);
+                const committedBody = "# Pending owner response\n";
+                const interveningBody = "# Later outside edit\n";
+                const committedMarkdown = original.replace(observed.body, committedBody);
+                const interveningMarkdown = original.replace(observed.body, interveningBody);
+                const next = await updated.json();
+                let settled = false;
+                const pendingSave = save(committedBody, next.revision, next.bodyHash).finally(() => {
+                    settled = true;
+                });
+                let committedRevision = "";
+                let acknowledged: Response;
+                try {
+                    const deadline = Date.now() + 5_000;
+                    while (
+                        !settled &&
+                        Date.now() < deadline &&
+                        (await readFile(checkoutPath, "utf8")) !== committedMarkdown
+                    )
+                        await delay(10);
+                    assert(!settled, "The save response should wait for search invalidation.");
+                    assertEquals(await readFile(checkoutPath, "utf8"), committedMarkdown);
+                    const committed = await (await handler(new Request(url, { headers }))).json();
+                    assertEquals(committed.body, committedBody);
+                    committedRevision = committed.revision;
+                    await writeFile(checkoutPath, interveningMarkdown);
+                } finally {
+                    const pipe = await open(marker, fsConstants.O_RDWR | fsConstants.O_NONBLOCK);
+                    try {
+                        acknowledged = await pendingSave;
+                    } finally {
+                        await pipe.close();
+                        await rm(marker, { force: true });
+                    }
+                }
+                assertEquals(acknowledged.status, 200, await acknowledged.clone().text());
+                const acknowledgement = await acknowledged.json();
+                assertEquals(acknowledgement.body, committedBody);
+                assertEquals(acknowledgement.bodyHash, await hashPlanBody(committedBody));
+                assertEquals(acknowledgement.revision, committedRevision);
+                assertEquals(
+                    (await save("# Must conflict\n", acknowledgement.revision, acknowledgement.bodyHash)).status,
+                    409,
+                );
+                assertEquals(await readFile(checkoutPath, "utf8"), interveningMarkdown);
+            }
+        } finally {
+            await app.close();
+        }
+    } finally {
+        store.close();
+        await fixture.cleanup();
+    }
+});
+
 test("owner requests retain admitted document identity and reject stale saves without changing metadata", async () => {
     const { packageFixture, create, read } = await import("../../shared/testing/plan-package-fixture.ts");
     const { withPlanAccess, selectPlanAccess } = await import("../../plan-store/index.ts");
@@ -420,10 +537,24 @@ test("owner requests retain admitted document identity and reject stale saves wi
         const initialResponse = await get();
         equal(initialResponse.status, 200);
         const initial = await initialResponse.json();
-        const save = (body, revision) =>
-            handler(new Request(url, { method: "POST", headers, body: JSON.stringify({ body, revision }) }));
+        const save = (body: string, revision: string, expectedBodyHash?: string) =>
+            handler(
+                new Request(url, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({ body, revision, expectedBodyHash }),
+                }),
+            );
+        const staleHash = await save("# Stale hash\n", initial.revision, "stale-hash");
+        equal(staleHash.status, 409, await staleHash.clone().text());
+        equal((await (await get()).json()).body, initial.body);
         const saved = await save("# Edited in another tab\n", initial.revision);
         equal(saved.status, 200, await saved.clone().text());
+        const savedDocument = await saved.json();
+        assert(savedDocument.revision !== initial.revision);
+        assert(savedDocument.bodyHash !== initial.bodyHash);
+        const matched = await save(savedDocument.body, savedDocument.revision, savedDocument.bodyHash);
+        equal(matched.status, 200, await matched.clone().text());
         const stale = await save("# Stale local draft\n", initial.revision);
         equal(stale.status, 409, await stale.clone().text());
         equal((await (await get()).json()).body, "# Edited in another tab\n");

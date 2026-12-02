@@ -1,15 +1,35 @@
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
 import { readPlanRecordingContinuation } from "./continuation.ts";
 import { readPlanDocumentLink, readPlanDocuments, savePlanDocument } from "./documents.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
 import { findPlanById, findPlanEvidenceById, listPlanResources, readPlanResourceCatalog } from "./queries.ts";
-import { assertReadablePlanResource, loadPlanDetail } from "./resources.ts";
+import { assertReadablePlanResource, loadPlanDetail, readLocalPlanEditor } from "./resources.ts";
+import { editBoundLocalPlanBody, requirePlanId } from "./project-plans.ts";
 
 interface RegisteredDocumentEdit {
     expectedRevision: string;
+    expectedBodyHash?: string;
     body: string;
+}
+
+async function readRegisteredDocument(planId: string, name: string) {
+    const owner = currentPackageProject();
+    if (owner && name === "context.md") {
+        return (await readLocalPlanEditor(owner, requirePlanId(planId), { activeOnly: false })).document;
+    }
+    return await readPlanDocuments(planId, name);
+}
+
+async function saveRegisteredDocument(planId: string, name: string, edit: RegisteredDocumentEdit) {
+    const owner = currentPackageProject();
+    if (owner && name === "context.md") {
+        const id = requirePlanId(planId);
+        return (await editBoundLocalPlanBody(owner, id, edit, edit.expectedBodyHash)).document;
+    }
+    return await savePlanDocument(planId, name, edit.expectedRevision, edit.body);
 }
 
 /** Core's registered document operations for consumers that need richer Plan evidence. */
@@ -38,10 +58,11 @@ export function openRegisteredPlanDocuments(reference: string, registry: Project
                 }),
                 "read",
             ),
-        document: (planId: string, name: string) => run(() => readPlanDocuments(planId, name), "read"),
-        documentLink: (planId: string, target: string) => run(() => readPlanDocumentLink(planId, target), "read"),
+        document: (planId: string, name: string) => run(() => readRegisteredDocument(planId, name), "read"),
+        documentLink: (planId: string, target: string) =>
+            run(() => readPlanDocumentLink(planId, target, "editor"), "read"),
         saveDocument: (planId: string, name: string, edit: RegisteredDocumentEdit) =>
-            run(() => savePlanDocument(planId, name, edit.expectedRevision, edit.body)),
+            run(() => saveRegisteredDocument(planId, name, edit)),
         recordingContinuation: (planId: string) => run((cwd) => readPlanRecordingContinuation(cwd, planId), "read"),
         workflowContinuation: (planId: string) =>
             run(async (cwd) => {

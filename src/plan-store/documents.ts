@@ -1,6 +1,7 @@
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projectPlanDocuments, type PlanDocumentView } from "@runwield/plans/project-plan-documents";
+import { isPlanId } from "@runwield/plans/format";
 import {
     assertSharedPlanWriteAllowed,
     isSharedPlanLocked,
@@ -36,11 +37,21 @@ export async function savePlanDocument(
     return await projectPlanDocuments.forOwner(owner).savePlanDocument(planId, name, revision, body, options);
 }
 
-export async function readPlanDocumentLink(planId: string, target: string): Promise<PlanDocumentView | null> {
+export async function readPlanDocumentLink(
+    planId: string,
+    target: string,
+    context: "package" | "editor" = "package",
+): Promise<PlanDocumentView | null> {
     const owner = currentPackageProject();
     if (!owner) return null;
     const link = await projectPlanDocuments.forOwner(owner).resolvePlanDocumentLink(planId, target);
-    return link ? await readPlanDocuments(link.planId, link.resource) : null;
+    if (!link) return null;
+    if (context === "editor" && link.resource === "context.md") {
+        if (!isPlanId(link.planId)) throw new Error("Linked Plan is missing its durable ID.");
+        const { readLocalPlanEditor } = await import("./resources.ts");
+        return (await readLocalPlanEditor(owner, link.planId, { activeOnly: false })).document;
+    }
+    return await readPlanDocuments(link.planId, link.resource);
 }
 
 export interface PlanDocumentIdentity {

@@ -242,7 +242,9 @@ async function observeLocalCatalogPlan(planId: PlanId, expectedRevision: string,
     const { selected: plan, retained } = await projectPlanFiles.forOwner(owner).selectLifecycleSource(planId);
     const activeArchive = Boolean(plan.metadata.archive && !plan.metadata.archive.restoredAt);
     if (activeArchive !== archived) throw new PlanNotFoundError(planId);
-    checkRevision(expectedRevision, retained?.revision ?? packageWorkflowRevision(plan));
+    // Workflow observations still carry the legacy document byte revision.
+    if (expectedRevision !== retained?.revision)
+        checkRevision(expectedRevision, retained?.projectRevision ?? packageWorkflowRevision(plan));
     return { owner, name: plan.metadata.name, retained };
 }
 
@@ -300,15 +302,18 @@ function projectPlanLifecycle(
                     ...request,
                     details: basicEventDetails(request.details),
                 });
-            const { name } = await observeLocalCatalogPlan(planId, request.expectedRevision);
-            return await recordProjectPlanEvent({
+            const { owner, name, retained } = await observeLocalCatalogPlan(planId, request.expectedRevision);
+            const committed = await recordProjectPlanEvent({
                 cwd,
                 planName: name,
                 expectedPlanId: planId,
                 event: request.event,
-                expectedRevision: request.expectedRevision,
+                expectedRevision: retained?.revision ?? request.expectedRevision,
                 details: basicEventDetails(request.details),
             });
+            if (!retained) return committed;
+            const { revision } = await projectPlanFiles.forOwner(owner).read(planId);
+            return { ...committed, revision };
         });
     }
     return {

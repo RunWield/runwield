@@ -1,13 +1,35 @@
 import { projects, type ProjectIdentity } from "@runwield/projects";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
+
+interface RetainedOriginalDocument {
+    planId: string;
+    path: string;
+}
+
+interface RetainedCheckoutScope {
+    identity: ProjectIdentity;
+    originalDocument?: RetainedOriginalDocument;
+}
 
 /** Checkout parsing is reserved for explicit import and the retained original execution owner. */
-const sources = new AsyncLocalStorage<ProjectIdentity>();
+const sources = new AsyncLocalStorage<RetainedCheckoutScope>();
 export function currentRetainedCheckoutSource(): ProjectIdentity | undefined {
-    return sources.getStore();
+    return sources.getStore()?.identity;
+}
+export function isRetainedOriginalDocument(path: string, planId: string | undefined): boolean {
+    const original = sources.getStore()?.originalDocument;
+    if (!original || planId !== original.planId) return false;
+    if (resolve(path) === resolve(original.path)) return true;
+    try {
+        return realpathSync(path) === realpathSync(original.path);
+    } catch {
+        return false;
+    }
 }
 export function validatedRetainedCheckoutSource(cwd: string): ProjectIdentity | undefined {
-    const source = sources.getStore();
+    const source = currentRetainedCheckoutSource();
     if (!source) return undefined;
     const inspected = projects.checkout.inspect(cwd);
     if (
@@ -22,8 +44,12 @@ export function validatedRetainedCheckoutSource(cwd: string): ProjectIdentity | 
 export function hasRetainedCheckoutSource(cwd: string): boolean {
     return Boolean(validatedRetainedCheckoutSource(cwd));
 }
-export function withRetainedCheckoutSource<T>(identity: ProjectIdentity, read: () => Promise<T>): Promise<T> {
-    return sources.run(identity, read);
+export function withRetainedCheckoutSource<T>(
+    identity: ProjectIdentity,
+    read: () => Promise<T>,
+    originalDocument?: RetainedOriginalDocument,
+): Promise<T> {
+    return sources.run({ identity, originalDocument }, read);
 }
 
 export function withoutRetainedCheckoutSource<T>(run: () => Promise<T>): Promise<T> {

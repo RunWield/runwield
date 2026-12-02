@@ -70,6 +70,7 @@ export interface PackageReadSelection {
 }
 
 interface PackagePlanText extends PlanTextLoaded {
+    projectRevision?: string;
     readAvailability?: ProjectPlanReadAvailability;
     pendingControllerRepairs?: PendingControllerRepair[];
 }
@@ -300,6 +301,7 @@ type PlanDocumentFields = Pick<
     "name" | "relativePath" | "body" | "revision" | "readAvailability"
 > & {
     attrs: PlanFrontMatter;
+    projectRevision?: string;
 };
 
 interface PlanCatalogResource extends PlanDocumentFields {
@@ -329,7 +331,7 @@ export function projectPlanDocumentFields(resource: PlanDocumentFields): Omit<Pr
         relativePath: resource.relativePath,
         attrs,
         body: resource.body,
-        revision: resource.revision,
+        revision: resource.projectRevision ?? resource.revision,
         readAvailability: resource.readAvailability,
     };
 }
@@ -440,11 +442,12 @@ function forOwner(identity: ProjectStoreIdentity) {
         selection?: PackageReadSelection,
         { activeOnly = false, requireSettledRelations = false }: PackageGenerationOptions = {},
     ) {
-        const { selected, retained } = await selectWorkflowRead(identity, target, selection, activeOnly);
+        const { selected, retained, editTarget } = await selectWorkflowRead(identity, target, selection, activeOnly);
         if (activeOnly && isArchived(selected)) throw new PlanNotFoundError(selected.metadata.planId);
         return {
             selected,
             retained,
+            editTarget,
             loaded: retained ?? (await projectPackage(identity, selected, requireSettledRelations)),
         };
     }
@@ -512,6 +515,11 @@ function forOwner(identity: ProjectStoreIdentity) {
     async function readResource(target: PackagePlanTarget, selection?: PackageReadSelection, activeOnly = false) {
         const { selected, loaded } = await readGeneration(target, selection, { activeOnly });
         return resourceFields(loaded, selected.metadata);
+    }
+
+    async function readEditorResource(planId: PlanId, activeOnly = true) {
+        const { selected, retained, loaded, editTarget } = await readGeneration({ planId }, undefined, { activeOnly });
+        return { selected, retained, editTarget, resource: resourceFields(loaded, selected.metadata) };
     }
 
     async function readActiveWorkflowByName(name: string) {
@@ -601,8 +609,10 @@ function forOwner(identity: ProjectStoreIdentity) {
                 planId,
             };
         },
+        readEditorResource,
         async read(planId: PlanId): Promise<ProjectPlanDocument> {
-            return { ...projectPlanDocumentFields(await readResource({ planId }, undefined, true)), planId };
+            const { resource } = await readEditorResource(planId);
+            return { ...projectPlanDocumentFields(resource), planId };
         },
         readResource,
         readActiveWorkflowByName,

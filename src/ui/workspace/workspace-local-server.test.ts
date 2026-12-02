@@ -8,7 +8,7 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { test } from "node:test";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
@@ -27,7 +27,13 @@ import { PlanDetail } from "./components/PlanDetail.tsx";
 import { createWorkspaceApp } from "./server.ts";
 import { createWorkRecordMnemotecaFixture } from "../../shared/work-records/test-fixtures/mnemoteca-port.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { withRetainedPlanReadFixture } from "../../shared/testing/retained-plan-fixture.ts";
+import {
+    importUnfinishedPlanFixture,
+    withRetainedPlanReadFixture,
+} from "../../shared/testing/retained-plan-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
+
+const importedPlanRepo = defineCommittedGitFixture({ "README.md": "Imported Plan repository\n" });
 
 test("local Workspace catalogs browse retained Plans and keep fresh checkouts empty", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "workspace-local-catalog-"));
@@ -467,6 +473,70 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
         assertEquals(epicRejected.status, 200);
         assertEquals((await loadPlan(cwd, "epic"))?.markdown, "# Edited Epic\n");
         assertEquals((await loadPlan(cwd, "epic"))?.attrs.status, "draft");
+    } finally {
+        await fsRm(cwd, { recursive: true });
+    }
+});
+
+test("Workspace opens and saves an unfinished imported Plan in the original checkout", async () => {
+    const cwd = await importedPlanRepo.checkout();
+    try {
+        const { planId, checkoutPath, packagePath } = await importUnfinishedPlanFixture(cwd, "legacy");
+        const packageBodyPath = packagePath.replace(/plan\.wld\.json$/, "context.md");
+        const packageBefore = await Promise.all([fsReadFile(packagePath, "utf8"), fsReadFile(packageBodyPath, "utf8")]);
+        const original = await fsReadFile(checkoutPath, "utf8");
+        const handler = createWorkspaceApp({
+            cwd,
+            token: "secret",
+            mnemotecaPort: createWorkRecordMnemotecaFixture(),
+        }).handler();
+        const url = `http://localhost/api/plans/${planId}`;
+        const headers = { [PLAN_UI_TOKEN_HEADER]: "secret", "content-type": "application/json" };
+        const load = async () => {
+            const response = await handler(new Request(url, { headers }));
+            assertEquals(response.status, 200, await response.clone().text());
+            const payload: { plan: Awaited<ReturnType<typeof loadWorkspaceDetail>> } = await response.json();
+            return payload.plan;
+        };
+        const save = (body: string, observed: Awaited<ReturnType<typeof loadWorkspaceDetail>>) =>
+            handler(
+                new Request(`${url}/body`, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({
+                        body,
+                        expectedRevision: observed.revision,
+                        expectedBodyHash: observed.bodyHash,
+                    }),
+                }),
+            );
+        const loaded = await load();
+        assertStringIncludes(loaded.body, "Use the retained checkout requirements.");
+        assertEquals(loaded.capabilities.bodyEditing, true);
+
+        const body = "# Browser edit\n";
+        const saved = await save(body, loaded);
+        assertEquals(saved.status, 200, await saved.clone().text());
+        const updated = await load();
+        assertEquals(updated.body, body);
+        assertEquals(updated.status, loaded.status);
+        assertEquals(await fsReadFile(checkoutPath, "utf8"), original.replace(loaded.body, body));
+        assertEquals((await save("# Stale browser edit\n", loaded)).status, 409);
+
+        const worktree = dirname(dirname(dirname(checkoutPath)));
+        await git(worktree, ["add", "docs/plans/legacy.md"]);
+        await git(worktree, ["commit", "-m", "Save retained Plan in Git"]);
+        await git(cwd, ["worktree", "remove", worktree]);
+        const snapshot = await load();
+        assertEquals(snapshot.body, body);
+        assertEquals(snapshot.capabilities.bodyEditing, false);
+        const snapshotWrite = await save("# Replacement\n", snapshot);
+        assertEquals(snapshotWrite.status, 409, await snapshotWrite.clone().text());
+        assertEquals((await load()).body, body);
+        assertEquals(
+            await Promise.all([fsReadFile(packagePath, "utf8"), fsReadFile(packageBodyPath, "utf8")]),
+            packageBefore,
+        );
     } finally {
         await fsRm(cwd, { recursive: true });
     }

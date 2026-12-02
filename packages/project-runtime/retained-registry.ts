@@ -1,4 +1,4 @@
-/** Passive compatibility readers for retained registries. */
+/** Inspect retained worktree registries and serialize changes with the registry writer. */
 export {
     describeRegistryAmbiguity,
     getWorktreeRegistryPath,
@@ -7,4 +7,5 @@ export {
     findById,
     findByPlanIds,
     readPlanActionWorktreeEvidence,
+    withWorktreeRegistryMutation,
 } from "./registry-driver.ts";

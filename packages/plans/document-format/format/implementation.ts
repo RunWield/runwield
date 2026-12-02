@@ -8,7 +8,7 @@ import type {
 import { toolRegistry } from "@runwield/tools";
 import { normalizePlanId, type PlanId } from "@runwield/plan-storage-format";
 import { isPlannedChangeClassification, normalizeStoredPlanClassification, PLANS_DIR_NAME } from "../classification.ts";
-import { extractYaml, test as hasFrontMatter } from "@runwield/parsing/front-matter";
+import { extractYaml, splitYamlFrontMatter, test as hasFrontMatter } from "@runwield/parsing/front-matter";
 import { normalizeTicketReferences } from "./ticket-references.ts";
 import { normalizePlanDeviations } from "./plan-deviations.ts";
 import { COLLABORATION_FRONT_MATTER_KEYS, normalizeCollaborationFrontMatter } from "./collaboration.ts";
@@ -1092,28 +1092,9 @@ export interface SplitPlanBody {
  * @returns {SplitPlanBody}
  */
 export function splitPlanMarkdownBody(markdown: string): SplitPlanBody {
-    if (!markdown.startsWith("---\n") && !markdown.startsWith("---\r\n")) {
-        throw new Error("Plan body editing requires a valid leading front matter block.");
-    }
-
-    let lineStart = markdown.startsWith("---\r\n") ? 5 : 4;
-    while (lineStart <= markdown.length) {
-        const nextLf = markdown.indexOf("\n", lineStart);
-        const lineEnd = nextLf === -1 ? markdown.length : nextLf;
-        const rawLine = markdown.slice(lineStart, lineEnd);
-        const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-        if (line === "---") {
-            const bodyStart = nextLf === -1 ? markdown.length : nextLf + 1;
-            return {
-                frontMatterBlock: markdown.slice(0, bodyStart),
-                body: markdown.slice(bodyStart),
-            };
-        }
-        if (nextLf === -1) break;
-        lineStart = nextLf + 1;
-    }
-
-    throw new Error("Plan body editing requires a closed leading front matter block.");
+    const split = splitYamlFrontMatter(markdown);
+    if (!split) throw new Error("Plan body editing requires a valid leading front matter block.");
+    return split;
 }
 
 /**
@@ -1200,7 +1181,7 @@ export function mergeFrontMatterText(markdown: string, overrides: Partial<PlanFr
     }
 
     const overrideLines = formatFrontMatterOverrideLines(overrides);
-    const mergedLines = ["---", ...innerLines, ...overrideLines, "---"];
+    const mergedLines = [lines[0], ...innerLines, ...overrideLines, lines[closingIndex]];
     const frontMatterTerminator = frontMatterBlock.endsWith("\r\n")
         ? "\r\n"
         : frontMatterBlock.endsWith("\n")

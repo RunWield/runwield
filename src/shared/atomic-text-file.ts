@@ -1,3 +1,5 @@
+import { lstatSync, renameSync } from "node:fs";
+import type { ContainedFileSnapshot } from "@runwield/resources/fs";
 import fs, { open as fsOpen, mkdir as fsMkdir, rm as fsRm, link as fsLink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { recoverWindowsRename } from "./native-file-replace-windows.ts";
@@ -16,26 +18,48 @@ export async function syncDirectory(path: string) {
     }
 }
 
-/**
- * @param {string} path
- * @param {string} content
- */
-export async function atomicWriteTextFile(path: string, content: string) {
-    await fsMkdir(dirname(path), { recursive: true });
-    const tmp = join(dirname(path), `.${basename(path)}.${crypto.randomUUID()}.tmp`);
+function assertReplacementTarget(path: string, parent: string, expected: ContainedFileSnapshot) {
+    const directory = lstatSync(parent, { bigint: true, throwIfNoEntry: false });
+    const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (
+        !directory?.isDirectory() ||
+        directory.dev !== expected.parent.dev ||
+        directory.ino !== expected.parent.ino ||
+        directory.birthtimeNs !== expected.parent.birthtimeNs ||
+        !file?.isFile() ||
+        file.dev !== expected.file.dev ||
+        file.ino !== expected.file.ino ||
+        file.ctimeNs !== expected.file.ctimeNs ||
+        file.mtimeNs !== expected.file.mtimeNs ||
+        file.size !== expected.file.size
+    )
+        throw new Error("The original Plan document or its directory changed before saving.");
+}
+
+/** Write atomically, requiring the observed file and directory when replacing a contained document. */
+export async function atomicWriteTextFile(path: string, content: string, expected?: ContainedFileSnapshot) {
+    const parent = dirname(path);
+    if (expected) assertReplacementTarget(path, parent, expected);
+    else await fsMkdir(parent, { recursive: true });
+    const tmp = join(parent, `.${basename(path)}.${crypto.randomUUID()}.tmp`);
     let file;
     try {
         file = await fsOpen(tmp, "wx");
+        if (expected) assertReplacementTarget(path, parent, expected);
         await file.writeFile(content);
         await file.sync();
         await file.close();
         file = undefined;
+        // Check again after staging and commit without yielding to another local task.
+        if (expected) assertReplacementTarget(path, parent, expected);
         try {
-            await fs.rename(tmp, path);
+            if (expected) renameSync(tmp, path);
+            else await fs.rename(tmp, path);
         } catch (error) {
+            if (expected) assertReplacementTarget(path, parent, expected);
             if (!(error instanceof Error && recoverWindowsRename(error, tmp, path))) throw error;
         }
-        await syncDirectory(dirname(path));
+        await syncDirectory(parent);
     } catch (error) {
         if (file) await file.close();
         await fsRm(tmp).catch(() => {});

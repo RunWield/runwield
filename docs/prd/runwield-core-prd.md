@@ -1013,6 +1013,17 @@ document. If ownership conflicts, the read reports the conflict and preserves bo
 readable by ID. After settlement, the same ID reads the canonical document. These reads leave files and Git refs
 untouched.
 
+**Editing an imported Plan during a run.** In local and manual-SSH use, the Project editor can save the body in the
+verified original checkout. RunWield checks the observed revision, including the source it came from, before saving
+and checks any body hash supplied to the Project store or registered document API. The checkout editor supplies both
+its displayed revision and body hash. The edit preserves lifecycle metadata and the imported package. A local Git
+snapshot is read-only.
+
+**Acceptance.** Open an unfinished imported Plan in the Project editor and save a body change. The resumed workflow
+sees the new text in the original checkout. If two saves use the same revision, the first change makes the other
+revision stale. If the checkout or branch no longer matches the original, the save fails. If the checkout disappears,
+the verified snapshot remains readable. Save attempts neither recreate the checkout nor change Git refs or the package.
+
 **Acceptance: Recover a missing checkout at its registered location.** When a workflow resumes and Git still records
 the physical checkout location, RunWield can rebuild the checkout from verified Git evidence if the saved path still
 identifies that location. This includes paths through an alias. If a parent now redirects the saved path elsewhere,

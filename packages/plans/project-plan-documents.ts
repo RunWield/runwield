@@ -19,10 +19,11 @@ import {
     packageDocumentContent,
     packageWorkflowRevision,
     savePlanPackageDocument,
+    type LoadedPlanPackage,
     type PlanPackageBatchWrite,
 } from "./package-storage.ts";
 import { projectPlanDocumentFields, projectPlanFiles, type PackageReadSelection } from "./project-plan-files.ts";
-import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";
+import { StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";
 import type { EditProjectPlanBody, ProjectPlanDocument } from "./store.ts";
 
 export interface PlanDocumentView {
@@ -53,6 +54,23 @@ interface WritePlanMarkdown {
     path: string;
     markdown: string;
     expectedRevision?: string;
+}
+
+function documentView(
+    plan: LoadedPlanPackage,
+    resource: string,
+    content: Pick<PlanDocumentView, "body" | "revision">,
+    writable: boolean,
+): PlanDocumentView {
+    return {
+        ...content,
+        planId: plan.metadata.planId,
+        planName: plan.metadata.name,
+        resource,
+        metadataRevision: plan.metadata.revision,
+        writable,
+        documents: plan.documents.map(({ name, role }) => ({ name, role })),
+    };
 }
 
 /** Canonical document operations for an admitted personal Project owner. */
@@ -89,18 +107,9 @@ function forOwner(owner: ProjectStoreIdentity) {
         const content = packageDocumentContent(plan, name);
         if (!content) throw new Error("Plan document not found.");
         const controller = await files.readController(plan);
-        return {
-            planId: plan.metadata.planId,
-            planName: plan.metadata.name,
-            resource: name,
-            revision: content.revision,
-            metadataRevision: plan.metadata.revision,
-            body: content.body,
-            writable:
-                (!plan.metadata.archive || Boolean(plan.metadata.archive.restoredAt)) &&
-                !isSharedPlanLocked(controller),
-            documents: plan.documents.map((entry) => ({ name: entry.name, role: entry.role })),
-        };
+        const writable =
+            (!plan.metadata.archive || Boolean(plan.metadata.archive.restoredAt)) && !isSharedPlanLocked(controller);
+        return documentView(plan, name, { body: content.body, revision: content.revision }, writable);
     }
 
     /** Validate all selected generations before publishing prose and review state together. */
@@ -162,79 +171,88 @@ function forOwner(owner: ProjectStoreIdentity) {
             if (currentRevision !== revision) throw new StalePlanWriteError(revision, currentRevision);
             if (plan.metadata.archive && !plan.metadata.archive.restoredAt)
                 throw new Error("This Plan package is archived.");
-            assertSharedPlanWriteAllowed(await files.readController(plan), options);
+            const controller = await files.readController(plan);
+            assertSharedPlanWriteAllowed(controller, options);
+            const writable = !isSharedPlanLocked(controller);
             const previous = isEpicArtifactName(document.name)
                 ? decodePackageMarkdown(document.bytes)
                 : new TextDecoder().decode(document.bytes);
-            if (previous !== body) {
-                const changed = await files.prepareReviewInvalidation(plan, {
-                    kind: "edit",
-                    documents: [{ previous, next: body }],
-                });
-                if (changed) {
-                    const documents = packageDocumentText(plan.documents);
-                    await commitPlanPackageBatch(owner, [
-                        {
-                            before: { metadata: plan.metadata, documents },
-                            metadata: { ...plan.metadata, ...changed, revision: plan.metadata.revision + 1 },
-                            documents: { ...documents, [document.name]: body },
-                        },
-                    ]);
-                } else {
-                    await savePlanPackageDocument(owner, planId, document.name, document.hash, body);
-                }
+            if (previous === body) return documentView(plan, name, { body, revision }, writable);
+            const changed = await files.prepareReviewInvalidation(plan, {
+                kind: "edit",
+                documents: [{ previous, next: body }],
+            });
+            if (!changed) {
+                const saved = await savePlanPackageDocument(owner, planId, document.name, document.hash, body);
+                const presentedBody = isEpicArtifactName(document.name)
+                    ? saved.body
+                    : saved.body.replace(/^\ufeff/, "");
+                return documentView(plan, name, { body: presentedBody, revision: saved.revision }, writable);
             }
-            return await readPlanDocuments(planId, name);
+            const metadata = { ...plan.metadata, ...changed, revision: plan.metadata.revision + 1 };
+            const documents = packageDocumentText(plan.documents);
+            await commitPlanPackageBatch(owner, [
+                {
+                    before: { metadata: plan.metadata, documents },
+                    metadata,
+                    documents: { ...documents, [document.name]: body },
+                },
+            ]);
+            const hash = await hashPlanBody(body);
+            const bytes = new TextEncoder().encode(body);
+            const committed = {
+                ...plan,
+                metadata,
+                documents: plan.documents.map((entry) => (entry === document ? { ...entry, bytes, hash } : entry)),
+            };
+            const content = packageDocumentContent(committed, name)!;
+            return documentView(committed, name, { body: content.body, revision: content.revision }, writable);
         });
     }
 
-    async function saveBody(planId: string, input: SavePlanBodyById, retainedMarkdownHash?: string) {
+    async function saveBody(planId: string, input: SavePlanBodyById) {
         return await files.withFamilyLocks([{ planId }], async () => {
             const { retained, loaded, canonicalRevision } = await files.readDocumentWriteSource({ planId });
             assertSharedPlanWriteAllowed(loaded.attrs, input);
             if (input.expectedRevision !== loaded.revision)
                 throw new StalePlanWriteError(input.expectedRevision || "required", loaded.revision);
             const actual = await hashPlanBody(loaded.body);
-            const expected = retained ? (retainedMarkdownHash ?? input.expectedBodyHash) : input.expectedBodyHash;
-            if (actual !== expected) throw new StalePlanBodyError(expected, actual);
+            if (actual !== input.expectedBodyHash) throw new StalePlanBodyError(input.expectedBodyHash, actual);
             if (retained) throw new StalePlanWriteError(loaded.revision, canonicalRevision);
-            await savePlanDocument(planId, "context.md", loaded.revision, input.body, input);
-            return { ...(await files.readResource({ planId })), bodyHash: await hashPlanBody(input.body) };
+            const document = await savePlanDocument(planId, "context.md", loaded.revision, input.body, input);
+            const resource = await files.readResource({ planId });
+            const bodyHash = await hashPlanBody(document.body);
+            return {
+                resource: {
+                    ...resource,
+                    body: document.body,
+                    markdown: document.body,
+                    revision: document.revision,
+                    bodyHash,
+                },
+                document: { ...document, bodyHash },
+            };
         });
     }
 
     /** Match the caller's observed workflow revision and body hash before writing canonical prose. */
-    function saveBodyById(planId: string, input: SavePlanBodyById) {
-        return saveBody(planId, input);
+    async function saveBodyById(planId: string, input: SavePlanBodyById) {
+        return (await saveBody(planId, input)).resource;
     }
 
-    /** The store edits active Plans and returns only public document fields. */
+    /** Return both public views of the committed edit while the Plan is locked. */
     async function editBody(
         planId: PlanId,
         input: EditProjectPlanBody,
         observed?: Pick<SavePlanBodyById, "expectedBodyHash">,
-    ): Promise<ProjectPlanDocument> {
-        const active = await files.read(planId);
-        if (observed) {
-            if (input.expectedRevision !== active.revision)
-                throw new StalePlanWriteError(input.expectedRevision, active.revision);
-            const actual = await hashPlanBody(active.body);
-            if (actual !== observed.expectedBodyHash) throw new StalePlanBodyError(observed.expectedBodyHash, actual);
-        }
-        // Keep the editor's catalog observation, including read failures from retained projections.
-        const { resources } = await files.readResourceCatalog();
-        const current = resources.find((resource) => resource.planId === planId);
-        if (!current) throw new PlanNotFoundError(planId);
+    ) {
+        const current = await files.read(planId);
         if (input.expectedRevision !== current.revision)
             throw new StalePlanWriteError(input.expectedRevision, current.revision);
-        const markdownHash = await hashPlanBody(current.markdown);
-        // A retained projection can include front matter in the catalog Markdown and omit it from the displayed body.
-        const saved = await saveBody(
-            planId,
-            { ...input, expectedBodyHash: observed?.expectedBodyHash ?? markdownHash },
-            markdownHash,
-        );
-        return { ...projectPlanDocumentFields(saved), planId };
+        const expectedBodyHash = observed?.expectedBodyHash ?? (await hashPlanBody(current.body));
+        const saved = await saveBody(planId, { ...input, expectedBodyHash });
+        const plan: ProjectPlanDocument = { ...projectPlanDocumentFields(saved.resource), planId };
+        return { plan, document: saved.document };
     }
 
     /** A path supplied by an editor must still identify the selected canonical document. */
