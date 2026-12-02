@@ -1,4 +1,4 @@
-import { StalePlanWriteError } from "@runwield/plans/store";
+import { StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
 import { join } from "node:path";
 import { mergeFrontMatterText } from "@runwield/plans/format";
 import {
@@ -130,7 +130,6 @@ export async function savePlanBodyById(
     if (!managedPlanStoreActive()) return await (await import("../plan-store.ts")).savePlanBodyById(...args);
     const [cwd, planId, body, expectedBodyHash, options = {}] = args;
     const current = await loadPlanBodyById(cwd, planId);
-    const { StalePlanBodyError } = await import("../plan-store.ts");
     if (current.bodyHash !== expectedBodyHash) throw new StalePlanBodyError(expectedBodyHash, current.bodyHash);
     if (options.expectedRevision !== current.revision)
         throw new StalePlanWriteError(options.expectedRevision || "required", current.revision);

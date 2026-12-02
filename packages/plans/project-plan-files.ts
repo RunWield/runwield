@@ -442,7 +442,11 @@ function forOwner(identity: ProjectStoreIdentity) {
     ) {
         const { selected, retained } = await selectWorkflowRead(identity, target, selection, activeOnly);
         if (activeOnly && isArchived(selected)) throw new PlanNotFoundError(selected.metadata.planId);
-        return { selected, loaded: retained ?? (await projectPackage(identity, selected, requireSettledRelations)) };
+        return {
+            selected,
+            retained,
+            loaded: retained ?? (await projectPackage(identity, selected, requireSettledRelations)),
+        };
     }
 
     /** Check and retain the package inputs owned by the lifecycle event. */
@@ -508,6 +512,14 @@ function forOwner(identity: ProjectStoreIdentity) {
     async function readResource(target: PackagePlanTarget, selection?: PackageReadSelection, activeOnly = false) {
         const { selected, loaded } = await readGeneration(target, selection, { activeOnly });
         return resourceFields(loaded, selected.metadata);
+    }
+
+    async function readActiveWorkflowByName(name: string) {
+        const plan = await readPlanPackage(identity, { name });
+        if (plan.kind === "missing" || (plan.kind === "loaded" && isArchived(plan)))
+            return { kind: "not_found" as const, path: plan.path };
+        if (plan.kind !== "loaded") throw new Error(plan.message);
+        return (await readGeneration({ planId: plan.metadata.planId })).loaded;
     }
 
     async function readResourceCatalog() {
@@ -593,11 +605,22 @@ function forOwner(identity: ProjectStoreIdentity) {
             return { ...projectPlanDocumentFields(await readResource({ planId }, undefined, true)), planId };
         },
         readResource,
+        readActiveWorkflowByName,
+        async readDocumentWriteSource(target: PackagePlanTarget, selection?: PackageReadSelection) {
+            const { selected, retained, loaded } = await readGeneration(target, selection);
+            return {
+                loaded,
+                planId: selected.metadata.planId,
+                canonicalRevision: retained ? packageWorkflowRevision(selected) : loaded.revision,
+                retained: Boolean(retained),
+            };
+        },
         async readWorkflow(target: PackagePlanTarget, selection?: PackageReadSelection): Promise<PackagePlanText> {
             return (await readGeneration(target, selection)).loaded;
         },
-        readWorkflowGeneration(target: PackagePlanTarget, selection?: PackageReadSelection) {
-            return readGeneration(target, selection, { requireSettledRelations: true });
+        async readWorkflowGeneration(target: PackagePlanTarget, selection?: PackageReadSelection) {
+            const { selected, loaded } = await readGeneration(target, selection, { requireSettledRelations: true });
+            return { selected, loaded };
         },
         select,
         selectLifecycleSource(planId: PlanId) {

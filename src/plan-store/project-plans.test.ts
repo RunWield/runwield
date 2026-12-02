@@ -1,3 +1,4 @@
+import { plans } from "@runwield/plans";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { lstat, mkdir, unlink } from "node:fs/promises";
@@ -8,12 +9,13 @@ import {
     planDocumentsForCheckout,
     preparePlanReviewVersion,
     readPlanDocuments,
+    savePlanProse,
     withLocalPlanWorkflow,
     withPlanSubmission,
     type PlanSubmissionDocument,
     selectPlanAccess,
 } from "./index.ts";
-import { deepEqual, equal, match, notEqual, rejects } from "node:assert/strict";
+import { deepEqual, equal, match, notEqual, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import { create, packageFixture } from "../shared/testing/plan-package-fixture.ts";
 import { recordPlanEvent, seedPlan } from "../shared/testing/plan-state-fixture.ts";
@@ -256,6 +258,33 @@ test("a checkout reader and picker keep the Project that admitted the Plan", asy
             () => selectPlanAccess(second.root, saved.name, saved.planId, owner.projectId),
             /another Project/,
         );
+    } finally {
+        await Promise.all([first.cleanup(), second.cleanup()]);
+    }
+});
+
+test("a prose save rechecks its checkout when another Project has the same Plan", async () => {
+    const first = await packageFixture();
+    const second = await packageFixture();
+    try {
+        const planId = plans.identity.parse("shared-plan-id");
+        ok(planId);
+        const name = "proposal";
+        await Promise.all([first, second].map(({ identity }) => create(identity, { planId, name })));
+        const owner = openPlanStoreForCheckout(first.root)!;
+        const other = openPlanStoreForCheckout(second.root)!;
+        notEqual(owner.projectId, other.projectId);
+        const readBoth = () => Promise.all([owner.read(planId), other.read(planId)]);
+        const before = await readBoth();
+        equal(before[0].revision, before[1].revision);
+
+        await owner.withWorkflow(planId, name, async () => {
+            await rejects(
+                savePlanProse(second.root, name, "# Wrong Project\n", before[1].revision),
+                /different Project/,
+            );
+        });
+        deepEqual(await readBoth(), before);
     } finally {
         await Promise.all([first.cleanup(), second.cleanup()]);
     }

@@ -3,7 +3,7 @@ import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
-import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
+import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
 import { type PlanFrontMatter, type PlanFrontMatterInput, type PlanFrontMatterWithCustomFields } from "@runwield/plans";
 
@@ -351,7 +351,6 @@ import {
     commitPulledPlanPackage,
     listPlanPackages,
     listPlanPackageHeaders,
-    readPlanPackage,
     savePlanPackageDocument,
 } from "@runwield/plans/package-storage";
 
@@ -890,16 +889,7 @@ async function loadPlanStrictInProject(
     planName: string,
 ): Promise<Awaited<ReturnType<typeof loadPlanFileStrict>>> {
     const project = currentPackageProject();
-    if (project) {
-        const plan = await readPlanPackage(project, { name: planName });
-        if (
-            plan.kind === "missing" ||
-            (plan.kind === "loaded" && plan.metadata.archive && !plan.metadata.archive.restoredAt)
-        )
-            return missingHomePlan(plan.path);
-        if (plan.kind !== "loaded") throw new Error(plan.message);
-        return await loadPackageWorkflowPlan({ planId: plan.metadata.planId });
-    }
+    if (project) return await projectPlanFiles.forOwner(project).readActiveWorkflowByName(planName);
     const { name, filePath } = getStoredPlanLocation(cwd, planName);
     if (isEpicArtifactPlanName(name)) return { kind: "not_found", path: filePath };
     return await loadPlanFileStrict(filePath);
@@ -924,16 +914,7 @@ export async function inspectPlanStrict(cwd: string, planName: string) {
  */
 async function inspectPlanStrictInProject(cwd: string, planName: string) {
     const project = currentPackageProject();
-    if (project) {
-        const plan = await readPlanPackage(project, { name: planName });
-        if (
-            plan.kind === "missing" ||
-            (plan.kind === "loaded" && plan.metadata.archive && !plan.metadata.archive.restoredAt)
-        )
-            return missingHomePlan(plan.path);
-        if (plan.kind !== "loaded") throw new Error(plan.message);
-        return await loadPackageWorkflowPlan({ planId: plan.metadata.planId });
-    }
+    if (project) return await projectPlanFiles.forOwner(project).readActiveWorkflowByName(planName);
     const { name, filePath } = getStoredPlanLocation(cwd, planName);
     if (isEpicArtifactPlanName(name)) return { kind: "not_found", path: filePath };
     return await inspectPlanFileStrict(filePath);
@@ -1064,23 +1045,25 @@ export async function writePlanMarkdownWithRevisionLocked(
         async () => {
             const project = currentPackageProject();
             if (project) {
-                return await packageWorkflowLocks([planName], async () => {
-                    const current = await loadPackageWorkflowPlan(planName);
-                    if (resolve(filePath) !== resolve(current.path))
-                        throw new Error("Plan path does not match its canonical owner.");
-                    if (expectedRevision !== undefined && current.revision !== expectedRevision)
-                        throw new StalePlanWriteError(expectedRevision, current.revision);
-                    const plan = await selectedPackage(planName);
-                    if (source === "generated-epic-projection") {
+                if (source === "generated-epic-projection") {
+                    return await packageWorkflowLocks([planName], async () => {
+                        const current = await loadPackageWorkflowPlan(planName);
+                        if (resolve(filePath) !== resolve(current.path))
+                            throw new Error("Plan path does not match its canonical owner.");
+                        if (expectedRevision !== undefined && current.revision !== expectedRevision)
+                            throw new StalePlanWriteError(expectedRevision, current.revision);
                         const { saveReviewedPlanDocument } = await import("./plan-store/documents.ts");
                         await saveReviewedPlanDocument(planName, current.markdown, nextMarkdown);
                         return (await loadPackageWorkflowPlan(planName)).revision;
-                    }
-                    const saved = await projectPlanDocuments
-                        .forOwner(project)
-                        .savePlanDocument(plan.metadata.planId, "context.md", current.revision, nextMarkdown);
-                    return saved.revision;
-                });
+                    });
+                }
+                return await projectPlanDocuments
+                    .forOwner(project)
+                    .writeMarkdown(
+                        planName,
+                        { path: filePath, markdown: nextMarkdown, expectedRevision },
+                        currentPackageSelection(),
+                    );
             }
             return await withPlanLock(
                 cwd,
@@ -1092,18 +1075,6 @@ export async function writePlanMarkdownWithRevisionLocked(
             throw new Error(`Plan not found: ${planName}`);
         },
     );
-}
-
-export class StalePlanBodyError extends Error {
-    declare expectedBodyHash: string;
-    declare currentBodyHash: string;
-
-    constructor(expectedBodyHash: string, currentBodyHash: string) {
-        super("Plan body changed on disk after this editor loaded.");
-        this.name = "StalePlanBodyError";
-        this.expectedBodyHash = expectedBodyHash;
-        this.currentBodyHash = currentBodyHash;
-    }
 }
 
 /**
@@ -3437,20 +3408,20 @@ export async function savePlanBodyById(
         return await withLocalProjectAction(cwd, () =>
             savePlanBodyById(cwd, planId, newBody, expectedBodyHash, options),
         );
-    const owner = currentPackageProject();
-    if (owner) {
-        return await packageWorkflowLocks([{ planId }], async () => {
-            const resource = await findPlanEvidenceById(cwd, planId);
-            assertSharedPlanWriteAllowed(resource.attrs, options);
-            if (options.expectedRevision !== resource.revision)
-                throw new StalePlanWriteError(options.expectedRevision || "required", resource.revision);
-            const actual = await hashPlanBody(resource.body);
-            if (actual !== expectedBodyHash) throw new StalePlanBodyError(expectedBodyHash, actual);
-            await projectPlanDocuments
-                .forOwner(owner)
-                .savePlanDocument(planId, "context.md", resource.revision, newBody, options);
-            return { ...(await findPlanEvidenceById(cwd, planId)), bodyHash: await hashPlanBody(newBody) };
-        });
+    if (currentPackageProject()) {
+        return await readLocalHomeStore(
+            cwd,
+            () =>
+                projectPlanDocuments.forOwner(currentPackageProject()!).saveBodyById(planId, {
+                    body: newBody,
+                    expectedBodyHash,
+                    expectedRevision: options.expectedRevision,
+                    collaborationLockBypass: options.collaborationLockBypass,
+                }),
+            () => {
+                throw new PlanNotFoundError(planId);
+            },
+        );
     }
     await prepareWorktreeRegistry(cwd);
     return await withPlanCatalogLock(cwd, async () => {

@@ -180,7 +180,7 @@ export interface ProjectPlanStore {
     editBody(planId: PlanId, input: EditProjectPlanBody): Promise<ProjectPlanDocument>;
 }
 
-export { PlanNotFoundError, StalePlanWriteError } from "./store-errors.ts";
+export { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";
 export type {
     PackageAttemptContinuation,
     PackagePublicationManifest,

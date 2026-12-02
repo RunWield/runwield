@@ -12,12 +12,16 @@ import { packageFixture, read, tree } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import {
     capturePlanAccess,
+    editCheckoutPlanBody,
     importPlans,
+    loadPlanDetail,
     openProjectPlanLifecycle,
     openProjectPlanStore,
+    savePlanBodyById,
     withLocalPlanWorkflow,
 } from "../../plan-store/index.ts";
-import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
+import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
+import { hashPlanBody } from "@runwield/plans/format";
 import { addEntry, findById, updateEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { seedPlanController } from "../testing/plan-state-fixture.ts";
@@ -95,6 +99,59 @@ test("Project Plan reads see current retained execution bytes without updating t
         notEqual(updated.revision, live.revision);
         equal(await fs.readFile(fixture.checkoutPath, "utf8"), second);
         deepEqual(await passiveReadState(fixture), before);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("checkout-bound body edits keep an active imported Plan with its original attempt", async () => {
+    const fixture = await retainedFixture();
+    try {
+        const { root, planId, identity, store } = fixture;
+        const owner = projects.home.inspect(identity.projectId, identity.repositoryId);
+        const canonical = await openProjectPlanStore(identity.projectId, { admitted: owner }).read(planId);
+        const original = await fs.readFile(fixture.checkoutPath, "utf8");
+        const liveText = original.replace("# Original attempt", "# Live execution");
+        await fs.writeFile(fixture.checkoutPath, liveText);
+        const live = await store.read(planId);
+        notEqual(live.revision, canonical.revision);
+        equal(live.body, "# Live execution\n");
+        const liveHash = await hashPlanBody(live.body);
+        const before = await passiveReadState(fixture);
+        const body = "# Browser replacement\n";
+
+        await rejects(store.editBody(planId, { body, expectedRevision: canonical.revision }), StalePlanWriteError);
+        await rejects(store.editBody(planId, { body, expectedRevision: live.revision }), StalePlanBodyError);
+        await rejects(
+            editCheckoutPlanBody(root, planId, {
+                body,
+                expectedBodyHash: liveHash,
+                expectedRevision: live.revision,
+            }),
+            StalePlanBodyError,
+        );
+        await rejects(savePlanBodyById(root, planId, body, liveHash, { expectedRevision: live.revision }), {
+            name: "StalePlanWriteError",
+            expectedRevision: live.revision,
+            currentRevision: canonical.revision,
+        });
+        deepEqual(await passiveReadState(fixture), before);
+        equal(await fs.readFile(fixture.checkoutPath, "utf8"), liveText);
+        const after = await store.read(planId);
+        equal(after.body, live.body);
+        equal(after.revision, live.revision);
+
+        const retained = await withLocalPlanWorkflow(root, live.name, async () => {
+            const current = (await loadPlanDetail(root, planId)).resource;
+            return await editCheckoutPlanBody(root, planId, {
+                body,
+                expectedBodyHash: await hashPlanBody(current.body),
+                expectedRevision: current.revision,
+            });
+        });
+        equal(retained.resource.body, body);
+        equal(await fs.readFile(fixture.checkoutPath, "utf8"), liveText.replace(live.body, body));
+        deepEqual(await openProjectPlanStore(identity.projectId, { admitted: owner }).read(planId), canonical);
     } finally {
         await fixture.cleanup();
     }
@@ -351,6 +408,10 @@ test("Project Plan reads reject a different repository at the recorded execution
         ok(before.worktrees.includes(`worktree ${fixture.execution.replaceAll("\\", "/")}`));
 
         await rejects(fixture.store.read(fixture.planId), /different repository/);
+        await rejects(
+            fixture.store.editBody(fixture.planId, { body: "# Replacement\n", expectedRevision: "stale" }),
+            /different repository/,
+        );
         equal(await fs.readFile(fixture.checkoutPath, "utf8"), foreignMarkdown);
         deepEqual(await passiveReadState(fixture), before);
     } finally {
