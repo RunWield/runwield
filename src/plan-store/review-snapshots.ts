@@ -1,17 +1,13 @@
+import { currentManagedPlanSelection } from "@runwield/plans/managed-plan-scope";
+import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { managedExecutionRoot } from "@runwield/plans/managed-project-connection";
-import {
-    managedPlanStoreActive,
-    captureManagedReview,
-    currentManagedPlanSelection,
-    readManagedPlan,
-} from "./managed.ts";
+import { managedPlanStoreActive, captureManagedReview, readManagedPlan } from "./managed.ts";
 /** Coherent review documents and retained inputs; surfaces never assemble package snapshots. */
 import { loadPlanFileStrict, loadPlan } from "../plan-store.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { capturePlanAccess } from "./handles.ts";
 import {
-    currentPackageSelection,
     packageWorkflowLocks,
     loadPackageWorkflowPlan,
     capturePackageWorkflowInput,

@@ -3,7 +3,7 @@ import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
 import { readPlanRecordingContinuation } from "./continuation.ts";
 import { readPlanDocumentLink, readPlanDocuments, savePlanDocument } from "./documents.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
-import { bindProjectPlanStore } from "./project-binding.ts";
+import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
 import { findPlanById, findPlanEvidenceById, listPlanResources, readPlanResourceCatalog } from "./queries.ts";
 import { assertReadablePlanResource, loadPlanDetail } from "./resources.ts";
 

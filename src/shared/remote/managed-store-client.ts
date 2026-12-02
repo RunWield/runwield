@@ -180,7 +180,10 @@ async function executeManagedFixture() {
         const { loadPlan, listPlans } = await import("../testing/plan-query-fixture.ts");
         const before = await listPlans(input.cwd);
         if (before.length) throw new Error("Passive catalog must remain empty before authoring.");
-        const { selectPlanAccess, resumePlanAttempt, capturePlanAccess } = await import("../../plan-store/index.ts");
+        const canonicalStore = openPlanStoreForCheckout(input.cwd);
+        ok(canonicalStore);
+        const { selectPlanAccess, resumePlanAttempt, capturePlanAccess, withPlanAccess } =
+            await import("../../plan-store/index.ts");
         const savedRetainedAccess: import("../../plan-store/index.ts").PlanAccess = JSON.parse(
             JSON.stringify(
                 await withLocalPlanWorkflow(input.cwd, "retained", () => Promise.resolve(capturePlanAccess())),
@@ -193,6 +196,16 @@ async function executeManagedFixture() {
                 ),
             ),
         );
+        const staleRetainedAccess: import("../../plan-store/index.ts").PlanAccess = JSON.parse(
+            JSON.stringify({ ...savedRetainedAccess, revision: "stale" }),
+        );
+        await rejects(
+            withPlanAccess(input.cwd, staleRetainedAccess, () =>
+                Promise.reject(new Error("Entered a stale selection.")),
+            ),
+            /Managed Plan admission changed/,
+        );
+        equal(capturePlanAccess(), undefined);
         const inspectedIdentity = projects.checkout.inspect(input.cwd);
         if (inspectedIdentity.kind !== "existing") throw new Error("Original execution identity is unavailable.");
         const historicalAccess: import("../../plan-store/index.ts").PlanAccess = JSON.parse(
@@ -208,9 +221,13 @@ async function executeManagedFixture() {
                     "Retained implementation checkpoint."
                 )
                     throw new Error("Saved pre-cutover admission lost its original controller.");
+                await rejects(canonicalStore.list(), /Managed Plan owner is unavailable/);
+                deepEqual(JSON.parse(JSON.stringify(capturePlanAccess())), savedRetainedAccess);
             },
             "retained",
         );
+        equal(capturePlanAccess(), undefined);
+        equal((await canonicalStore.list()).resources.length, 0);
         await withLocalPlanWorkflow(input.cwd, "abandoned-original", async () => {
             const { detachPlanExecution } = await import("../../plan-store/index.ts");
             let refused = false;

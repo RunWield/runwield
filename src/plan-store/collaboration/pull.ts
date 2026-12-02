@@ -31,7 +31,7 @@ import {
 } from "../../plan-store.ts";
 import { listPlanResources } from "../queries.ts";
 import { admitManagedPlanCheckout, pullManagedPlan } from "../managed.ts";
-import { bindProjectPlanStore, checkoutPlanIdentity } from "../project-binding.ts";
+import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { prepareCollaborationPlan as preparePlanWorkflow } from "./operations.ts";
 import { prepareWorktreeRegistry } from "../worktree-identities.ts";
 import {

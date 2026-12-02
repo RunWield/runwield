@@ -1,3 +1,4 @@
+import { withPackageProject } from "@runwield/plans/project-workflow-scope";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { plans } from "@runwield/plans";
 import {
@@ -19,7 +20,6 @@ import { mkdir, readFile, stat, realpath, lstat } from "node:fs/promises";
 import { dirname, basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inspectLocalHomeStore } from "./access.ts";
 import { readPlanPackage } from "@runwield/plans/package-storage";
-import { withPackageProject } from "./workflows.ts";
 import { projectPlanDocuments, type PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
 import { currentRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { withPlanCatalogLock, withPlanLock, writePlanMarkdownWithRevisionLocked } from "../plan-store.ts";

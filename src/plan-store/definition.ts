@@ -1,6 +1,6 @@
+import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import {
-    currentManagedRetainedExecution,
     managedPlanStoreActive,
     recordManagedDeviation,
     saveManagedDefinition,

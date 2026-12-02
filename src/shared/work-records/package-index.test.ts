@@ -5,7 +5,7 @@ import { equal, ok } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { packageFixture } from "../testing/plan-package-fixture.ts";
-import { withWorkRecordOwner } from "./owner.ts";
+import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { restoreWorkRecordDocument, replaceWorkRecord } from "./store.ts";
 import { recordAttrs, recordBody } from "./test-fixtures/package-records.ts";
 import { getWorkRecordIndexCollectionName, rebuildWorkRecordIndex } from "./index-adapter.ts";

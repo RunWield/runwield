@@ -1,24 +1,22 @@
+import { currentManagedPlanSelection, type ManagedPlanSelection } from "@runwield/plans/managed-plan-scope";
+import { currentPackageSelection, type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { projects, type ProjectId } from "@runwield/projects";
-import { checkoutPlanIdentity } from "./project-binding.ts";
-import { managedPersonalStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
+import { checkoutPlanIdentity, PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
+import {
+    managedPersonalStoreActive,
+    managedRetainedExecutionActive,
+    withManagedProjectConnection,
+} from "@runwield/plans/managed-project-connection";
 import {
     managedPlanStoreActive,
-    currentManagedPlanSelection,
-    currentManagedRetainedExecution,
     selectManagedPlan,
     withManagedPlan,
     readManagedExecution,
     readManagedRetainedExecution,
-    type ManagedPlanSelection,
 } from "./managed.ts";
 /** Opaque request continuation. Its JSON representation remains the existing saved admission record. */
-import { PlanAccessMismatchError, selectLocalPlanWorkflow } from "./access.ts";
-import {
-    currentPackageSelection,
-    withPackageWorkflow,
-    withRecordedPlanAttempt,
-    type PackageWorkflowSelection,
-} from "./workflows.ts";
+import { selectLocalPlanWorkflow } from "./access.ts";
+import { withPackageWorkflow, withRecordedPlanAttempt } from "./workflows.ts";
 
 const planAccess = Symbol("Plan access");
 export interface PlanAccess {
@@ -37,7 +35,7 @@ export function decodePlanAccess(access: PlanAccess): PackageWorkflowSelection {
 
 export function capturePlanAccess(): PlanAccess | undefined {
     const managed = currentManagedPlanSelection();
-    if ((managedPlanStoreActive() || currentManagedRetainedExecution()) && managed)
+    if ((managedPlanStoreActive() || managedRetainedExecutionActive()) && managed)
         return retainManagedPlanAccess(managed);
     const selection = currentPackageSelection();
     return selection ? retainPlanAccess(selection) : undefined;
@@ -45,7 +43,7 @@ export function capturePlanAccess(): PlanAccess | undefined {
 
 /** Whether the admitted source uses canonical package publication rather than retained checkout documents. */
 export function hasCanonicalPlanAccess(): boolean {
-    return !currentManagedRetainedExecution() && Boolean(capturePlanAccess());
+    return !managedRetainedExecutionActive() && Boolean(capturePlanAccess());
 }
 
 export async function selectPlanAccess(

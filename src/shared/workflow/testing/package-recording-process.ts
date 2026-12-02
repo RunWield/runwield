@@ -1,10 +1,10 @@
+import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
 /** Fresh process exercises actual validation with external Recorder and index transports. */
 import fs from "node:fs";
 import promises from "node:fs/promises";
 import { mock } from "bun:test";
 import { createWorkRecordMnemotecaFixture } from "../../work-records/test-fixtures/mnemoteca-port.ts";
-import type { PackageWorkflowSelection } from "../../../plan-store/workflows.ts";
 import type { ValidationHostResume } from "@runwield/workflow/host-contract";
 interface Config {
     selection: PackageWorkflowSelection;

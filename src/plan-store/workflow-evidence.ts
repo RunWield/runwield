@@ -1,3 +1,8 @@
+import {
+    currentManagedRetainedExecution,
+    type RetainedManagedExecution,
+} from "@runwield/plans/managed-retained-execution";
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import type { PlanFrontMatter, PlanId } from "@runwield/plans";
 import { isSequencePlan } from "@runwield/plans/format";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
@@ -8,16 +13,14 @@ import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-i
 import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { validatedRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { PlanNotFoundError, type ProjectPlanReadAvailability } from "@runwield/plans/store";
-import { readRetainedManagedExecutionBatch, type RetainedManagedExecution } from "./retained-managed-execution.ts";
+import { readRetainedManagedExecutionBatch } from "./retained-managed-execution.ts";
 import type { ProjectStoreWorkflowAttempt } from "./project-service.ts";
 import {
-    currentManagedRetainedExecution,
     inspectManagedWorkflowAttempts,
     managedPlanStoreActive,
     readManagedActivePlanDocument,
     readManagedRetainedExecution,
 } from "./managed.ts";
-import { currentPackageProject } from "./workflows.ts";
 import { readCheckoutWorktreeForPlan } from "@runwield/project-runtime/retained-worktrees";
 import { findPlanById, listPlanDocuments } from "./queries.ts";
 import { planDocumentsForCheckout } from "./project-plans.ts";

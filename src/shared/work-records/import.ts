@@ -6,7 +6,11 @@ import fs from "node:fs/promises";
 import { basename, join, relative, resolve, isAbsolute } from "node:path";
 import { createHash } from "node:crypto";
 import { listWorkRecords, restoreWorkRecordDocument } from "./store.ts";
-import { requireOwnedWorkRecordFiles, currentWorkRecordOwner, withWorkRecordMutation } from "./owner.ts";
+import {
+    requireOwnedWorkRecordFiles,
+    currentWorkRecordOwner,
+    withWorkRecordMutation,
+} from "@runwield/plans/work-record-files";
 import { syncWorkRecordToIndex, type WorkRecordIndexOptions } from "./index-adapter.ts";
 
 export function workRecordDigest(markdown: string): string {

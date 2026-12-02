@@ -1,3 +1,4 @@
+import { currentPackageSelection, type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { managedPlanStoreActive, selectManagedPlan } from "./managed.ts";
 import { selectLocalPlanWorkflow, inspectLocalHomeStore, withLocalPlanWorkflow } from "./access.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
@@ -6,10 +7,8 @@ import {
     LegacyPackageContinuation,
     releaseSettledPackageAttempt,
     packageWorkflowLocks,
-    currentPackageSelection,
     loadPackageWorkflowPlan,
     withPackageWorkflow,
-    type PackageWorkflowSelection,
 } from "./workflows.ts";
 /** Action-owned runtime preparation. Passive lookups must not call this module. */
 import { isProjectPlan, parsePlanFrontMatter } from "@runwield/plans/format";

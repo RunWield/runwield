@@ -1,3 +1,6 @@
+import { managedRetainedExecutionActive } from "./managed-retained-execution.ts";
+
+export { managedRetainedExecutionActive };
 export {
     assertManagedProjectConnection,
     captureManagedProjectPlanAccess,

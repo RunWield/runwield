@@ -1,5 +1,5 @@
 import { workRecordsForCheckout } from "../../plan-store/index.ts";
-import { currentWorkRecordOwner, withWorkRecordMutation } from "./owner.ts";
+import { currentWorkRecordOwner, withWorkRecordMutation } from "@runwield/plans/work-record-files";
 import { platform } from "node:process";
 import { clearInterval, setInterval } from "node:timers";
 import { type NativeFileLock, openNativeFileLock } from "../native-file-lock.ts";

@@ -1,3 +1,4 @@
+import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { samePackagePublicationReference } from "@runwield/plans/publication-copies";
@@ -25,13 +26,7 @@ import {
 } from "@runwield/plans/lifecycle";
 import { selectPlanAccess, withPlanAccess, type PlanAccess } from "./handles.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
-import {
-    selectedPackage,
-    commitPackageWorkflowMetadata,
-    currentPackageProject,
-    updatePackageWorkflowMetadata,
-    currentPackageSelection,
-} from "./workflows.ts";
+import { selectedPackage, commitPackageWorkflowMetadata, updatePackageWorkflowMetadata } from "./workflows.ts";
 import { preparePlanWorkflow } from "./preparation.ts";
 import { loadPlan as queryPlan } from "./queries.ts";
 import { getPlanDocumentRoot, updatePlanFrontMatter, updateRetainedPlanFrontMatter, loadPlan } from "../plan-store.ts";

@@ -11,7 +11,7 @@ import {
     planReviewAnswerDigest,
     sequenceReviewDocumentRevision,
 } from "@runwield/plans/operation-receipts";
-import { workRecordFiles } from "@runwield/plans/work-record-files";
+import { withWorkRecordOwner, workRecordFiles } from "@runwield/plans/work-record-files";
 import { parseProjectId, projects, type HomeProjectOwner } from "@runwield/projects";
 import { constants, tmpdir } from "node:os";
 import {
@@ -4901,7 +4901,6 @@ test("a retained publication pins its declared predecessor before the Recorder w
     const f = await packageFixture();
     try {
         const { create } = await import("../shared/testing/plan-package-fixture.ts");
-        const { withWorkRecordOwner } = await import("../shared/work-records/owner.ts");
         const { capturePlanPackageInput, retainPlanPackagePublication } =
             await import("@runwield/plans/package-storage");
         const { localConfirmRetention, localRetentionPreview } = await import("./retention.ts");
@@ -4953,7 +4952,6 @@ test(
         try {
             const fs = await import("node:fs/promises");
             const { checkedProjectRuntimeLayout } = await import("@runwield/project-runtime/layout");
-            const { withWorkRecordOwner } = await import("../shared/work-records/owner.ts");
             const { restoreWorkRecordDocument } = await import("../shared/work-records/store.ts");
             const { retainWorkRecordLocation } = await import("../shared/work-records/import.ts");
             const { recordAttrs, recordBody } = await import("../shared/work-records/test-fixtures/package-records.ts");

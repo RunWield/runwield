@@ -1,3 +1,5 @@
+import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import { projectPlanDocuments } from "./checkout-documents.ts";
 import { projectPlanArtifacts } from "./artifacts.ts";
@@ -14,9 +16,9 @@ import type {
 } from "@runwield/plans/store";
 import type { ProjectId } from "@runwield/projects";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
-import { requireOwnedWorkRecordFiles } from "../shared/work-records/owner.ts";
+import { requireOwnedWorkRecordFiles } from "@runwield/plans/work-record-files";
 import { projectWorkRecordReads } from "./project-work-records.ts";
-import { bindProjectPlanStore, checkoutPlanIdentity } from "./project-binding.ts";
+import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { readPlanPackagePublicationForCheckout } from "@runwield/plans/package-storage";
 import {
     projectPlanCatalogFields,
@@ -24,7 +26,6 @@ import {
     projectPlanFiles,
 } from "@runwield/plans/project-plan-files";
 import type { PlanResource } from "../plan-store.ts";
-import { currentPackageProject } from "./workflows.ts";
 import { createSavedPlan, reviseSavedPlan, withLocalProjectAction, withLocalPlanWorkflow } from "./access.ts";
 import { canonicalizeStoredPlanName, planArtifactReference } from "@runwield/plans/format";
 import {
@@ -33,11 +34,10 @@ import {
     resolveLocalHistoryPlan,
     restoreLocalPlanMilestone,
 } from "./history.ts";
-import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
+import { managedPersonalStoreActive, managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
 import {
     admitManagedPlanCheckout,
     createManagedPlanDocument,
-    currentManagedRetainedExecution,
     createManagedProjectWorkRecord,
     managedPlanStoreActive,
     readManagedActivePlanDocument,
@@ -270,7 +270,7 @@ export async function admitPlanStoreForCheckout(cwd: string) {
 
 /** Picker reads are passive. Retained executions expose only their own checkout documents. */
 export async function listSelectablePlanDocuments(cwd: string, scope: "all" | "canonical" = "all") {
-    const retained = currentManagedRetainedExecution() || hasRetainedCheckoutSource(cwd);
+    const retained = managedRetainedExecutionActive() || hasRetainedCheckoutSource(cwd);
     if (retained && scope === "canonical") return [];
     const projectId = retained ? undefined : checkoutPlanIdentity(cwd)?.projectId;
     if (!retained && !projectId) return [];

@@ -7,7 +7,7 @@ import {
     workRecordDisplayPath,
     workRecordsForCheckout,
 } from "../../plan-store/index.ts";
-import { workRecordOwnerLayout } from "../../shared/work-records/owner.ts";
+import { workRecordOwnerLayout, WorkRecordReadError } from "@runwield/plans/work-record-files";
 import { importWorkRecords } from "../../shared/work-records/import.ts";
 /**
  * @module cmd/wr
@@ -39,7 +39,6 @@ import {
     resolveWorkRecordSupersessionProposals,
     type WorkRecordSupersessionDecision,
 } from "../../shared/workflow/validation-helpers.ts";
-import { WorkRecordReadError } from "@runwield/plans/work-record-files";
 import type { WorkRecordSupersessionCandidate } from "@runwield/plans/work-records";
 
 export interface WorkRecordCommandOptions {

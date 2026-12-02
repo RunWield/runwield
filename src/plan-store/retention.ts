@@ -1,3 +1,4 @@
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import {
@@ -14,14 +15,13 @@ import { ensurePrivateDir } from "../shared/private-json-file.ts";
 import { openNativeFileLock } from "../shared/native-file-lock.ts";
 import { removeContainedCopy } from "../shared/contained-text-file.ts";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { currentPackageProject } from "./workflows.ts";
 import { readLocalHomeStore } from "./access.ts";
 import { collectArchivedPlanUnits, type ArchivedPlanUnit } from "./archive-retention.ts";
 import { selectArchivedPlansForPrune, type ArchiveRetentionPolicy } from "./retention-selection.ts";
 import { getPlanArchiveRetentionPolicy, getWorkRecordRetentionPolicy } from "../shared/settings.ts";
 import { deleteWorkRecord, listLocalWorkRecords } from "../shared/work-records/store.ts";
 import { unfinishedRecordingPins } from "../shared/work-records/package-recording.ts";
-import { withWorkRecordMutation } from "../shared/work-records/owner.ts";
+import { withWorkRecordMutation } from "@runwield/plans/work-record-files";
 import { forgetWorkRecordLocations, readWorkRecordLocations } from "../shared/work-records/import.ts";
 import { withPlanCatalogLock, deleteArchivedPlanUnit } from "../plan-store.ts";
 import {

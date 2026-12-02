@@ -1,3 +1,4 @@
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import type { PlanId } from "@runwield/plans";
 import type { ProjectStoreIdentity } from "@runwield/projects";
 import type { PackageDocuments, PlanHistory } from "@runwield/plans/history";
@@ -11,7 +12,7 @@ import {
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 import { hasInterruptedSequenceHistory, settleSequenceHistory } from "./transitions.ts";
-import { currentPackageProject, packageController } from "./workflows.ts";
+import { packageController } from "./workflows.ts";
 
 function missingPlan(): never {
     throw new Error("Plan history requires an admitted Plan.");

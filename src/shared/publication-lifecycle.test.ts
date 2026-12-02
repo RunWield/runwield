@@ -1,7 +1,7 @@
 import { retainedPublicationCopiesForCheckout } from "../plan-store/index.ts";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
-import { withWorkRecordOwner } from "./work-records/owner.ts";
+import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { restoreWorkRecordDocument } from "./work-records/store.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";

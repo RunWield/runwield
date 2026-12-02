@@ -1,6 +1,6 @@
+import { withPackageExecutionJournal } from "@runwield/plans/project-workflow-scope";
 import { planFixtureJournalDirectory, planFixtureJournalPath } from "../testing/plan-state-fixture.ts";
 import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
-import { withPackageExecutionJournal } from "../../plan-store/workflows.ts";
 import { compactStatus } from "./presentation.ts";
 import { test } from "node:test";
 import {

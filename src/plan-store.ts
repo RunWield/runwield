@@ -1,3 +1,4 @@
+import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
@@ -355,8 +356,6 @@ import {
 } from "@runwield/plans/package-storage";
 
 import {
-    currentPackageProject,
-    currentPackageSelection,
     selectedPackage,
     loadPackageWorkflowPlan,
     packageWorkflowLocks,

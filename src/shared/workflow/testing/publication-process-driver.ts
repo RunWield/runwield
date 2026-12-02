@@ -1,6 +1,6 @@
+import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { holdPlanFixtureLock } from "../../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../testing/retained-plan-fixture.ts";
-import { type PackageWorkflowSelection } from "../../../plan-store/workflows.ts";
 import { withPackageWorkflow } from "../../../plan-store/workflows.ts";
 import { readPlanPackage } from "@runwield/plans/package-storage";
 import { advancePublicationAttempt } from "@runwield/workflow/publication";

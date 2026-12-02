@@ -35,20 +35,28 @@ import {
     managedExecutionRoot,
     managedPersonalStoreActive,
     managedProjectStoreAccess,
+    managedRetainedExecutionActive,
     withCurrentManagedProjectConnection,
     withManagedProjectConnection,
 } from "@runwield/plans/managed-project-connection";
+import {
+    currentManagedPlanSelection,
+    withManagedPlanSelection,
+    type ManagedPlanSelection,
+} from "@runwield/plans/managed-plan-scope";
+import {
+    currentManagedRetainedExecution,
+    type RetainedManagedExecution,
+} from "@runwield/plans/managed-retained-execution";
 import {
     ProjectStorePreconditionError,
     PlanPushServerMismatchError,
     PlanUnshareAlreadyDeletedError,
     sameProjectStoreBinding,
-    type ProjectStoreBinding,
 } from "@runwield/plans/project-store-wire";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects, type ProjectIdentity } from "@runwield/projects";
 /** Connection selection and durable requests stay inside the public Plan owner. */
-import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { join, relative, isAbsolute } from "node:path";
 import { mountedPersonalGlobalRoot, personalGlobalRoot } from "../shared/remote/personal-resources.ts";
@@ -59,7 +67,6 @@ import {
     parseMilestoneDocuments,
     validateProjectStoreRequest,
 } from "../shared/remote/project-store-protocol.ts";
-import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import {
     operationDigest,
     operationHash,
@@ -82,24 +89,8 @@ import {
     type EpicArtifactName,
 } from "@runwield/plans/format";
 
-export interface ManagedPlanSelection {
-    kind: "managed-plan";
-    retainedAttemptId?: string;
-    binding: ProjectStoreBinding;
-    planId: string;
-    planName: string;
-    revision: string;
-}
-const selections = new AsyncLocalStorage<ManagedPlanSelection>();
-const retainedExecutions = new AsyncLocalStorage<import("./retained-managed-execution.ts").RetainedManagedExecution>();
-export function currentManagedRetainedExecution() {
-    return retainedExecutions.getStore();
-}
 export function managedPlanStoreActive(): boolean {
-    return managedPersonalStoreActive() && !currentManagedRetainedExecution();
-}
-export function currentManagedPlanSelection(): ManagedPlanSelection | undefined {
-    return selections.getStore();
+    return managedPersonalStoreActive() && !managedRetainedExecutionActive();
 }
 interface ManagedClientAccess {
     owner: ProjectStoreClient;
@@ -211,37 +202,15 @@ export async function withManagedPlan<T>(
     selection: ManagedPlanSelection,
     run: () => Promise<T>,
 ): Promise<T> {
-    return await withManagedProjectConnection(() => runWithManagedPlan(cwd, selection, run));
-}
-
-async function runWithManagedPlan<T>(cwd: string, selection: ManagedPlanSelection, run: () => Promise<T>): Promise<T> {
-    const current = await selectManagedPlan(cwd, selection.planId, true);
-    if (!sameProjectStoreBinding(current.binding, selection.binding) || current.revision !== selection.revision)
-        throw new Error("Managed Plan admission changed; reload the current Plan.");
-    if (current.retainedAttemptId) {
-        const retained = await readManagedRetainedExecution(cwd, current.planId, current.retainedAttemptId);
-        if (!retained) throw new Error("Retained execution is unavailable.");
-        const { readCheckoutWorktree } = await import("@runwield/project-runtime/retained-worktrees");
-        await enterProjectRuntime(cwd);
-        const live = await readCheckoutWorktree(cwd, retained.attempt.id);
-        if (
-            !live ||
-            live.planId !== retained.planId ||
-            live.path !== retained.attempt.path ||
-            live.branch !== retained.attempt.branch ||
-            live.baseRef !== retained.attempt.baseRef ||
-            live.baseBranch !== retained.attempt.baseBranch ||
-            live.baseCommit !== retained.attempt.baseCommit
-        )
-            throw new Error("Original execution owner changed; no replacement was started.");
-        const inspected = projects.checkout.inspect(cwd);
-        if (inspected.kind !== "existing") throw new Error("Retained execution Project is unavailable.");
-        const { withRetainedCheckoutSource } = await import("@runwield/plans/retained-checkout");
-        return await selections.run(current, () =>
-            retainedExecutions.run(retained, () => withRetainedCheckoutSource(inspected.identity, run)),
-        );
-    }
-    return await selections.run(current, run);
+    return await withManagedProjectConnection(async () => {
+        const current = await selectManagedPlan(cwd, selection.planId, true);
+        if (!sameProjectStoreBinding(current.binding, selection.binding) || current.revision !== selection.revision)
+            throw new Error("Managed Plan admission changed; reload the current Plan.");
+        const retained = current.retainedAttemptId
+            ? await readManagedRetainedExecution(cwd, current.planId, current.retainedAttemptId)
+            : undefined;
+        return await withManagedPlanSelection(cwd, current, retained, run);
+    });
 }
 async function executeManagedMutation<Result>(
     cwd: string,
@@ -348,7 +317,7 @@ export async function reserveManagedExecution(
     { expectedRevision, ...reservation }: PlanExecutionReservation,
 ): Promise<string> {
     return await withManagedProjectConnection(async () => {
-        const selected = selections.getStore();
+        const selected = currentManagedPlanSelection();
         if (!selected || selected.planName !== planName) throw new Error("Managed execution requires Plan admission.");
         const revision = expectedRevision ?? (await readManagedPlan(managedExecutionRoot(), selected.planId))?.revision;
         if (!revision) throw new Error("Managed Plan is unavailable.");
@@ -1156,7 +1125,7 @@ export async function readManagedRetainedExecution(
     cwd: string,
     reference: string,
     attemptId?: string,
-): Promise<import("./retained-managed-execution.ts").RetainedManagedExecution | undefined> {
+): Promise<RetainedManagedExecution | undefined> {
     const owner = await client(cwd);
     if (!owner) return undefined;
     const result = (await owner.execute({ kind: "read-retained-execution", reference, attemptId: attemptId || null }))

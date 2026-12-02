@@ -1,3 +1,4 @@
+import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { join, dirname, relative } from "node:path";
 import { inspectLocalHomeStore, withLocalPlanWorkflow } from "./access.ts";
@@ -29,12 +30,12 @@ import {
     readManagedDocument,
     saveManagedEpicArtifact,
 } from "./managed.ts";
-import { currentPackageProject, currentPackageSelection, appendGeneratedManualQaSection } from "./workflows.ts";
+import { appendGeneratedManualQaSection } from "./workflows.ts";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { findPlanById, loadPlan } from "./queries.ts";
 import { withPlanLock } from "../plan-store.ts";
 import { withOrderedTransitionResources } from "./transitions.ts";
-import type { bindProjectPlanStore } from "./project-binding.ts";
+import type { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
 
 function requireArtifactName(name: string): EpicArtifactName {
     if (!isEpicArtifactName(name)) throw new Error(`Unknown Epic Artifact: ${name}`);

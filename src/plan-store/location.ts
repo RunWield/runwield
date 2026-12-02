@@ -1,16 +1,18 @@
+import {
+    currentPackageSelection,
+    currentPackageProject,
+    withPackageProject,
+    type PackageWorkflowSelection,
+} from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { managedPlanStoreActive, readManagedPlan, readManagedExecution } from "./managed.ts";
 import { inspectLocalHomeStore, lookupLocalPlanWorkflow } from "./access.ts";
 import {
-    currentPackageSelection,
-    currentPackageProject,
-    withPackageProject,
     withPackageWorkflow,
     loadPackageWorkflowPlan,
     readPackageWorkflowGeneration,
     readSettledWorkflowCatalog,
-    type PackageWorkflowSelection,
 } from "./workflows.ts";
 import { effectiveDeliveryBranch, isPublicationCleanupPending } from "@runwield/workflow/publication";
 import { readLegacyEpicBranch } from "../shared/workflow/epic-branch.ts";

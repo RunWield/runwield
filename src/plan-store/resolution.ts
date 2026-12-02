@@ -1,3 +1,4 @@
+import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
 import {
     managedPlanStoreActive,
@@ -12,7 +13,6 @@ import { readPlanPackage, readPlanImportEvidence, listPlanPackages } from "@runw
 import { importLocalPlanReference, inspectLocalHomeStore } from "./access.ts";
 import { selectLocalPlanWorkflow } from "./access.ts";
 import { LegacyPackageContinuation } from "./workflows.ts";
-import { currentPackageSelection } from "./workflows.ts";
 import { executionWorktreePathExists } from "../shared/workflow/execution-worktree-rescue.ts";
 import { listControllerDocumentWorktrees } from "./controllers.ts";
 import { preparePlanWorkflow } from "./index.ts";

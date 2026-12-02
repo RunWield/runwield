@@ -1,3 +1,4 @@
+import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
 import {
@@ -18,7 +19,7 @@ import {
     readPreparedPackageRecord,
 } from "../shared/work-records/package-recording.ts";
 /** Plan-side recording evidence. Work Record content and publication remain with their owners. */
-import { currentPackageSelection, selectedPackage, withPackageWorkflow } from "./workflows.ts";
+import { selectedPackage, withPackageWorkflow } from "./workflows.ts";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { loadPublishedWorkRecordSource, verifyPackageRecordingDelivery } from "./published-source.ts";
 import { getPlanDocumentRoot } from "../plan-store.ts";

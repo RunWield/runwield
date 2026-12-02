@@ -1,3 +1,4 @@
+import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 /**
  * The worktree registry entry is the only mutable publication authority. Plan
@@ -329,7 +330,7 @@ async function retainedCandidateEvidence(
 /** A legacy continuation retains its original registry identity while Git proves its published candidate. */
 export async function proveRetainedManagedPublication(
     projectRoot: string,
-    retained: import("../../src/plan-store/index.ts").RetainedManagedExecution,
+    retained: RetainedManagedExecution,
     confirmed?: PublicationAttempt,
     candidateOnly = false,
     requireCleanup = false,

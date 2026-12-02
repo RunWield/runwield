@@ -1,3 +1,4 @@
+import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { IndividualReviewSource, SharedPlanReviewEvidence } from "@runwield/plans/live-review";
 import { managedPlanStoreActive, applyManagedReview } from "./managed.ts";
 import { withPlanAccess, type PlanAccess } from "./handles.ts";
@@ -10,7 +11,6 @@ import {
     capturePackageWorkflowInput,
     updatePackageWorkflowMetadata,
 } from "./workflows.ts";
-import { currentPackageSelection } from "./workflows.ts";
 import { savePlanDocument } from "./index.ts";
 import { preparePlanWorkflow } from "./index.ts";
 import { resolvePlanQuestions } from "../shared/plan-questions.ts";

@@ -1,3 +1,4 @@
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
 import { managedPlanStoreActive, authorManagedChildren } from "./managed.ts";
@@ -30,7 +31,7 @@ import {
     writePackageControllerEvidence,
     type PlanPackageBatchWrite,
 } from "@runwield/plans/package-storage";
-import { currentPackageProject, packageController } from "./workflows.ts";
+import { packageController } from "./workflows.ts";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { pickControllerState } from "@runwield/plans/controller-state";
 

@@ -1,4 +1,5 @@
 /** Remove a saved Shared Space and settle its collaboration state under the Project owner. */
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { plans, type PlanId } from "@runwield/plans";
 import { projects } from "@runwield/projects";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
@@ -35,9 +36,9 @@ import {
 } from "../../shared/collaboration/secrets.ts";
 import { prepareWorktreeRegistry } from "../worktree-identities.ts";
 import { admitManagedPlanCheckout, unshareManagedPlan, unshareManagedPlanById } from "../managed.ts";
-import { bindProjectPlanStore, checkoutPlanIdentity } from "../project-binding.ts";
+import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { listPlans, listPlanResources } from "../queries.ts";
-import { currentPackageProject, packageWorkflowLocks } from "../workflows.ts";
+import { packageWorkflowLocks } from "../workflows.ts";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
 
 export type UnsharedPlan = Awaited<ReturnType<typeof unshareCheckoutPlan>>;

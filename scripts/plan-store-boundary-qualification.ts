@@ -120,7 +120,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/plan-store/project-work-records.test.ts": {
         reason: "Arrange an ambient canonical owner while the explicit retained reader selects checkout Work Records.",
-        modules: ["src/plan-store/workflows.ts"],
+        modules: ["packages/plans/project-workflow-scope.ts"],
     },
     "src/plan-store/remote-operations.test.ts": {
         reason: "Seed legacy owner receipts, retained publication and shared Plans, then verify replay against owner evidence.",
@@ -149,7 +149,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/attached/execution-consent.test.ts": {
         reason: "Inject an applying execution journal after a real consent/start operation to qualify lost-write reconciliation.",
-        modules: ["src/plan-store/workflows.ts"],
+        modules: ["packages/plans/project-workflow-scope.ts"],
     },
     "src/shared/local-home-store.integration.test.ts": {
         reason: "Only archived metadata helper is private; author/import/archive/restore journeys exercise public commands.",
@@ -195,6 +195,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/package-storage.ts",
             "src/plan-store/transitions.ts",
             "src/plan-store/workflows.ts",
+            "packages/plans/project-workflow-scope.ts",
         ],
     },
     "src/shared/testing/retained-plan-fixture.ts": {
@@ -232,6 +233,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/package-storage.ts",
             "packages/plans/retained-checkout.ts",
             "src/plan-store/workflows.ts",
+            "packages/plans/project-workflow-scope.ts",
         ],
     },
     "src/shared/workflow/package-lifecycle.integration.test.ts": {
@@ -240,7 +242,11 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/package-project.integration.test.ts": {
         reason: "Owner admission qualification for nested Project/Plan scopes and identity isolation.",
-        modules: ["packages/plans/package-storage.ts", "src/plan-store/workflows.ts"],
+        modules: [
+            "packages/plans/package-storage.ts",
+            "src/plan-store/workflows.ts",
+            "packages/plans/project-workflow-scope.ts",
+        ],
     },
     "src/shared/workflow/package-publication-copies.test.ts": {
         reason: "Owner copy qualification inspects retained manifests and deliberately changes copy ownership/bytes.",
@@ -288,11 +294,19 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/testing/package-publication-fixture.ts": {
         reason: "Real Git/package publication fixture creates approved attempts and captures process continuation state.",
-        modules: ["packages/plans/package-storage.ts", "src/plan-store/workflows.ts"],
+        modules: [
+            "packages/plans/package-storage.ts",
+            "src/plan-store/workflows.ts",
+            "packages/plans/project-workflow-scope.ts",
+        ],
     },
     "src/shared/workflow/testing/package-recording-process.ts": {
         reason: "Restart-process fixture resumes a recorded admission and observes real Recorder settlement.",
-        modules: ["packages/plans/package-storage.ts", "src/plan-store/workflows.ts"],
+        modules: [
+            "packages/plans/package-storage.ts",
+            "packages/plans/project-workflow-scope.ts",
+            "src/plan-store/workflows.ts",
+        ],
     },
     "src/shared/workflow/testing/package-recording-resume-scenario.ts": {
         reason: "Inspect durable publication manifests across interrupted Work Record recording and settlement recovery.",
@@ -300,11 +314,19 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/testing/package-source-process.ts": {
         reason: "Restart-process fixture reads sealed delivery sources and resumes failed Recorder work.",
-        modules: ["packages/plans/package-storage.ts", "src/plan-store/workflows.ts"],
+        modules: [
+            "packages/plans/package-storage.ts",
+            "src/plan-store/workflows.ts",
+            "packages/plans/project-workflow-scope.ts",
+        ],
     },
     "src/shared/workflow/testing/publication-process-driver.ts": {
         reason: "Cross-process publication crash driver binds real package admission and native Plan lock evidence.",
-        modules: ["packages/plans/package-storage.ts", "src/plan-store/workflows.ts"],
+        modules: [
+            "packages/plans/package-storage.ts",
+            "src/plan-store/workflows.ts",
+            "packages/plans/project-workflow-scope.ts",
+        ],
     },
     "src/shared/workflow/testing/validation-host-fixture.ts": {
         reason: "Real validation fixture observes private controller/package evidence around external host turns.",
@@ -338,6 +360,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
 
 /** Test-only targets include dependent fixtures, process and Golden qualification drivers. */
 export const PLAN_TEST_SUPPORT = new Set([
+    "src/shared/work-records/test-fixtures/package-record-process.ts",
     "src/shared/remote/composed-replay-process.ts",
     "src/shared/remote/composed-store-fixture.ts",
     "src/shared/remote/composed-store-process.ts",

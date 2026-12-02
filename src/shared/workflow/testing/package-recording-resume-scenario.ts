@@ -5,7 +5,7 @@ import { recordingFixture } from "./package-recording-fixture.ts";
 import { read } from "../../testing/plan-package-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { listWorkRecords } from "../../work-records/store.ts";
-import { withWorkRecordOwner } from "../../work-records/owner.ts";
+import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { git } from "../../git-test-fixture.ts";
 import { setExactProjectCustomSetting } from "../../settings.ts";
 

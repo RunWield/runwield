@@ -39,7 +39,6 @@ export { readLocalHomeStore, withLocalPlanWorkflow, withLocalProjectAction } fro
 export { continueMissingPlanExecution } from "./access.ts";
 export { planDocumentReference } from "./access.ts";
 export { resolveCheckoutWorkflowReference, type CheckoutWorkflowReference } from "./checkout-workflow-reference.ts";
-export { bindProjectWorkflowPlans } from "./project-binding.ts";
 export { recoverSealedPlanFormatting } from "./formatting-recovery.ts";
 export {
     loadEpicReviewContext,
@@ -251,8 +250,6 @@ export type { PlanDeliveryBackup } from "./delivery-backup.ts";
 
 export { renamePlan } from "./names.ts";
 
-export { PlanAccessMismatchError } from "./access.ts";
-
 export {
     PreparedProjectStore,
     type ProjectStoreCommand,
@@ -274,7 +271,7 @@ export { savePlanBodyById } from "./queries.ts";
 
 export { readPlanMenuDocument } from "./queries.ts";
 
-export { readRetainedManagedExecution, type RetainedManagedExecution } from "./retained-managed-execution.ts";
+export { readRetainedManagedExecution } from "./retained-managed-execution.ts";
 
 export { settleRetainedExecutionCleanup } from "./managed.ts";
 

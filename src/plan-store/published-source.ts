@@ -1,3 +1,4 @@
+import { currentPackageSelection, currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { samePackagePublicationReference, type PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { decodePackageMarkdown } from "@runwield/plans/format";
 import { workRecords } from "@runwield/plans/work-records";
@@ -17,13 +18,7 @@ import {
     readPlanPackagePublication,
     type PackageDeliveryReceipt,
 } from "@runwield/plans/package-storage";
-import {
-    currentPackageSelection,
-    currentPackageProject,
-    loadPackageWorkflowPlan,
-    selectedPackage,
-    updatePackageWorkflowMetadata,
-} from "./workflows.ts";
+import { loadPackageWorkflowPlan, selectedPackage, updatePackageWorkflowMetadata } from "./workflows.ts";
 import { isCommitPublishedToTarget } from "../shared/isolated-publication.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { effectiveDeliveryBranch, type PublicationAttempt } from "@runwield/workflow/publication";

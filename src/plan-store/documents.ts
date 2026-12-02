@@ -1,3 +1,4 @@
+import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projectPlanDocuments, type PlanDocumentView } from "@runwield/plans/project-plan-documents";
 import {
@@ -6,7 +7,6 @@ import {
     type CollaborationWriteOptions,
 } from "@runwield/plans/collaboration-lock";
 import { managedPlanStoreActive, readManagedDocument, saveManagedDocument, saveManagedProse } from "./managed.ts";
-import { currentPackageProject, currentPackageSelection } from "./workflows.ts";
 
 export async function saveReviewedPlanDocument(planName: string, before: string, after: string): Promise<void> {
     const owner = currentPackageProject();

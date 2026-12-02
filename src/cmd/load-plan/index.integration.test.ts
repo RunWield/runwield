@@ -49,7 +49,8 @@ import { discardWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixt
 import { addEntry, findById, removeEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { setCustomSetting } from "../../shared/settings.ts";
 import { executePlanAction, loadPlanActionEvidence } from "../../shared/workflow/plan-actions.ts";
-import { importPlans, PlanAccessMismatchError } from "../../plan-store/index.ts";
+import { importPlans } from "../../plan-store/index.ts";
+import { PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
 
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
