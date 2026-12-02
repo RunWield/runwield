@@ -42,6 +42,7 @@ interface Receipt {
     digest: string;
     planId: string;
     registrationPending?: true;
+    authoringDocumentDigest?: string;
     lifecycleDocumentDigest?: string;
     reviewAnswerDigest?: string;
     reviewResultDigest?: string;
@@ -62,6 +63,8 @@ interface OperationScope {
     receipt: Receipt;
     settlementRequired: boolean;
     lifecycleCommitRequired: boolean;
+    authoring: boolean;
+    authoringDocumentDigest?: string;
 }
 const operations = new AsyncLocalStorage<OperationScope>();
 export function operationDigest(value: string): string {
@@ -100,6 +103,10 @@ function readReceipt(directory: string, id: string): Receipt | null {
         !["unstarted", "completed", "pending"].includes(receipt.outcome.status) ||
         (receipt.registrationPending !== undefined &&
             (receipt.registrationPending !== true || receipt.outcome.status !== "unstarted")) ||
+        (receipt.authoringDocumentDigest !== undefined &&
+            (receipt.outcome.status !== "completed" ||
+                receipt.outcome.planId !== receipt.planId ||
+                !/^[a-f0-9]{64}$/.test(receipt.authoringDocumentDigest))) ||
         (receipt.reviewAnswerDigest !== undefined && !/^[a-f0-9]{64}$/.test(receipt.reviewAnswerDigest)) ||
         (receipt.reviewResultDigest !== undefined &&
             (!receipt.reviewAnswerDigest || !/^[a-f0-9]{64}$/.test(receipt.reviewResultDigest))) ||
@@ -267,12 +274,12 @@ export async function runReceiptedPlanAuthoring(
     operationId: string,
     digest: string,
     existingPlanId: string | undefined,
-    action: (planId: string) => Promise<string>,
+    action: (planId: string) => Promise<void>,
 ): Promise<OperationOutcome> {
-    return await runOperation(directory, operationId, digest, { existingPlanId }, async (_recovering, planId) => ({
-        planId,
-        revision: await action(planId),
-    }));
+    return await runOperation(directory, operationId, digest, { existingPlanId }, async (_recovering, planId) => {
+        await action(planId);
+        return {};
+    });
 }
 
 type OperationResult = Omit<OperationOutcome, "operationId" | "status">;
@@ -342,10 +349,15 @@ async function runOperation(
     if (!reserved) writeJsonAtomically(reservation, { digest });
     if (!recovering) writeJsonAtomically(path, receipt);
     const lifecycleCommitRequired = result === "lifecycle-commit";
-    const observed = await operations.run({ directory, receipt, settlementRequired, lifecycleCommitRequired }, () =>
-        action(recovering, receipt.planId),
+    const observed = await operations.run(
+        { directory, receipt, settlementRequired, lifecycleCommitRequired, authoring },
+        () => action(recovering, receipt.planId),
     );
     const outcome = inspectOperationReceipt(directory, operationId);
+    if (authoring) {
+        if (outcome.status !== "completed") throw new Error("Authoring operation did not commit its Plan document.");
+        return outcome;
+    }
     if (outcome.status === "unstarted" || (settlementRequired && outcome.status === "pending")) {
         if (lifecycleCommitRequired) throw new Error("Lifecycle operation did not commit its Plan revision.");
         writeJsonAtomically(receiptPath(directory, operationId), {
@@ -366,12 +378,16 @@ export interface BatchOperationIntent {
     operationId: string;
     digest: string;
     planId: string;
+    authoringDocumentDigest?: string;
 }
 export function captureBatchOperation(): BatchOperationIntent | undefined {
     const scope = operations.getStore();
-    return scope
-        ? { operationId: scope.receipt.operationId, digest: scope.receipt.digest, planId: scope.receipt.planId }
-        : undefined;
+    if (!scope) return undefined;
+    const { operationId, digest, planId } = scope.receipt;
+    const { authoringDocumentDigest } = scope;
+    if (scope.authoring && !authoringDocumentDigest)
+        throw new Error("Authoring operation has no staged Plan document.");
+    return { operationId, digest, planId, ...(authoringDocumentDigest && { authoringDocumentDigest }) };
 }
 /** The authoring journal carries this receipt until its complete generation is visible. */
 export function settleBatchOperation(directory: string, intent: BatchOperationIntent, revision: string): void {
@@ -383,11 +399,19 @@ export function settleBatchOperation(directory: string, intent: BatchOperationIn
         retained.planId !== intent.planId
     )
         throw new Error("Authoring operation identity is unavailable.");
+    const { authoringDocumentDigest } = intent;
+    if (authoringDocumentDigest !== undefined)
+        readCommittedAuthoringDocument(directory, intent.operationId, intent.planId, revision, authoringDocumentDigest);
     if (retained.outcome.status === "completed") {
-        if (retained.outcome.revision !== revision) throw new Error("Authoring operation result changed.");
+        if (retained.outcome.revision !== revision || retained.authoringDocumentDigest !== authoringDocumentDigest)
+            throw new Error("Authoring operation result changed.");
         return;
     }
-    completeOperationReceipt(directory, retained, revision);
+    completeOperationReceipt(
+        directory,
+        authoringDocumentDigest ? { ...retained, authoringDocumentDigest } : retained,
+        revision,
+    );
 }
 
 function completeOperationReceipt(directory: string, receipt: Receipt, revision?: string): void {
@@ -400,6 +424,7 @@ function completeOperationReceipt(directory: string, receipt: Receipt, revision?
 
 type OperationReceiptResult =
     | "child-authoring-results"
+    | "plan-authoring-documents"
     | "collaboration-results"
     | "collaboration-effects"
     | "collaboration-pull-imports"
@@ -423,6 +448,61 @@ export function currentOperationReceiptResultPath(kind: OperationReceiptResult):
     const scope = operations.getStore();
     if (!scope) return undefined;
     return operationReceiptResultPath(scope.directory, scope.receipt.operationId, kind);
+}
+
+/** Stage the public projection before the owner can publish the authored package generation. */
+export function retainPlanAuthoringDocument(document: ProjectPlanDocument): void {
+    const scope = operations.getStore();
+    if (!scope?.authoring) return;
+    const { directory, receipt } = scope;
+    if (document.planId !== receipt.planId) throw new Error("Authoring document belongs to another Plan.");
+    const path = operationReceiptResultPath(directory, receipt.operationId, "plan-authoring-documents");
+    const text = JSON.stringify(document);
+    writeTextAtomically(path, text);
+    scope.authoringDocumentDigest = operationHash(text);
+}
+
+/** Read only a document certified by the completed receipt for the requested generation. */
+export function readPlanAuthoringDocument(
+    directory: string,
+    operationId: string,
+    planId: string,
+    revision: string,
+): ProjectPlanDocument | undefined {
+    const receipt = readRegisteredOperationReceipt(directory, operationId, planId);
+    if (
+        !receipt ||
+        receipt.outcome.status !== "completed" ||
+        receipt.outcome.planId !== planId ||
+        receipt.outcome.revision !== revision
+    )
+        throw new Error("Authoring operation has no matching completed receipt.");
+    const { authoringDocumentDigest } = receipt;
+    if (!authoringDocumentDigest) {
+        const path = operationReceiptResultPath(directory, operationId, "plan-authoring-documents");
+        if (lstatSync(path, { throwIfNoEntry: false }))
+            throw new Error("Committed authoring document has no receipt digest.");
+        return undefined;
+    }
+    return readCommittedAuthoringDocument(directory, operationId, planId, revision, authoringDocumentDigest);
+}
+
+function readCommittedAuthoringDocument(
+    directory: string,
+    operationId: string,
+    planId: string,
+    revision: string,
+    expectedDigest: string,
+): ProjectPlanDocument {
+    const path = operationReceiptResultPath(directory, operationId, "plan-authoring-documents");
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile())
+        throw new Error("Committed authoring document is unavailable.");
+    const text = readFileSync(path, "utf8");
+    if (operationHash(text) !== expectedDigest) throw new Error("Committed authoring document evidence changed.");
+    const document: ProjectPlanDocument = JSON.parse(text);
+    if (document.planId !== planId || document.revision !== revision)
+        throw new Error("Committed authoring document does not match its receipt.");
+    return document;
 }
 
 type SavedChildPlanMetadata = Partial<PlanFrontMatter> & {

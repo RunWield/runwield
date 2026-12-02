@@ -8,6 +8,7 @@ import {
     StalePlanWriteError,
 } from "../store-errors.ts";
 import {
+    PROJECT_STORE_AUTHORING_RESULT_HEADER,
     readProjectStoreBody,
     type PlanShareReplayAssertion,
     type PlanPushReplayAssertion,
@@ -21,6 +22,8 @@ import {
     validateProjectStoreRequest,
     validateProjectStoreReply,
 } from "./protocol.ts";
+
+type ProjectStoreIntent = "prepare_execution" | PlanShareReplayAssertion | { pushAssertion: PlanPushReplayAssertion };
 
 export class ProjectStoreRequestRefusedError extends Error {
     constructor(readonly status: number) {
@@ -39,8 +42,12 @@ export class ProjectStoreClient {
     async execute(
         command: ProjectStoreCommand,
         signal?: AbortSignal,
-        intent?: "prepare_execution" | PlanShareReplayAssertion | { pushAssertion: PlanPushReplayAssertion },
+        intent?: ProjectStoreIntent,
     ): Promise<ProjectStoreReply> {
+        return (await this.executeWithCapabilities(command, signal, intent)).reply;
+    }
+
+    async executeWithCapabilities(command: ProjectStoreCommand, signal?: AbortSignal, intent?: ProjectStoreIntent) {
         const pushAssertion = intent && typeof intent !== "string" && "pushAssertion" in intent ? intent : undefined;
         const shareAssertion = intent && typeof intent !== "string" && "serverUrl" in intent ? intent : undefined;
         const request = { binding: this.binding, command, ...pushAssertion, ...(shareAssertion && { shareAssertion }) };
@@ -105,6 +112,9 @@ export class ProjectStoreClient {
         if (!response.ok) throw new ProjectStoreRequestRefusedError(response.status);
         const reply: ProjectStoreReply = JSON.parse(await readProjectStoreBody(response));
         validateProjectStoreReply(reply, request);
-        return reply;
+        return {
+            reply,
+            authoringResults: response.headers.get(PROJECT_STORE_AUTHORING_RESULT_HEADER) === "1",
+        };
     }
 }

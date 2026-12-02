@@ -749,6 +749,12 @@ export class PreparedProjectStore {
                         ? await authoring.createPlan(command)
                         : await authoring.revisePlan(command);
                 }
+                if (command.kind === "read-authoring-result") {
+                    const document = projectPlanAuthoring
+                        .forOwner(owner, this.cwd)
+                        .readResult(command.authoringOperationId, command.planId, command.revision);
+                    return { authoringPage: document ? pageStoreText(JSON.stringify(document), command) : null };
+                }
                 if (command.kind === "read-sequence-result")
                     return command.projection === "review"
                         ? {

@@ -6,15 +6,9 @@ import {
 } from "@runwield/plans/project-workflow-scope";
 import { managedPersonalStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { bindProjectPlanStore, PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
-import type { CreateProjectPlan, PlanAuthoringInput } from "@runwield/plans/store";
+import type { CreateProjectPlan, PlanAuthoringInput, ProjectPlanDocument } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
-import {
-    managedPlanStoreActive,
-    authorManagedPlan,
-    authorManagedPlanWithIdentity,
-    selectManagedPlan,
-    withManagedPlan,
-} from "./managed.ts";
+import { managedPlanStoreActive, authorManagedPlan, selectManagedPlan, withManagedPlan } from "./managed.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { remoteProjectOwner } from "../shared/remote/personal-resources.ts";
 import {
@@ -125,7 +119,7 @@ export async function planDocumentReference(cwd: string, reference: string): Pro
 }
 
 /** Prepare the local owner before writing canonical Markdown and definition fields. */
-export async function saveLocalHomePlan(cwd: string, request: CanonicalPlanWrite): Promise<string | null> {
+async function prepareLocalPlanAuthoring(cwd: string): Promise<ProjectIdentity | null> {
     if (remoteProjectOwner()?.kind === "managed-remote" || hasRetainedCheckoutSource(cwd)) return null;
     if (!projects.home.current()) {
         const bound = currentPackageProject();
@@ -141,10 +135,17 @@ export async function saveLocalHomePlan(cwd: string, request: CanonicalPlanWrite
     }
     const store = inspectLocalHomeStore(cwd);
     if (store.kind !== "local") throw new Error("Local Plan authoring requires an admitted Project.");
-    return await withPackageProject(cwd, store.identity, async () => {
-        const saved = await saveCanonicalPlan(store.identity, request);
-        return saved.contextPath;
-    });
+    return store.identity;
+}
+
+export async function saveLocalHomePlan(cwd: string, request: CanonicalPlanWrite): Promise<string | null> {
+    const identity = await prepareLocalPlanAuthoring(cwd);
+    if (!identity) return null;
+    return await withPackageProject(
+        cwd,
+        identity,
+        async () => (await saveCanonicalPlan(identity, request)).contextPath,
+    );
 }
 
 import { readSettledWorkflowCatalog, withPackageWorkflow } from "./workflows.ts";
@@ -286,24 +287,27 @@ export async function authorLocalPlan(cwd: string, input: PlanAuthoringInput): P
 }
 
 /** Keep absence and durable identity inside the driver's atomic create operation. */
-export async function createSavedPlan(cwd: string, input: CreateProjectPlan): Promise<string> {
-    const creation = { ...input, expectedRevision: undefined };
-    if (managedPlanStoreActive()) return await authorManagedPlanWithIdentity(cwd, creation);
-    const planId = randomUUID();
-    await authorPackagePlan(cwd, creation, planId);
-    return planId;
+export async function createSavedPlan(cwd: string, input: CreateProjectPlan): Promise<ProjectPlanDocument> {
+    return await authorPackagePlan(cwd, { ...input, expectedRevision: undefined }, randomUUID());
 }
 
-export async function reviseSavedPlan(cwd: string, planId: string, input: PlanAuthoringInput): Promise<void> {
-    if (managedPlanStoreActive()) {
-        await authorManagedPlanWithIdentity(cwd, input, planId);
-        return;
-    }
-    await authorPackagePlan(cwd, input, planId);
+export async function reviseSavedPlan(
+    cwd: string,
+    planId: string,
+    input: PlanAuthoringInput,
+): Promise<ProjectPlanDocument> {
+    return await authorPackagePlan(cwd, input, planId);
 }
-async function authorPackagePlan(cwd: string, input: PlanAuthoringInput, planId?: string): Promise<void> {
-    const path = await saveLocalHomePlan(cwd, canonicalPlanAuthoring(input, planId));
-    if (!path) throw new Error("This launch owner does not support local package authoring.");
+
+async function authorPackagePlan(
+    cwd: string,
+    input: PlanAuthoringInput,
+    planId?: string,
+): Promise<ProjectPlanDocument> {
+    const request = canonicalPlanAuthoring(input, planId);
+    const identity = await prepareLocalPlanAuthoring(cwd);
+    if (!identity) throw new Error("This launch owner does not support local package authoring.");
+    return await withPackageProject(cwd, identity, async () => (await saveCanonicalPlan(identity, request)).document);
 }
 
 /** Passive request context. Empty Projects remain empty and require no registration. */

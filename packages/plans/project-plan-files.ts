@@ -614,6 +614,12 @@ function forOwner(identity: ProjectStoreIdentity) {
             const { resource } = await readEditorResource(planId);
             return { ...projectPlanDocumentFields(resource), planId };
         },
+        async projectAuthoredDocument(plan: LoadedPlanPackage): Promise<ProjectPlanDocument> {
+            const { planId } = plan.metadata;
+            if (!isPlanId(planId)) throw new Error("Authored package has no Plan identity.");
+            const resource = resourceFields(await projectPackage(identity, plan), plan.metadata);
+            return { ...projectPlanDocumentFields(resource), planId };
+        },
         readResource,
         readActiveWorkflowByName,
         async readDocumentWriteSource(target: PackagePlanTarget, selection?: PackageReadSelection) {

@@ -16,11 +16,14 @@ import {
     operationDigest,
     operationHash,
     planOperationReceiptDirectory,
+    readPlanAuthoringDocument,
+    retainPlanAuthoringDocument,
     runReceiptedPlanAuthoring,
     type OperationOutcome,
 } from "./operation-receipts.ts";
 import { packageDocumentText } from "./package-data.ts";
 import {
+    authoredPlanPackage,
     commitPlanPackageBatch,
     commitPulledPlanPackage,
     listPlanPackages,
@@ -42,7 +45,7 @@ import type {
 } from "./project-store-wire.ts";
 import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
 import { PlanNotFoundError, StalePlanWriteError } from "./store-errors.ts";
-import type { PlanAuthoringDefinition, PlanAuthoringInput } from "./store.ts";
+import type { PlanAuthoringDefinition, PlanAuthoringInput, ProjectPlanDocument } from "./store.ts";
 import type { PackageDocuments } from "./history.ts";
 
 interface CanonicalPlanWriteOptions {
@@ -61,9 +64,17 @@ export interface CanonicalPlanWrite {
     options: CanonicalPlanWriteOptions;
 }
 
+interface CanonicalPlanAuthoringWrite extends CanonicalPlanWrite {
+    options: CanonicalPlanWriteOptions & { definition: PlanAuthoringDefinition };
+}
+
 interface CanonicalPlanWriteResult {
     contextPath: string;
     revision: string;
+}
+
+interface CanonicalPlanAuthoringResult extends CanonicalPlanWriteResult {
+    document: ProjectPlanDocument;
 }
 
 type ManagedPlanCreateRequest = ManagedPlanCreation | LegacyManagedPlanAuthoring;
@@ -74,6 +85,7 @@ interface ManagedPlanAuthoringFiles {
     createPlan(request: ManagedPlanCreateRequest): Promise<OperationOutcome>;
     /** Write the existing Plan at the expected revision or return its original completed outcome. */
     revisePlan(request: ManagedPlanReviseRequest): Promise<OperationOutcome>;
+    readResult(operationId: string, planId: string, revision: string): ProjectPlanDocument | undefined;
 }
 
 /** Project authored front matter into the canonical Plan definition used by family writes. */
@@ -99,7 +111,10 @@ export function authoredPackageDefinition(attrs: PlanFrontMatter, status: string
 }
 
 /** Validate typed authoring before the caller prepares any checkout for the write. */
-export function canonicalPlanAuthoring(input: PlanAuthoringInput, authoredPlanId?: string): CanonicalPlanWrite {
+export function canonicalPlanAuthoring(
+    input: PlanAuthoringInput,
+    authoredPlanId?: string,
+): CanonicalPlanAuthoringWrite {
     if (
         /^\ufeff?---\s*\r?\n/.test(input.contextMarkdown) ||
         (input.validationMarkdown && /^\ufeff?---\s*\r?\n/.test(input.validationMarkdown))
@@ -147,6 +162,14 @@ export function canonicalPlanAuthoring(input: PlanAuthoringInput, authoredPlanId
 }
 
 /** Commit definition, prose, and review state together under the canonical package locks. */
+export function saveCanonicalPlan(
+    identity: ProjectStoreIdentity,
+    request: CanonicalPlanAuthoringWrite,
+): Promise<CanonicalPlanAuthoringResult>;
+export function saveCanonicalPlan(
+    identity: ProjectStoreIdentity,
+    request: CanonicalPlanWrite,
+): Promise<CanonicalPlanWriteResult>;
 export async function saveCanonicalPlan(
     identity: ProjectStoreIdentity,
     { name, markdown, overrides, options }: CanonicalPlanWrite,
@@ -243,8 +266,13 @@ export async function saveCanonicalPlan(
                     "validation.md": nextValidation,
                 },
             };
+            const authored = options.definition && authoredPlanPackage(identity, write);
+            const document = authored && (await files.projectAuthoredDocument(authored));
+            if (document) retainPlanAuthoringDocument(document);
             if (options.pulledCollaboration) await commitPulledPlanPackage(identity, write);
             else await commitPlanPackageBatch(identity, [write]);
+            if (authored && document)
+                return { contextPath: join(authored.path, "context.md"), revision: document.revision, document };
             const saved = await readPlanPackage(identity, { planId });
             if (saved.kind !== "loaded") throw new Error(saved.message);
             return { contextPath: join(saved.path, "context.md"), revision: packageWorkflowRevision(saved) };
@@ -291,7 +319,7 @@ function forOwner(owner: ProjectStoreIdentity, registrationPath: string): Manage
     async function withAuthoringReceipt(
         command: ManagedPlanCreateRequest | ManagedPlanReviseRequest,
         existingPlanId: string | undefined,
-        write: (planId: string) => Promise<string>,
+        write: (planId: string) => Promise<void>,
     ): Promise<OperationOutcome> {
         // Hash the original wire command. Historical commands keep the same digest and receipt files.
         return await withPlanPackageCatalogDiscovery(owner, () =>
@@ -305,13 +333,16 @@ function forOwner(owner: ProjectStoreIdentity, registrationPath: string): Manage
         );
     }
 
-    async function writePlan(input: PlanAuthoringInput, planId: string): Promise<string> {
+    async function writePlan(input: PlanAuthoringInput, planId: string): Promise<void> {
         const write = canonicalPlanAuthoring(input, planId);
         await prepareManagedAuthoring(owner, registrationPath);
-        return (await saveCanonicalPlan(owner, write)).revision;
+        await saveCanonicalPlan(owner, write);
     }
 
     return {
+        readResult(operationId, planId, revision) {
+            return readPlanAuthoringDocument(planOperationReceiptDirectory(owner), operationId, planId, revision);
+        },
         async createPlan(request) {
             if (request.kind === "author-plan" && request.input.expectedRevision !== undefined)
                 throw new Error("Historical creation cannot carry an expected revision.");

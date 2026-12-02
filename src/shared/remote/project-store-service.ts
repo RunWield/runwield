@@ -1,5 +1,6 @@
 import { PlanServerUpgradeRequiredError } from "@runwield/plans/plan-server";
 import {
+    PROJECT_STORE_AUTHORING_RESULT_HEADER,
     PROJECT_STORE_MAX_BYTES,
     PROJECT_STORE_PLAN_REVISION_HEADER,
     PROJECT_STORE_REVIEW_ANSWER_HEADER,
@@ -65,7 +66,12 @@ export class LaptopProjectStoreService {
             );
             if (new TextEncoder().encode(result).length > PROJECT_STORE_MAX_BYTES)
                 return new Response(null, { status: 413 });
-            return new Response(result, { headers: { "Content-Type": "application/json" } });
+            return new Response(result, {
+                headers: {
+                    "Content-Type": "application/json",
+                    [PROJECT_STORE_AUTHORING_RESULT_HEADER]: "1",
+                },
+            });
         } catch (error) {
             if (input.command.kind === "collaboration") {
                 if (error instanceof PlanShareServerMismatchError && input.shareAssertion)

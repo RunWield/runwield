@@ -1,8 +1,12 @@
 import { plans } from "@runwield/plans";
-import { StalePlanWriteError } from "@runwield/plans/store";
+import { StalePlanWriteError, type ProjectPlanDocument } from "@runwield/plans/store";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { lstat, mkdir, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
+import { execFileSync } from "node:child_process";
+import { constants as fsConstants } from "node:fs";
+import { lstat, mkdir, open, rm, unlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
     openPlanLifecycleForCheckout,
     openPlanStoreForCheckout,
@@ -113,6 +117,78 @@ test("a project-bound store preserves Plan identity and guards each write across
         await Promise.all([fixture.cleanup(), other.cleanup()]);
     }
 });
+
+for (const operation of ["create", "revise"] as const) {
+    test(
+        `local Plan ${operation} returns the committed document after an outside editor replaces the body`,
+        {
+            skip: process.platform === "win32",
+        },
+        async () => {
+            const fixture = await packageFixture();
+            const marker = await getWorkspaceSearchRefreshMarker(fixture.root);
+            try {
+                const store = openProjectPlanStore(fixture.identity.projectId, { admitted: fixture.identity });
+                const planName = "authoring-result";
+                const before =
+                    operation === "revise"
+                        ? await store.create({ planName, contextMarkdown: "# Initial draft\n" })
+                        : undefined;
+                // Search invalidation runs after the package commits and before the public store returns.
+                await mkdir(dirname(marker), { recursive: true });
+                await rm(marker, { force: true });
+                execFileSync("mkfifo", [marker]);
+                const contextMarkdown = "# Committed Plan\n\nProse — 世界\n";
+                const definition = { title: "Committed title", summary: "Saved at the write revision" };
+                const input = { contextMarkdown, definition, validationMarkdown: "# Committed validation\n" };
+                let settled = false;
+                const pending = (
+                    before
+                        ? store.revise(before.planId, { ...input, expectedRevision: before.revision })
+                        : store.create({ ...input, planName })
+                ).finally(() => {
+                    settled = true;
+                });
+                const deadline = Date.now() + 5_000;
+                const laterBody = "# Outside edit\n";
+                let expected: ProjectPlanDocument;
+                let acknowledged: ProjectPlanDocument;
+                try {
+                    const currentDocument = async () =>
+                        (await store.list()).resources.find(({ name }) => name === planName);
+                    let committed = await currentDocument();
+                    while (!settled && Date.now() < deadline && committed?.attrs.title !== definition.title) {
+                        await delay(10);
+                        committed = await currentDocument();
+                    }
+                    ok(!settled, "The authoring response should wait for search invalidation.");
+                    ok(committed?.planId);
+                    expected = await store.read(committed.planId);
+                    equal(expected.body, contextMarkdown);
+                    equal(expected.revision, committed.revision);
+                    equal(expected.attrs.title, definition.title);
+                    const document = await planDocumentsForCheckout(fixture.root).load(planName);
+                    ok(document);
+                    await writeFile(document.path, laterBody);
+                } finally {
+                    const reader = await open(marker, fsConstants.O_RDWR | fsConstants.O_NONBLOCK);
+                    try {
+                        acknowledged = await pending;
+                    } finally {
+                        await reader.close();
+                    }
+                }
+                deepEqual(acknowledged, expected);
+                const current = await store.read(expected.planId);
+                equal(current.body, laterBody);
+                notEqual(current.revision, expected.revision);
+            } finally {
+                await rm(marker, { force: true });
+                await fixture.cleanup();
+            }
+        },
+    );
+}
 
 test("canonical display catalogs report damaged packages while workflow and archive catalogs reject them", async () => {
     const fixture = await packageFixture();

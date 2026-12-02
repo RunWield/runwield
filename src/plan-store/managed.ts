@@ -56,12 +56,14 @@ import {
 import {
     ProjectStoreClient,
     ProjectStoreRequestRefusedError,
+    parseCommittedPlanDocument,
     parseHistoryList,
     parseMilestoneDocuments,
     sameProjectStoreBinding,
     validateProjectStoreRequest,
     type ProjectStoreCommand,
     type ProjectStoreReply,
+    type StoreTextPage,
 } from "@runwield/plans/project-store-wire";
 import type { PlanExecutionReservation, PlanWorkflowAttempt } from "@runwield/plans/execution";
 import { workRecords } from "@runwield/plans/work-records";
@@ -217,7 +219,11 @@ export async function withManagedPlan<T>(
 async function executeManagedMutation<Result>(
     cwd: string,
     command: ProjectStoreCommand,
-    readResult: (result: ProjectStoreReply["result"]) => Result | Promise<Result>,
+    readResult: (
+        result: ProjectStoreReply["result"],
+        owner: ProjectStoreClient,
+        authoringResults: boolean,
+    ) => Result | Promise<Result>,
     artifactRevisionSource: EpicArtifactRevisionSource = "explicit",
     disposition?: "prepare_execution",
 ): Promise<Result> {
@@ -231,7 +237,21 @@ async function executeManagedMutation<Result>(
             { cwd, binding: owner.binding, checkout, command, artifactRevisionSource },
             (binding, retained) => validateProjectStoreRequest({ binding, command: retained }),
             (retained) =>
-                withConnection(async () => readResult((await owner.execute(retained, undefined, disposition)).result)),
+                withConnection(async () => {
+                    if (command.kind === "create-plan" || command.kind === "revise-plan") {
+                        const { reply, authoringResults } = await owner.executeWithCapabilities(
+                            retained,
+                            undefined,
+                            disposition,
+                        );
+                        return await readResult(reply.result, owner, authoringResults);
+                    }
+                    return await readResult(
+                        (await owner.execute(retained, undefined, disposition)).result,
+                        owner,
+                        false,
+                    );
+                }),
         );
     });
 }
@@ -271,48 +291,73 @@ export async function mutateManagedExecutionCheckpoint(
     });
 }
 export async function authorManagedPlan(cwd: string, input: PlanAuthoringInput): Promise<void> {
-    await authorManagedPlanWithIdentity(cwd, input);
-}
-export async function authorManagedPlanWithIdentity(
-    cwd: string,
-    input: PlanAuthoringInput,
-    expectedPlanId?: string,
-): Promise<string> {
     const { expectedRevision, ...draft } = input;
-    if (expectedRevision === undefined && expectedPlanId === undefined)
-        return await completeManagedPlanCreation(cwd, draft, (planId) => planId);
-    return await withManagedProjectConnection(async () => {
+    if (expectedRevision === undefined) {
+        await mutateManagedPlan(cwd, managedPlanCreation(draft));
+        return;
+    }
+    await withManagedProjectConnection(async () => {
         await client(cwd, true);
-        const prior = expectedPlanId ? null : await readManagedPlan(cwd, input.planName);
-        const planId = expectedPlanId ?? prior?.attrs.planId;
+        const prior = await readManagedPlan(cwd, input.planName);
+        const planId = prior?.attrs.planId;
         if (!planId || !expectedRevision)
             throw new StalePlanWriteError(expectedRevision || "required", prior?.revision || "missing");
         const { planName: _name, ...content } = draft;
-        await reviseManagedPlan(cwd, planId, { ...content, expectedRevision });
-        return planId;
+        await mutateManagedPlan(cwd, managedPlanRevision(planId, { ...content, expectedRevision }));
     });
 }
 
-async function completeManagedPlanCreation<Result>(
-    cwd: string,
-    input: CreateProjectPlan,
-    complete: (planId: PlanId) => Result | Promise<Result>,
-): Promise<Result> {
-    return await executeManagedMutation(cwd, { kind: "create-plan", operationId: randomUUID(), input }, (result) => {
-        if (!("status" in result) || result.status !== "completed" || !plans.identity.isValid(result.planId))
-            throw new Error("Managed authoring did not return a Plan ID.");
-        return complete(result.planId);
+type ManagedPlanAuthoring = Extract<ProjectStoreCommand, { kind: "create-plan" | "revise-plan" }>;
+
+function managedPlanCreation(input: CreateProjectPlan): ManagedPlanAuthoring {
+    return { kind: "create-plan", operationId: randomUUID(), input };
+}
+
+function managedPlanRevision(planId: string, { expectedRevision, ...input }: ReviseProjectPlan): ManagedPlanAuthoring {
+    return { kind: "revise-plan", operationId: randomUUID(), planId, expectedRevision, input };
+}
+
+async function commitManagedPlanDocument(cwd: string, command: ManagedPlanAuthoring): Promise<ProjectPlanDocument> {
+    const committed = await executeManagedMutation(cwd, command, async (result, owner, authoringResults) => {
+        if (
+            !("status" in result) ||
+            result.status !== "completed" ||
+            !plans.identity.isValid(result.planId) ||
+            !result.revision
+        )
+            throw new Error("Managed authoring did not return a committed Plan revision.");
+        const { operationId, planId, revision } = result;
+        if (authoringResults) {
+            const text = await collectStorePages(async (offset, snapshot) => {
+                const { result } = await owner.execute({
+                    kind: "read-authoring-result",
+                    authoringOperationId: operationId,
+                    planId,
+                    revision,
+                    offset,
+                    snapshot,
+                });
+                if (!("authoringPage" in result)) throw new Error("Missing Plan authoring result.");
+                return result.authoringPage;
+            });
+            if (text !== null) return parseCommittedPlanDocument(text, planId, revision);
+        }
+        // A legacy creation settles after the live lookup. A legacy revision settles before it.
+        return command.kind === "create-plan" ? await readManagedActivePlanDocument(cwd, planId) : planId;
     });
+    return typeof committed === "string" ? await readManagedActivePlanDocument(cwd, committed) : committed;
 }
 
 export async function createManagedPlanDocument(cwd: string, input: CreateProjectPlan): Promise<ProjectPlanDocument> {
-    // Keep the create journal pending until the public store has the document.
-    return await completeManagedPlanCreation(cwd, input, (planId) => readManagedActivePlanDocument(cwd, planId));
+    return await commitManagedPlanDocument(cwd, managedPlanCreation(input));
 }
 
-export async function reviseManagedPlan(cwd: string, planId: string, request: ReviseProjectPlan): Promise<void> {
-    const { expectedRevision, ...input } = request;
-    await mutateManagedPlan(cwd, { kind: "revise-plan", operationId: randomUUID(), planId, expectedRevision, input });
+export async function reviseManagedPlanDocument(
+    cwd: string,
+    planId: PlanId,
+    input: ReviseProjectPlan,
+): Promise<ProjectPlanDocument> {
+    return await commitManagedPlanDocument(cwd, managedPlanRevision(planId, input));
 }
 export async function reserveManagedExecution(
     planName: string,
@@ -2208,18 +2253,32 @@ async function readPagedStoreText(
     owner: ProjectStoreClient,
     request: (offset: number, snapshot: string) => PagedCommand,
 ) {
+    const text = await collectStorePages(async (offset, snapshot) => {
+        const { result } = await owner.execute(request(offset, snapshot));
+        if ("historyPage" in result) return result.historyPage;
+        if ("retentionPage" in result) return result.retentionPage;
+        throw new Error("Missing Project store page.");
+    });
+    if (text === null) throw new Error("Missing Project store page.");
+    return text;
+}
+
+async function collectStorePages(
+    readPage: (offset: number, snapshot: string) => Promise<StoreTextPage | null>,
+): Promise<string | null> {
     const chunks: string[] = [];
     let offset = 0,
         snapshot = "";
     while (true) {
-        const { result } = await owner.execute(request(offset, snapshot));
-        const page =
-            "historyPage" in result ? result.historyPage : "retentionPage" in result ? result.retentionPage : null;
-        if (!page) throw new Error("Missing Project store page.");
+        const page = await readPage(offset, snapshot);
+        if (page === null) {
+            if (offset === 0) return null;
+            throw new Error("Missing Project store page.");
+        }
         chunks.push(page.text);
         if (page.complete) {
             const text = chunks.join("");
-            if (operationHash(text) !== page.snapshot) throw new Error("Incomplete Plan history response.");
+            if (operationHash(text) !== page.snapshot) throw new Error("Incomplete Project store response.");
             return text;
         }
         offset += page.text.length;

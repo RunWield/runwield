@@ -49,7 +49,7 @@ import {
     readManagedPlanMilestone,
     resolveManagedHistoryPlan,
     restoreManagedPlanMilestone,
-    reviseManagedPlan,
+    reviseManagedPlanDocument,
 } from "./managed.ts";
 import {
     findPlanById,
@@ -208,21 +208,16 @@ function projectPlanStore(projectId: ProjectId, run: ReturnType<typeof bindProje
         create: (input) =>
             run(async (cwd) => {
                 if (managedPlanStoreActive()) return await createManagedPlanDocument(cwd, input);
-                const planId = requirePlanId(await createSavedPlan(cwd, input));
-                return await readActiveProjectPlan(cwd, planId);
+                return await createSavedPlan(cwd, input);
             }),
         revise: (id, input: ReviseProjectPlan) =>
             run(async (cwd) => {
                 const planId = requirePlanId(id);
                 requireRevision(input.expectedRevision);
-                if (managedPlanStoreActive()) {
-                    await reviseManagedPlan(cwd, planId, input);
-                    return await readActiveProjectPlan(cwd, planId);
-                }
+                if (managedPlanStoreActive()) return await reviseManagedPlanDocument(cwd, planId, input);
                 const current = await readActiveProjectPlan(cwd, planId);
                 checkRevision(input.expectedRevision, current.revision);
-                await reviseSavedPlan(cwd, planId, { ...input, planName: current.name });
-                return await readActiveProjectPlan(cwd, planId);
+                return await reviseSavedPlan(cwd, planId, { ...input, planName: current.name });
             }),
         editBody: (id, { body, expectedRevision }) =>
             run(async (cwd) => {
