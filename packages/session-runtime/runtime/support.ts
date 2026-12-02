@@ -5,11 +5,12 @@ import { getModelRegistry } from "@runwield/pi-ai";
 import type { RunWieldModelRegistry } from "@runwield/pi-ai/models";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { getSettingsManager } from "../../../src/shared/settings.ts";
-import { isGitRepository } from "../../../src/shared/git.ts";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { preparePlanController } from "../../../src/plan-store/index.ts";
 import { readPersistedWorkflowContext } from "../../../src/shared/session/workflow-context-session.ts";
 import { planDocumentsForCheckout } from "../../../src/plan-store/index.ts";
-import { listEntries, prepareWorktreeRegistry } from "../../../src/shared/worktree-registry.ts";
+import { prepareWorktreeRegistry } from "../../../src/plan-store/index.ts";
+import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
 /** A delivered execution keeps its transcript origin, but resumes in the registered project. */
 export async function restorePublishedSessionProjectRoot(
@@ -26,7 +27,7 @@ export async function restorePublishedSessionProjectRoot(
     if (!association || !["execution", "recovery"].includes(association.purpose)) return;
     await prepareWorktreeRegistry(projectRoot);
     // A retained or newer attempt still owns its execution checkout.
-    if ((await listEntries(projectRoot)).some((entry) => entry.planId === association.planId)) {
+    if ((await readCheckoutWorktrees(projectRoot)).some((entry) => entry.planId === association.planId)) {
         return;
     }
     await preparePlanController(projectRoot, association.planName);

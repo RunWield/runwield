@@ -1,18 +1,14 @@
+import { createHash } from "node:crypto";
+import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { resetPlanExecutionMetadata, restoreRecreatedPlanExecution } from "../../plan-store/index.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { planDocumentsForCheckout, resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
 import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
 import { buildPlanRecoveryUserMessage, planRecoveryMessage } from "../../shared/workflow/validation-user-messages.ts";
-import {
-    createWorktreeGitArtifacts,
-    discardWorktreeGitArtifacts,
-    settleWorktreeAttempt,
-    validateWorktreeDiscard,
-    validateWorktreeRecreation,
-} from "../../shared/worktree.ts";
-import { restoreWorktreeTree } from "../../shared/workflow/git-snapshot.ts";
-import { formatGitRequiredMessage, isGitRepositoryRequiredError } from "../../shared/git.ts";
+import { restoreRetainedCheckout, retireLostCheckout } from "@runwield/project-runtime/retained-recovery";
+import { restoreWorktreeTree } from "@runwield/project-runtime/git-snapshot";
+import { formatGitRequiredMessage, isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 import {
     confirmBaselineReset,
     confirmMetadataOnlyRecoveryCleanup,
@@ -23,8 +19,7 @@ import {
     pathExists,
 } from "./plan-recovery-worktree.ts";
 import { executeReadyPlanWithRepair } from "./plan-execution.ts";
-import { updateEntry as updateWorktreeRegistryEntry } from "../../shared/worktree-registry.ts";
-import { settleDiscardedRecoveryAttempt } from "./plan-recovery-discard.ts";
+import { retainedWorktreeReference } from "./plan-recovery-discard.ts";
 import { transitionFailureError } from "./transition-failure.ts";
 import {
     readManagedRecreationOriginal,
@@ -109,9 +104,11 @@ export async function resetRecoveryPlan(
             expectedRevision: plan.revision,
             action: "reset",
             recover: async ({ beforePlan }) => {
-                if (context.worktreeContext?.id) {
-                    await updateWorktreeRegistryEntry(projectRoot, context.worktreeContext.id, {
-                        status: "abandoned",
+                if (context.worktreeContext?.id && beforePlan?.attrs.planId) {
+                    await retireLostCheckout(projectRoot, {
+                        id: context.worktreeContext.id,
+                        planId: beforePlan.attrs.planId,
+                        planName: plan.planName,
                     });
                 }
                 return await resetPlanExecutionMetadata(projectRoot, plan.planName, "clear", beforePlan?.revision);
@@ -200,7 +197,30 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
         uiAPI.appendSystemMessage(buildPlanRecoveryUserMessage({ kind: "recreate_base_missing" }), true, "RunWield");
         return null;
     }
+    const primaryPlan = await planDocumentsForCheckout(projectRoot).load(plan.planName);
+    if (!primaryPlan || primaryPlan.attrs.planId !== plan.attrs.planId) {
+        uiAPI.appendSystemMessage(
+            buildPlanRecoveryUserMessage({
+                kind: "worktree_cleanup_result",
+                failed: true,
+                detail: "The primary checkout does not have the recorded Plan.",
+            }),
+            true,
+            "RunWield",
+        );
+        return null;
+    }
+    const displayedRevision = plan.revision;
     const recordedPathExists = await pathExists(worktreeContext?.path);
+    const changedPlanMessage = "The selected Plan changed. Reload it before recreating the worktree.";
+    if (!recordedPathExists && displayedRevision !== primaryPlan.revision) {
+        uiAPI.appendSystemMessage(
+            buildPlanRecoveryUserMessage({ kind: "worktree_cleanup_result", failed: true, detail: changedPlanMessage }),
+            true,
+            "RunWield",
+        );
+        return null;
+    }
     const confirmed = recordedPathExists
         ? await confirmWorktreeAction(plan.planName, uiAPI, "Delete/recreate")
         : await confirmMissingWorktreeRecreate(plan.planName, worktreeContext, uiAPI);
@@ -210,66 +230,77 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
     const recreateBaseBranch = worktreeContext?.baseBranch;
     let cleanupMessage = "";
     try {
-        const resolvedBaseCommit = await validateWorktreeRecreation({
-            projectRoot,
-            planName: plan.planName,
-            planId: plan.attrs.planId,
-            baseRef: recreateBaseRef,
-        });
-        await validateWorktreeDiscard({ projectRoot, ...worktreeContext });
+        const planId = plan.attrs.planId;
+        if (!planId || !worktreeContext)
+            throw new Error("Worktree recreation requires the original Plan and worktree.");
+        const originalId =
+            worktreeContext.id ||
+            createHash("sha256").update(`legacy:${planId}:${worktreeContext.branch}`).digest("hex").slice(0, 16);
+        const worktrees = await openHostCheckoutWorktrees(projectRoot);
+        const attempt = worktrees.forAttempt(originalId);
         const transition = await runPlanRecoveryEffects({
             projectRoot,
             planName: plan.planName,
             planId: plan.attrs.planId,
             worktreeId: worktreeContext?.id,
             action: "recreate",
-            recover: async ({ markEffect, registerRollback }) => {
-                const nextWorktree = await createWorktreeGitArtifacts({
-                    projectRoot,
+            expectedRevision: primaryPlan.revision,
+            recover: async ({ beforePlan, markEffect }) => {
+                if (!recordedPathExists && beforePlan?.revision !== displayedRevision)
+                    throw new Error(changedPlanMessage);
+                // A retained execution copy can have a different revision from
+                // the primary Plan snapshot that the recovery transaction owns.
+                if (recordedPathExists && displayedRevision) {
+                    const location = await resolveWorkflowPlanLocation(projectRoot, plan.planName, { readOnly: true });
+                    if (location.plan?.revision !== displayedRevision || location.plan.attrs.planId !== planId)
+                        throw new Error(changedPlanMessage);
+                }
+                let original = await attempt.read();
+                if (!original?.planId) {
+                    const recovered = await attempt.recover();
+                    if (recovered.kind === "recovered" || recovered.kind === "unchanged") original = recovered.worktree;
+                    if (recovered.kind === "blocked") throw new Error(recovered.reason);
+                }
+                if (!original) {
+                    const retained = await restoreRetainedCheckout(
+                        projectRoot,
+                        { ...retainedWorktreeReference(worktreeContext, plan.planName, planId), id: originalId },
+                        "active",
+                        "recreate",
+                    );
+                    original = retained.entry;
+                }
+                if (worktreeContext.baseCommit && worktreeContext.baseCommit !== original.baseCommit)
+                    throw new Error("The recorded base commit changed before recreation.");
+                const replacementAttemptId = createHash("sha256")
+                    .update(`recreate:${original.id}`)
+                    .digest("hex")
+                    .slice(0, 16);
+                const nextWorktree = await attempt.recreate({
+                    planId,
                     planName: plan.planName,
-                    planId: plan.attrs.planId as string,
-                    baseRef: resolvedBaseCommit,
+                    originalPath: worktreeContext.path || original.path,
+                    originalBranch: worktreeContext.branch || original.branch,
+                    originalBaseCommit: original.baseCommit,
+                    replacementAttemptId,
+                    baseCommit: original.baseCommit,
                     baseBranch: recreateBaseBranch,
                 });
-                await markEffect("recovery_recreate_git_worktree_created", {
+                if (!nextWorktree.retiredBranch) throw new Error("The replacement checkout has no recorded cleanup.");
+                const retained = nextWorktree.retiredBranch === "retained";
+                cleanupMessage = retained
+                    ? `The worktree was removed. Branch ${original.branch} was kept for manual rescue because its commits are not proven merged.`
+                    : "The recorded worktree and branch are gone.";
+                await markEffect("recovery_discard_registry_settled", { worktreeId: original.id, retained });
+                await markEffect("recovery_recreate_registry_settled", {
                     worktreeId: nextWorktree.id,
                     path: nextWorktree.path,
                     branch: nextWorktree.branch,
                     baseCommit: nextWorktree.baseCommit,
                 });
-                registerRollback("remove recreated recovery worktree", async () => {
-                    for await (const cleanup of discardWorktreeGitArtifacts({ projectRoot, ...nextWorktree })) {
-                        if (cleanup.status === "blocked") throw new Error(cleanup.message);
-                    }
-                });
-                let retained = false;
-                for await (const cleanup of discardWorktreeGitArtifacts({ projectRoot, ...worktreeContext })) {
-                    if (cleanup.status === "blocked") throw new Error(cleanup.message);
-                    await markEffect(`recovery_discard_${cleanup.status}`, { ...worktreeContext, ...cleanup });
-                    retained = cleanup.status === "retained";
-                    cleanupMessage = cleanup.message;
-                }
-                await settleDiscardedRecoveryAttempt(
-                    projectRoot,
-                    plan.planName,
-                    plan.attrs.planId,
-                    worktreeContext,
-                    retained,
-                );
-                await markEffect("recovery_discard_registry_settled", { worktreeId: worktreeContext?.id, retained });
-                await settleWorktreeAttempt(projectRoot, nextWorktree);
-                registerRollback("abandon recreated recovery registry entry", async () => {
-                    await updateWorktreeRegistryEntry(projectRoot, nextWorktree.id, {
-                        status: "abandoned",
-                    });
-                });
-                await markEffect("recovery_recreate_registry_settled", {
-                    worktreeId: nextWorktree.id,
-                    path: nextWorktree.path,
-                    branch: nextWorktree.branch,
-                });
                 const attrs = await restoreRecreatedPlanExecution(projectRoot, plan.planName, nextWorktree.id);
-                return { attrs, worktree: nextWorktree };
+                const { publication: _publication, ...worktree } = nextWorktree;
+                return { attrs, worktree };
             },
         });
         if (transition.status !== "committed") {
@@ -331,7 +362,7 @@ async function startManagedWorktreeRecreation(
         original.branch !== worktreeContext?.branch
     )
         throw new Error("Managed worktree recreation requires the Plan's original attempt and revision.");
-    const baseRef = getRecordedWorktreeRecreateBase(original);
+    const baseRef = original.baseCommit || original.baseRef;
     if (!baseRef) {
         uiAPI.appendSystemMessage(buildPlanRecoveryUserMessage({ kind: "recreate_base_missing" }), true, "RunWield");
         return null;

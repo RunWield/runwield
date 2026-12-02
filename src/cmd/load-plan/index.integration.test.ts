@@ -45,8 +45,8 @@ import {
 } from "@runwield/session-runtime/services";
 import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
 import { createPlanSessionSurface } from "./plan-session-surface.ts";
-import { discardWorktreeGitArtifacts } from "../../shared/worktree.ts";
-import { addEntry, findById, removeEntry, updateEntry } from "../../shared/worktree-registry.ts";
+import { discardWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
+import { addEntry, findById, removeEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { setCustomSetting } from "../../shared/settings.ts";
 import { executePlanAction, loadPlanActionEvidence } from "../../shared/workflow/plan-actions.ts";
 import { importPlans, PlanAccessMismatchError } from "../../plan-store/index.ts";
@@ -809,7 +809,11 @@ test("load-plan resumes publication, removes the worktree, and leaves Engineer i
                     });
 
                     const snapshot = runtime.getSessionSnapshot(sessionId);
-                    assertEquals(await pathExists(fixture.worktreePath), false);
+                    assertEquals(
+                        await pathExists(fixture.worktreePath),
+                        false,
+                        `Publication kept its execution checkout.\n${ui.messages.join("\n")}`,
+                    );
                     assertEquals(await findById(projectRoot, fixture.worktreeId), null);
                     assertEquals(snapshot?.activeAgent, AGENTS.ENGINEER);
                     assertEquals(snapshot?.cwd, canonicalProjectRoot);

@@ -1,20 +1,21 @@
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import type { WorktreeRegistryEntry } from "./registry-inspection.ts";
 /** Git worktree helpers for isolated Plan execution. */
 
 import { projects } from "@runwield/projects";
-import { hasCanonicalPlanAccess } from "../plan-store/index.ts";
 import { isMissingExecutableError, captureForegroundProcess } from "@runwield/resources/process";
 import {
     lstat as fsLstat,
     mkdir as fsMkdir,
+    mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
     realpath as fsRealpath,
     rm as fsRm,
     stat as fsStat,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { getHomeDir, WORKTREE_BRANCH_PREFIX } from "../constants.ts";
-import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
+import { tmpdir } from "node:os";
+import { getHomeDir } from "@runwield/resources/home";
+import { RUNWIELD_DIR_NAME, WORKTREE_BRANCH_PREFIX } from "./legacy-paths.ts";
 import {
     captureWorktreeProjectContext,
     isTransferredProjectContext,
@@ -22,16 +23,16 @@ import {
     PROJECT_CONTEXT_PATHS,
     recordedProjectContextPaths,
 } from "./worktree-project-context.ts";
-import { assertGitRepository, GitRepositoryRequiredError } from "./git.ts";
-import { resolvePublicationUpstream } from "./publication-target.ts";
-import { getWorkflowDiff, listIgnoredUntrackedPaths, REVIEW_DIFF_FORMAT_ARGS } from "./workflow/git-snapshot.ts";
-import { addEntry, findById, updateEntry, listEntries, pruneStaleEntries, removeEntry } from "./worktree-registry.ts";
-import { enterProjectRuntime } from "@runwield/project-runtime/layout";
+import { assertGitRepository, GitRepositoryRequiredError } from "./git-probe.ts";
+import { resolvePublicationUpstream } from "./git-upstream.ts";
+import { getWorkflowDiff, listIgnoredUntrackedPaths, REVIEW_DIFF_FORMAT_ARGS } from "./git-snapshot.ts";
+import { addEntry, findById, updateEntry, listEntries, pruneStaleEntries, removeEntry } from "./registry-driver.ts";
+import { enterProjectRuntime } from "./layout.ts";
 import {
     isRunWieldOwnedGitignoreChange,
     isRunWieldOwnedRuntimePath,
     RUNWIELD_OWNED_RUNTIME_PATHS,
-} from "@runwield/project-runtime/owned-paths";
+} from "./owned-paths.ts";
 import {
     assertNoRuntimePathsInNewHistory,
     assertNoTrackedOrIndexedRuntimePaths,
@@ -82,6 +83,7 @@ interface CheckpointExecutionPreparationOptions {
     planName: string;
     planRelativePath?: string;
     preparationToken?: string;
+    checkpointToken?: string;
     phase?: "preparation" | "planning";
     relatedPlanPaths?: string[];
 }
@@ -107,6 +109,9 @@ interface CheckpointExecutionWorktreeOptions {
     mergeTargetRef?: string;
     publicationAttemptId?: string;
     publicationPlanPaths?: string[];
+    additionalArtifactPaths?: string[];
+    checkpointToken?: string;
+    approvedPathsOnly?: true;
 }
 
 interface CheckpointExecutionWorktreeResult {
@@ -129,6 +134,9 @@ interface CreateWorktreeGitArtifactsOptions {
     worktreeRoot?: string;
     attemptId?: string;
     reserveCreationBeforeGit?: true;
+    reservationPurpose?: "planning" | "execution";
+    pinBaseCommit?: string;
+    canonicalReservation?: boolean;
 }
 
 interface GetWorktreeStatusOptions {
@@ -208,8 +216,8 @@ interface FindReusableWorktreeOptions {
 /** Planning checkpoints precede dependency setup; execution commits still run project hooks. */
 export const PLANNING_CHECKPOINT_GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null"];
 
-async function runGit(cwd: string, args: string[]): Promise<string> {
-    const result = await runGitResult(cwd, args);
+export async function runGit(cwd: string, args: string[], env?: Record<string, string>): Promise<string> {
+    const result = await runGitResult(cwd, args, env);
     if (result.code !== 0) {
         const output = result.stderr || result.stdout;
         if (output.includes("not a git repository") || output.includes("not a git command")) {
@@ -223,9 +231,13 @@ async function runGit(cwd: string, args: string[]): Promise<string> {
     return result.stdout;
 }
 
-async function runGitResult(cwd: string, args: string[]): Promise<GitCommandResult> {
+export async function runGitResult(
+    cwd: string,
+    args: string[],
+    env?: Record<string, string>,
+): Promise<GitCommandResult> {
     try {
-        const { code, stdout, stderr } = await captureForegroundProcess("git", { args, cwd });
+        const { code, stdout, stderr } = await captureForegroundProcess("git", { args, cwd, env });
         const decoder = new TextDecoder();
         return { code, stdout: decoder.decode(stdout), stderr: decoder.decode(stderr) };
     } catch (error) {
@@ -585,12 +597,12 @@ export async function ensureTargetBranchRef(
     return { branch: target, created: true };
 }
 
-async function findCheckoutPathForBranch(projectRoot: string, branch: string): Promise<string | null> {
+export async function findCheckoutPathForBranch(projectRoot: string, branch: string): Promise<string | null> {
     const worktreeList = await runGit(projectRoot, ["worktree", "list", "--porcelain"]);
     return findWorktreePathForBranch(worktreeList, branch);
 }
 
-async function isSameFilesystemPath(a: string, b: string): Promise<boolean> {
+export async function isSameFilesystemPath(a: string, b: string): Promise<boolean> {
     return (await canonicalWorktreePath(a)) === (await canonicalWorktreePath(b));
 }
 
@@ -610,6 +622,7 @@ export interface WorktreeCommitMessageOptions {
     planDescription?: string;
     phase?: "completion" | "preparation" | "planning" | "publication";
     preparationToken?: string;
+    checkpointToken?: string;
     publicationAttemptId?: string;
     publicationPlanPaths?: string[];
 }
@@ -638,6 +651,7 @@ function buildWorktreeCommitMessage({
     branch,
     stagedPaths,
     preparationToken,
+    checkpointToken,
     publicationAttemptId,
     publicationPlanPaths = [],
 }: WorktreeCommitMessageOptions & BuildWorktreeCommitMessageOptions): WorktreeCommitMessage {
@@ -659,6 +673,7 @@ function buildWorktreeCommitMessage({
     if (normalizedDescription) bodyLines.push(`- Description: ${normalizedDescription}`);
     bodyLines.push(`- Branch: ${branch}`);
     bodyLines.push(`- Files: ${formatStagedPaths(stagedPaths)}`);
+    if (checkpointToken) bodyLines.push(`RunWield-Checkpoint: ${checkpointToken}`);
     if (preparationToken) bodyLines.push(`RunWield-Preparation: ${preparationToken}`);
     if (publicationAttemptId) {
         bodyLines.push(`RunWield-Publication-Attempt: ${publicationAttemptId}`);
@@ -673,6 +688,7 @@ async function commitDirtyWorktreeState(
     messageOptions: WorktreeCommitMessageOptions = {},
     allowedDirtyPaths: string[] = [],
     _mergeTargetRef: string | undefined = undefined,
+    exactPaths = false,
 ) {
     const currentBranch = (await runGit(worktreePath, ["branch", "--show-current"])).trim();
     if (currentBranch !== branch) {
@@ -682,7 +698,9 @@ async function commitDirtyWorktreeState(
     if (allowedDirtyPaths.length > 0) {
         const allowedPathSet = new Set(allowedDirtyPaths);
         const dirtyPaths = await gitStatusPaths(worktreePath);
-        const disallowedPaths = filterUserDirtyPaths(dirtyPaths, allowedPathSet);
+        const disallowedPaths = exactPaths
+            ? dirtyPaths.filter((path) => !isRunWieldOwnedRuntimePath(path) && !allowedPathSet.has(path))
+            : filterUserDirtyPaths(dirtyPaths, allowedPathSet);
         if (disallowedPaths.length > 0) {
             const description =
                 messageOptions.phase === "preparation" || messageOptions.phase === "planning"
@@ -718,6 +736,7 @@ async function commitDirtyWorktreeState(
                 // Staged deletions and rename sources no longer match an add pathspec.
                 const stageablePaths = parseNulPaths(
                     await runGit(worktreePath, [
+                        "--literal-pathspecs",
                         "ls-files",
                         "--cached",
                         "--others",
@@ -727,7 +746,8 @@ async function commitDirtyWorktreeState(
                         ...ordinaryPaths,
                     ]),
                 );
-                if (stageablePaths.length > 0) await runGit(worktreePath, ["add", "-A", "--", ...stageablePaths]);
+                if (stageablePaths.length > 0)
+                    await runGit(worktreePath, ["--literal-pathspecs", "add", "-A", "--", ...stageablePaths]);
             }
         }
     } else {
@@ -736,6 +756,11 @@ async function commitDirtyWorktreeState(
     await assertNoTrackedOrIndexedRuntimePaths(worktreePath);
     const stagedDiff = await runGit(worktreePath, ["diff", "--cached", "--name-only"]);
     const stagedPaths = parseNameOnlyPaths(stagedDiff);
+    if (exactPaths) {
+        const staged = parseNulPaths(await runGit(worktreePath, ["diff", "--cached", "--name-only", "-z"]));
+        if (staged.some((path) => !allowedDirtyPaths.includes(path)))
+            throw new Error("The Git index contains changes outside the approved publication copies.");
+    }
     if (stagedPaths.length === 0) return;
     const message = buildWorktreeCommitMessage({ ...messageOptions, branch, stagedPaths });
     await runGit(worktreePath, [
@@ -761,6 +786,7 @@ export async function checkpointExecutionPreparation({
     planRelativePath,
     relatedPlanPaths = [],
     preparationToken,
+    checkpointToken,
     phase = "preparation",
 }: CheckpointExecutionPreparationOptions): Promise<CheckpointExecutionPreparationResult> {
     // Planning can leave new drafts and normalized legacy Plans outside the
@@ -800,7 +826,12 @@ export async function checkpointExecutionPreparation({
             );
         }
     }
-    await commitDirtyWorktreeState(worktreePath, branch, { planName, phase, preparationToken }, preparationPaths);
+    await commitDirtyWorktreeState(
+        worktreePath,
+        branch,
+        { planName, phase, preparationToken, checkpointToken },
+        preparationPaths,
+    );
     const preparationCommit = (await runGit(worktreePath, ["rev-parse", "HEAD"])).trim();
     if (planRelativePath && preparationCommit === baseCommit) {
         throw new Error(`Execution preparation for ${planName} did not create its required Plan commit.`);
@@ -862,6 +893,9 @@ export async function checkpointExecutionWorktree({
     mergeTargetRef,
     publicationAttemptId,
     publicationPlanPaths,
+    additionalArtifactPaths = [],
+    checkpointToken,
+    approvedPathsOnly,
 }: CheckpointExecutionWorktreeOptions): Promise<CheckpointExecutionWorktreeResult> {
     await commitDirtyWorktreeState(
         worktreePath,
@@ -869,10 +903,12 @@ export async function checkpointExecutionWorktree({
         {
             planName,
             planDescription,
+            checkpointToken,
             ...(publicationAttemptId ? { phase: "publication", publicationAttemptId, publicationPlanPaths } : {}),
         },
-        [],
+        approvedPathsOnly ? [...(publicationPlanPaths ?? []), ...additionalArtifactPaths] : [],
         mergeTargetRef,
+        approvedPathsOnly,
     );
     const remainingDirtyPaths = (await gitStatusPaths(worktreePath)).filter(
         (path) => !isRunWieldOwnedRuntimePath(path),
@@ -945,6 +981,9 @@ export async function createWorktreeGitArtifacts({
     worktreeRoot,
     attemptId,
     reserveCreationBeforeGit,
+    canonicalReservation = false,
+    reservationPurpose,
+    pinBaseCommit,
 }: CreateWorktreeGitArtifactsOptions): Promise<WorktreeRegistryEntry> {
     await assertGitRepository(projectRoot, "Creating an execution worktree");
     if (typeof planId !== "string" || !planId) {
@@ -952,7 +991,7 @@ export async function createWorktreeGitArtifacts({
     }
     if (reserveCreationBeforeGit && !attemptId)
         throw new Error("Journaled worktree creation requires its saved attempt ID.");
-    const reserveCreation = reserveCreationBeforeGit || hasCanonicalPlanAccess();
+    const reserveCreation = reservationPurpose || reserveCreationBeforeGit || canonicalReservation;
     const id = attemptId || crypto.randomUUID().slice(0, 8);
     const slug = slugify(planName);
     const branch = `${WORKTREE_BRANCH_PREFIX}${slug}-${id}`;
@@ -977,9 +1016,10 @@ export async function createWorktreeGitArtifacts({
                     reserved.baseBranch !== resolvedBaseBranch)))
     )
         throw new Error("Reserved worktree creation belongs to different or completed execution evidence.");
-    const baseCommit = reserved?.baseCommit || (await runGit(projectRoot, ["rev-parse", baseRef])).trim();
+    const baseCommit =
+        reserved?.baseCommit || pinBaseCommit || (await runGit(projectRoot, ["rev-parse", baseRef])).trim();
     const baseTree = (await runGit(projectRoot, ["rev-parse", `${baseCommit}^{tree}`])).trim();
-    if (reserveCreationBeforeGit && reserved && reserved.baseTree !== baseTree)
+    if ((reservationPurpose || reserveCreationBeforeGit) && reserved && reserved.baseTree !== baseTree)
         throw new Error("The reserved execution baseline changed.");
 
     const projectContext = reserved?.creationContext || (await captureWorktreeProjectContext(projectRoot, baseCommit));
@@ -993,11 +1033,11 @@ export async function createWorktreeGitArtifacts({
         baseTree,
         branch,
         path,
-        status: "active" as const,
+        status: reservationPurpose === "planning" ? ("planning" as const) : ("active" as const),
         createdAt: reserved?.createdAt || now,
         updatedAt: now,
     };
-    if (reserveCreationBeforeGit) {
+    if (reservationPurpose || reserveCreationBeforeGit) {
         const checkout = await fsLstat(path).catch((error) => {
             if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
             throw error;
@@ -1008,7 +1048,13 @@ export async function createWorktreeGitArtifacts({
         )
             throw new Error("The replacement execution path or branch already has other files or Git evidence.");
     }
-    if (reserveCreation && !reserved) await addEntry(projectRoot, { ...entry, creationContext: projectContext });
+    const creationLockToken =
+        reserved?.creationLockToken ?? (reserveCreation && !reserved ? crypto.randomUUID() : undefined);
+    const creationLockReason = creationLockToken ? `RunWield creation ${creationLockToken}` : undefined;
+    const lockArgs = creationLockReason ? ["--lock", "--reason", creationLockReason] : [];
+    if (reserveCreation && !reserved) {
+        await addEntry(projectRoot, { ...entry, creationContext: projectContext, creationLockToken });
+    }
     await fsMkdir(parent, { recursive: true });
     if (reserved && (await pathExists(path))) {
         const registeredPath = findWorktreePathForBranch(
@@ -1021,7 +1067,7 @@ export async function createWorktreeGitArtifacts({
             (await runGit(path, ["rev-parse", "HEAD"])).trim() !== baseCommit
         )
             throw new Error("Interrupted worktree creation has changed Git evidence; preserve its files.");
-        if (reserveCreationBeforeGit) {
+        if (reservationPurpose || reserveCreationBeforeGit) {
             const [rootGitDir, checkoutGitDir, checkoutBranch] = await Promise.all([
                 runGit(projectRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
                 runGit(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
@@ -1034,18 +1080,46 @@ export async function createWorktreeGitArtifacts({
                 throw new Error("Interrupted worktree creation changed its branch or repository.");
         }
     } else {
+        if (reserved?.checkoutId) throw new Error("The original reserved checkout no longer exists.");
         const branchExists = await gitRefExists(projectRoot, `refs/heads/${branch}`);
         if (branchExists) {
             if (!reserved || (await runGit(projectRoot, ["rev-parse", `refs/heads/${branch}`])).trim() !== baseCommit)
                 throw new Error("Reserved execution branch changed before worktree creation.");
-            await runGit(projectRoot, ["worktree", "add", path, branch]);
-        } else await runGit(projectRoot, ["worktree", "add", "-b", branch, path, baseCommit]);
+            await runGit(projectRoot, ["worktree", "add", ...lockArgs, path, branch]);
+        } else await runGit(projectRoot, ["worktree", "add", ...lockArgs, "-b", branch, path, baseCommit]);
     }
+    const gitDirectory = (await runGit(path, ["rev-parse", "--absolute-git-dir"])).trimEnd();
+    const currentCheckoutId = projects.checkout.gitRegistrationId(gitDirectory);
+    const lockPath = join(gitDirectory, "locked");
+    const reason = creationLockReason
+        ? await fsReadFile(lockPath, "utf8").catch((error) => {
+              if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+              throw error;
+          })
+        : undefined;
+    if (
+        (reserved?.checkoutId && reserved.checkoutId !== currentCheckoutId) ||
+        (!reserved?.checkoutId && creationLockReason && reason?.trimEnd() !== creationLockReason)
+    )
+        throw new Error("The physical checkout does not match the saved worktree creation reservation.");
+    if (reserved && !reserved.checkoutId && !creationLockToken) {
+        // Older reservations have no Git lock nonce. Accept only an untouched
+        // attachment or the context bytes from the saved creation inventory.
+        const compatible = new Set(projectContext.files.map(({ path }) => path));
+        if (projectContext.ownedGitignore) compatible.add(".gitignore");
+        const dirty = (await gitStatusPaths(path)).filter((file) => !isRunWieldOwnedRuntimePath(file));
+        if (dirty.some((file) => !compatible.has(file)))
+            throw new Error("The older worktree creation contains edits beyond its saved setup files.");
+    }
+    const admission = await projects.checkout.admit(path);
+    if (admission.kind !== "existing") throw new Error("The newly attached worktree could not be admitted.");
+    const checkoutId = admission.identity.checkoutId;
+    if (reserveCreation && !reserved?.checkoutId) await updateEntry(projectRoot, id, { checkoutId });
     try {
         await materializeWorktreeProjectContext(
             path,
             projectContext,
-            reserved || reserveCreationBeforeGit ? baseCommit : undefined,
+            reserved || reserveCreationBeforeGit || reservationPurpose ? baseCommit : undefined,
         );
     } catch (error) {
         if (reserveCreation) throw error;
@@ -1057,10 +1131,10 @@ export async function createWorktreeGitArtifacts({
         await runGit(path, ["submodule", "update", "--init", "--recursive"]);
     }
 
-    if (reserveCreation) {
-        await updateEntry(projectRoot, id, { creationContext: undefined });
-        return entry;
-    }
+    if (reason?.trimEnd() === creationLockReason && creationLockReason)
+        await runGit(projectRoot, ["worktree", "unlock", path]);
+    if (reserveCreation)
+        return (await updateEntry(projectRoot, id, { creationContext: undefined, creationLockToken: undefined }))!;
     return {
         id,
         planName,
@@ -1070,6 +1144,7 @@ export async function createWorktreeGitArtifacts({
         baseCommit,
         baseTree,
         branch,
+        checkoutId,
         path,
         status: "active",
         createdAt: now,
@@ -1078,8 +1153,12 @@ export async function createWorktreeGitArtifacts({
 }
 
 /** Settle a previously-created Git execution worktree into the durable registry. */
-export async function settleWorktreeAttempt(projectRoot: string, entry: WorktreeRegistryEntry) {
-    if (hasCanonicalPlanAccess()) {
+export async function settleWorktreeAttempt(
+    projectRoot: string,
+    entry: WorktreeRegistryEntry,
+    canonicalReservation = false,
+) {
+    if (canonicalReservation) {
         const reserved = await findById(projectRoot, entry.id);
         if (
             reserved &&
@@ -1218,7 +1297,7 @@ async function assertNoOverlappingDirtyPaths(cwd: string, branch: string, allowe
     }
 }
 
-async function mergeExecutionWorktreeIntoCurrentCheckout({
+export async function mergeExecutionWorktreeIntoCurrentCheckout({
     projectRoot,
     branch,
     allowedDirtyPaths = [],
@@ -1604,7 +1683,20 @@ export async function inspectExecutionWorktreeMergeRisk({
     }
 
     try {
-        await runGit(projectRoot, ["merge-tree", "--write-tree", mergeTarget, branch]);
+        const environment = { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1" };
+        const objects = (
+            await runGit(projectRoot, ["rev-parse", "--path-format=absolute", "--git-path", "objects"], environment)
+        ).trimEnd();
+        const temporaryObjects = await fsMkdtemp(join(tmpdir(), "runwield-merge-risk-"));
+        try {
+            await runGit(projectRoot, ["merge-tree", "--write-tree", mergeTarget, branch], {
+                ...environment,
+                GIT_OBJECT_DIRECTORY: temporaryObjects,
+                GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects),
+            });
+        } finally {
+            await fsRm(temporaryObjects, { recursive: true, force: true });
+        }
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         warnings.push(`Merge check reported possible conflicts or unsupported git merge-tree behavior: ${message}`);

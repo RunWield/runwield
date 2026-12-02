@@ -9,7 +9,7 @@ import { planDocumentReference } from "../../plan-store/index.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordDeliveryEvidence } from "./delivery-evidence.ts";
 import { AGENTS } from "../session/agent-registry.ts";
-import { captureWorktreeTree, getWorkflowDiff, getWorktreeReviewDiff } from "./git-snapshot.ts";
+import { captureWorktreeTree, getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { buildDiffInspectionSection, requiredReviewDiffFiles, ReviewDiffParseError } from "./review-diff.ts";
 import { ReviewInspection } from "./review-inspection.ts";
 import { loadEpicReviewContext, recordIntegrationNotes } from "../../plan-store/index.ts";

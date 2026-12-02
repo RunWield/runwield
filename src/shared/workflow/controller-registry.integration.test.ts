@@ -27,7 +27,7 @@ import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { listPlanResources, loadPlan } from "../testing/plan-query-fixture.ts";
 import { savePlan } from "../../plan-store.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
-import { addEntry, getWorktreeRegistryPath, pruneEntry, updateEntry } from "../worktree-registry.ts";
+import { addEntry, getWorktreeRegistryPath, pruneEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { loadPlanActionEvidence } from "./plan-actions.ts";
 import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
 import { PLAN_RUNTIME_FIELDS } from "@runwield/plans/controller-state";

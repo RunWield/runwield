@@ -31,7 +31,7 @@ import {
 
 import type { CiRunEvidence } from "@runwield/plans/controller-state";
 import { candidateIdentity } from "./validation-scope.ts";
-import { getWorktreeReviewDiff } from "./git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { runValidationCommand, saveValidationCommand } from "./validation-local-ci.ts";
 import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
 import { requestHostRepair, saveHostCheckpoint } from "./validation-host-state.ts";

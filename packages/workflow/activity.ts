@@ -2,6 +2,7 @@ import type { PlanId } from "@runwield/plans";
 import type { WorkflowActivitySource } from "../../src/plan-store/index.ts";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import type { PublicationAttempt } from "./publication-attempt.ts";
+import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
 /** Current execution and publication facts for one Plan in a Project. */
 export interface WorkflowActivity {
@@ -11,7 +12,11 @@ export interface WorkflowActivity {
     publication?: Pick<PublicationAttempt, "phase" | "updatedAt" | "verifiedAt" | "failure">;
 }
 
-export function projectWorkflowActivity(entry: WorktreeRegistryEntry, planId: string | undefined): WorkflowActivity {
+interface WorkflowActivityEntry extends Pick<WorktreeRegistryEntry, "id" | "status" | "updatedAt"> {
+    publication?: Pick<PublicationAttempt, "planId" | "attemptId" | "phase" | "updatedAt" | "verifiedAt" | "failure">;
+}
+
+export function projectWorkflowActivity(entry: WorkflowActivityEntry, planId: string | undefined): WorkflowActivity {
     const record = entry.publication;
     const publication =
         record && record.planId === planId && record.attemptId === entry.id
@@ -30,11 +35,11 @@ export async function readWorkflowActivity(
     projectRoot: string,
     sources: readonly WorkflowActivitySource[],
 ): Promise<ReadonlyMap<PlanId, WorkflowActivity>> {
-    const { findByPlanIds } = await import("../../src/shared/worktree-registry.ts");
-    const entries = await findByPlanIds(
-        projectRoot,
-        sources.map(({ planId }) => planId),
-    );
+    const planIds = sources.map(({ planId }) => planId);
+    const worktrees = inspectCheckoutWorktrees(projectRoot);
+    const entries = worktrees
+        ? await worktrees.activity(planIds)
+        : await (await import("@runwield/project-runtime/retained-registry")).findByPlanIds(projectRoot, planIds);
     const activity = new Map<PlanId, WorkflowActivity>();
     for (const source of sources) {
         if (source.kind === "unreserved") continue;

@@ -17,7 +17,7 @@ import {
 import { archivePlan } from "./shared/testing/plan-query-fixture.ts";
 import { git } from "./shared/git-test-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { addEntry, getWorktreeRegistryPath, updateEntry } from "./shared/worktree-registry.ts";
+import { addEntry, getWorktreeRegistryPath, updateEntry } from "@runwield/project-runtime/test-fixtures";
 
 import {
     advancePublicationAttempt,
@@ -338,7 +338,7 @@ test("sealed publication evidence and repair content remain byte-for-byte unchan
     const f = await execution();
     try {
         // Replace the same registry entry via its owner with a real sealed attempt.
-        const { updatePublication } = await import("./shared/worktree-registry.ts");
+        const { updatePublication } = await import("@runwield/project-runtime/test-fixtures");
         const repair = join(f.root, "publication");
         await fs.mkdir(repair);
         await fs.writeFile(join(repair, "repair.txt"), "preserve repair");
@@ -649,7 +649,7 @@ for (const foreignId of [false, true])
 test("an archived Plan keeps verified publication evidence after its execution checkout is gone", async () => {
     const f = await execution();
     try {
-        const { updatePublication } = await import("./shared/worktree-registry.ts");
+        const { updatePublication } = await import("@runwield/project-runtime/test-fixtures");
         const source = await write(
             f.root,
             "archived/active",

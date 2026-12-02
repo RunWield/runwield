@@ -92,8 +92,5 @@ export const PLAN_UI_TOKEN_HEADER = "x-runwield-workspace-token";
 /** User-facing label for the Plans Workspace subcommand. */
 export const PLAN_UI_COMMAND_LABEL = "plans ui";
 
-/** Git branch prefix for isolated execution worktrees. */
-export const WORKTREE_BRANCH_PREFIX = "worktree/";
-
 /** Max concurrent read-only Delegated Agent Sessions per HostedSession. */
 export const MAX_DELEGATED_READERS = 3;

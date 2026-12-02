@@ -12,7 +12,7 @@ import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts
 import { runLoadPlanCommand } from "./index.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import { createTestWorktreeAttempt, git } from "../../shared/worktree-test-helpers.ts";
-import { updateEntry } from "../../shared/worktree-registry.ts";
+import { updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { ok, rejects } from "node:assert/strict";
 
 import { archiveEpicWithChildren } from "./plan-epic-archive.ts";

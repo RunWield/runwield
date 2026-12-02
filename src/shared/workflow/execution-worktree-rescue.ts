@@ -1,16 +1,14 @@
 import { findMissingExecutionSnapshot } from "@runwield/plans/retained-checkout";
-import { projects } from "@runwield/projects";
-import { captureForegroundProcess } from "@runwield/resources/process";
+import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
+import {
+    openHostCheckoutWorktrees,
+    recoverDetachedCheckout,
+    requireWorktreePlanId,
+} from "@runwield/project-runtime/retained-worktrees";
 import { lstat as fsLstat } from "node:fs/promises";
-import { listPlanExecutionDocuments, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { listPlanExecutionDocuments } from "../../plan-store/index.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { loadTargetPlan } from "./planning-worktree.ts";
-
-interface GitResult {
-    code: number;
-    stdout: string;
-    stderr: string;
-}
 
 interface RegisteredExecutionAttempt {
     id: string;
@@ -31,22 +29,6 @@ export interface MissingExecutionWorktreeRecovery {
 export interface RecoveredExecutionWorktree {
     planName: string;
     branch: string;
-}
-
-async function runGitResult(cwd: string, args: string[]): Promise<GitResult> {
-    const output = await captureForegroundProcess("git", { cwd, args, env: { GIT_NO_LAZY_FETCH: "1" } });
-    const decoder = new TextDecoder();
-    return {
-        code: output.code,
-        stdout: decoder.decode(output.stdout).trim(),
-        stderr: decoder.decode(output.stderr).trim(),
-    };
-}
-
-async function runGit(cwd: string, args: string[]): Promise<string> {
-    const result = await runGitResult(cwd, args);
-    if (result.code !== 0) throw new Error(result.stderr || result.stdout || `git ${args.join(" ")} failed`);
-    return result.stdout;
 }
 
 export async function executionWorktreePathExists(path: string): Promise<boolean> {
@@ -80,31 +62,27 @@ export async function recoverMissingExecutionWorktree(
     }
 
     const source = await findMissingExecutionSnapshot(projectRoot, attempt, "repair");
-    if (source.kind === "missing") return { recovered: false, reason: "no unique matching rescue branch was found" };
-    if (source.kind === "recorded_branch_conflict") {
-        return { recovered: false, reason: "the recorded branch now contains different Plan evidence" };
-    }
-    const createdBranch = source.kind === "rescue";
-    if (createdBranch) await runGit(projectRoot, ["branch", attempt.branch, source.commit]);
-
-    let worktreeAdded = false;
+    const matchingSource = source.kind === "recorded" || source.kind === "rescue" ? source : null;
+    // Retained branches can carry a stale copy's Plan ID. Runtime can repair
+    // only the recorded branch using the canonical saved attempt backpointer.
+    const sourceRef = matchingSource?.sourceRef ?? `refs/heads/${attempt.branch}`;
     try {
-        await runGit(projectRoot, ["worktree", "prune"]);
-        await runGit(projectRoot, ["worktree", "add", attempt.path, attempt.branch]);
-        worktreeAdded = true;
+        const checkout = await projects.checkout.admit(projectRoot);
+        if (checkout.kind !== "existing") throw new ProjectIdentityEntryRequired(checkout);
+        await recoverDetachedCheckout(checkout.identity, {
+            attemptId: attempt.id,
+            planId: requireWorktreePlanId(attempt.planId),
+            planName: attempt.planName,
+            path: attempt.path,
+            branch: attempt.branch,
+            baseCommit: attempt.baseCommit,
+            sourceCommit: matchingSource?.commit,
+            sourceRef,
+            sourceKind: matchingSource?.kind ?? "recorded",
+        });
         await enterProjectRuntime(attempt.path);
-        const restored = await planDocumentsForCheckout(attempt.path).load(attempt.planName);
-        if (!restored || restored.attrs.planId !== attempt.planId) {
-            throw new Error("the restored checkout did not contain the expected Plan");
-        }
-        return { recovered: true, branch: attempt.branch, sourceRef: source.sourceRef };
+        return { recovered: true, branch: attempt.branch, sourceRef };
     } catch (error) {
-        if (worktreeAdded) {
-            await runGitResult(projectRoot, ["worktree", "remove", "--force", attempt.path]);
-        }
-        if (createdBranch) {
-            await runGitResult(projectRoot, ["branch", "-D", attempt.branch]);
-        }
         return { recovered: false, reason: error instanceof Error ? error.message : String(error) };
     }
 }
@@ -116,6 +94,12 @@ export async function recoverMissingExecutionWorktreesForPlanLoading(
     const registryRoot = projects.checkout.primaryRoot(cwd);
     const recovered: RecoveredExecutionWorktree[] = [];
     for (const attempt of await listPlanExecutionDocuments(registryRoot)) {
+        if (attempt.reattachment) {
+            const worktree = (await openHostCheckoutWorktrees(registryRoot)).forAttempt(attempt.id);
+            const result = await worktree.recover();
+            if (result.kind === "recovered") recovered.push({ planName: attempt.planName, branch: attempt.branch });
+            continue;
+        }
         if (await executionWorktreePathExists(attempt.path)) continue;
         const result = await recoverMissingExecutionWorktree(registryRoot, attempt);
         if (result.recovered) recovered.push({ planName: attempt.planName, branch: attempt.branch });

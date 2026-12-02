@@ -9,7 +9,7 @@ import { readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import { readPersistedActiveAgentName } from "./active-agent-session.ts";
 import { readPersistedWorkflowContext } from "./workflow-context-session.ts";
 import { readPlanAssociations } from "./plan-association.ts";
-import { listEntries } from "../worktree-registry.ts";
+import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { resolveActiveWorkflowRuntimeAgent, resolvePlanExecutionRuntimeAgent } from "../workflow/execution-agent.ts";
 import {
@@ -94,7 +94,7 @@ export async function restoreExecutionWorkflow(
     }
     let recoveredWorkflow: ActiveExecutionWorkflow | null = null;
     try {
-        const candidates = (await listEntries(session.cwd)).filter(
+        const candidates = (await readCheckoutWorktrees(session.cwd)).filter(
             (entry) => entry.planId === association.planId && entry.status === "active",
         );
         if (candidates.length !== 1) return;

@@ -3,6 +3,10 @@
     "private": true,
     "type": "module",
     "exports": {
-        ".": "./index.ts"
+        ".": "./index.ts",
+        "./retained-execution": "./retained-execution.ts"
+    },
+    "dependencies": {
+        "@runwield/parsing": "workspace:*"
     }
 }

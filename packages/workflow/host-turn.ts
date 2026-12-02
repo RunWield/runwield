@@ -10,9 +10,9 @@ import { createGitPort } from "../../src/shared/git-port.ts";
 import { isCommitPublishedToTarget } from "../../src/shared/isolated-publication.ts";
 import { completeInPlaceWorkRecord } from "../../src/shared/work-records/in-place-completion.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../src/shared/work-records/mnemoteca-port.ts";
-import { findActiveByPlanName as findWorktreeByPlanName } from "../../src/shared/worktree-registry.ts";
+import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { createHostTurnPort } from "../../src/shared/workflow/validation-host-composition.ts";
-import { getWorktreeReviewDiff } from "../../src/shared/workflow/git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     hostReportReceipt,
     hostValidationPause,
@@ -66,7 +66,7 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
             workRecord: source.plan.attrs.workRecord,
         };
     }
-    const registered = await findWorktreeByPlanName(args.projectRoot, args.planName);
+    const registered = await readLegacyActiveCheckoutWorktree(args.projectRoot, args.planName);
     if (registered && args.expectedWorktreeId && registered.id !== args.expectedWorktreeId)
         throw new ValidationHostRejected("The recorded execution attempt changed.");
     const publication = registered?.publication;
@@ -271,7 +271,7 @@ export function createHostValidationAttempt(
         const attrs = source.plan?.attrs;
         if (expectedPlanId && attrs && attrs.planId !== expectedPlanId)
             throw new ValidationHostRejected("Plan selection does not match the requested Plan.");
-        const entry = await findWorktreeByPlanName(projectRoot, planName);
+        const entry = await readLegacyActiveCheckoutWorktree(projectRoot, planName);
         if (entry && validationAttemptId && entry.id !== validationAttemptId)
             throw new ValidationHostRejected("The recorded execution attempt changed.");
         if (state.packageAttemptId && expectedPlanId) {

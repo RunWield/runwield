@@ -1,7 +1,7 @@
 import { isPlannedChangeClassification } from "@runwield/plans/format";
 import type { PlanFrontMatter } from "@runwield/plans";
 import { shouldAutoMergePlansIntoTargetBranch } from "../settings.ts";
-import { ensureTargetBranchRef, slugify } from "../worktree.ts";
+import { ensureTargetBranchRef, slugify } from "@runwield/project-runtime/retained-worktree-git";
 
 export const PLAN_BRANCH_PREFIX = "plan/";
 

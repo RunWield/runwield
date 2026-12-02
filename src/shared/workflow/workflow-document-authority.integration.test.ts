@@ -12,7 +12,7 @@ import { findPlansByParent, loadPlan } from "../testing/plan-query-fixture.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { createGitPort } from "../git-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { addEntry } from "../worktree-registry.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
 import { continueWorkflowValidation } from "./validation.ts";
 import { attachRecorder, makeUi } from "./validation-test-helpers.ts";

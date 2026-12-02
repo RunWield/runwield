@@ -14,7 +14,8 @@ import { getPlanDocumentRoot } from "../plan-store.ts";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { resolveWorkflowPlanLocation, WorkflowPlanDocumentUnavailable } from "./location.ts";
 import { controllerRecordPath, inspectControllerView, readControllerRecord } from "./controllers.ts";
-import { inspectWorktreeRegistry, getWorktreeRegistryPath } from "../shared/worktree-registry.ts";
+import { getWorktreeRegistryPath } from "@runwield/project-runtime/retained-registry";
+import { inspectCheckoutWorktreeRegistry } from "@runwield/project-runtime/retained-worktrees";
 import {
     checkedProjectRuntimeLayout,
     ProjectRuntimeEntryRefusedError,
@@ -412,7 +413,7 @@ export async function preparePlanPackageImport(
         let pendingControllerRepairs: string[] = [];
         if (selected.legacy && within(sourcePlansRoot, path)) {
             await checkedProjectRuntimeLayout(identity.checkoutRoot);
-            const registry = await inspectWorktreeRegistry(identity.checkoutRoot);
+            const registry = await inspectCheckoutWorktreeRegistry(identity.checkoutRoot);
             if (registry.readError || registry.integrityIssues.length)
                 pending("Workflow registry evidence is unavailable or ambiguous.");
             registryFile = await inspectImportFile(

@@ -131,7 +131,7 @@ export interface HostReviewerCandidateArgs {
 
 /** Read-only shared preflight, before a carrier persists a stale reviewer claim. */
 export async function assertHostReviewerCandidate(args: HostReviewerCandidateArgs): Promise<void> {
-    const { getWorktreeReviewDiff, getWorkflowDiff } = await import("./git-snapshot.ts");
+    const { getWorktreeReviewDiff, getWorkflowDiff } = await import("@runwield/project-runtime/git-snapshot");
     const { requiredReviewDiffFiles } = await import("./review-diff.ts");
     const { ReviewInspection } = await import("./review-inspection.ts");
     const { sameHostIdentity } = await import("@runwield/workflow/host-contract");

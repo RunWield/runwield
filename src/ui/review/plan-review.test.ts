@@ -19,7 +19,10 @@ import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 import type { BrowserPort } from "../../shared/browser-port.ts";
 import { submitPlanForReview } from "./plan-review.ts";
 import { createScriptedReviewBrowser, readReviewPagePayload, type ReviewDecisionBody } from "./review-test-fixture.ts";
-import { addEntry as addRegistryEntry, findById as findRegistryEntryById } from "../../shared/worktree-registry.ts";
+import {
+    addEntry as addRegistryEntry,
+    findById as findRegistryEntryById,
+} from "@runwield/project-runtime/test-fixtures";
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { prepareSequenceReviewPresentation } from "../../plan-store/index.ts";
 

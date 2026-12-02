@@ -1,7 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { projects } from "@runwield/projects";
 import { managedExecutionRoot } from "@runwield/plans/managed-project-connection";
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 
 import { managedPlanStoreActive, readManagedExecution } from "./managed.ts";
 import { planDocumentsForCheckout } from "./project-plans.ts";
@@ -13,18 +12,12 @@ import {
     runRecoveryTransition,
 } from "./transitions.ts";
 import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
-import { findById, updateEntry as updateWorktreeRegistryEntry } from "../shared/worktree-registry.ts";
-import {
-    createWorktreeGitArtifacts,
-    discardWorktreeGitArtifacts,
-    validateWorktreeDiscard,
-    validateWorktreeRecreation,
-} from "../shared/worktree.ts";
+import { inspectCheckoutWorktrees, openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import type { WorktreeSnapshot } from "@runwield/project-runtime";
+import { validateWorktreeRecreation } from "@runwield/project-runtime/retained-worktree-git";
 import {
     inspectExecutionRecoveryEvidence,
     managedRecreateJournal,
-    proveRecreatedExecution,
-    proveRetiredExecution,
     readHostRecreationJournal,
     type ManagedRecreateIntent,
     type ManagedRecreateJournal,
@@ -33,7 +26,7 @@ import {
 } from "../shared/workflow/execution-recovery-proof.ts";
 
 export interface ManagedRecreateResult {
-    worktree: WorktreeRegistryEntry;
+    worktree: Omit<WorktreeSnapshot, "publication">;
     cleanupMessage: string;
 }
 
@@ -58,7 +51,8 @@ async function completeManagedRecreation(
     const planName = original.planName;
     const effectProof = (name: string) => effects.find((effect) => effect.effect === name)?.proof;
     const handoff = effectProof("recovery_recreate_registry_settled");
-    let replacement = await findById(projectRoot, intent.replacementAttemptId);
+    const worktrees = await openHostCheckoutWorktrees(projectRoot);
+    let replacement = await worktrees.forAttempt(intent.replacementAttemptId).read();
     let cleanupMessage = "";
     if (!handoff) {
         const current = await planDocumentsForCheckout(projectRoot).load(planName);
@@ -70,59 +64,41 @@ async function completeManagedRecreation(
         )
             throw new Error("The Plan or its original reservation changed during worktree recreation.");
 
-        const prior = await findById(projectRoot, original.id);
-        if (
-            !prior ||
-            prior.planId !== planId ||
-            prior.planName !== planName ||
-            prior.path !== original.path ||
-            prior.branch !== original.branch ||
-            prior.baseCommit !== original.baseCommit
-        )
-            throw new Error("The original execution registry changed during worktree recreation.");
+        const prior = await worktrees.forAttempt(original.id).read();
+        if (!prior) throw new Error("The original execution registry changed during worktree recreation.");
+        const originalExists = await originalPathExists(original.path);
+        if (originalExists && (effectProof("recovery_discard_path_removed") || prior.status === "abandoned"))
+            throw new Error("The original checkout appeared after the recorded discard began.");
+        if (originalExists && !mayDiscardOriginal) return "confirmation";
+        if (!effects.some((effect) => effect.effect === "recovery_recreate_prepared"))
+            await markEffect("recovery_recreate_prepared", { worktreeId: original.id });
 
-        let discarded = effectProof("recovery_discard_registry_settled");
-        if (!discarded) {
-            const discardedPath = effectProof("recovery_discard_path_removed");
-            const originalExists = await originalPathExists(original.path);
-            if (replacement || (originalExists && (discardedPath || prior.status === "abandoned")))
-                throw new Error("The original checkout or replacement appeared after the recorded discard began.");
-            if (originalExists && !mayDiscardOriginal) return "confirmation";
-            if (!effects.some((effect) => effect.effect === "recovery_recreate_prepared"))
-                await markEffect("recovery_recreate_prepared", { worktreeId: original.id });
-
-            let retained = Boolean(effectProof("recovery_discard_retained"));
-            if (!retained && !effectProof("recovery_discard_complete")) {
-                for await (const cleanup of discardWorktreeGitArtifacts({ projectRoot, ...original })) {
-                    if (cleanup.status === "blocked") throw new Error(cleanup.message);
-                    await markEffect(`recovery_discard_${cleanup.status}`, { worktreeId: original.id });
-                    retained = cleanup.status === "retained";
-                    cleanupMessage = cleanup.message;
-                }
-            }
-            await proveRetiredExecution(projectRoot, original, retained);
-            if (prior.status !== "abandoned")
-                await updateWorktreeRegistryEntry(projectRoot, original.id, { status: "abandoned" });
-            discarded = { worktreeId: original.id, retained };
-            await markEffect("recovery_discard_registry_settled", { ...discarded });
-        }
-        if (discarded.worktreeId !== original.id || typeof discarded.retained !== "boolean")
+        const result = await worktrees.forAttempt(original.id).recreate({
+            planId,
+            planName,
+            originalPath: original.path,
+            originalBranch: original.branch,
+            originalBaseCommit: original.baseCommit || prior.baseCommit,
+            replacementAttemptId: intent.replacementAttemptId,
+            baseCommit: intent.baseCommit,
+            baseBranch: intent.baseBranch,
+        });
+        replacement = result;
+        if (!result.retiredBranch) throw new Error("The replacement checkout has no recorded cleanup.");
+        const retained = result.retiredBranch === "retained";
+        const discarded = effectProof("recovery_discard_registry_settled");
+        if (discarded && (discarded.worktreeId !== original.id || discarded.retained !== retained))
             throw new Error("The saved worktree discard does not match the original execution.");
-        await proveRetiredExecution(projectRoot, original, discarded.retained);
-        if ((await findById(projectRoot, original.id))?.status !== "abandoned")
-            throw new Error("The original execution registry is still live.");
-        if (!replacement || replacement.creationContext) {
-            replacement = await createWorktreeGitArtifacts({
-                projectRoot,
-                planName,
-                planId,
-                attemptId: intent.replacementAttemptId,
-                baseRef: intent.baseCommit,
-                baseBranch: intent.baseBranch,
-                reserveCreationBeforeGit: true,
+        if (!discarded) {
+            await markEffect("recovery_discard_path_removed", { worktreeId: original.id });
+            await markEffect(retained ? "recovery_discard_retained" : "recovery_discard_complete", {
+                worktreeId: original.id,
             });
+            await markEffect("recovery_discard_registry_settled", { worktreeId: original.id, retained });
         }
-        await proveRecreatedExecution(projectRoot, replacement, journal);
+        cleanupMessage = retained
+            ? `The worktree was removed. Branch ${original.branch} was kept for manual rescue because its commits are not proven merged.`
+            : "The recorded worktree and branch are gone.";
         const created = effectProof("recovery_recreate_git_worktree_created");
         if (
             created &&
@@ -143,6 +119,9 @@ async function completeManagedRecreation(
     }
 
     if (!replacement) throw new Error("The replacement execution registry is missing.");
+    const worktree = worktrees.forAttempt(replacement.id);
+    const verifiedReplacement = await worktree.read();
+    if (!verifiedReplacement) throw new Error("The replacement execution registry is missing.");
     const owner = projects.checkout.inspect(projectRoot);
     if (owner.kind !== "existing") throw new Error("The execution Project identity is unavailable.");
     await inspectExecutionRecoveryEvidence(projectRoot, {
@@ -161,7 +140,8 @@ async function completeManagedRecreation(
         operationId,
         expectedRevision,
     });
-    return { worktree: replacement, cleanupMessage };
+    const { publication: _publication, ...recreated } = verifiedReplacement;
+    return { worktree: recreated, cleanupMessage };
 }
 
 /** Replay one saved managed recreation against the reserved Plan. */
@@ -204,10 +184,10 @@ export async function readManagedRecreationOriginal(
     planName: string,
     planId: string | undefined,
     attemptId: string | undefined,
-): Promise<WorktreeRegistryEntry | null> {
+): Promise<WorktreeSnapshot | null> {
     if (!managedPlanStoreActive()) return null;
     if (!planId || !attemptId) throw new Error("Managed worktree recreation requires the Plan's original attempt.");
-    const original = await findById(managedExecutionRoot(), attemptId);
+    const original = await inspectCheckoutWorktrees(managedExecutionRoot())?.forAttempt(attemptId).read();
     if (!original || original.planId !== planId || original.planName !== planName || original.status === "abandoned")
         throw new Error("The original execution is not registered to this Plan.");
     return original;
@@ -233,7 +213,7 @@ export async function recreateManagedWorktree(
     planName: string,
     planId: string,
     expectedRevision: string,
-    original: WorktreeRegistryEntry,
+    original: WorktreeSnapshot,
     baseRef: string,
 ): Promise<ManagedRecreateResult> {
     const hostRoot = managedExecutionRoot();
@@ -241,7 +221,6 @@ export async function recreateManagedWorktree(
     if (owner.kind !== "existing") throw new Error("The execution Project identity is unavailable.");
     await assertManagedRuntimePath(getTransitionJournalDir(hostRoot), owner.identity.executionAccountHome);
     const baseCommit = await validateWorktreeRecreation({ projectRoot: hostRoot, planName, planId, baseRef });
-    await validateWorktreeDiscard({ projectRoot: hostRoot, ...original });
     const intent: ManagedRecreateIntent = {
         originalAttemptId: original.id,
         replacementAttemptId: crypto.randomUUID().slice(0, 8),

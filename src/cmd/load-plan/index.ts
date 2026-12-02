@@ -4,7 +4,7 @@ import { continueMissingPlanExecution } from "../../plan-store/index.ts";
 import { selectPlanAccess } from "../../plan-store/index.ts";
 import { capturePlanAccess, withPlanAccess } from "../../plan-store/index.ts";
 import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
-import { prepareWorktreeRegistry } from "../../shared/worktree-registry.ts";
+import { prepareWorktreeRegistry } from "../../plan-store/index.ts";
 import process from "node:process";
 import {
     confirmMissingManagedProjectDirectory,

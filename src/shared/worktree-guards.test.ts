@@ -16,12 +16,11 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../testing/as
 import { loadPlan } from "./testing/plan-query-fixture.ts";
 import type { PlanFrontMatterInput } from "@runwield/plans/format";
 
-
 async function savePlanForTest(cwd: string, planName: string, content: string, attrs: PlanFrontMatterInput) {
     const existing = await loadPlan(cwd, planName).catch(() => null);
     return await seedPlan(cwd, planName, content, attrs, existing ? { expectedRevision: existing.revision } : {});
 }
-import { GitRepositoryRequiredError } from "./git.ts";
+import { GitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 import {
     checkpointExecutionPreparation,
     checkpointExecutionWorktree,
@@ -34,7 +33,7 @@ import {
     prepareTargetBranchRef,
     removeWorktreeGitArtifacts,
     validateWorktreeDiscard,
-} from "./worktree.ts";
+} from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helpers.ts";
 
 test("worktree helpers report Git requirement outside Git", async () => {

@@ -13,7 +13,7 @@ import {
     diffTrees,
     getWorktreeReviewDiff,
     WorktreeReviewComparisonError,
-} from "../../shared/workflow/git-snapshot.ts";
+} from "@runwield/project-runtime/git-snapshot";
 import {
     parseDiffFiles,
     type createReviewDiffTool,

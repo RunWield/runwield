@@ -11,9 +11,9 @@ import { join } from "node:path";
 
 import { archivePlan, loadPlan } from "../testing/plan-query-fixture.ts";
 
-import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../worktree.ts";
+import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
 import { listTransitionRecoveryRecords } from "../../plan-store/index.ts";
-import { findById, listEntries, updateEntry } from "../worktree-registry.ts";
+import { findById, listEntries, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import {
     EVIDENCE,
     reachPlanning,

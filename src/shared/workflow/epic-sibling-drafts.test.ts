@@ -7,8 +7,9 @@ import { dirname, join } from "node:path";
 
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
-import { createWorktreeGitArtifacts, removeWorktreeGitArtifacts, settleWorktreeAttempt } from "../worktree.ts";
-import { updateEntry } from "../worktree-registry.ts";
+import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
+import { updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { prepareEditedSiblingPlans } from "../../plan-store/index.ts";
 
 type PlanFixtureAttribute = string | number | string[];

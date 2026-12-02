@@ -43,7 +43,8 @@ import {
     type ProjectRuntimeMigrationResult,
     resolveProjectRuntimeLayout,
 } from "@runwield/project-runtime/layout";
-import { inspectWorktreeRegistry, prepareWorktreeRegistry, withWorktreeRegistryLock } from "./worktree-registry.ts";
+import { inspectWorktreeRegistry, withWorktreeRegistryLock } from "@runwield/project-runtime/test-fixtures";
+import { prepareWorktreeRegistry } from "../plan-store/index.ts";
 import {
     advancePublicationAttempt,
     createPublicationAttempt,

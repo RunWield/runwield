@@ -515,3 +515,12 @@ test("only qualification code can import historical Plan queries through test su
         1,
     );
 });
+
+test("retained execution evidence can inspect Plan documents while writes stay under the Plan store", () => {
+    const file = "packages/plans/storage-format/retained-execution.ts";
+    const path = 'join(root, "docs", "plans", "p.md")';
+    for (const operation of ["readFile", "writeFile"]) {
+        const source = `import { ${operation} } from "node:fs/promises"; import { join } from "node:path"; ${operation}(${path}, "utf8");`;
+        equal(inspectPlanFilesystemAccess(file, source).length, operation === "readFile" ? 0 : 1);
+    }
+});

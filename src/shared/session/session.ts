@@ -141,7 +141,7 @@ import { ExecutionMetricsRecorder, SessionContextMetricsRecorder } from "../work
 import { describeRuntimeTool } from "./tool-event-title.ts";
 import { createSessionContextProjection, estimateContextTextTokens } from "./session-context-report.ts";
 import { installEarlySteeringInterruption } from "./early-steering.ts";
-import { formatGitPromptState, readGitPromptState } from "../git.ts";
+import { formatGitPromptState, readGitPromptState } from "@runwield/project-runtime/git-probe";
 import { toolRegistry } from "@runwield/tools";
 import { attachRunawayLoopGuard, RunawayLoopGuardStoppedError } from "./runaway-loop-guard.ts";
 

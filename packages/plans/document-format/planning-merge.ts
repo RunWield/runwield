@@ -1,13 +1,8 @@
 import { tmpdir } from "node:os";
 import { mkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { injectFrontMatter, parsePlanFrontMatter, planDocumentMarkdown } from "@runwield/plans/format";
-async function readPlanAt(cwd: string, ref: string, path: string) {
-    const result = await captureForegroundProcess("git", { cwd, args: ["show", `${ref}:${path}`] });
-    return result.success ? new TextDecoder().decode(result.stdout) : null;
-}
-
+import { injectFrontMatter, parsePlanFrontMatter, planDocumentMarkdown } from "./format/implementation.ts";
 /** Merge scope normally, while lifecycle state comes from the document's owner. */
 async function mergePlanningDocument(
     cwd: string,
@@ -75,59 +70,4 @@ export async function mergePlanningDocumentBlobs(
         path === `docs/plans/${planName}.md`,
     );
     return (await git(cwd, ["hash-object", "-w", "--stdin"], merged)).trim();
-}
-const mergeToken = Symbol("Planning document merge");
-export interface PlanningMergeDocuments {
-    readonly paths: readonly string[];
-    readonly [mergeToken]: true;
-}
-interface PlanningMergeState {
-    cwd: string;
-    documents: Map<string, string>;
-}
-const merges = new WeakMap<PlanningMergeDocuments, PlanningMergeState>();
-export async function preparePlanningMergeDocuments(
-    cwd: string,
-    planName: string,
-    base: string,
-    head: string,
-    incomingRef: string,
-): Promise<PlanningMergeDocuments> {
-    const changed = (await git(cwd, ["diff", "--name-only", "-z", base, head, "--", "docs/plans"]))
-        .split("\0")
-        .filter((path) => path.endsWith(".md"));
-    const documents = new Map<string, string>();
-    for (const path of changed) {
-        const [original, current, incoming] = await Promise.all(
-            [base, head, incomingRef].map((ref) => readPlanAt(cwd, ref, path)),
-        );
-        if (original && current && incoming)
-            documents.set(
-                path,
-                await mergePlanningDocument(
-                    cwd,
-                    path,
-                    original,
-                    current,
-                    incoming,
-                    path === `docs/plans/${planName}.md`,
-                ),
-            );
-    }
-    const result: PlanningMergeDocuments = Object.freeze({
-        paths: Object.freeze([...documents.keys()]),
-        [mergeToken]: true as const,
-    });
-    merges.set(result, { cwd: resolve(cwd), documents });
-    return result;
-}
-/** Install only the exact Plan merge results prepared by this owner. */
-export async function applyPlanningMergeDocuments(
-    cwd: string,
-    prepared: PlanningMergeDocuments,
-): Promise<readonly string[]> {
-    const state = merges.get(prepared);
-    if (!state || state.cwd !== resolve(cwd)) throw new Error("Planning merge belongs to another checkout.");
-    for (const [path, markdown] of state.documents) await fsWriteFile(join(cwd, path), markdown);
-    return prepared.paths;
 }

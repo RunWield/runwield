@@ -44,7 +44,7 @@ async function assertManagedBatchActivity(
         globalThis.fetch = fetchOwner;
     }
     const { readFile, writeFile } = await import("node:fs/promises");
-    const { getWorktreeRegistryPath } = await import("../worktree-registry.ts");
+    const { getWorktreeRegistryPath } = await import("@runwield/project-runtime/test-fixtures");
     const path = getWorktreeRegistryPath(cwd);
     const original = await readFile(path, "utf8");
     const registry: { version: number; entries: WorktreeRegistryEntry[] } = JSON.parse(original);
@@ -221,7 +221,7 @@ async function executeManagedFixture() {
             }
             if (!refused) throw new Error("Active original attempt was detached without abandonment proof.");
             await (
-                await import("../worktree-registry.ts")
+                await import("@runwield/project-runtime/test-fixtures")
             ).updateEntry(input.cwd, seededAttempts.abandoned.id, { status: "abandoned" });
             await detachPlanExecution(input.cwd, "abandoned-original", abandonedPlanId);
         });
@@ -306,7 +306,7 @@ async function executeManagedFixture() {
                 if (!refusedConfidence || (await loadPlan(input.cwd, "retained"))?.attrs.verifiedAt)
                     throw new Error("A retained client verdict was accepted without independent Git publication.");
                 await seedFile(seedPath(retainedAttempt.path, "resumed-sentinel.txt"), "Original execution resumed.\n");
-                const { checkpointExecutionWorktree } = await import("../worktree.ts");
+                const { checkpointExecutionWorktree } = await import("@runwield/project-runtime/test-fixtures");
                 const { stageValidationPassedInExecutionWorktree } = await import("../../plan-store/index.ts");
 
                 const { publishExecutionWorktreeIsolated } = await import("../isolated-publication.ts");
@@ -1175,7 +1175,7 @@ async function executeManagedFixture() {
         if (!nonGitRefused) throw new Error("A Git attempt was changed to non-Git execution.");
         const { recreateManagedFixturePlan } = await import("./managed-recreate-fixture.ts");
         const { capturePlanExecutionContext } = await import("../../plan-store/index.ts");
-        const { findById } = await import("../worktree-registry.ts");
+        const { findById } = await import("@runwield/project-runtime/test-fixtures");
         const original = await findById(input.cwd, recoveryAttempt);
         if (!original) throw new Error("Original recreation attempt is unavailable.");
         const recreated = await recreateManagedFixturePlan(input.cwd, "recovery", "confirm");
@@ -1226,7 +1226,7 @@ async function executeManagedFixture() {
             refusedActiveDetach = true;
         }
         if (!refusedActiveDetach) throw new Error("Owner released an execution without abandonment evidence.");
-        const { updateEntry } = await import("../worktree-registry.ts");
+        const { updateEntry } = await import("@runwield/project-runtime/test-fixtures");
         await updateEntry(input.cwd, next.id, { status: "abandoned" });
         await detachPlanExecution(input.cwd, "recovery", recoveredReview.attrs.planId);
         await recordPlanEvent({

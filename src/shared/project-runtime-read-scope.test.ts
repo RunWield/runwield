@@ -32,7 +32,7 @@ import {
     withProjectRuntimeReadScope,
 } from "@runwield/project-runtime/layout";
 
-import { listEntries } from "./worktree-registry.ts";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 
 const fixture = defineCommittedGitFixture({ "README.md": "# Runtime read scope\n" });
 

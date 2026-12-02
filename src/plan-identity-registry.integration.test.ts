@@ -10,7 +10,7 @@ import { ensurePlanIdentity } from "./plan-store/index.ts";
 import { listPlans, listPlanResources, loadPlan } from "./shared/testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "./shared/git-test-fixture.ts";
-import { addEntry, getWorktreeRegistryPath, listEntries } from "./shared/worktree-registry.ts";
+import { addEntry, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { findTargetBranchPlansByParent } from "./shared/workflow/planning-worktree.ts";
 import { resolveWorkflowPlanLocation } from "./plan-store/index.ts";
 import { loadPlanActionEvidence } from "./shared/workflow/plan-actions.ts";

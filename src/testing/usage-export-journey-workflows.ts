@@ -14,7 +14,7 @@ import { setExactProjectCustomSetting } from "../shared/settings.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../shared/session/session.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import { findById } from "../shared/worktree-registry.ts";
+import { findById } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt } from "../shared/worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { buildPlanEventUpdates, type PlanEvent, type PlanEventDetails } from "@runwield/plans/lifecycle";
@@ -69,7 +69,7 @@ export async function runJourneyPublication(
         const cleanup = await openPublication(root)
             .resume(await publication.confirm())
             .cleanup();
-        assert(cleanup.complete);
+        assert(cleanup.complete, cleanup.details.join("\n"));
         assert((await openPublication(root).resume(cleanup.attempt).cleanup()).complete);
     } finally {
         session.dispose();

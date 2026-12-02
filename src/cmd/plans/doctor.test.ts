@@ -25,7 +25,7 @@ import { dirname, join } from "node:path";
 import { injectFrontMatter } from "@runwield/plans/format";
 import { listTransitionRecoveryRecords, runExecutionPreparationTransition } from "../../plan-store/index.ts";
 import { listPlans, loadPlan } from "../../shared/testing/plan-query-fixture.ts";
-import { addEntry, findById, getWorktreeRegistryPath, listEntries } from "../../shared/worktree-registry.ts";
+import { addEntry, findById, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { runValidationOutcomeTransition } from "../../plan-store/transitions.ts";
 import { runPlansDoctor, runPlansDoctorCommand } from "./doctor.ts";
 import { runPlansCommand } from "./index.ts";

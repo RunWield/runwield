@@ -12,11 +12,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { projects } from "@runwield/projects";
 import { mergeFrontMatterText } from "@runwield/plans/format";
 
 import { publishExecutionWorktreeIsolated } from "../../isolated-publication.ts";
 import { defineGitFixture, git } from "../../git-test-fixture.ts";
-import { addEntry, updatePublication } from "../../worktree-registry.ts";
+import { addEntry, updatePublication } from "@runwield/project-runtime/test-fixtures";
 import { advancePublicationAttempt, type PublicationAttempt } from "@runwield/workflow/publication";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
@@ -54,8 +55,11 @@ export async function makePublicationOutcomeFixture(projectRoot: string, remote 
         await git(projectRoot, ["remote", "add", "origin", upstream]);
     }
     await git(projectRoot, ["worktree", "add", "-b", "worktree/demo", executionCwd]);
+    const admitted = await projects.checkout.admit(executionCwd);
+    if (admitted.kind !== "existing") throw new Error("The publication fixture's checkout could not be admitted.");
     await addEntry(projectRoot, {
         id: "attempt-demo",
+        checkoutId: admitted.identity.checkoutId,
         planId: "plan-demo",
         planName: "demo",
         baseBranch: "main",

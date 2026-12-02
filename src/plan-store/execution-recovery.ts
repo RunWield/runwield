@@ -2,7 +2,7 @@ import { managedPlanStoreActive, recoverManagedExecution, readManagedPlan } from
 /** Repairs bind execution evidence through the same Plan owner that persists normal transitions. */
 import { loadPlan, updatePlanFrontMatter, withPlanLock } from "../plan-store.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
-import { findById } from "../shared/worktree-registry.ts";
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 
 export async function restoreNonGitPlanExecution(cwd: string, planName: string, expectedRevision: string) {
     if (managedPlanStoreActive()) return await recoverManagedExecution(cwd, planName, "non-git", expectedRevision);
@@ -34,7 +34,7 @@ export async function reconcilePlanExecutionBinding(cwd: string, planName: strin
         withPlanLock(cwd, planName, async () => {
             const plan = await loadPlan(cwd, planName);
             if (!plan) return { identityRepaired: false, legacyExecutionMode: false };
-            const attempt = await findById(cwd, worktreeId);
+            const attempt = await readCheckoutWorktree(cwd, worktreeId);
             if (!attempt || attempt.planName !== planName) throw new Error("Recorded execution identity changed.");
             const identityRepaired = Boolean(attempt.planId && plan.attrs.planId !== attempt.planId);
             const missingAttempt = plan.attrs.status !== "validated" && !plan.attrs.worktreeId;

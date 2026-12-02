@@ -13,7 +13,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { setCustomSetting } from "../settings.ts";
-import { findById } from "../worktree-registry.ts";
+import { findById } from "@runwield/project-runtime/test-fixtures";
 
 import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import { UsageReporter } from "./usage-reporting.ts";

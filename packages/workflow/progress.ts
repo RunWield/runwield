@@ -8,7 +8,10 @@ import {
     type ValidationHostIdentity,
 } from "@runwield/plans/controller-state";
 import { readPlanExecutionAttemptId, resolveWorkflowPlanLocation } from "../../src/plan-store/index.ts";
-import { findActiveByPlanName, findByPlanId } from "../../src/shared/worktree-registry.ts";
+import {
+    readLegacyActiveCheckoutWorktree,
+    readCheckoutWorktreeForPlan,
+} from "@runwield/project-runtime/retained-worktrees";
 import { validationCheckpointCanResume, validationPhaseForStatus, type WorkflowProgressFact } from "./state.ts";
 import { observeWorkflowAttempt, type WorkflowLocation, type WorkflowSource } from "./workflow-source.ts";
 import { projectWorkflowActivity, type WorkflowActivity } from "./activity.ts";
@@ -100,8 +103,8 @@ export async function readWorkflowProgress(
     if (source.plan?.readAvailability?.kind === "pending") throw new Error(source.plan.readAvailability.message);
 
     const registry = attrs.planId
-        ? await findByPlanId(source.registryRoot, attrs.planId)
-        : await findActiveByPlanName(source.registryRoot, planName);
+        ? await readCheckoutWorktreeForPlan(source.registryRoot, attrs.planId)
+        : await readLegacyActiveCheckoutWorktree(source.registryRoot, planName);
     const activity = registry && projectWorkflowActivity(registry, attrs.planId);
     const recordedAttemptId =
         activity?.attemptId ?? (attrs.planId ? await readPlanExecutionAttemptId(cwd, attrs.planId) : undefined);

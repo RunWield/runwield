@@ -28,7 +28,7 @@ import { AGENTS, agentRegistry } from "../session/agent-registry.ts";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { probeGitRepository } from "../git.ts";
+import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { hasNonGitExecutionConsent, rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { resolvePlanExecutionRuntimeAgent } from "./execution-agent.ts";
 import { switchActiveAgent } from "../session/agent-switching.ts";

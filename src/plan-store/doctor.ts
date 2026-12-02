@@ -25,7 +25,8 @@ import {
     parsePlanFrontMatter,
     isEpicArtifactPlanName,
 } from "@runwield/plans/format";
-import { CLI_BIN, WORKTREE_BRANCH_PREFIX } from "../constants.ts";
+import { CLI_BIN } from "../constants.ts";
+import { WORKTREE_BRANCH_PREFIX } from "@runwield/project-runtime/legacy-paths";
 import { getPlanDocumentRoot, getPlansDir, inspectPlanFileStrict } from "../plan-store.ts";
 import { ensurePlanIdentity } from "./index.ts";
 import {
@@ -48,7 +49,8 @@ import { inspectPlanIdentityDocuments } from "./index.ts";
 import { getTransitionJournalDir } from "./transitions.ts";
 import { reconcileTransitionRecoveryRecords, type TransitionReconciliation } from "./index.ts";
 import { buildEffectProver, listGitWorktreePaths, runGitLines } from "../shared/workflow/transition-recovery.ts";
-import { prepareWorktreeRegistry, pruneEntry, reconcileEntryIdentity } from "../shared/worktree-registry.ts";
+import { prepareWorktreeRegistry } from "./worktree-identities.ts";
+import { pruneMissingSettledAttempt, repairRegistryPlanIdentity } from "@runwield/project-runtime/registry-maintenance";
 import {
     inspectTargetBranchPlansByParent,
     prepareTargetBranchPlansByParent,
@@ -912,8 +914,13 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
                     : "Restore the archived Plan before touching the attempt, so the attempt has an owner that can resolve it.",
             });
             if (repair && renamable && owner) {
-                await reconcileEntryIdentity(projectRoot, entry.id, { planName: owner.name });
-                repaired += 1;
+                if (
+                    await repairRegistryPlanIdentity(projectRoot, entry, {
+                        name: owner.name,
+                        attrs: { planId: entry.planId },
+                    })
+                )
+                    repaired += 1;
             }
         }
         if (!entry.planId) {
@@ -951,11 +958,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
                       : "Inspect the branch above. If it holds work you want, resolve it through load-plan; if not, the attempt can be abandoned there.",
             });
             if (repair && claimant) {
-                await reconcileEntryIdentity(projectRoot, entry.id, {
-                    planId: claimant.attrs.planId,
-                    ...(claimant.name !== entry.planName ? { planName: claimant.name } : {}),
-                });
-                repaired += 1;
+                if (await repairRegistryPlanIdentity(projectRoot, entry, claimant)) repaired += 1;
             }
         }
         try {
@@ -984,8 +987,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
                       "If the directory was deleted but the branch is intact, load-plan can merge or recreate from it.",
             });
             if (repair && safelyPrunable) {
-                await pruneEntry(projectRoot, entry.id);
-                repaired += 1;
+                if (await pruneMissingSettledAttempt(projectRoot, entry)) repaired += 1;
             }
         }
     }

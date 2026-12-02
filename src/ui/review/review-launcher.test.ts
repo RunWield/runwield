@@ -19,7 +19,7 @@ import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { createUiApiFixture } from "../tui/ui-api-test-fixture.ts";
 import { createTuiInteractionAdapter } from "../tui/runtime-interaction-adapter.ts";
-import { getWorktreeReviewDiff } from "../../shared/workflow/git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     startArtifactReadSurface,
     startCodeReviewSurface,

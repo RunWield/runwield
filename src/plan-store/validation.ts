@@ -1,5 +1,5 @@
 import { loadPlan, updatePlanFrontMatter, withPlanLock } from "../plan-store.ts";
-import { findActiveByPlanName } from "../shared/worktree-registry.ts";
+import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { makeValidationCheckpoint } from "../shared/workflow/validation-checkpoint.ts";
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
@@ -7,7 +7,7 @@ import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { withOrderedTransitionResources, type TransitionResource } from "./transitions.ts";
 import { currentPackageSelection, recoverGeneratedManualQaArtifact, packageWorkflowLocks } from "./workflows.ts";
 
-type PublicationExecution = Awaited<ReturnType<typeof findActiveByPlanName>>;
+type PublicationExecution = Awaited<ReturnType<typeof readLegacyActiveCheckoutWorktree>>;
 /** Publication Git effects run while the owner holds both the primary and recorded execution documents. */
 export async function withPlanPublication<T>(
     cwd: string,
@@ -16,7 +16,7 @@ export async function withPlanPublication<T>(
     options: { lockEpicFamily?: boolean } = {},
 ): Promise<T> {
     if (options.lockEpicFamily && hasRetainedCheckoutSource(cwd)) {
-        const attempt = await findActiveByPlanName(cwd, name);
+        const attempt = await readLegacyActiveCheckoutWorktree(cwd, name);
         const roots = [...new Set([cwd, ...(attempt ? [attempt.path] : [])])];
         const parentAt = async (root: string) => (await loadPlan(root, name))?.attrs.parentPlan?.trim();
         const family = await Promise.all(roots.map(async (root) => ({ root, parent: await parentAt(root) })));
@@ -25,7 +25,7 @@ export async function withPlanPublication<T>(
             ...(parent ? [{ kind: "plan" as const, root, id: parent }] : []),
         ]);
         return await withOrderedTransitionResources(cwd, resources, async () => {
-            const current = await findActiveByPlanName(cwd, name);
+            const current = await readLegacyActiveCheckoutWorktree(cwd, name);
             const liveParents = await Promise.all(roots.map(parentAt));
             if (
                 current?.id !== attempt?.id ||
@@ -37,7 +37,7 @@ export async function withPlanPublication<T>(
         });
     }
     return await withPlanLock(cwd, name, async () => {
-        const execution = await findActiveByPlanName(cwd, name);
+        const execution = await readLegacyActiveCheckoutWorktree(cwd, name);
         return execution
             ? await withPlanLock(execution.path, name, () => publish(execution))
             : await publish(execution);

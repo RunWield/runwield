@@ -15,7 +15,7 @@ import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
-import { checkpointExecutionWorktree } from "../worktree.ts";
+import { checkpointExecutionWorktree } from "@runwield/project-runtime/test-fixtures";
 import { recordIntegrationNotes, syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
 import { readEpicDeliveryState, reconcileEpicDelivery, runEpicIntegrationGate } from "./epic-integration.ts";
 import {

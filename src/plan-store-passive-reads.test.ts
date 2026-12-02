@@ -330,7 +330,7 @@ for (const conflict of ["live-attempt", "candidate", "target", "delivery-candida
         const root = await fixture.checkout();
         try {
             await withRetainedPlanFixture(root, async () => {
-                const { addEntry } = await import("./shared/worktree-registry.ts");
+                const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
                 const receipt = {
                     validatedCommit: "a".repeat(40),
                     publishedCommit: "b".repeat(40),
@@ -397,7 +397,7 @@ for (const invalid of ["directory", "foreign-repository", "symlink", "document-s
         const foreign = await fixture.checkout();
         try {
             await withRetainedPlanFixture(root, async () => {
-                const { addEntry } = await import("./shared/worktree-registry.ts");
+                const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
                 const { resolveWorkflowPlanLocation } = await import("./plan-store/index.ts");
                 const { preparePlanController } = await import("./plan-store/index.ts");
                 const { assertAuthorizedPlanPath } = await import("./ui/workspace/server/project-artifacts.ts");
@@ -508,7 +508,7 @@ for (const proof of ["matching", "candidate", "published", "target"] as const) {
         const root = await fixture.checkout();
         try {
             await withRetainedPlanFixture(root, async () => {
-                const { addEntry } = await import("./shared/worktree-registry.ts");
+                const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
                 const { createPublicationAttempt } = await import("@runwield/workflow/publication");
                 const path = join(root, "execution");
                 await git(root, ["worktree", "add", "-b", "execution", path]);

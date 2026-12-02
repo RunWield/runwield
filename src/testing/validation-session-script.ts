@@ -6,7 +6,7 @@ import { createGitPort } from "../shared/git-port.ts";
 import { executeWorkflowTestTools, type WorkflowTestToolCall } from "./workflow-agent-tools.ts";
 import { continueWorkflowValidation } from "../shared/workflow/validation.ts";
 import { runLocalCI } from "../shared/workflow/validation-local-ci.ts";
-import { getWorkflowDiff, getWorktreeReviewDiff } from "../shared/workflow/git-snapshot.ts";
+import { getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { parseDiffFiles } from "../shared/workflow/review-diff.ts";
 import { type ReviewCompleteParams } from "@runwield/tools";
 import { type HostFixture } from "../shared/workflow/testing/validation-host-fixture.ts";

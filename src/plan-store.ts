@@ -414,9 +414,9 @@ import {
     loadTargetPlan,
 } from "./shared/workflow/planning-worktree.ts";
 
-import { probeGitRepository } from "./shared/git.ts";
+import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 
-import { prepareWorktreeRegistry } from "./shared/worktree-registry.ts";
+import { prepareWorktreeRegistry } from "./plan-store/index.ts";
 
 import { writePlanDocumentAndController } from "./plan-store/transitions.ts";
 

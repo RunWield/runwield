@@ -765,7 +765,7 @@ ${outcome.feedback || ""}`,
             session.setActiveExecutionWorkflow(continuation.activeWorkflow);
             const { buildValidationRepairPrompt } =
                 await import("../../../src/shared/workflow/validation-repair-prompt.ts");
-            const { getWorktreeReviewDiff } = await import("../../../src/shared/workflow/git-snapshot.ts");
+            const { getWorktreeReviewDiff } = await import("@runwield/project-runtime/git-snapshot");
             const { createReviewDiffTool, buildDiffInspectionSection } =
                 await import("../../../src/shared/workflow/review-diff-tool.ts");
             const { acknowledgeTaskCompletion, claimPendingTaskCompletion } =

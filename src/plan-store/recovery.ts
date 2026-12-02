@@ -23,7 +23,11 @@ import { buildPlanEventUpdates, type PlanStatus } from "@runwield/plans/lifecycl
 import { writeControllerState } from "./controllers.ts";
 import { currentPackageProject, selectedPackage } from "./workflows.ts";
 import { recoveryPlanSnapshot, runPlanFrontMatterTransition, runReviewReopenTransition } from "./transitions.ts";
-import { findById } from "../shared/worktree-registry.ts";
+import {
+    openHostCheckoutWorktrees,
+    readCheckoutWorktree,
+    requireWorktreePlanId,
+} from "@runwield/project-runtime/retained-worktrees";
 
 async function observeRecoveryAttempt(
     cwd: string,
@@ -32,7 +36,7 @@ async function observeRecoveryAttempt(
     action: ExecutionRecoveryAction,
 ) {
     const identity = currentPackageProject();
-    if (!identity || !projects.home.isOwner(identity)) return await findById(cwd, attemptId);
+    if (!identity || !projects.home.isOwner(identity)) return await readCheckoutWorktree(cwd, attemptId);
     const plan = planId ? await selectedPackage({ planId }) : null;
     const binding = plan?.metadata.workflow?.attempt;
     const observation =
@@ -220,15 +224,22 @@ export async function retainUserVerifiedPlan(
 ): Promise<void> {
     if (managedPlanStoreActive()) {
         return await withManagedProjectConnection(async () => {
-            const { updateEntry } = await import("../shared/worktree-registry.ts");
             const accepted = await (await import("./queries.ts")).loadPlan(cwd, name);
             if (!accepted || accepted.attrs.status !== "user_verified" || accepted.revision !== expectedRevision)
                 throw new Error("The accepted Plan changed. Reload it.");
             if (attemptId) {
-                const attempt = await findById(cwd, attemptId);
+                const attempt = await readCheckoutWorktree(cwd, attemptId);
                 if (!attempt || attempt.planName !== name || attempt.planId !== accepted.attrs.planId)
                     throw new Error("Accepted Plan execution identity changed.");
-                await updateEntry(cwd, attemptId, { status: "abandoned" });
+                await (
+                    await openHostCheckoutWorktrees(cwd)
+                )
+                    .forAttempt(attemptId)
+                    .recordOutcome({
+                        planId: requireWorktreePlanId(accepted.attrs.planId),
+                        status: "abandoned",
+                        userVerifiedRevision: expectedRevision,
+                    });
             }
             await recoverManagedExecution(cwd, name, "user-verified", expectedRevision, attemptId);
             return;
@@ -236,7 +247,7 @@ export async function retainUserVerifiedPlan(
     }
     const { resolveWorkflowPlanLocation } = await import("./location.ts");
     const { runRecoveryTransition } = await import("./transitions.ts");
-    const { updateEntry } = await import("../shared/worktree-registry.ts");
+
     const root = projects.checkout.primaryRoot(cwd);
     const location = projects.home.current()
         ? { documentRoot: cwd, plan: await loadPlan(cwd, name) }
@@ -274,7 +285,16 @@ export async function retainUserVerifiedPlan(
             if (attempt) {
                 if (attempt.planName !== name || attempt.planId !== accepted.attrs.planId)
                     throw new Error("Accepted Plan execution identity changed.");
-                if (!projects.home.current()) await updateEntry(root, attempt.id, { status: "abandoned" });
+                if (!projects.home.current())
+                    await (
+                        await openHostCheckoutWorktrees(root)
+                    )
+                        .forAttempt(attempt.id)
+                        .recordOutcome({
+                            planId: requireWorktreePlanId(accepted.attrs.planId),
+                            status: "abandoned",
+                            userVerifiedRevision: expectedRevision,
+                        });
             }
             await writeControllerState(
                 root,

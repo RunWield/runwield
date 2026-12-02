@@ -15,7 +15,8 @@ import {
 import { isProjectPlan, parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./index.ts";
 import { findPlansByParent, loadPlan } from "./queries.ts";
-import { findActiveByPlanName, prepareWorktreeRegistry } from "../shared/worktree-registry.ts";
+import { prepareWorktreeRegistry } from "./worktree-identities.ts";
+import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import {
     assertControllerDocumentAvailable,
     listControllerDocumentWorktrees,
@@ -138,7 +139,7 @@ export async function preparePlanPublication(
     const raw = parsePlanFrontMatter(plan.markdown).attrs;
     if (raw.status !== "validated" || plan.attrs.verifiedAt || plan.attrs.worktreeId) return;
     if (isProjectPlan(plan.attrs) && plan.attrs.targetBranch) return;
-    if (await findActiveByPlanName(projectRoot, planName)) return;
+    if (await readLegacyActiveCheckoutWorktree(projectRoot, planName)) return;
     const identity = { planId: raw.planId, planName };
     const before = await readControllerRecord(projectRoot, identity);
     const proof = await verifyRecordedPublication(

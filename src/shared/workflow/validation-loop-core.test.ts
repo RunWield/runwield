@@ -30,7 +30,7 @@ import { createGitPort } from "../git-port.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { removeWorktreeGitArtifacts } from "../worktree.ts";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt, makeRepo } from "../worktree-test-helpers.ts";
 import { createEngineValidationArgs } from "./validation.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
@@ -564,7 +564,11 @@ for (const targetBranch of ["release/next", " origin/release/next ", undefined])
                     merge: "passed",
                 });
                 assertEquals(getCurrentValidationProgress(fixture.hostedSession)?.outcome, "verified");
-                assertEquals(await openPublication(fixture.projectRoot).attempt(fixture.worktree.id).load(), null);
+                assertEquals(
+                    await openPublication(fixture.projectRoot).attempt(fixture.worktree.id).load(),
+                    null,
+                    fixture.uiAPI.messages.join("\n"),
+                );
                 assertEquals(fixture.uiAPI.messages.join("\n").includes("could not finish adding"), false);
                 const expectedTarget = targetBranch ? "release/next" : "main";
                 assertEquals(

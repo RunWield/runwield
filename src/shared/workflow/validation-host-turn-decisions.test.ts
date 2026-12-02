@@ -7,8 +7,8 @@ import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { join } from "node:path";
 
 import { getExactProjectCustomSetting } from "../settings.ts";
-import { captureWorktreeTree } from "./git-snapshot.ts";
-import { getWorktreeReviewDiff } from "./git-snapshot.ts";
+import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { candidateIdentity } from "./validation-scope.ts";
 import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
 import { CI_REPAIR_CYCLES, SEMANTIC_REVIEW_CYCLES } from "./validation-types.ts";

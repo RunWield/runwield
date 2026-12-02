@@ -817,7 +817,14 @@ export function inspectPlanFilesystemAccess(file: string, source: string): PlanS
         if (ts.isCallExpression(node)) {
             const name = operation(node.expression);
             const indices = name && /^(?:rename|copyFile|cp|link|symlink)(?:Sync)?$/.test(name) ? [0, 1] : [0];
-            if (name && indices.some((index) => node.arguments[index] && planPath(node.arguments[index])))
+            const readsRetainedEvidence =
+                file === "packages/plans/storage-format/retained-execution.ts" &&
+                (name === "readFile" || name === "realpath" || name === "lstat" || name === "readdir");
+            if (
+                name &&
+                !readsRetainedEvidence &&
+                indices.some((index) => node.arguments[index] && planPath(node.arguments[index]))
+            )
                 violations.push({
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,

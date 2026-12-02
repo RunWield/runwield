@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
-import { addEntry, findById } from "../worktree-registry.ts";
+import { addEntry, createWorktreeGitArtifacts, findById } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt, git, makeRepo } from "../worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
@@ -80,22 +80,18 @@ test("remote publication invoked from a linked checkout stages below the primary
         await git(projectRoot, ["remote", "add", "origin", remoteRoot]);
         await git(projectRoot, ["push", "-u", "origin", "main"]);
         await git(projectRoot, ["worktree", "add", "-b", "linked-invocation", linkedRoot]);
-        const worktree = await createTestWorktreeAttempt({ projectRoot, planName: "linked-publication", worktreeRoot });
-        await fsWriteFile(`${worktree.path}/implementation.txt`, "linked publication\n");
-        const targetHead = await git(projectRoot, ["rev-parse", "main"]);
-        await addEntry(linkedRoot, {
-            id: "attempt-1",
-            planId: "plan-1",
+        const worktree = await createWorktreeGitArtifacts({
+            projectRoot,
             planName: "linked-publication",
+            planId: "plan-1",
             baseBranch: "main",
             baseRef: "refs/heads/main",
-            baseCommit: targetHead,
-            branch: worktree.branch,
-            path: worktree.path,
-            status: "completed",
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            attemptId: "attempt-1",
+            worktreeRoot,
         });
+        await fsWriteFile(`${worktree.path}/implementation.txt`, "linked publication\n");
+        const targetHead = await git(projectRoot, ["rev-parse", "main"]);
+        await addEntry(linkedRoot, { ...worktree, status: "completed" });
         await fsWriteFile(
             configPath,
             JSON.stringify({
@@ -151,22 +147,17 @@ test("publication cleanup saves a directory left after Git removed its worktree 
     const worktreeRoot = await fsMkdtemp(join(tmpdir(), "publication-leftover-worktree-"));
     const configPath = await makeTempFile({ prefix: "publication-leftover-driver-", suffix: ".json" });
     try {
-        const worktree = await createTestWorktreeAttempt({ projectRoot, planName: "leftover", worktreeRoot });
-        await fsWriteFile(join(worktree.path, "implementation.txt"), "published\n");
-        const targetHead = await git(projectRoot, ["rev-parse", "main"]);
-        await addEntry(projectRoot, {
-            id: "attempt-1",
-            planId: "plan-1",
+        const worktree = await createWorktreeGitArtifacts({
+            projectRoot,
             planName: "leftover",
+            planId: "plan-1",
             baseBranch: "main",
             baseRef: "refs/heads/main",
-            baseCommit: targetHead,
-            branch: worktree.branch,
-            path: worktree.path,
-            status: "completed",
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            attemptId: "attempt-1",
+            worktreeRoot,
         });
+        await fsWriteFile(join(worktree.path, "implementation.txt"), "published\n");
+        await addEntry(projectRoot, { ...worktree, status: "completed" });
         await fsWriteFile(
             configPath,
             JSON.stringify({

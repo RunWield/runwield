@@ -9,7 +9,7 @@ import {
     isGitRepository,
     isGitRepositoryRequiredError,
     probeGitRepository,
-} from "./git.ts";
+} from "@runwield/project-runtime/git-probe";
 
 test("probeGitRepository reports non-Git directories without throwing", async () => {
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-non-git-probe-"));

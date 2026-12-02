@@ -25,7 +25,7 @@ import {
     getProjectSecretStoreLocation,
     resolveCompatibleSecretRecord,
 } from "../../shared/collaboration/secrets.ts";
-import { prepareWorktreeRegistry } from "../../shared/worktree-registry.ts";
+import { prepareWorktreeRegistry } from "../worktree-identities.ts";
 import { admitManagedPlanCheckout, pushManagedPlan } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "../project-binding.ts";
 import { listPlans, listPlanResources } from "../queries.ts";

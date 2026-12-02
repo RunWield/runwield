@@ -18,7 +18,7 @@ import {
     withLocalPlanWorkflow,
 } from "../../plan-store/index.ts";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
-import { addEntry, findById, updateEntry, getWorktreeRegistryPath } from "../worktree-registry.ts";
+import { addEntry, findById, updateEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { seedPlanController } from "../testing/plan-state-fixture.ts";
 

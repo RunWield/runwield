@@ -1,4 +1,4 @@
-import { withWorktreeRegistryLockAtPath } from "../worktree-registry.ts";
+import { withWorktreeRegistryLockAtPath } from "@runwield/project-runtime/test-fixtures";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { enterProjectRuntime, inspectProjectRuntimeReadAccess } from "@runwield/project-runtime/layout";

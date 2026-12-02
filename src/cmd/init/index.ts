@@ -31,7 +31,7 @@ import { createInitVerificationCommandOperation } from "../../tools/init-verific
 import type { InteractiveSessionPort } from "../../ui/tui/interactive-session-port.ts";
 import { enter } from "@runwield/project-runtime";
 import { confirmInitFiles, INIT_DECLINED_MESSAGE } from "./init-consent.ts";
-import { recordInitializedProjectContext } from "../../shared/worktree-project-context.ts";
+import { recordInitializedProjectContext } from "@runwield/project-runtime/worktree-project-context";
 
 interface InitCommandBaseOptions {
     uiAPI?: Pick<import("../../ui/tui/api.ts").UiAPI, "appendSystemMessage"> &

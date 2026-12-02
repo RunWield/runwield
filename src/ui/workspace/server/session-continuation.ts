@@ -81,7 +81,7 @@ import {
     type NotificationSettingsRecord,
 } from "../../../shared/session/notification-content.ts";
 import { loadReviewFeedbackImages } from "../../../shared/workflow/review-feedback-images.ts";
-import { getWorktreeReviewDiff } from "../../../shared/workflow/git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     deriveManagedSessionContinuationDecision,

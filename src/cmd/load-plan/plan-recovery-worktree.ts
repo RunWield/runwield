@@ -20,8 +20,8 @@ import {
     buildValidationRecoveryNotice,
     planRecoveryMessage,
 } from "../../shared/workflow/validation-user-messages.ts";
-import { getWorkflowDiff } from "../../shared/workflow/git-snapshot.ts";
-import { getWorktreeStatus } from "../../shared/worktree.ts";
+import { getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
+import { getWorktreeStatus } from "@runwield/project-runtime/retained-worktree-git";
 
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
 

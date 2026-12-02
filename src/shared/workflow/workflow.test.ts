@@ -22,7 +22,7 @@ import { rmSync as fsRmSync, writeFileSync as fsWriteFileSync } from "node:fs";
 import { assertEquals, assertRejects, assertStringIncludes, assertExists } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../worktree.ts";
+import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
 import { extractAssistantOutput, readLatestPlanOutcome, runPlanningAgent } from "./workflow.ts";
 import { HostedSession, type SessionRuntimeEventSink } from "@runwield/session-runtime/host";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -37,7 +37,7 @@ import {
     findById as findWorktreeRegistryEntryById,
     listEntries as listWorktreeRegistryEntries,
     updateEntry as updateWorktreeRegistryEntry,
-} from "../worktree-registry.ts";
+} from "@runwield/project-runtime/test-fixtures";
 import { type PlanFrontMatterInput } from "@runwield/plans/format";
 
 /**

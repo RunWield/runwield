@@ -16,14 +16,17 @@ import {
 import { ensurePlanIdentity } from "./index.ts";
 import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 
-import { addEntry as addRegistryEntry, findById as findRegistryEntryById } from "../shared/worktree-registry.ts";
+import {
+    addEntry as addRegistryEntry,
+    findById as findRegistryEntryById,
+} from "@runwield/project-runtime/test-fixtures";
 import { defineCommittedGitFixture, git } from "../shared/git-test-fixture.ts";
 import { applySharedPlanReviewDecision } from "./review.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "../shared/workflow/execution-start.ts";
 
-import { listEntries, updateEntry } from "../shared/worktree-registry.ts";
-import { findReusableWorktree } from "../shared/worktree.ts";
+import { listEntries, updateEntry } from "@runwield/project-runtime/test-fixtures";
+import { findReusableWorktree } from "@runwield/project-runtime/test-fixtures";
 
 interface PlanReviewFixture {
     dir: string;

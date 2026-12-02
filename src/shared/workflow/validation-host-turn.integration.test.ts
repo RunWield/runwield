@@ -228,7 +228,7 @@ test("fresh network-denied host turns validate real work without a Session or hi
         assertEquals(result.kind, "failed");
         assertEquals(await businessState(), stable);
         await fsWriteFile(implementation, original);
-        const { getWorktreeReviewDiff } = await import("./git-snapshot.ts");
+        const { getWorktreeReviewDiff } = await import("@runwield/project-runtime/git-snapshot");
         assertEquals(await getWorktreeReviewDiff(fixture.cwd, "main"), reviewer.fullDiff);
         const semanticRepair = hostRequest(
             await turn({

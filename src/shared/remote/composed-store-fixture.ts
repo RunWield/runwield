@@ -151,9 +151,11 @@ import json, os, signal, subprocess, sys
 config = json.loads(${JSON.stringify(JSON.stringify(configuration))})
 args = sys.argv[1:]
 result = subprocess.run([config['executable'], *args])
-if result.returncode == 0 and args[:3] == ['worktree', 'add', '-b']:
+if result.returncode == 0 and args[:2] == ['worktree', 'add'] and '-b' in args[2:]:
+    branch_flag = args.index('-b', 2)
+    branch, path, base = args[branch_flag + 1:]
     with open(config['boundary'], 'w') as marker:
-        json.dump({'branch': args[3], 'path': args[4], 'baseCommit': args[5]}, marker)
+        json.dump({'branch': branch, 'path': path, 'baseCommit': base}, marker)
     os.kill(os.getppid(), signal.SIGKILL)
 sys.exit(result.returncode)
 `,
@@ -163,7 +165,7 @@ sys.exit(result.returncode)
                 const interrupted = await runRaw("managed-recovery-recreate");
                 const marker = await readFile(boundary, "utf8").catch((cause) => {
                     throw new Error(
-                        `Recovery did not reach Git creation: ${new TextDecoder().decode(interrupted.stderr)}`,
+                        `Recovery did not reach Git creation (exit ${interrupted.code}): ${new TextDecoder().decode(interrupted.stderr.length ? interrupted.stderr : interrupted.stdout)}`,
                         {
                             cause,
                         },

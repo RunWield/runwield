@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { addEntry, getWorktreeRegistryPath } from "../../shared/worktree-registry.ts";
+import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { createPublicationAttempt, recordPublicationFailure } from "@runwield/workflow/publication";
 import { makeValidationCheckpoint } from "../../shared/workflow/validation-checkpoint.ts";
 import { loadOwnerPlanProgress } from "./server/owner-plan-progress.ts";

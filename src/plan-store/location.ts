@@ -17,8 +17,8 @@ import { readLegacyEpicBranch } from "../shared/workflow/epic-branch.ts";
 /** Locate the editable document independently from the shared controller files. */
 import { canonicalizeStoredPlanName, isCompletedPlanStatus, isSequencePlan } from "@runwield/plans/format";
 import { loadPlan } from "./queries.ts";
-import { findActiveByPlanName, listEntries } from "../shared/worktree-registry.ts";
-import { isGitRepository } from "../shared/git.ts";
+import { readLegacyActiveCheckoutWorktree, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { inspectProjectRuntimeReadAccess, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import {
     assertControllerDocumentAvailable,
@@ -68,7 +68,7 @@ async function packagePlanningSource(
 ) {
     if (!requested || !requiresTargetCheckout(plan.attrs) || !(await isGitRepository(cwd)))
         return { documentRoot: cwd };
-    const entries = await listEntries(cwd);
+    const entries = await readCheckoutWorktrees(cwd);
     const matches = entries.filter((entry) => entry.planId === plan.attrs.planId && entry.status === "planning");
     if (matches.length > 1) throw new Error("Multiple planning worktrees are registered for this Plan.");
     const [entry] = matches;
@@ -187,7 +187,7 @@ async function resolveWorkflowPlanLocationInScope(
         return { registryRoot, documentRoot: cwd, plan: await loadPlan(cwd, planName) };
     }
     let registeredParentTarget = "";
-    const attempt = await findActiveByPlanName(registryRoot, planName);
+    const attempt = await readLegacyActiveCheckoutWorktree(registryRoot, planName);
     if (attempt && !isPublicationCleanupPending(attempt.publication)) {
         // A missing execution checkout can use separate Git recovery evidence, never foreign bytes.
         if (await executionWorktreePathExists(attempt.path)) {

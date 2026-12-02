@@ -330,7 +330,7 @@ export async function runRemotePublicationProof(): Promise<void> {
             ).inspectExecutionRecoveryEvidence(input.cwd, input.recovery);
             if (input.family) {
                 const entry = await (
-                    await import("../worktree-registry.ts")
+                    await import("@runwield/project-runtime/retained-registry")
                 ).findById(input.cwd, input.recovery.attemptId);
                 if (!entry) throw new Error("Original family execution is unavailable.");
                 console.log(

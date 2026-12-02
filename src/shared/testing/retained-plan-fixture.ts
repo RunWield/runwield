@@ -4,7 +4,7 @@ import { withRetainedCheckoutSource, withoutRetainedCheckoutSource } from "@runw
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { git } from "../git-test-fixture.ts";
-import { addEntry } from "../worktree-registry.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { read as readPackage } from "./plan-package-fixture.ts";
 
 /** Exercise the original checkout owner explicitly. Public import/settlement is covered by cutover acceptance. */

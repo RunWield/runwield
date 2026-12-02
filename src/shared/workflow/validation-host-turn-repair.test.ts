@@ -10,7 +10,7 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 
 import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
 import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
-import { captureWorktreeTree } from "./git-snapshot.ts";
+import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { applyRoundFindings, createLedger } from "./review-ledger.ts";
 import { complete, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 

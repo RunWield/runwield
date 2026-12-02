@@ -10,7 +10,7 @@ import { listFixturePlanHistory, readFixtureMilestone, loadPlan } from "../testi
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { packageWorkflowRevision, planPackageJournalDirectory } from "@runwield/plans/package-storage";
 import { importPlanPackages } from "../../plan-store/import-packages.ts";
-import { addEntry } from "../worktree-registry.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
 import { openProjectPlanStore, PreparedProjectStore, preparePlanWorkflow } from "../../plan-store/index.ts";
 import { currentPackageSelection } from "../../plan-store/workflows.ts";
@@ -18,7 +18,7 @@ import { hasRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield
 import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
 import { withPackageWorkflow } from "../../plan-store/workflows.ts";
 
-import { inspectWorktreeRegistry } from "../worktree-registry.ts";
+import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../git-test-fixture.ts";
 import { test } from "node:test";
 import { equal, deepEqual, ok, rejects } from "node:assert/strict";

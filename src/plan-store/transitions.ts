@@ -57,7 +57,7 @@ import {
 } from "../plan-store.ts";
 import { atomicWriteTextFile } from "../shared/atomic-text-file.ts";
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
-import { findById as findWorktreeRegistryEntryById } from "../shared/worktree-registry.ts";
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { recordWorkflowOutcome } from "../shared/workflow/outcome-observations.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import type {
@@ -863,9 +863,7 @@ async function runSemanticTransition<T>({
                             // Plan Front Matter — including the Plan snapshotted in
                             // `beforePlan` moments ago, whose Front Matter revision
                             // later preconditions compare against.
-                            const entry = await findWorktreeRegistryEntryById(projectRoot, resource.id).catch(
-                                () => null,
-                            );
+                            const entry = await readCheckoutWorktree(projectRoot, resource.id).catch(() => null);
                             return {
                                 id: resource.id,
                                 entry: entry

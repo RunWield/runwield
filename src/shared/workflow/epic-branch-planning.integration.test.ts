@@ -28,7 +28,7 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { HostedSession } from "@runwield/session-runtime/host";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
-import { listEntries } from "../worktree-registry.ts";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { resolveEpicContinuation, runEpicChildContinuation } from "./epic-continuation.ts";
 

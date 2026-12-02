@@ -5,12 +5,12 @@ import { capturePlanAccess, capturePlanExecutionContext, hasCanonicalPlanAccess 
 import { resumePlanAttempt } from "../../src/plan-store/index.ts";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 import { planDocumentsForCheckout } from "../../src/plan-store/index.ts";
-import { checkpointExecutionWorktree } from "../../src/shared/worktree.ts";
 import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "./completion-outbox.ts";
 import {
-    findActiveByPlanName,
-    updateEntry as updateWorktreeRegistryEntry,
-} from "../../src/shared/worktree-registry.ts";
+    openHostCheckoutWorktrees,
+    readCheckoutWorktree,
+    requireWorktreePlanId,
+} from "@runwield/project-runtime/retained-worktrees";
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { applyWorkflowPlanEvent } from "../../src/plan-store/project-lifecycle.ts";
 import { restoreExecutionPlanFromBaseline } from "../../src/plan-store/index.ts";
@@ -107,11 +107,14 @@ async function finalizeLockedImplementation({
             throw new Error("The recorded execution attempt changed.");
     }
     const registry = executionContext.worktreeId
-        ? await findActiveByPlanName(executionContext.projectRoot || projectRoot, planName)
+        ? await readCheckoutWorktree(executionContext.projectRoot || projectRoot, executionContext.worktreeId)
         : null;
     if (
         executionContext.worktreeId &&
         (registry?.id !== executionContext.worktreeId ||
+            registry.planName !== planName ||
+            registry.status === "planning" ||
+            registry.status === "abandoned" ||
             registry.path !== executionContext.executionCwd ||
             registry.branch !== executionContext.worktreeBranch ||
             (boundPlanId && registry.planId !== boundPlanId))
@@ -253,25 +256,28 @@ async function finalizeLockedImplementation({
                 });
             }
             if (executionContext.executionMode === "worktree") {
-                if (!executionContext.executionCwd || !executionContext.worktreeBranch) {
+                if (!executionContext.executionCwd || !executionContext.worktreeBranch || !registry) {
                     throw new Error(
                         `Cannot complete ${planName}: worktree execution context is missing its path or branch.`,
                     );
                 }
-                const checkpoint = await checkpointExecutionWorktree({
-                    worktreePath: executionContext.executionCwd,
-                    branch: executionContext.worktreeBranch,
-                    planName,
+                const checkout = await openHostCheckoutWorktrees(executionContext.projectRoot || projectRoot);
+                const attempt = checkout.forAttempt(registry.id);
+                const stablePlanId = requireWorktreePlanId(planId ?? registry.planId ?? currentPlan.attrs.planId);
+                if (!registry.planId) await attempt.recover();
+                const checkpoint = await attempt.checkpoint({
+                    phase: "implementation",
+                    planId: stablePlanId,
                     planDescription: typeof triageMeta.summary === "string" ? triageMeta.summary : undefined,
                 });
-                implementationCommit = checkpoint.executionCommit;
+                implementationCommit = checkpoint.commit;
+                await attempt.recordOutcome({ planId: stablePlanId, status: "completed", implementationCommit });
                 await markEffect("implementation_checkpoint_settled", {
                     implementationCommit,
                     worktreeId: executionContext.worktreeId,
                     worktreeBranch: executionContext.worktreeBranch,
                 });
             }
-            await markCompletedWorktree(executionContext, implementationCommit);
             return implementationCommit ? { implementationCommit } : {};
         },
     });
@@ -298,16 +304,4 @@ function acknowledgeImplementationCompletion(hostedSession: ImplementationComple
     if (!hostedSession) return;
     const completion = claimPendingTaskCompletion(hostedSession, hostedSession.getRootAgentSession());
     if (completion) acknowledgeTaskCompletion(hostedSession, completion);
-}
-
-async function markCompletedWorktree(
-    workflow: ActiveExecutionWorkflow,
-    implementationCommit: string | undefined,
-): Promise<void> {
-    if (!workflow.worktreeId) return;
-    if (!workflow.projectRoot) throw new Error("markActiveWorktreeStatus: workflow projectRoot is required");
-    await updateWorktreeRegistryEntry(workflow.projectRoot, workflow.worktreeId, {
-        status: "completed",
-        implementationCommit,
-    });
 }

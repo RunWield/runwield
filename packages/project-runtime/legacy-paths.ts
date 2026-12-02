@@ -4,6 +4,13 @@ import { join } from "node:path";
 /** Legacy project-local collaboration secret path, retained for migration and Git hazard checks. */
 export const PROJECT_SECRET_STORE_RELATIVE_PATH = ".wld/collaboration-secrets.json";
 
+/** Branch namespace reserved for RunWield execution attempts. */
+export const WORKTREE_BRANCH_PREFIX = "worktree/";
+
+export function isRunWieldWorktreeBranch(branch: string): boolean {
+    return branch.startsWith(WORKTREE_BRANCH_PREFIX) || branch.startsWith("runwield/worktree/");
+}
+
 /** Directory name for project-local RunWield metadata. */
 export const RUNWIELD_DIR_NAME = ".wld";
 

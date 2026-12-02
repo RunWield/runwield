@@ -192,7 +192,7 @@ readTest(
         const { defineGitFixture, git } = await import("../../shared/git-test-fixture.ts");
         const { cp, mkdir, writeFile } = await import("node:fs/promises");
         const { join } = await import("node:path");
-        const { addEntry } = await import("../../shared/worktree-registry.ts");
+        const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
         // Copy a real fixture into the command fixture so cwd stays under its process lock.
         const fixture = defineGitFixture(async (root) => {
             await mkdir(join(root, "docs/plans"), { recursive: true });
@@ -241,7 +241,7 @@ retainedReadTest(
     async ({ projectRoot }) => {
         const { mkdir } = await import("node:fs/promises");
         const { join } = await import("node:path");
-        const { addEntry } = await import("../../shared/worktree-registry.ts");
+        const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
         const { RegisteredPlanDocumentUnavailableError } = await import("../../plan-store/index.ts");
         const path = join(projectRoot, "unowned-directory");
         await mkdir(path);

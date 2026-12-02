@@ -268,7 +268,8 @@ function parseMarker(contents: string, path: string): IdentityMarker {
 function markerAt(path: string): IdentityMarker | null {
     return regularFile(path) ? parseMarker(readFileSync(path, "utf8"), path) : null;
 }
-function checkoutIdAt(admin: string): string | null {
+/** Read the committed ID from the Git administrative directory of a checkout. */
+export function checkoutIdAt(admin: string): string | null {
     const path = join(admin, "runwield-checkout-id");
     return regularFile(path) ? requireId(readFileSync(path, "utf8").trim(), "checkout ID") : null;
 }
@@ -745,6 +746,26 @@ export function inspectProjectCheckoutRoots(identity: ProjectIdentity): string[]
         .find((repository) => repository.repositoryId === identity.repositoryId)
         ?.checkouts.find((entry) => entry.checkoutId === identity.checkoutId);
     return checkout ? [...new Set([checkout.root, ...(checkout.historicalRoots ?? [])])] : [];
+}
+
+/** Detect another Git checkout previously registered at this path for the same repository. */
+export function hasOtherCheckoutRegistration(
+    identity: ProjectIdentity,
+    path = identity.checkoutRoot,
+    currentGitId: string | null = identity.checkoutId,
+): boolean {
+    if (identity.personalOwner.kind !== "execution-account") return false;
+    const record = readRecord(recordPath(identity.executionAccountHome, identity.projectId), identity.projectId);
+    if (record?.personalOwner.identity !== identity.personalOwner.identity) return false;
+    return Boolean(
+        record.repositories
+            .find((repository) => repository.repositoryId === identity.repositoryId)
+            ?.checkouts.some(
+                (checkout) =>
+                    checkout.checkoutId !== currentGitId &&
+                    (checkout.root === path || checkout.historicalRoots?.includes(path)),
+            ),
+    );
 }
 
 /** A historical path can carry private data for a different admitted Project. */

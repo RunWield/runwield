@@ -1,3 +1,4 @@
+import { readPublicationRegistryEntry } from "@runwield/project-runtime/publication-registry";
 import { type ProjectIdentity } from "@runwield/projects";
 import { isPublicationAttemptCleanupComplete } from "@runwield/workflow/publication";
 import { withRetainedCheckoutSource, withoutRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
@@ -10,7 +11,7 @@ import {
     writePackageControllerEvidence,
     type LoadedPlanPackage,
 } from "@runwield/plans/package-storage";
-import { findById } from "../shared/worktree-registry.ts";
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { inspectControllerDocumentWorktrees, assertControllerDocumentAvailable } from "./controllers.ts";
 import { healSettledTransitionRecords } from "../shared/workflow/transition-recovery.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
@@ -36,7 +37,7 @@ export async function continueImportedPackage<T>(
     const prior = unfinished[0] || retained.attempts.at(-1)!;
     if (prior.planId !== selected.metadata.planId) throw new Error("Imported execution Plan identity changed.");
     return await withRetainedCheckoutSource(identity, async () => {
-        const live = await findById(identity.checkoutRoot, prior.id);
+        const live = await readCheckoutWorktree(identity.checkoutRoot, prior.id);
         if (
             live &&
             (live.planId !== prior.planId ||
@@ -49,7 +50,7 @@ export async function continueImportedPackage<T>(
         const recovered = await healSettledTransitionRecords(identity.checkoutRoot, { planName: prior.planName });
         if (recovered.remaining.length) throw new Error(recovered.remaining[0].reason);
         const settle = async () => {
-            const entry = await findById(identity.checkoutRoot, prior.id);
+            const entry = await readPublicationRegistryEntry(identity.checkoutRoot, prior.id);
             const location = await resolveWorkflowPlanLocation(identity.checkoutRoot, prior.planName, {
                 readOnly: true,
                 loadFromTarget: true,
@@ -138,7 +139,7 @@ export async function withMissingImportedExecutionRecovery(
     const prior = unfinished[0];
     if (prior.planId !== selected.metadata.planId) throw new Error("Imported execution Plan identity changed.");
     return await withRetainedCheckoutSource(identity, async () => {
-        const live = await findById(identity.checkoutRoot, prior.id);
+        const live = await readCheckoutWorktree(identity.checkoutRoot, prior.id);
         if (
             !live ||
             live.planId !== prior.planId ||

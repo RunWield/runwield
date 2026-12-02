@@ -19,8 +19,8 @@
  * lifecycle, not here.
  */
 
-import { captureWorktreeTree, diffTrees, getWorkflowDiff } from "./workflow/git-snapshot.ts";
-import { getBranchHead, isCommitAncestorOfBranch } from "./worktree.ts";
+import { captureWorktreeTree, diffTrees, getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
+import { getBranchHead, isCommitAncestorOfBranch } from "@runwield/project-runtime/retained-worktree-git";
 
 /**
  * Git operations, expressed behaviourally.

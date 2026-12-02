@@ -1261,6 +1261,11 @@ existing repair Agent behavior.
 
 #### Execution worktrees and preparation
 
+**Recover the reserved checkout.** Reopening an execution after the host process exits uses its saved attempt ID.
+A retried checkpoint returns its recorded commit and leaves later edits available for the next step. A merge
+conflict keeps the exact repair checkout so a restarted host can continue there. If the checkout has been replaced
+or its branch has moved beyond the confirmed evidence, RunWield preserves the files and reports the conflict.
+
 **Requirement: Execute approved work in isolation.** Executable Plan work starts from `ready_for_work` in an isolated
 worktree. The user's checkout changes stay as they are, and execution keeps a useful recovery point.
 The selected Plan and any materialized Epic family documents appear in the starting baseline and preparation commit

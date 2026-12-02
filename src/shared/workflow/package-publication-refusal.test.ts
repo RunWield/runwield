@@ -81,7 +81,7 @@ for (const interrupted of [false, true]) {
 
 for (const issue of ["missing-manifest", "foreign-reference", "missing-registry"] as const) {
     test(`${issue} refuses without freeing ownership and exact repair resumes the same attempt`, async () => {
-        const { getWorktreeRegistryPath } = await import("../worktree-registry.ts");
+        const { getWorktreeRegistryPath } = await import("@runwield/project-runtime/test-fixtures");
         const { updatePlanPackageMetadata } = await import("@runwield/plans/package-storage");
         const f = await publicationFixture(false);
         try {

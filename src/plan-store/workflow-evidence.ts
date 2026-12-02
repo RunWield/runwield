@@ -18,7 +18,7 @@ import {
     readManagedRetainedExecution,
 } from "./managed.ts";
 import { currentPackageProject } from "./workflows.ts";
-import { findByPlanId } from "../shared/worktree-registry.ts";
+import { readCheckoutWorktreeForPlan } from "@runwield/project-runtime/retained-worktrees";
 import { findPlanById, listPlanDocuments } from "./queries.ts";
 import { planDocumentsForCheckout } from "./project-plans.ts";
 import { loadPlan as loadCheckoutPlan } from "../plan-store.ts";
@@ -240,7 +240,7 @@ async function readRetainedManagedEvidence(
 
 async function readRetainedCheckoutEvidence(cwd: string, planId: PlanId): Promise<WorkflowPlanEvidence | undefined> {
     const executionRoot = projects.checkout.primaryRoot(cwd);
-    const entry = await findByPlanId(executionRoot, planId);
+    const entry = await readCheckoutWorktreeForPlan(executionRoot, planId);
     if (entry) {
         const plan = await planDocumentsForCheckout(entry.path).load(entry.planName);
         if (plan?.attrs.planId && plan.attrs.planId !== planId)

@@ -4,9 +4,8 @@ import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as 
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { inspectExecutionWorktreeMergeRisk, removeWorktreeGitArtifacts } from "./worktree.ts";
+import { inspectExecutionWorktreeMergeRisk, removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helpers.ts";
-
 
 test("inspectExecutionWorktreeMergeRisk reports clean target branch as safe without mutating", async () => {
     const projectRoot = await makeRepo();

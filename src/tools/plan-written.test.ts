@@ -28,7 +28,7 @@ import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { defineCommittedGitFixture, git } from "../shared/git-test-fixture.ts";
 import { makeManagedSessionFixture } from "../testing/managed-session-fixture.ts";
-import { inspectWorktreeRegistry } from "../shared/worktree-registry.ts";
+import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { existsSync } from "node:fs";
 import { WORKTREE_REGISTRY_FILE } from "@runwield/project-runtime/legacy-paths";
 

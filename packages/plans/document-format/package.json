@@ -1,0 +1,27 @@
+{
+    "name": "@runwield/plan-document-format",
+    "private": true,
+    "type": "module",
+    "exports": {
+        "./planning-merge": "./planning-merge.ts",
+        "./classification": "./classification.ts",
+        "./controller-state": "./controller-state.ts",
+        "./document": "./document.ts",
+        "./format/collaboration": "./format/collaboration.ts",
+        "./format/front-matter": "./format/front-matter.ts",
+        "./format/implementation": "./format/implementation.ts",
+        "./format/plan-deviations": "./format/plan-deviations.ts",
+        "./format/ticket-references": "./format/ticket-references.ts",
+        "./format/yaml-scalar": "./format/yaml-scalar.ts",
+        "./project-plan": "./project-plan.ts",
+        "./validation-checkpoint": "./validation-checkpoint.ts",
+        "./work-records/documents": "./work-records/documents.ts"
+    },
+    "dependencies": {
+        "@runwield/parsing": "workspace:*",
+        "@runwield/plan-storage-format": "workspace:*",
+        "@runwield/resources": "workspace:*",
+        "@runwield/tools": "workspace:*",
+        "@runwield/workflow-publication-format": "workspace:*"
+    }
+}

@@ -33,8 +33,8 @@ import { listPlans, loadPlan } from "../testing/plan-query-fixture.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 
-import { findById, getWorktreeRegistryPath, pruneEntry } from "../worktree-registry.ts";
-import { addEntry } from "../worktree-registry.ts";
+import { findById, getWorktreeRegistryPath, pruneEntry } from "@runwield/project-runtime/test-fixtures";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";

@@ -32,7 +32,7 @@ import { appendExecutionWorkflowSnapshot } from "../session/execution-workflow-s
 import { runResumeCommand } from "../../cmd/resume/index.ts";
 import { requestLocalReviewInteraction } from "../session/local-review-interactions.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
-import { listEntries } from "../worktree-registry.ts";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";

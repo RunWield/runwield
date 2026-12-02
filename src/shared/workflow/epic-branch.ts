@@ -19,12 +19,12 @@ import { join, relative } from "node:path";
 import { parsePlanFrontMatter, projectPlanType, isPlannedChangeClassification } from "@runwield/plans/format";
 import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { TargetBranchSnapshotUnavailableError, type PlanFrontMatter } from "@runwield/plans";
-import { isGitRepository } from "../git.ts";
-import { prepareTargetBranchRef, resolveTargetBranchName } from "../worktree.ts";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
+import { prepareTargetBranchRef, resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { resolveExistingTargetSnapshot } from "./planning-target.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { listPlanExecutionDocuments } from "../../plan-store/index.ts";
-import { listEntries as listWorktreeRegistryEntries } from "../worktree-registry.ts";
+import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
 /** Prefix for the branch RunWield names for an Epic when the author did not choose one. */
 export const EPIC_BRANCH_PREFIX = "epic/";
@@ -117,7 +117,7 @@ async function canAdoptEpicBranch(
         return false;
     }
     const childIds = new Set(children.map((child) => child.attrs.planId).filter(Boolean));
-    const attempts = await listWorktreeRegistryEntries(primaryRoot);
+    const attempts = await readCheckoutWorktrees(primaryRoot);
     return !attempts.some((entry: { planId?: string }) => entry.planId && childIds.has(entry.planId));
 }
 

@@ -20,7 +20,7 @@ import { createGitPort } from "../../shared/git-port.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { findById } from "../../shared/worktree-registry.ts";
+import { findById } from "@runwield/project-runtime/test-fixtures";
 import type { ControllerRecord } from "@runwield/plans/controller-state";
 import { makeValidationCheckpoint } from "../../shared/workflow/validation-checkpoint.ts";
 import { runLocalCI } from "../../shared/workflow/validation-local-ci.ts";
