@@ -1013,6 +1013,11 @@ document. If ownership conflicts, the read reports the conflict and preserves bo
 readable by ID. After settlement, the same ID reads the canonical document. These reads leave files and Git refs
 untouched.
 
+**Acceptance: Recover a missing checkout at its registered location.** When a workflow resumes and Git still records
+the physical checkout location, RunWield can rebuild the checkout from verified Git evidence if the saved path still
+identifies that location. This includes paths through an alias. If a parent now redirects the saved path elsewhere,
+RunWield preserves the attempt and leaves the unrelated directory untouched.
+
 **Acceptance:** A terminal registry label without target publication proof remains recoverable. After proven settlement, deleting legacy documents does not prevent canonical loading or later work.
 
 **Completion report ownership.** Each Session settles its own accepted tool reports. If a root handler stops after claiming a report and before recording settlement, reopening the Session makes the report available again. A recorded settlement survives reopening.
