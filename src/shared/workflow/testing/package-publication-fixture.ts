@@ -1,9 +1,10 @@
+import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { recordPlanEvent } from "../../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "../checkout-workflow.ts";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { packageFixture, create, read } from "../../testing/plan-package-fixture.ts";
-import { loadPackageWorkflowPlan, type PackageWorkflowSelection } from "../../../plan-store/workflows.ts";
+import { loadPackageWorkflowPlan } from "../../../plan-store/workflows.ts";
 import { withPackageWorkflow } from "../../../plan-store/workflows.ts";
 
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "../execution-start.ts";

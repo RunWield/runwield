@@ -1,3 +1,4 @@
+import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { plans } from "@runwield/plans";
 import {
     recordPlanEvent,
@@ -13,7 +14,6 @@ import { importPlanPackages } from "../../plan-store/import-packages.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
 import { openProjectPlanStore, PreparedProjectStore, preparePlanWorkflow } from "../../plan-store/index.ts";
-import { currentPackageSelection } from "../../plan-store/workflows.ts";
 import { hasRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
 import { withPackageWorkflow } from "../../plan-store/workflows.ts";

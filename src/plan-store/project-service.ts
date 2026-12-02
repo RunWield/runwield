@@ -1,3 +1,5 @@
+import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
+import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type {
     ExecutionRecoveryAction,
     LegacyManagedPlanAuthoring,
@@ -50,8 +52,6 @@ import {
     normalizeSharedSpaceMetadata,
 } from "@runwield/plans/plan-server";
 import {
-    currentPackageProject,
-    currentPackageSelection,
     packageController,
     reservePlanExecution,
     readFrozenPlanExecutionDocuments,
@@ -505,7 +505,7 @@ export interface ProjectStoreRetainedRead {
     attemptId: string | null;
 }
 export interface ProjectStoreRetained {
-    retainedExecution: import("./retained-managed-execution.ts").RetainedManagedExecution | null;
+    retainedExecution: RetainedManagedExecution | null;
 }
 export interface ProjectStoreArchiveCatalogRead {
     kind: "archive-catalog";

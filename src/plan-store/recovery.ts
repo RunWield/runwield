@@ -1,3 +1,4 @@
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { currentExecutionRecoveryObservation } from "@runwield/plans/project-plan-files";
 import type { ExecutionRecoveryAction } from "@runwield/plans/project-store-wire";
@@ -21,7 +22,7 @@ import {
 } from "../plan-store.ts";
 import { buildPlanEventUpdates, type PlanStatus } from "@runwield/plans/lifecycle";
 import { writeControllerState } from "./controllers.ts";
-import { currentPackageProject, selectedPackage } from "./workflows.ts";
+import { selectedPackage } from "./workflows.ts";
 import { recoveryPlanSnapshot, runPlanFrontMatterTransition, runReviewReopenTransition } from "./transitions.ts";
 import {
     openHostCheckoutWorktrees,

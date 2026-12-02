@@ -1,8 +1,8 @@
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { inspectWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
 import { readControllerRecordAtPath, TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
 import { resolveExistingTargetSnapshot, prepareExistingTargetSnapshot } from "../shared/workflow/planning-target.ts";
 import { managedPlanStoreActive, inspectManagedOwner, readManagedRetainedExecution } from "./managed.ts";
-import { currentPackageProject } from "./workflows.ts";
 import { readLocalHomeStore, withLocalProjectAction } from "./index.ts";
 import { listPlanPackages, recoverPlanPackages } from "@runwield/plans/package-storage";
 import { listArchivedPlans } from "./queries.ts";

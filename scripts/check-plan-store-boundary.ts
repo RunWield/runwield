@@ -10,6 +10,109 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const configuration = ts.readConfigFile(resolve(root, "tsconfig.bun.json"), ts.sys.readFile);
 const compilerOptions = ts.parseJsonConfigFileContent(configuration.config, ts.sys, root).options;
 const projectStoreSurface = "packages/plans/store.ts";
+const projectStoreBinding = "packages/plans/project-store-binding.ts";
+const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
+const workRecordFiles = "packages/plans/work-record-files.ts";
+const planWorkflows = "src/plan-store/workflows.ts";
+const workRecordProcessFixture = "src/shared/work-records/test-fixtures/package-record-process.ts";
+const workflowScopeMembers = [
+    "currentPackageProject",
+    "currentPackageSelection",
+    "packageExecutionJournalOwner",
+    "withPackageExecutionJournal",
+    "withPackageProject",
+    "PackageWorkflowSelection",
+];
+const workflowAdmissionMembers = [...workflowScopeMembers, "preparePackageWorkflow", "withoutPackageProject"];
+const workRecordFileTypes = [
+    "ListWorkRecordsOptions",
+    "OwnedProjectWorkRecords",
+    "RecordingPreparation",
+    "WorkRecordCreation",
+    "WorkRecordCreationOperation",
+    "WorkRecordLocation",
+    "WorkRecordLocations",
+    "WriteWorkRecordOptions",
+];
+const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
+    [projectWorkflowScope]: ["withWorkRecordOwner", "withoutWorkRecordOwner"],
+    "src/cmd/plans/prune.test.ts": ["workRecordOwnerLayout"],
+    "src/cmd/wr/index.ts": ["workRecordOwnerLayout", "WorkRecordReadError"],
+    "src/plan-store/project-plans.ts": ["requireOwnedWorkRecordFiles"],
+    "src/plan-store/project-service.ts": ["workRecordFiles"],
+    "src/plan-store/project-work-records.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
+    "src/plan-store/project-work-records.ts": [
+        "ownedWorkRecordFiles",
+        "requireOwnedWorkRecordFiles",
+        "workRecordFiles",
+    ],
+    "src/plan-store/prune-effects.ts": ["workRecordOwnerLayout"],
+    "src/plan-store/remote-operations.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
+    "src/plan-store/retained-recording.ts": ["withWorkRecordMutation"],
+    "src/plan-store/retention.ts": ["withWorkRecordMutation"],
+    "src/plan-store/work-record-readers.ts": ["workRecordOwnerLayout"],
+    "src/shared/publication-lifecycle.test.ts": ["withWorkRecordOwner"],
+    "src/shared/remote/project-store-protocol.ts": ["validateWorkRecordCreation"],
+    "src/shared/work-records/generation.ts": ["currentWorkRecordOwner", "workRecordFiles"],
+    "src/shared/work-records/import.ts": [
+        "currentWorkRecordOwner",
+        "requireOwnedWorkRecordFiles",
+        "withWorkRecordMutation",
+    ],
+    "src/shared/work-records/index-adapter.ts": ["workRecordOwnerLayout"],
+    "src/shared/work-records/package-import.test.ts": ["withWorkRecordOwner", "workRecordOwnerLayout"],
+    "src/shared/work-records/package-index.test.ts": ["withWorkRecordOwner"],
+    "src/shared/work-records/package-recording.ts": [
+        "currentWorkRecordOwner",
+        "requireOwnedWorkRecordFiles",
+        "withWorkRecordMutation",
+    ],
+    "src/shared/work-records/package-store.test.ts": [
+        "withWorkRecordMutation",
+        "withWorkRecordOwner",
+        "workRecordFiles",
+        "workRecordOwnerLayout",
+    ],
+    "src/shared/work-records/store.ts": ["ownedWorkRecordFiles", "withWorkRecordMutation", "workRecordFiles"],
+    "src/shared/work-records/supersession.ts": ["currentWorkRecordOwner", "withWorkRecordMutation"],
+    "src/shared/work-records/work-records.test.ts": ["workRecordFiles"],
+    "src/shared/workflow/package-project.integration.test.ts": ["currentWorkRecordOwner"],
+    "src/shared/workflow/package-work-record-delivery.integration.test.ts": ["withWorkRecordOwner"],
+    "src/shared/workflow/package-work-record-recovery.test.ts": ["withWorkRecordOwner"],
+    "src/shared/workflow/testing/package-recording-resume-scenario.ts": ["withWorkRecordOwner"],
+};
+const projectBindingImports: Readonly<Record<string, readonly string[]>> = {
+    "packages/workflow/workflow-project.ts": ["bindProjectWorkflowPlans"],
+    "src/cmd/load-plan/index.ts": ["PlanAccessMismatchError"],
+    "src/cmd/load-plan/index.integration.test.ts": ["PlanAccessMismatchError"],
+    "src/shared/attached/coordinator.ts": ["PlanAccessMismatchError"],
+};
+const managedPlanScope = "packages/plans/managed-plan-scope.ts";
+const managedPlanScopeImports: Readonly<Record<string, readonly string[]>> = {
+    "src/plan-store/managed.ts": ["currentManagedPlanSelection", "withManagedPlanSelection", "ManagedPlanSelection"],
+    "src/plan-store/handles.ts": ["currentManagedPlanSelection", "ManagedPlanSelection"],
+    "src/plan-store/resources.ts": ["currentManagedPlanSelection"],
+    "src/plan-store/review-snapshots.ts": ["currentManagedPlanSelection"],
+};
+const managedRetainedExecution = "packages/plans/managed-retained-execution.ts";
+const managedRetainedExecutionImports: Readonly<Record<string, readonly string[]>> = {
+    "packages/plans/managed-project-connection.ts": ["managedRetainedExecutionActive"],
+    [managedPlanScope]: ["withManagedRetainedExecution", "RetainedManagedExecution"],
+    "src/plan-store/managed.ts": ["currentManagedRetainedExecution", "RetainedManagedExecution"],
+    "src/plan-store/controllers.ts": ["currentManagedRetainedExecution"],
+    "src/plan-store/definition.ts": ["currentManagedRetainedExecution"],
+    "src/plan-store/project-plans.ts": ["currentManagedRetainedExecution"],
+    "src/plan-store/workflow-evidence.ts": ["currentManagedRetainedExecution", "RetainedManagedExecution"],
+};
+const managedRetainedExecutionTypeConsumers = new Set([
+    "packages/workflow/publication-machine.ts",
+    "packages/workflow/publication-runtime.ts",
+    "src/plan-store/project-service.ts",
+    "src/plan-store/retained-managed-execution.ts",
+    "src/plan-store/retained-recording.ts",
+    "src/shared/remote/entry.ts",
+    "src/shared/remote/project-store-launch.ts",
+]);
 const collaborationLock = "packages/plans/collaboration-lock.ts";
 const projectPlanAuthoring = "packages/plans/project-plan-authoring.ts";
 const projectPlanDocuments = "packages/plans/project-plan-documents.ts";
@@ -36,10 +139,13 @@ const privateMembers = new Set([
     collaborationLock,
     "packages/plans/share-attempt-journal.ts",
     "packages/plans/collaboration-pull.ts",
-    "packages/plans/project-store-binding.ts",
+    projectStoreBinding,
+    projectWorkflowScope,
     "packages/plans/managed-project-binding.ts",
     "packages/plans/managed-project-connection.ts",
     "packages/plans/managed-project-connection-state.ts",
+    managedPlanScope,
+    managedRetainedExecution,
     "packages/plans/managed-operation.ts",
     "packages/plans/managed-store-host.ts",
     "packages/plans/managed-execution-adoption.ts",
@@ -309,6 +415,42 @@ function isAllowedNamedImport(specifier: ts.Node, allowed: readonly string[] | u
     );
 }
 
+function isWorkRecordFilesImport(file: string, specifier: ts.Node): boolean {
+    const statement = specifier.parent;
+    if (ts.isLiteralTypeNode(statement) && ts.isImportTypeNode(statement.parent)) {
+        const { qualifier } = statement.parent;
+        return !!qualifier && ts.isIdentifier(qualifier) && workRecordFileTypes.includes(qualifier.text);
+    }
+    if (file === workRecordProcessFixture && ts.isCallExpression(statement)) {
+        // The fixture must install its filesystem mock before evaluating the driver.
+        const awaited = statement.parent;
+        if (statement.expression.kind !== ts.SyntaxKind.ImportKeyword || !ts.isAwaitExpression(awaited)) return false;
+        const declaration = awaited.parent;
+        if (!ts.isVariableDeclaration(declaration) || !ts.isObjectBindingPattern(declaration.name)) return false;
+        const [binding, ...rest] = declaration.name.elements;
+        return (
+            !!binding &&
+            rest.length === 0 &&
+            !binding.dotDotDotToken &&
+            ts.isIdentifier(binding.name) &&
+            binding.name.text === "withWorkRecordOwner" &&
+            !binding.propertyName
+        );
+    }
+    return isAllowedNamedImport(specifier, [...workRecordFileTypes, ...(workRecordFileImports[file] ?? [])]);
+}
+
+function isAllowedNamedTypeImport(specifier: ts.Node, allowed: readonly string[]): boolean {
+    const statement = specifier.parent;
+    if (!ts.isImportDeclaration(statement) || !isAllowedNamedImport(specifier, allowed)) return false;
+    const clause = statement.importClause;
+    const bindings = clause?.namedBindings;
+    return Boolean(
+        clause?.isTypeOnly ||
+        (bindings && ts.isNamedImports(bindings) && bindings.elements.every((member) => member.isTypeOnly)),
+    );
+}
+
 function isManagedStateFacadeExport(file: string, specifier: ts.Node): boolean {
     const statement = specifier.parent;
     if (!ts.isExportDeclaration(statement) || !statement.exportClause || !ts.isNamedExports(statement.exportClause))
@@ -523,6 +665,15 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                 message: "Operation receipt drivers are private to the Plan owner.",
             });
+        if (file === publicSurface && target === projectStoreBinding && ts.isExportDeclaration(node.parent)) {
+            const { exportClause } = node.parent;
+            if (exportClause && ts.isNamedExports(exportClause))
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Project Plan access bindings are private to the Plan store.",
+                });
+        }
         if (file === publicSurface && lifecycleDrivers.has(target) && ts.isExportDeclaration(node.parent)) {
             const { exportClause } = node.parent;
             if (
@@ -538,6 +689,28 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Direct transition writes and retained review data are private to the Plan lifecycle.",
                 });
+        }
+        if (target === managedPlanScope) {
+            if (!isAllowedNamedImport(node, managedPlanScopeImports[file]))
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Managed Plan selection is private to the named Plan adapters.",
+                });
+            return;
+        }
+        if (target === managedRetainedExecution) {
+            const allowed =
+                isAllowedNamedImport(node, managedRetainedExecutionImports[file]) ||
+                (managedRetainedExecutionTypeConsumers.has(file) &&
+                    isAllowedNamedTypeImport(node, ["RetainedManagedExecution"]));
+            if (!allowed)
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Managed retained execution records are private to their Plan and publication owners.",
+                });
+            return;
         }
         if (target === managedExecutionAdoption && !isManagedExecutionAdoptionImport(file, node)) {
             violations.push({
@@ -568,6 +741,25 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 file,
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                 message: "Only the Plan document adapters can import the canonical document driver.",
+            });
+            return;
+        }
+        if (
+            target === projectWorkflowScope &&
+            !isAllowedNamedImport(node, file === planWorkflows ? workflowAdmissionMembers : workflowScopeMembers)
+        ) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "Only the Plan workflow adapter prepares or clears the package workflow scope.",
+            });
+            return;
+        }
+        if (target === workRecordFiles && !isWorkRecordFilesImport(file, node)) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "Work Record storage and authority operations are private to their approved adapters.",
             });
             return;
         }
@@ -608,6 +800,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             target !== pureSurface &&
             !(target === managedStoreHost && isManagedHostImport(file, node)) &&
             ownerMember(target) &&
+            !(target === projectStoreBinding && isAllowedNamedImport(node, projectBindingImports[file])) &&
             !isWorkflowSnapshotImport(file, target, node) &&
             !(
                 target === attachedPlanLifecycle &&

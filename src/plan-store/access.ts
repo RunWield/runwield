@@ -1,5 +1,11 @@
+import {
+    currentPackageProject,
+    withPackageProject,
+    currentPackageSelection,
+    type PackageWorkflowSelection,
+} from "@runwield/plans/project-workflow-scope";
 import { managedPersonalStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
-import { bindProjectPlanStore, PlanAccessMismatchError } from "./project-binding.ts";
+import { bindProjectPlanStore, PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
 import type { CreateProjectPlan, PlanAuthoringInput } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
 import {
@@ -11,7 +17,6 @@ import {
 } from "./managed.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { remoteProjectOwner } from "../shared/remote/personal-resources.ts";
-import { currentPackageProject, withPackageProject } from "./workflows.ts";
 import {
     canonicalPlanAuthoring,
     saveCanonicalPlan,
@@ -54,9 +59,6 @@ export function inspectLocalHomeStore(cwd: string): HomeStoreInspection {
 export function requiresPlanWorkflow(cwd: string): boolean {
     return !currentPackageSelection() && inspectLocalHomeStore(cwd).kind === "local";
 }
-
-/** A captured read context cannot grant access to another Project or owner. */
-export { PlanAccessMismatchError } from "./project-binding.ts";
 
 /** Local passive reads have exactly one authority. A missing home never enables checkout discovery. */
 export async function readLocalHomeStore<T>(
@@ -145,12 +147,7 @@ export async function saveLocalHomePlan(cwd: string, request: CanonicalPlanWrite
     });
 }
 
-import {
-    currentPackageSelection,
-    readSettledWorkflowCatalog,
-    withPackageWorkflow,
-    type PackageWorkflowSelection,
-} from "./workflows.ts";
+import { readSettledWorkflowCatalog, withPackageWorkflow } from "./workflows.ts";
 
 /** Resolve only canonical identity; requested names and paths never discover checkout documents. */
 export async function selectLocalPlanWorkflow(

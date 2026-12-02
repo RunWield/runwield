@@ -1,4 +1,5 @@
 import { projects } from "@runwield/projects";
+import { PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
 import { isCurrentPlan } from "../../plan-store/index.ts";
 import { continueMissingPlanExecution } from "../../plan-store/index.ts";
 import { selectPlanAccess } from "../../plan-store/index.ts";
@@ -35,7 +36,6 @@ import {
     listSelectablePlanDocuments,
     readPlanMenuDocument,
     openPlanStoreForCheckout,
-    PlanAccessMismatchError,
     onboardExternalPlan,
     resolveSiblingChildPlanDependencies,
     planDocumentsForCheckout,

@@ -1,20 +1,16 @@
+import { currentManagedPlanSelection } from "@runwield/plans/managed-plan-scope";
+import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
 import { managedExecutionRoot } from "@runwield/plans/managed-project-connection";
 import {
     managedPlanStoreActive,
-    currentManagedPlanSelection,
     readManagedPlan,
     readManagedReviewPresentation,
     readManagedDocument,
 } from "./managed.ts";
 import { planDocumentMarkdown, injectFrontMatter } from "@runwield/plans/format";
 /** Authorization of Plan resources belongs to the owner that selected their source. */
-import {
-    selectedPackage,
-    currentPackageProject,
-    currentPackageSelection,
-    loadPackageWorkflowPlan,
-} from "./workflows.ts";
+import { selectedPackage, loadPackageWorkflowPlan } from "./workflows.ts";
 import { realpath as fsRealpath } from "node:fs/promises";
 import { isAbsolute, relative, join, dirname } from "node:path";
 import { loadTargetPlan } from "../shared/workflow/planning-worktree.ts";
@@ -136,7 +132,6 @@ export async function readPlanReviewPresentation(planId?: string): Promise<PlanR
 export async function loadReviewPlanDocument(path: string) {
     if (managedPlanStoreActive())
         return await readManagedPlan(managedExecutionRoot(), currentManagedPlanSelection()?.planId || path);
-    const { currentPackageSelection } = await import("./workflows.ts");
     const selection = currentPackageSelection();
     if (selection) return await loadPackageWorkflowPlan({ planId: selection.planId });
     const { loadPlanFileStrict } = await import("../plan-store.ts");

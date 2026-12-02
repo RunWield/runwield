@@ -1,15 +1,14 @@
+import {
+    currentPackageSelection,
+    currentPackageProject,
+    packageExecutionJournalOwner,
+} from "@runwield/plans/project-workflow-scope";
 import { plans } from "@runwield/plans";
 import type { PackageWorkflowInput } from "@runwield/plans/store";
 import { planOperationReceiptDirectory, settleSequenceOperationResult } from "@runwield/plans/operation-receipts";
 import { loadPlan, loadPlanStrict, inspectPlanStrict } from "./queries.ts";
 import { inspectLocalHomeStore, withLocalProjectAction, withLocalPlanWorkflow } from "./access.ts";
-import {
-    currentPackageSelection,
-    currentPackageProject,
-    packageWorkflowLocks,
-    selectedPackage,
-    packageExecutionJournalOwner,
-} from "./workflows.ts";
+import { packageWorkflowLocks, selectedPackage } from "./workflows.ts";
 import { createHash } from "node:crypto";
 import {
     planPackageJournalDirectory,

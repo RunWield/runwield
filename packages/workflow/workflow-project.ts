@@ -1,7 +1,7 @@
 import type { PlanId } from "@runwield/plans";
 import type { ProjectPlanStoreOptions } from "@runwield/plans/store";
 import { projects, type ProjectId } from "@runwield/projects";
-import { bindProjectWorkflowPlans } from "../../src/plan-store/index.ts";
+import { bindProjectWorkflowPlans } from "@runwield/plans/project-store-binding";
 import type { ReadWorkflowProgressOptions } from "./progress.ts";
 import { readWorkflowSource } from "./workflow-source.ts";
 

@@ -1,3 +1,5 @@
+import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
+import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import {
     inspectWorktreeRegistryAtPath,
     type WorktreeRegistryEntry,
@@ -8,16 +10,14 @@ import {
     readControllerRecordAtPath,
     type WorkflowIdentity,
 } from "@runwield/plans/retained-checkout";
-import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
+import { managedPersonalStoreActive, managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
 import {
-    currentManagedRetainedExecution,
     readManagedRetainedExecution,
     writeManagedRetainedController,
     readManagedRelatedController,
     writeManagedRelatedController,
 } from "./managed.ts";
 import {
-    currentPackageSelection,
     packageWorkflowLocks,
     selectedPackage,
     packageController,
@@ -492,7 +492,7 @@ export async function inspectControllerView(
               : candidates.at(-1)
                 ? { kind: "retired" as const, entry: candidates.at(-1)! }
                 : { kind: "absent" as const };
-    const record = currentManagedRetainedExecution()
+    const record = managedRetainedExecutionActive()
         ? await readControllerRecord(cwd, identity)
         : await readControllerRecordAtPath(layout.primary.controllerPlansDir, identity);
     return projectCheckoutControllerView(lookup, record, legacy, cwd);

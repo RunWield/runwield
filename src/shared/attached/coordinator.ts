@@ -1,6 +1,6 @@
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions } from "@runwield/workflow";
-import { PlanAccessMismatchError } from "../../plan-store/index.ts";
+import { PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
 import { preparePlanReviewVersion } from "../../plan-store/index.ts";
 import { applyAttachedPlanReview } from "../../plan-store/project-lifecycle.ts";
 import { withPlanReadScope, readPlanResource } from "../../plan-store/index.ts";

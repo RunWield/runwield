@@ -21,11 +21,17 @@ import {
 } from "@runwield/plans/project-plan-files";
 import { retainPlanAccess, retainManagedPlanAccess, type PlanAccess } from "./handles.ts";
 import { continueImportedPackage } from "./legacy.ts";
-import { currentRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { withWorkRecordOwner, withoutWorkRecordOwner } from "../shared/work-records/owner.ts";
+import {
+    currentPackageProject,
+    currentPackageSelection,
+    preparePackageWorkflow,
+    withPackageExecutionJournal,
+    withPackageProject,
+    withoutPackageProject,
+    type PackageWorkflowSelection,
+} from "@runwield/plans/project-workflow-scope";
 import { journalPackageMetadataWrite } from "./transitions.ts";
 import { retainPlanReviewOperationResult, type SharedPlanReviewActionResult } from "@runwield/plans/operation-receipts";
-/** Explicit internal package authority. A scope propagates an admitted source through existing workflow owners. */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { packageDocumentText, PlanPackageError, type PackageInputReference } from "@runwield/plans/file-snapshots";
@@ -71,19 +77,6 @@ function executionRepositoryRoot(identity: ProjectIdentity): string {
     return host.repositoryRoot;
 }
 
-export interface PackageDeliveryCopyPolicy {
-    plans: boolean;
-    workRecords?: import("@runwield/plans/publication-copies").DeliveryCopy[];
-}
-
-export interface PackageWorkflowSelection {
-    identity: ProjectIdentity;
-    planId: string;
-    expectedRevision: number;
-    expectedName?: string;
-    deliveryCopies?: PackageDeliveryCopyPolicy;
-}
-
 /** Re-enter a recorded execution only after its current Plan identity and attempt are checked together. */
 export async function withRecordedPlanAttempt<T>(
     cwd: string,
@@ -108,96 +101,15 @@ export class LegacyPackageContinuation extends Error {
         this.name = "LegacyPackageContinuation";
     }
 }
-interface PackageWorkflowScope {
-    identity: ProjectIdentity;
-    selection?: PackageWorkflowSelection;
-    executionJournals?: boolean;
-}
-const sources = new AsyncLocalStorage<PackageWorkflowScope>();
-export function packageExecutionJournalOwner(): string | undefined {
-    const scope = sources.getStore();
-    return scope?.executionJournals && !projects.home.isOwner(scope.identity) ? scope.identity.checkoutRoot : undefined;
-}
-export async function withPackageExecutionJournal<T>(run: () => Promise<T>): Promise<T> {
-    const scope = sources.getStore();
-    return scope ? await sources.run({ ...scope, executionJournals: true }, run) : await run();
-}
-
-export function currentPackageSelection(): PackageWorkflowSelection | undefined {
-    const selected = currentRetainedCheckoutSource() ? undefined : sources.getStore()?.selection;
-    return selected ? structuredClone(selected) : undefined;
-}
-
-/** Project authority does not require a selected Plan, including in an empty store. */
-export function currentPackageProject(): ProjectIdentity | undefined {
-    const identity = currentRetainedCheckoutSource() ? undefined : sources.getStore()?.identity;
-    return identity ? structuredClone(identity) : undefined;
-}
-
-/** Revalidate the account and repository at each request boundary; inspection performs no writes. */
-export async function withPackageProject<T>(cwd: string, identity: ProjectIdentity, run: () => Promise<T>): Promise<T> {
-    const owner = projects.home.isOwner(identity)
-        ? (projects.home.assertStoreIdentity(identity), { kind: "existing" as const, identity })
-        : projects.checkout.inspect(cwd);
-    if (
-        identity.personalOwner.kind !== "execution-account" ||
-        owner.kind !== "existing" ||
-        owner.identity.projectId !== identity.projectId ||
-        owner.identity.repositoryId !== identity.repositoryId ||
-        owner.identity.personalOwner.identity !== identity.personalOwner.identity ||
-        owner.identity.executionAccountHome !== identity.executionAccountHome
-    )
-        throw new Error("Package Project does not belong to this launch owner and repository.");
-    return await withWorkRecordOwner(cwd, identity, () => sources.run({ identity }, run));
-}
-
-/** Selection is never inferred from a name, path, or the presence of a package. */
+/** Route selected Plan access through its recorded execution owner. */
 export async function withPackageWorkflow<T>(
     cwd: string,
     selection: PackageWorkflowSelection,
     run: () => Promise<T>,
     planName?: string,
 ): Promise<T> {
-    const owner = projects.home.isOwner(selection.identity)
-        ? (projects.home.assertStoreIdentity(selection.identity),
-          { kind: "existing" as const, identity: selection.identity })
-        : projects.checkout.inspect(cwd);
-    if (
-        owner.kind !== "existing" ||
-        owner.identity.projectId !== selection.identity.projectId ||
-        owner.identity.repositoryId !== selection.identity.repositoryId ||
-        owner.identity.personalOwner.kind !== selection.identity.personalOwner.kind ||
-        owner.identity.personalOwner.identity !== selection.identity.personalOwner.identity ||
-        owner.identity.executionAccountHome !== selection.identity.executionAccountHome
-    )
-        throw new Error("Package selection does not belong to this launch owner and repository.");
-    const readSelected = () =>
-        withPlanPackageCatalogRead(selection.identity, () =>
-            readPlanPackage(selection.identity, { planId: selection.planId }),
-        );
-    const selected = await readSelected();
-    if (selected.kind !== "loaded") throw new Error(selected.message);
-    if (planName !== undefined && selected.metadata.name !== planName)
-        throw new Error("Package selection does not match the requested Plan name.");
-    if (selected.metadata.revision !== selection.expectedRevision)
-        throw new Error("Package selection changed; reload its current metadata.");
-    if (selected.metadata.archive && !selected.metadata.archive.restoredAt)
-        throw new Error("This Plan package is archived.");
-    const canonical = async (expectedRevision = selection.expectedRevision) => {
-        const current = await readSelected();
-        if (current.kind !== "loaded") throw new Error(current.message);
-        if (
-            current.metadata.name !== selected.metadata.name ||
-            current.metadata.revision !== expectedRevision ||
-            (current.metadata.archive && !current.metadata.archive.restoredAt)
-        ) {
-            throw new Error("Package selection changed; reload its current metadata.");
-        }
-        const admitted = { ...selection, expectedRevision, ...(planName ? { expectedName: planName } : {}) };
-        return await withWorkRecordOwner(cwd, selection.identity, () =>
-            sources.run({ identity: selection.identity, selection: admitted }, run),
-        );
-    };
+    const { selected, runSelected } = await preparePackageWorkflow(cwd, selection, planName);
+    const canonical = (expectedRevision?: number) => runSelected(run, expectedRevision);
     if (projects.home.isOwner(selection.identity)) {
         if (selected.metadata.references.legacyImport && !selected.metadata.workflow?.legacySettlement) {
             const evidence = await (
@@ -643,13 +555,13 @@ export async function reservePackageExecution(
 export function capturePackageWorkflowAccess({ preserveSelection = true } = {}) {
     const admitted = preserveSelection ? currentPackageSelection() : undefined;
     return async function access<T>(cwd: string | undefined, run: () => Promise<T>): Promise<T> {
-        if (!cwd) return await sources.exit(() => withoutWorkRecordOwner(run));
+        if (!cwd) return await withoutPackageProject(run);
         if (!admitted) {
             const owner = projects.checkout.inspect(cwd);
             if (owner.kind === "invalid") throw new Error(owner.message);
             if (owner.kind === "existing" && owner.identity.personalOwner.kind === "execution-account")
                 return await withPackageProject(cwd, owner.identity, run);
-            return await sources.exit(() => withoutWorkRecordOwner(run));
+            return await withoutPackageProject(run);
         }
         const inspected = projects.checkout.inspect(cwd);
         if (
@@ -657,7 +569,7 @@ export function capturePackageWorkflowAccess({ preserveSelection = true } = {}) 
             inspected.identity.projectId !== admitted.identity.projectId ||
             inspected.identity.personalOwner.identity !== admitted.identity.personalOwner.identity
         )
-            return await sources.exit(() => withoutWorkRecordOwner(run));
+            return await withoutPackageProject(run);
         const selected = await readPlanPackage(inspected.identity, { planId: admitted.planId });
         if (selected.kind !== "loaded") throw new Error(selected.message);
         return await withPackageWorkflow(

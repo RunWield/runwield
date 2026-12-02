@@ -1,6 +1,6 @@
 import { projects } from "@runwield/projects";
 import { readLocalHomeStore, workRecordsForCheckout } from "../../plan-store/index.ts";
-import { workRecordOwnerLayout } from "./owner.ts";
+import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
 import { assertContainedPath } from "@runwield/resources/fs";
 import { mkdir as fsMkdir } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";

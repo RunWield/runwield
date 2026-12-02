@@ -4,7 +4,7 @@ import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import { readLocalHomeStore } from "./access.ts";
 import { openPlanStoreForCheckout, openProjectPlanStore } from "./project-plans.ts";
 import { managedDocumentRoot, managedPlanStoreActive } from "./managed.ts";
-import { workRecordOwnerLayout } from "../shared/work-records/owner.ts";
+import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
 import { validatedRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { projectWorkRecordReads } from "./project-work-records.ts";
 

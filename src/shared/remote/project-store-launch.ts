@@ -1,3 +1,4 @@
+import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import {
     sameProjectStoreBinding,
     validateExecutionRecoveryEvidence,
@@ -189,7 +190,7 @@ async function transferManagedRuntime(
 
 export async function proveManagedRetainedPublication(
     launch: ManagedProjectStoreLaunch,
-    execution: import("../../plan-store/index.ts").RetainedManagedExecution,
+    execution: RetainedManagedExecution,
     retained?: PublicationAttempt,
     signal?: AbortSignal,
     candidateOnly = false,
@@ -234,7 +235,7 @@ export interface RetainedRecordingProof {
 /** Source bytes are read by the trusted execution process from the independently proven commit. */
 export async function readManagedRetainedRecordingProof(
     launch: ManagedProjectStoreLaunch,
-    execution: import("../../plan-store/index.ts").RetainedManagedExecution,
+    execution: RetainedManagedExecution,
     retained: PublicationAttempt | undefined,
     pendingPublication: boolean,
     signal?: AbortSignal,
@@ -298,7 +299,7 @@ export async function proveManagedExecutionRecovery(
 
 export async function proveManagedRetainedFamily(
     launch: ManagedProjectStoreLaunch,
-    execution: import("../../plan-store/index.ts").RetainedManagedExecution,
+    execution: RetainedManagedExecution,
     member: import("../../plan-store/index.ts").RetainedFamilyIdentity,
     signal?: AbortSignal,
 ): Promise<import("../../plan-store/index.ts").RetainedFamilyMember | null> {

@@ -5,7 +5,11 @@ import type { RecordingPreparation } from "@runwield/plans/work-record-files";
 import { projects } from "@runwield/projects";
 /** Durable Recorder acceptance and canonical settlement for one admitted delivery attempt. */
 import { basename, join } from "node:path";
-import { currentWorkRecordOwner, requireOwnedWorkRecordFiles, withWorkRecordMutation } from "./owner.ts";
+import {
+    currentWorkRecordOwner,
+    requireOwnedWorkRecordFiles,
+    withWorkRecordMutation,
+} from "@runwield/plans/work-record-files";
 import { findWorkRecordById, replaceWorkRecord } from "./store.ts";
 import {
     generateRecorderSections,

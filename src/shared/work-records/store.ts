@@ -4,6 +4,8 @@ import {
     type ListWorkRecordsOptions,
     type WorkRecordCreation,
     type WriteWorkRecordOptions,
+    ownedWorkRecordFiles,
+    withWorkRecordMutation,
 } from "@runwield/plans/work-record-files";
 import type { WorkRecordFrontMatter, WorkRecordResource } from "@runwield/plans/work-records";
 import {
@@ -12,7 +14,6 @@ import {
     readLocalHomeStore,
     withLocalProjectAction,
 } from "../../plan-store/index.ts";
-import { ownedWorkRecordFiles, withWorkRecordMutation } from "./owner.ts";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
 
 export { readWorkRecord, listWorkRecords };

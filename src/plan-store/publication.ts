@@ -1,3 +1,4 @@
+import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 import { decodePackageMarkdown } from "@runwield/plans/format";
 import { projects } from "@runwield/projects";
@@ -39,7 +40,6 @@ import {
     findPlanPackageRecordingPreparation,
 } from "@runwield/plans/package-storage";
 import {
-    currentPackageSelection,
     selectedPackage,
     assertPackageWorkflowInput,
     packageController,

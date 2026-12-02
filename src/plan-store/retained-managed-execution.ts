@@ -1,4 +1,4 @@
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 /** Retained execution ownership is separate from canonical Plan catalog membership. */
 import { projects, type HomeProjectOwner } from "@runwield/projects";
 import { join, dirname } from "node:path";
@@ -11,18 +11,6 @@ import { ensurePrivateDir, writeJsonAtomically, writeTextAtomically } from "../s
 import { assertPublicationAttempt, type PublicationAttempt } from "@runwield/workflow/publication";
 import { recoverLegacyPlanControllers } from "@runwield/project-runtime/controller-recovery";
 
-export interface RetainedManagedExecution {
-    projectId: string;
-    repositoryId: string;
-    personalOwner: string;
-    checkoutId: string;
-    planId: string;
-    planName: string;
-    attempt: WorktreeRegistryEntry;
-    controller: ControllerRecord;
-    cleanupComplete?: boolean;
-    abandonmentComplete?: boolean;
-}
 interface RetainedExecutionBinding extends Omit<RetainedManagedExecution, "controller"> {
     version: 1;
     transferId: string;

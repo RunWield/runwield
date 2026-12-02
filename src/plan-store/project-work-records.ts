@@ -1,9 +1,8 @@
 import type { ProjectWorkRecords } from "@runwield/plans/store";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { workRecordFiles } from "@runwield/plans/work-record-files";
+import { workRecordFiles, ownedWorkRecordFiles, requireOwnedWorkRecordFiles } from "@runwield/plans/work-record-files";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
-import { ownedWorkRecordFiles, requireOwnedWorkRecordFiles } from "../shared/work-records/owner.ts";
 import { listManagedWorkRecords, managedPlanStoreActive } from "./managed.ts";
 
 /** Route a passive read to the admitted owner or the explicit retained checkout. */

@@ -1,3 +1,4 @@
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { dirname, posix, resolve } from "node:path";
 import { plans } from "@runwield/plans";
 import { readCheckoutEpicArtifact } from "@runwield/plans/artifact-files";
@@ -13,9 +14,8 @@ import { loadArchivedPlan, readPlanResourceCatalog } from "./queries.ts";
 import { managedPlanStoreActive, readManagedDocument } from "./managed.ts";
 import { readPlanDocuments, readPlanResource } from "./documents.ts";
 import { readLocalHomeStore } from "./access.ts";
-import { currentPackageProject } from "./workflows.ts";
 import { openPlanStoreForCheckout } from "./project-plans.ts";
-import { bindProjectPlanStore } from "./project-binding.ts";
+import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
 
 type PlanSessionArtifactKind = "plan" | "epic-artifact";
 

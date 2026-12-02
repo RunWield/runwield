@@ -1,10 +1,9 @@
-import { workRecordFiles } from "@runwield/plans/work-record-files";
+import { workRecordFiles, currentWorkRecordOwner } from "@runwield/plans/work-record-files";
 import type { RecordingPreparation } from "@runwield/plans/work-record-files";
 import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
 import { createHash } from "node:crypto";
 import { recordPlanWorkRecord, ensureArchivedPlanIdentity } from "../../plan-store/index.ts";
 import { capturePlanAccess } from "../../plan-store/index.ts";
-import { currentWorkRecordOwner } from "./owner.ts";
 /**
  * @module shared/work-records/generation
  * Generate canonical internal Work Records from completed Plans.

@@ -42,7 +42,7 @@ import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { loadPlanActionEvidence, type PlanActionResult } from "../shared/workflow/plan-actions.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
-import { checkoutPlanIdentity } from "./project-binding.ts";
+import { checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { renderPlanReviewMarkdown } from "./resources.ts";
 import {
     applyManagedSequenceReview,

@@ -1,3 +1,4 @@
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { plans, type PlanEvent, type PlanEventDetails, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import type {
     ApplyBasicProjectPlanEvent,
@@ -18,10 +19,9 @@ import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { isRecoverableWorktreeStatus } from "@runwield/plans/format";
 import { PlanNotFoundError } from "@runwield/plans/store";
-import { currentPackageProject } from "./workflows.ts";
 import { runArchiveTransition } from "./transitions.ts";
 import { archiveProjectCatalogPlan, committedArchive } from "./archiving.ts";
-import { bindCheckoutPlanLifecycle, bindProjectPlanStore } from "./project-binding.ts";
+import { bindCheckoutPlanLifecycle, bindProjectPlanStore } from "@runwield/plans/project-store-binding";
 import {
     applyManagedProjectLifecycleEvent,
     recordPlanEvent,

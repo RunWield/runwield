@@ -27,7 +27,7 @@ import {
 } from "../../shared/collaboration/secrets.ts";
 import { prepareWorktreeRegistry } from "../worktree-identities.ts";
 import { admitManagedPlanCheckout, pushManagedPlan } from "../managed.ts";
-import { bindProjectPlanStore, checkoutPlanIdentity } from "../project-binding.ts";
+import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { listPlans, listPlanResources } from "../queries.ts";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
 

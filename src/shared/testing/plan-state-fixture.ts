@@ -1,3 +1,4 @@
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 /**
  * Real-store fixture setup for legacy and interrupted states that authoring cannot create.
@@ -52,7 +53,7 @@ export async function holdPlanFixtureCatalogLock<T>(cwd: string, action: () => P
 }
 
 import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
-import { currentPackageProject, selectedPackage, capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
+import { selectedPackage, capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
 import { updatePlanPackageMetadata } from "@runwield/plans/package-storage";
 /** Arrange an already delivered attempt for read-only catalog/progress scenarios. */
 export async function seedPlanAttemptReference(cwd: string, name: string, attemptId: string): Promise<void> {

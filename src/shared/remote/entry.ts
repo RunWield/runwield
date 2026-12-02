@@ -1,3 +1,4 @@
+import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { projects } from "@runwield/projects";
 import process from "node:process";
@@ -250,7 +251,7 @@ export async function runRemotePublicationProof(): Promise<void> {
         cwd: string;
         ownerIdentity: string;
         manifest?: import("@runwield/plans/store").PackagePublicationManifest;
-        execution?: import("../../plan-store/index.ts").RetainedManagedExecution;
+        execution?: RetainedManagedExecution;
         family?: import("../../plan-store/index.ts").RetainedFamilyIdentity;
         recovery?: import("@runwield/plans/project-store-wire").ExecutionRecoveryRequest;
         importSource?: import("../../plan-store/index.ts").ManagedImportPreparationRequest;

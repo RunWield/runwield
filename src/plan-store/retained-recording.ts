@@ -1,3 +1,4 @@
+import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 /** Recording for an admitted original execution never imports its repository Plan into the catalog. */
 import { workRecords, type GeneratedWorkRecordSections } from "@runwield/plans/work-records";
 import type { RecordingPreparation } from "@runwield/plans/work-record-files";
@@ -7,11 +8,11 @@ import { join } from "node:path";
 import fs from "node:fs/promises";
 import type { ManagedProjectStoreLaunch } from "../shared/remote/project-store-launch.ts";
 import { readManagedRetainedRecordingProof } from "../shared/remote/project-store-launch.ts";
-import { readRetainedManagedExecution, type RetainedManagedExecution } from "./retained-managed-execution.ts";
+import { readRetainedManagedExecution } from "./retained-managed-execution.ts";
 import { operationHash } from "@runwield/plans/operation-receipts";
 import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
 import { writeJsonAtomically } from "../shared/private-json-file.ts";
-import { withWorkRecordMutation } from "../shared/work-records/owner.ts";
+import { withWorkRecordMutation } from "@runwield/plans/work-record-files";
 import {
     readPreparedPackageRecord,
     reservePreparedPackageRecord,

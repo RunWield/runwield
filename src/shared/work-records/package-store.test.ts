@@ -1,6 +1,11 @@
 import type { HostRecorderState } from "@runwield/plans/controller-state";
 import { workRecords } from "@runwield/plans/work-records";
-import { workRecordFiles } from "@runwield/plans/work-record-files";
+import {
+    workRecordFiles,
+    withWorkRecordOwner,
+    workRecordOwnerLayout,
+    withWorkRecordMutation,
+} from "@runwield/plans/work-record-files";
 import { projects } from "@runwield/projects";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -11,7 +16,6 @@ import { packageFixture, create, read } from "../testing/plan-package-fixture.ts
 import { withPlanAccess, selectPlanAccess } from "../../plan-store/index.ts";
 import { runWorkRecordBackfill } from "./generation.ts";
 import { loadArchivedPlan } from "../testing/plan-query-fixture.ts";
-import { withWorkRecordOwner, workRecordOwnerLayout, withWorkRecordMutation } from "./owner.ts";
 import {
     restoreWorkRecordDocument,
     listWorkRecords,

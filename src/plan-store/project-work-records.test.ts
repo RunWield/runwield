@@ -1,16 +1,15 @@
+import { withPackageProject } from "@runwield/plans/project-workflow-scope";
 import { deepEqual, equal, notEqual, ok, rejects } from "node:assert/strict";
 import { mkdir, stat, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { packageFixture } from "../shared/testing/plan-package-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
-import { workRecordFiles } from "@runwield/plans/work-record-files";
+import { workRecordFiles, withWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { workRecords } from "@runwield/plans/work-records";
-import { withWorkRecordOwner } from "../shared/work-records/owner.ts";
 import { restoreWorkRecordDocument } from "../shared/work-records/store.ts";
 import { recordAttrs, recordBody } from "../shared/work-records/test-fixtures/package-records.ts";
 import { openProjectPlanStore, workRecordsForCheckout } from "./index.ts";
-import { withPackageProject } from "./workflows.ts";
 
 test("project Work Record reads stay passive and resolve the same record ID within each owner", async () => {
     const first = await packageFixture();

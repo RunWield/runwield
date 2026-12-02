@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { packageFixture } from "../testing/plan-package-fixture.ts";
-import { withWorkRecordOwner, workRecordOwnerLayout } from "./owner.ts";
+import { withWorkRecordOwner, workRecordOwnerLayout } from "@runwield/plans/work-record-files";
 import { importWorkRecords, readWorkRecordLocations } from "./import.ts";
 import { listWorkRecords } from "./store.ts";
 import { recordAttrs, recordBody } from "./test-fixtures/package-records.ts";

@@ -1,3 +1,4 @@
+import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { SequenceReviewDocument } from "@runwield/plans/live-review";
 import type { ReviewDocumentEquivalence } from "@runwield/plans/project-plan-files";
 import {
@@ -21,7 +22,6 @@ import {
     assertPackageWorkflowInput,
     updatePackageWorkflowMetadata,
 } from "./workflows.ts";
-import { currentPackageSelection } from "./workflows.ts";
 import { saveReviewedPlanDocument } from "./index.ts";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { resolvePlanQuestions } from "../shared/plan-questions.ts";
