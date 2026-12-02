@@ -56,6 +56,7 @@ export interface DriverRequest {
         | "sequence"
         | "lifecycle"
         | "execution"
+        | "race-execution"
         | "recover"
         | "recover-lifecycle"
         | "metadata"
@@ -106,7 +107,7 @@ export function startDriver(
     child.stderr.on("data", (chunk) => (errors += chunk.toString()));
     const done = new Promise<{ code: number | null; output: string; errors: string }>((resolve, reject) => {
         child.on("error", reject);
-        child.on("exit", (code) => resolve({ code, output, errors }));
+        child.on("close", (code) => resolve({ code, output, errors }));
     });
     return {
         child,
@@ -114,7 +115,7 @@ export function startDriver(
         async ready(message = "ready") {
             const deadline = Date.now() + 15000;
             while (!output.includes(message + "\n")) {
-                if (child.exitCode !== null || Date.now() > deadline)
+                if (child.exitCode !== null || child.signalCode !== null || Date.now() > deadline)
                     throw new Error(`Driver did not become ready: ${output} ${errors}`);
                 await new Promise((resolve) => setTimeout(resolve, 10));
             }

@@ -5,7 +5,7 @@ import { plans } from "@runwield/plans";
 import { openProjectWorkflows } from "@runwield/workflow";
 import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
 import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-database";
-import { updatePlanPackageMetadata } from "@runwield/plans/package-storage";
+import { packageWorkflowRevision, updatePlanPackageMetadata } from "@runwield/plans/package-storage";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { settleDiscardedRecoveryAttempt } from "../../cmd/load-plan/plan-recovery-discard.ts";
 import { openProjectPlanStore, preparePlanWorkflow } from "../../plan-store/index.ts";
@@ -23,12 +23,20 @@ import { equal, ok, rejects, deepEqual } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { create, read, packageFixture, startDriver } from "../testing/plan-package-fixture.ts";
-import { loadPackageWorkflowPlan } from "../../plan-store/workflows.ts";
-import { withPackageWorkflow } from "../../plan-store/workflows.ts";
+import {
+    loadPackageWorkflowPlan,
+    withPackageWorkflow,
+    type PackageExecutionContinuation,
+} from "../../plan-store/workflows.ts";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../git-test-fixture.ts";
+
+interface ExecutionContinuationOutcome {
+    kind: string;
+    binding: PackageExecutionContinuation["binding"];
+}
 
 test("package execution prepares an isolated code worktree without materializing the Plan", async () => {
     const f = await packageFixture();
@@ -86,6 +94,11 @@ test("package execution prepares an isolated code worktree without materializing
         equal(await fs.readFile(registryPath, "utf8").catch(() => undefined), beforeRegistry);
         await rejects(selected.startOrResume(), /host's admitted checkout/);
         await rejects(selected.startOrResume({ executionCheckout: foreign.root }), /belonging to this Project/);
+        await rejects(
+            selected.startOrResume({ executionCheckout: f.root, expectedRevision: packageWorkflowRevision(p) }),
+            /Plan revision changed after approval/,
+        );
+        equal((await read(f.identity)).metadata.workflow?.attempt, undefined);
         const workflow = (await selected.startOrResume({ executionCheckout: f.root })).state;
         ok(workflow.executionCwd && workflow.executionCwd !== f.root);
         equal(workflow.executionMode, "worktree");
@@ -241,17 +254,27 @@ test("two linked clones racing execution retain one package attempt and one code
                 });
             },
         );
+        const readiness = (await read(f.identity)).metadata.workflow?.readiness;
+        ok(readiness);
         const barrier = join(f.root, "start-barrier");
-        const first = startDriver({ identity: f.identity, command: "execution", barrier });
-        const second = startDriver({ identity: linked.identity, command: "execution", barrier });
-        await Promise.all([first.ready(), second.ready()]);
-        await fs.writeFile(barrier, "go");
+        const request = { command: "race-execution", barrier } as const;
+        const first = startDriver({ ...request, identity: f.identity });
+        const second = startDriver({ ...request, identity: linked.identity });
+        try {
+            await Promise.all([first.ready("reserving-execution"), second.ready("reserving-execution")]);
+            await fs.writeFile(barrier, "go");
+        } catch (error) {
+            first.child.kill();
+            second.child.kill();
+            await Promise.allSettled([first.done, second.done]);
+            throw error;
+        }
         const outcomes = await Promise.all([first.done, second.done]);
         equal(outcomes.filter((result) => result.code === 0).length, 1, JSON.stringify(outcomes));
-        ok(
-            outcomes.some((result) => result.output.includes("PackageExecutionContinuation")),
-            JSON.stringify(outcomes),
-        );
+        const denied = outcomes.find((result) => result.code === 2);
+        ok(denied, JSON.stringify(outcomes));
+        const continuation: ExecutionContinuationOutcome = JSON.parse(denied.output.trimEnd().split("\n").at(-1)!);
+        equal(continuation.kind, "PackageExecutionContinuation", JSON.stringify(outcomes));
         const entries = [
             ...(await inspectWorktreeRegistry(f.root)).entries,
             ...(await inspectWorktreeRegistry(clone)).entries,
@@ -268,6 +291,8 @@ test("two linked clones racing execution retain one package attempt and one code
         );
         const binding = (await read(f.identity)).metadata.workflow?.attempt;
         equal(entries[0].id, binding?.attemptId);
+        deepEqual(binding?.input, readiness);
+        deepEqual(continuation.binding, binding);
         equal(entries[0].planId, p.metadata.planId);
         const otherIdentity = binding!.repositoryId === f.identity.repositoryId ? linked.identity : f.identity;
         const project = openHostProjectWorkflows(otherIdentity.projectId, { admitted: otherIdentity });

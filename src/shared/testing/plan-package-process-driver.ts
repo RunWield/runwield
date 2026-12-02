@@ -180,6 +180,8 @@ Object.defineProperty(promises, "readFile", {
 });
 const observeHistoryRecovery = request.boundary === "history-after-recovery";
 const observesCatalogReader = request.boundary?.startsWith("observe-import-reader");
+const racingExecution = request.command === "race-execution";
+let observedExecutionReservation = false;
 const catalogPath = join(internal, "locks", "catalog.lock");
 const intentPath = join(internal, "intent.json");
 let recoveredIntent = false;
@@ -286,7 +288,12 @@ Object.defineProperty(Bun, "spawn", {
 if (request.command !== "import") mock.module("node:fs/promises", () => ({ ...promises, default: promises }));
 const resourceFiles = await import("@runwield/resources/fs");
 const { openNativeFileLock } = resourceFiles;
-if (observeHistoryRecovery || observesCatalogReader || request.command === "inspect-pending-import") {
+if (
+    observeHistoryRecovery ||
+    observesCatalogReader ||
+    racingExecution ||
+    request.command === "inspect-pending-import"
+) {
     mock.module("@runwield/resources/fs", () => ({
         ...resourceFiles,
         openNativeFileLock(path: string, create?: boolean | "exclusive") {
@@ -298,6 +305,12 @@ if (observeHistoryRecovery || observesCatalogReader || request.command === "insp
             return {
                 ...lock,
                 async lock(exclusive = false) {
+                    if (racingExecution && exclusive && !observedExecutionReservation) {
+                        // Both starts must finish admission before either can reserve the Plan.
+                        observedExecutionReservation = true;
+                        console.log("reserving-execution");
+                        await waitForBarrier();
+                    }
                     if (observeImportReader || request.boundary === "observe-import-reader-recheck") {
                         if (exclusive) throw new Error("A passive reader requested the writer lock.");
                         firstCatalogRead = ++catalogReadAttempts === 1;
@@ -337,6 +350,7 @@ try {
     } else {
         const current = [
             "create",
+            "race-execution",
             "list",
             "workflow-location",
             "activated-workflow-location",
@@ -353,6 +367,7 @@ try {
               );
         console.log("ready");
         if (
+            !racingExecution &&
             request.boundary !== "pause-import-publication" &&
             request.boundary !== "observe-import-reader-recheck" &&
             request.boundary !== "observe-import-reader-relations" &&
@@ -489,6 +504,19 @@ try {
                         });
                     },
                 );
+                break;
+            }
+            case "race-execution": {
+                const { plans } = await import("@runwield/plans");
+                const { openHostProjectWorkflows } = await import("@runwield/workflow/project-host");
+                const savedPlanId = plans.identity.parse(planId);
+                if (!savedPlanId) throw new Error("Missing package Plan identity.");
+                const attempt = await openHostProjectWorkflows(request.identity.projectId, {
+                    admitted: request.identity,
+                })
+                    .forPlan(savedPlanId)
+                    .startOrResume({ executionCheckout: request.identity.checkoutRoot });
+                result = attempt.state;
                 break;
             }
             case "evidence":
@@ -646,6 +674,12 @@ try {
         console.log(JSON.stringify({ kind: "success", result }));
     }
 } catch (error) {
-    console.log(JSON.stringify({ kind: error instanceof Error ? error.name : "error", message: String(error) }));
+    const outcome = { kind: error instanceof Error ? error.name : "error", message: String(error) };
+    const { PackageExecutionContinuation } = await import("../../plan-store/workflows.ts");
+    console.log(
+        JSON.stringify(
+            error instanceof PackageExecutionContinuation ? { ...outcome, binding: error.binding } : outcome,
+        ),
+    );
     process.exitCode = 2;
 }
