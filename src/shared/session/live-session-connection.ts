@@ -16,7 +16,13 @@ import type {
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import type { SessionRuntime, SteerSessionResult } from "@runwield/session-runtime";
 import type { InteractiveSessionRuntime } from "@runwield/session-runtime/services";
-import type { HostedSession } from "@runwield/session-runtime/host";
+import {
+    recordHostedPlanReviewSubmission,
+    type ActiveInteractionRecord,
+    type HostedSession,
+} from "@runwield/session-runtime/host";
+import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+import type { PlanReviewImages } from "./file-session-store-types.ts";
 import type { LegacyPlanReviewMetadata, SerializedPlanReviewVersion } from "@runwield/plans/live-review";
 import {
     restoreLegacyPlanReviewVersion,
@@ -25,13 +31,15 @@ import {
 } from "../../plan-store/lifecycle-review.ts";
 
 type LiveSessionCommand = {
-    action: "answer" | "cancel" | "steer";
+    action: "answer" | "cancel" | "steer" | "record_plan_review_submission" | "release_plan_review_submission";
     inputSurface?: NotificationSurface;
     requestId?: string;
     text?: string;
     images?: ImageAttachment[];
     interactionId?: string;
     response?: RuntimeInteractionResponse;
+    submission?: ReviewAnswerReference;
+    approvalImages?: PlanReviewImages;
 };
 type SteeringReceipt = { input: string; result: Promise<SteerSessionResult> };
 type LiveSessionCommandResult = { ok: boolean; queued?: boolean; error?: string };
@@ -73,6 +81,7 @@ type LiveSessionSnapshot = {
     interaction: RuntimeInteractionRequest | null;
     queuedMessages: RuntimeQueuedMessage[];
     sessionInfo?: LiveSessionInfo | null;
+    canRecordPlanReviewSubmission?: boolean;
 };
 
 type LiveSessionWireSnapshot = LiveSessionSnapshot & {
@@ -80,12 +89,14 @@ type LiveSessionWireSnapshot = LiveSessionSnapshot & {
     interaction: (RuntimeInteractionRequest & { _meta?: LegacyPlanReviewMetadata }) | null;
 };
 
-function snapshotInteraction(request: RuntimeInteractionRequest | undefined) {
+function snapshotInteraction(active: ActiveInteractionRecord | undefined) {
+    const request = active?.request;
     if (request?.type !== "plan_review" || !request._meta) return { interaction: request || null };
     const { displayedVersion, ...meta } = request._meta;
     return {
         interaction: { ...request, _meta: meta },
         ...(displayedVersion && { reviewVersion: serializePlanReviewVersion(displayedVersion) }),
+        ...(active?.planReviewSubmissionSource && { canRecordPlanReviewSubmission: true }),
     };
 }
 
@@ -162,7 +173,7 @@ export async function openLiveSessionConnection(
                         events,
                         queuedMessages: runtime.getQueuedMessages(session.id),
                         sessionInfo: projectLiveSessionInfo(snapshot),
-                        ...snapshotInteraction([...session.getActiveInteractions().values()][0]?.request),
+                        ...snapshotInteraction([...session.getActiveInteractions().values()][0]),
                     }),
                 );
                 return;
@@ -205,6 +216,22 @@ export async function openLiveSessionConnection(
                 const interaction = session.getActiveInteractions().get(command.interactionId);
                 if (!interaction?.answer) throw new Error("This question has already been answered or interrupted.");
                 interaction.answer(command.response, command.inputSurface);
+            } else if (
+                (command.action === "record_plan_review_submission" ||
+                    command.action === "release_plan_review_submission") &&
+                command.interactionId &&
+                command.submission
+            ) {
+                if (
+                    !recordHostedPlanReviewSubmission(
+                        session,
+                        command.interactionId,
+                        command.submission,
+                        command.action === "record_plan_review_submission" ? "record" : "release",
+                        command.approvalImages,
+                    )
+                )
+                    throw new Error("The Session Plan review is no longer available.");
             } else {
                 throw new Error("Invalid live Session command.");
             }

@@ -344,6 +344,7 @@ const ownerTypeImports: Readonly<Record<string, NamedTypeImports>> = {
         ],
         "packages/plans/live-review.ts": ["SequenceReviewDocument"],
         "packages/plans/operation-receipts.ts": [
+            "AcceptedReviewAnswer",
             "OperationOutcome",
             "SavedChildFeaturePlan",
             "SequenceReviewResult",
@@ -597,10 +598,20 @@ const workspaceReviewReceiptMembers = new Set([
     "getPlanReviewOperationReference",
     "hasCommittedPlanReviewAnswer",
     "recoverPlanReviewResult",
+    "recoverSubmittedPlanReview",
 ]);
 
 function isLiveReviewTransportImport(file: string, target: string, specifier: ts.Node): boolean {
+    if (target === liveReviewEvidence && file === "packages/session-runtime/hosted-session.ts")
+        return isAllowedNamedImport(specifier, ["PlanReviewSubmissionSource"]);
+    if (target === liveReviewEvidence && file === "packages/session-runtime/interaction-broker.ts")
+        return isAllowedNamedImport(specifier, [
+            "PlanReviewSubmissionSource",
+            "planReviewSubmissionMatchesInteraction",
+        ]);
     const isSessionConnection = file === "src/shared/session/live-session-connection.ts";
+    if (file === "src/shared/session/session-runtime.test.ts" && target === liveReviewTransport)
+        return isAllowedNamedImport(specifier, ["serializePlanReviewVersion"]);
     const isWorkspaceReceipt = file === "src/ui/workspace/server/session-continuation.ts";
     const isWorkspaceReceiptFixture =
         file === managedReviewRecoveryFixture || file === "src/ui/workspace/workspace-plan-review.integration.test.ts";
@@ -616,7 +627,9 @@ function isLiveReviewTransportImport(file: string, target: string, specifier: ts
                 const name = (member.propertyName ?? member.name).text;
                 return (
                     name === "getPlanReviewOperationReference" ||
-                    (file === managedReviewRecoveryFixture && name === "serializePlanReviewVersion")
+                    (file === managedReviewRecoveryFixture && name === "serializePlanReviewVersion") ||
+                    (file === "src/ui/workspace/workspace-plan-review.integration.test.ts" &&
+                        name === "recoverPlanReviewResult")
                 );
             })
         );

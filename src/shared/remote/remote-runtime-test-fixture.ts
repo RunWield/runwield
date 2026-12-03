@@ -1,3 +1,5 @@
+import { crc32 } from "node:zlib";
+import { Buffer } from "node:buffer";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { randomBytes } from "node:crypto";
@@ -48,6 +50,21 @@ import {
 import process from "node:process";
 
 const repositories = defineCommittedGitFixture({ "sentinel.txt": "remote initial\n" });
+/** A valid 1x1 PNG with an ancillary chunk larger than the ordinary Session append limit. */
+export function largeReviewPng() {
+    const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+    );
+    const textLength = 17 * 1024 * 1024;
+    const text = Buffer.alloc(textLength + 12, 57);
+    text.writeUInt32BE(textLength);
+    text.write("tEXt", 4, "ascii");
+    text.write("review\0", 8, "ascii");
+    text.writeUInt32BE(crc32(text.subarray(4, -4)), text.length - 4);
+    return Buffer.concat([png.subarray(0, 33), text, png.subarray(33)]);
+}
+
 export function latch() {
     let release = () => {};
     const promise = new Promise<void>((resolve) => (release = resolve));

@@ -20,6 +20,7 @@ import { plans, type PlanFrontMatter } from "@runwield/plans";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
+import { readCommittedPlanReviewReference } from "../../shared/workflow/accepted-plan-review.ts";
 
 /**
  * The review payload as it arrives from the runtime: unvalidated, so every
@@ -157,6 +158,7 @@ export function createPlanSessionSurface(
                 documentRevision: typeof review.documentRevision === "string" ? review.documentRevision : undefined,
                 reused: typeof review.reused === "boolean" ? review.reused : undefined,
                 sequenceDecision: review.sequenceDecision,
+                committedPlanReview: readCommittedPlanReviewReference(responseAny._meta),
                 message: typeof response.message === "string" ? response.message : undefined,
             };
         },

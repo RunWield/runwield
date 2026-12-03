@@ -6,6 +6,7 @@ import type { RuntimeEventDraft } from "./events.ts";
 
 export { HostedSession };
 export type {
+    ActiveInteractionRecord,
     DisposableLike,
     HostedRuntimeEventObservation,
     HostedSessionOptions,
@@ -17,7 +18,11 @@ export type {
 export { emitAssistantMessage, emitHostedSessionRuntimeEvent, emitSystemStatus } from "./event-publication.ts";
 export { normalizeRuntimeUsage } from "./provider-usage.ts";
 export type { ProviderUsage } from "./provider-usage.ts";
-export { requestHostedSessionInteraction, supportsHostedSessionInteraction } from "./interaction-broker.ts";
+export {
+    recordHostedPlanReviewSubmission,
+    requestHostedSessionInteraction,
+    supportsHostedSessionInteraction,
+} from "./interaction-broker.ts";
 
 /** Receives producer events before the runtime adds session identity and validates them. */
 export interface SessionRuntimeEventSink {

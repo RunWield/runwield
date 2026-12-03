@@ -410,6 +410,7 @@ export async function executePostPlanningDecision({
             reviewFeedback: /** @type {string | undefined} */ decision.payload.reviewFeedback,
             reviewImages:
                 /** @type {Array<{base64: string, mimeType: string}> | undefined} */ decision.payload.reviewImages,
+            decompositionApproval: decision.payload.decompositionApproval,
         });
         return true;
     }

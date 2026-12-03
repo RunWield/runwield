@@ -12,6 +12,8 @@ import { WorkflowProjectBinding } from "./workflow-project.ts";
 
 interface HostedStartWorkflowOptions extends StartWorkflowOptions {
     hostedSession?: ExecutionStartOptions["hostedSession"];
+    reviewOperationId?: string;
+    expectedControllerEvidence?: string;
 }
 
 export interface HostWorkflow extends Workflow {
@@ -84,6 +86,8 @@ export function openHostProjectWorkflows(
                             packageSelection: selection,
                             hostedSession: options.hostedSession,
                             expectedRevision: options.expectedRevision,
+                            reviewOperationId: options.reviewOperationId,
+                            expectedControllerEvidence: options.expectedControllerEvidence,
                             collaborationStyle: options.collaborationStyle,
                             collaborationRecommendation: options.collaborationRecommendation,
                             cwd: checkout.cwd,

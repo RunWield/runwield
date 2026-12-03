@@ -289,8 +289,9 @@ async function mutateManagedLifecycleEvent(
     expectedRevision: string,
     event: PlanEvent,
     details: PlanEventDetails,
+    operationId: string = crypto.randomUUID(),
 ) {
-    const command = { operationId: crypto.randomUUID(), planId, expectedRevision };
+    const command = { operationId, planId, expectedRevision };
     if (isManagedCheckpointEvent(event)) {
         const {
             failureReason,
@@ -351,10 +352,11 @@ export async function applyManagedProjectLifecycleEvent(
     cwd: string,
     planId: PlanId,
     { event, expectedRevision, details = {} }: ApplyBasicProjectPlanEvent,
+    operationId?: string,
 ): Promise<ProjectPlanLifecycleResult> {
     return managedCommittedLifecycleResult(
         planId,
-        await mutateManagedLifecycleEvent(cwd, planId, expectedRevision, event, details),
+        await mutateManagedLifecycleEvent(cwd, planId, expectedRevision, event, details, operationId),
     );
 }
 
@@ -538,6 +540,7 @@ async function recordPlanEventCommit(
             );
             return { ...(await commit(attrs)), details: canonicalDetails };
         }
+        if (event === "review_approved") updates.retainedReviewApprovalId = crypto.randomUUID();
         const { attrs, revision } = await updateRetainedPlanFrontMatter(
             cwd,
             planName,

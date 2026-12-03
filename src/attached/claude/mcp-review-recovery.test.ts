@@ -1,53 +1,75 @@
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
-import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
+import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../../testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import {
     CLI_PATH,
     DENO_CONFIG_PATH,
     EVIDENCE,
     planWrittenInput,
+    readRecordBytes,
     runOperation,
     submitReview,
     withProject,
 } from "../../shared/attached/attached-test-fixture.ts";
+import { executionInput } from "../../shared/attached/execution-test-fixture.ts";
+import type { AttachedReadResult } from "../../shared/attached/coordinator.ts";
+import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "../../shared/attached/record-store.ts";
 import {
+    ATTACHED_IMPLEMENTER_CONTRACT_VERSION,
     type AttachedJsonObject,
     type AttachedOperationName,
     type AttachedOperationResult,
 } from "../../shared/attached/operations.ts";
 import { type HostedAttachedReview } from "../../shared/attached/review-host.ts";
+import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 import process from "node:process";
 
 type McpReviewResult = AttachedOperationResult & { review?: HostedAttachedReview };
 
-async function connect(root: string) {
+async function connect(root: string, crashMarker?: string) {
     const bin = join(root, ".fixture-bin");
     await fsMkdir(bin, { recursive: true });
     for (const name of ["open", "xdg-open"]) {
         await fsWriteFile(join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     }
+    const args = runtimeSourceArgs([
+        "run",
+        "-A",
+        "--quiet",
+        "--no-check",
+        "--config",
+        DENO_CONFIG_PATH,
+        CLI_PATH,
+        "attached",
+        "mcp",
+    ]);
+    if (crashMarker) {
+        args.splice(
+            args.indexOf(CLI_PATH),
+            0,
+            "--preload",
+            fileURLToPath(new URL("./review-crash-fixture.ts", import.meta.url)),
+        );
+    }
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
+        args,
         cwd: root,
-        env: { ...{ ...process.env }, PATH: `${bin}:${process.env["PATH"]}` },
+        env: {
+            ...{ ...process.env },
+            PATH: `${bin}:${process.env["PATH"]}`,
+            ...(crashMarker && { RUNWIELD_TEST_REVIEW_CRASH_MARKER: crashMarker }),
+        },
         stderr: "pipe",
     });
     const client = new Client({ name: "claude-code", version: EVIDENCE.hostVersion });
@@ -141,6 +163,109 @@ test("fresh MCP status restores the same pending round and transport close stops
         assertEquals(status.workflow.review?.status, "pending");
     });
 });
+
+for (const approvalAction of ["run", "later"] as const) {
+    test(`fresh Claude MCP restores Approve ${approvalAction} after the review host dies before settlement`, async () => {
+        await withProject(async (root) => {
+            const submitted = await submitReview(root);
+            const { workflowId } = submitted;
+            const crashMarker = join(root, ".fixture-bin", "review-crash");
+            const browserHost = await connect(root, crashMarker);
+            try {
+                const status = await call(browserHost, "status", { workflowId });
+                assert(status.ok && status.review, JSON.stringify(status));
+                const url = new URL(status.review.url);
+                const { documentRevision, reviewRevision } = await readReviewPagePayload(url);
+                assert(documentRevision !== undefined && reviewRevision !== undefined);
+                await assertRejects(() =>
+                    fetch(new URL(`/api/review/decision${url.search}`, url), {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify({
+                            documentRevision,
+                            reviewRevision,
+                            approvalAction,
+                            executionAgent: "engineer",
+                            collaborationRecommendation: "autonomous",
+                        }),
+                        signal: AbortSignal.timeout(5000),
+                    }),
+                );
+                assertEquals(await fsReadFile(crashMarker, "utf8"), submitted.plan?.planId);
+            } finally {
+                await browserHost.close();
+            }
+
+            const location = locateAttachedWorkflows(root);
+            const interrupted = await loadAttachedWorkflowRecord(location, workflowId);
+            assert(interrupted.status === "found" && interrupted.record.review?.status === "pending");
+            assertEquals(interrupted.record.review.submission?.planId, submitted.plan?.planId);
+            assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "approved");
+            const beforeInspection = await readRecordBytes(root, workflowId);
+
+            const restored = await connect(root);
+            try {
+                const inspected = await call(restored, "status", { workflowId, inspectOnly: true });
+                assert(inspected.ok);
+                assertEquals(inspected.workflow.state, "awaiting_review");
+                assertEquals(inspected.workflow.originHost, EVIDENCE.host);
+                assertEquals(await readRecordBytes(root, workflowId), beforeInspection);
+                assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "approved");
+
+                const recovered = await call(restored, "status", { workflowId });
+                assert(recovered.ok, JSON.stringify(recovered));
+                assertEquals(recovered.workflow.plan?.planId, submitted.plan?.planId);
+                assertEquals(recovered.workflow.review?.outcome, "approved");
+                assertEquals(recovered.review, undefined);
+                assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "ready_for_work");
+                assertEquals(await listEntries(root), []);
+
+                const action = recovered.workflow.nextAction;
+                if (approvalAction === "later") {
+                    assert(action.kind === "plan_saved", JSON.stringify(action));
+                    assertStringIncludes(action.guidance, "saved for later");
+                    const unchanged = await call(restored, "status", { workflowId });
+                    assert(unchanged.ok);
+                    assertEquals(unchanged.workflow, recovered.workflow);
+                    assertEquals(await listEntries(root), []);
+                    return;
+                }
+
+                assert(action.kind === "plan_ready", JSON.stringify(action));
+                const input = executionInput(recovered.workflow, "resume-browser-approval");
+                const started = await call(restored, "start_execution", input);
+                assert(started.ok && started.workflow.nextAction.kind === "implementation", JSON.stringify(started));
+                const handoff = started.workflow.nextAction;
+                assertEquals(handoff.role, "engineer");
+                assertEquals(handoff.contractVersion, ATTACHED_IMPLEMENTER_CONTRACT_VERSION);
+                assert(handoff.executionCwd !== root && handoff.worktreeBranch);
+                assert(started.instructions?.text);
+
+                const resumed = await call(restored, "status", { workflowId });
+                assert(resumed.ok);
+                assertEquals(resumed.workflow.nextAction, handoff);
+                const response = await restored.callTool({
+                    name: "get_instructions",
+                    arguments: { workflowId, actionId: handoff.actionId },
+                });
+                const instructions: AttachedReadResult = JSON.parse(JSON.stringify(response.structuredContent));
+                assert(instructions.ok && "instructions" in instructions);
+                assertEquals(instructions.instructions, started.instructions);
+                const replayed = await call(restored, "start_execution", input);
+                assert(replayed.ok);
+                assertEquals(replayed.workflow.nextAction, handoff);
+                const issued = await loadAttachedWorkflowRecord(location, workflowId);
+                assert(issued.status === "found" && issued.record.execution?.worktreeId);
+                assertEquals(
+                    (await listEntries(root)).map(({ id }) => id),
+                    [issued.record.execution.worktreeId],
+                );
+            } finally {
+                await restored.close();
+            }
+        });
+    });
+}
 
 for (const closeBeforeStatus of [false, true]) {
     test(

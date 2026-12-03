@@ -4,6 +4,7 @@
  */
 
 import { sessionStoragePath, sessionTranscriptStoragePath } from "@runwield/session-files";
+import { readPlanReviewSegmentImages } from "./image-attachments.ts";
 import { readFileSync, openSync, closeSync, writeSync, fsyncSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
@@ -396,15 +397,73 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
             if (!review.planId?.trim() || !review.planName?.trim() || !review.planningAgentName?.trim()) {
                 throw new Error("Plan review requires a Plan ID, name, and planning Agent");
             }
+            const { submission, handledOperationId, workspaceSubmission, approvalImages } = review;
+            const prior = manifest.lastPlanReview;
+            if (
+                submission &&
+                (prior?.planId !== review.planId ||
+                    prior.planName !== review.planName ||
+                    prior.planningAgentName !== review.planningAgentName ||
+                    submission.planId !== review.planId ||
+                    Object.keys(submission).sort().join(",") !== "decisionDigest,documentRevision,operationId,planId" ||
+                    typeof submission.operationId !== "string" ||
+                    !/^[a-f0-9-]{36}$/.test(submission.operationId) ||
+                    typeof submission.documentRevision !== "string" ||
+                    !/^[a-f0-9]{64}$/.test(submission.documentRevision) ||
+                    typeof submission.decisionDigest !== "string" ||
+                    !/^[a-f0-9]{64}$/.test(submission.decisionDigest))
+            )
+                throw new Error("Plan review submission does not match the displayed Session review");
+            const sameSubmission =
+                submission &&
+                prior?.submission?.operationId === submission.operationId &&
+                prior.submission.documentRevision === submission.documentRevision &&
+                prior.submission.decisionDigest === submission.decisionDigest;
+            if (handledOperationId !== undefined && (!sameSubmission || handledOperationId !== submission.operationId))
+                throw new Error("Plan review completion does not match the Session submission");
+            if (workspaceSubmission !== undefined && (workspaceSubmission !== true || !submission))
+                throw new Error("Workspace review ownership requires a Session submission");
+            if (
+                approvalImages &&
+                (!submission ||
+                    Object.keys(approvalImages).sort().join(",") !== "attachments,segmentId" ||
+                    (!sameSubmission && approvalImages.segmentId !== manifest.currentSegmentId) ||
+                    !Array.isArray(approvalImages.attachments) ||
+                    !approvalImages.attachments.every(
+                        (image) =>
+                            image &&
+                            Object.keys(image).sort().join(",") === "digest,mimeType,name,ref" &&
+                            typeof image.ref === "string" &&
+                            /^attachment:[0-9a-f-]{36}$/.test(image.ref) &&
+                            typeof image.name === "string" &&
+                            typeof image.mimeType === "string" &&
+                            typeof image.digest === "string" &&
+                            /^[a-f0-9]{64}$/.test(image.digest),
+                    ))
+            )
+                throw new Error("Plan review images require attachments from the original Session segment");
+            if (approvalImages && !sameSubmission) {
+                const segment = manifest.segments.find(({ segmentId }) => segmentId === approvalImages.segmentId);
+                if (!segment) throw new Error("The original Plan review attachment segment is missing.");
+                readPlanReviewSegmentImages(approvalImages, segment);
+            }
+            const retainedImages = sameSubmission ? prior.approvalImages : approvalImages;
+            const handled = handledOperationId ?? (sameSubmission ? prior.handledOperationId : undefined);
             const reference = {
                 planId: review.planId,
                 planName: review.planName,
                 planningAgentName: review.planningAgentName,
-                requestedAt: isoNow(options.now),
+                requestedAt: submission && prior ? prior.requestedAt : isoNow(options.now),
+                ...(submission && { submission: { ...submission } }),
+                ...(retainedImages && { approvalImages: structuredClone(retainedImages) }),
+                ...(handled && { handledOperationId: handled }),
+                ...((workspaceSubmission || (sameSubmission && prior.workspaceSubmission)) && {
+                    workspaceSubmission: true,
+                }),
             };
             manifest.lastPlanReview = reference;
             manifests.write(manifest, held.manifestPath);
-            return { ...reference };
+            return structuredClone(reference);
         },
 
         publishGenerationAndRelease(proof, evidence) {

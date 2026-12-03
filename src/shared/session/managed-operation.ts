@@ -62,9 +62,19 @@ export type ManagedOperationCapability = {
     recordLastPlanReview?(
         review: Pick<
             import("./file-session-store-types.ts").LastPlanReviewReference,
-            "planId" | "planName" | "planningAgentName"
+            | "planId"
+            | "planName"
+            | "planningAgentName"
+            | "submission"
+            | "handledOperationId"
+            | "workspaceSubmission"
+            | "approvalImages"
         >,
     ): import("./file-session-store-types.ts").LastPlanReviewReference;
+    getLastPlanReview?(): import("./file-session-store-types.ts").LastPlanReviewReference | null;
+    readPlanReviewImages?(
+        source: import("./file-session-store-types.ts").PlanReviewImages,
+    ): Promise<import("@runwield/session-runtime/events").ImageAttachment[]>;
     stagePlanAssociation?(
         entry: import("./file-session-store-types.ts").PlanAssociation,
     ): import("./file-session-store-types.ts").ManifestPlanAssociation;

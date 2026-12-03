@@ -334,10 +334,14 @@ rewriting its retained input. If the review predates the continuity record, the 
 Explicit refresh reads the current Plan or regenerates the code diff. Workspace carries the version each tab displayed
 through to the owner. A Sequence version includes the parent and all displayed children.
 
-Remaining review recovery work
+A submitted individual or Sequence review carries a reference to the displayed decision. Plans verifies the original
+answer against the owner's receipt and result before returning the handoff. Recovery can finish an accepted Sequence
+journal whose final receipt was interrupted. A reference alone does not authorize work.
 
-- A retained checkout can finish an interrupted **individual** review write when the original review is replayed. If the Session loses that review before the write finishes, the Workspace can retrieve only a settled decision.
-- Attached approval and execution readiness have separate committed generations. Recovery between them still depends on the Attached workflow. A Sequence answer forwarded to a Session that dies before committing the decision requires reopening the review.
+The Session records the reference before asking Plans to commit. When the Session resumes, Workflow uses the saved
+action and the original readiness or execution attempt. Workspace acknowledges a final decision after Plans accepts it.
+Attached individual review uses the same owner and keeps the external host responsible for dispatching its worker.
+Approve for Later permits readiness only. Older decisions without verifiable authorization require an explicit Run.
 
 ## Project-bound Plan Store
 

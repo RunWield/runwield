@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -18,7 +18,7 @@ import {
     PlanReviewRecoveryRequiredError,
     refreshPlanReviewVersion,
 } from "../../plan-store/index.ts";
-import { getPlanReviewOperationReference } from "../../plan-store/lifecycle-review.ts";
+import { getPlanReviewOperationReference, recoverPlanReviewResult } from "../../plan-store/lifecycle-review.ts";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 import { configureFixtureIdentity, git } from "../../shared/git-test-fixture.ts";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
@@ -285,7 +285,60 @@ test("owner Plan review refuses approval after real status evidence changes", as
     });
 });
 
-test("owner Sequence review refuses changed siblings and returns the complete current decision to Core", async () => {
+test("Workspace accepts a refreshed approval after Plan content changed during submission", async () => {
+    await withRuntimeCommandFixture("workspace-review-submission-stale-", async (fixture) => {
+        const planId = "stale-submission-plan";
+        await savePlan(fixture.projectRoot, "review", "# Review this change\n", {
+            planId,
+            classification: "PLANNED_CHANGE",
+            status: "draft",
+        });
+        await withExistingRuntimeInteraction(
+            fixture,
+            {
+                type: "plan_review",
+                prompt: "Review this Plan",
+                _meta: { planId, planName: "review", planningAgentName: "planner" },
+            },
+            async ({ service, root, reference, response }) => {
+                const initial = await service.getLivePlanReview({ ...reference, planId });
+                const source = initial?.request.planReview;
+                assert(source?.documentRevision && source.planPath);
+                const originalRecord = service.runtime.recordPlanReviewSubmission.bind(service.runtime);
+                let edited = false;
+                service.runtime.recordPlanReviewSubmission = (...args) => {
+                    const recorded = originalRecord(...args);
+                    if (!edited && recorded && args[3] !== "release") {
+                        edited = true;
+                        writeFileSync(
+                            source.planPath!,
+                            readFileSync(source.planPath!, "utf8") + "\nChanged before acceptance.\n",
+                        );
+                    }
+                    return recorded;
+                };
+                const approve = (requestId: string, documentRevision: string) =>
+                    service.answerInteraction({
+                        ...reference,
+                        requestId,
+                        response: { approved: true, approvalAction: "later", documentRevision },
+                    });
+                await assert.rejects(() => approve("stale-after-staging", source.documentRevision!), /changed|stale/i);
+                assertEquals((await loadPlan(root, "review"))?.attrs.status, "draft");
+                const refreshed = await service.getLivePlanReview({ ...reference, planId });
+                const current = refreshed?.request.planReview;
+                assert(current?.documentRevision && current.documentRevision !== source.documentRevision);
+                assertEquals(await approve("refreshed-after-staging", current.documentRevision), {
+                    status: "accepted",
+                });
+                assertEquals((await response)._meta?.committedPlanReview?.documentRevision, current.documentRevision);
+                assertEquals((await loadPlan(root, "review"))?.attrs.status, "approved");
+            },
+        );
+    });
+});
+
+test("owner Sequence review refuses changed siblings and commits the refreshed group before Session delivery", async () => {
     await withRuntimeCommandFixture("owner-sequence-review-", async (fixture) => {
         const root = fixture.projectRoot;
         const { writeFile } = await import("node:fs/promises");
@@ -357,7 +410,9 @@ test("owner Sequence review refuses changed siblings and returns the complete cu
                 const result = await response;
                 assertEquals(result.outcome, "accepted");
                 assertEquals(JSON.stringify(result._meta?.sequenceDecision), JSON.stringify(refreshedDecision));
-                assertEquals((await loadPlan(root, "sequence"))?.attrs.status, "draft");
+                assertEquals((await loadPlan(root, "sequence"))?.attrs.status, "ready_for_work");
+                assert(result._meta?.committedPlanReview);
+                assertEquals(result._meta.committedPlanReview.documentRevision, reviewed.documentRevision);
                 assertEquals(result._meta?.documentRevision, reviewed.documentRevision);
             },
         );
@@ -728,6 +783,64 @@ test("document reads keep the revision paired with the displayed bytes during ex
     } finally {
         await f.cleanup();
     }
+});
+
+test("Workspace preserves Plan feedback when its live Session never received the turn", async () => {
+    await withRuntimeCommandFixture("workspace-undelivered-feedback-", async (fixture) => {
+        const planId = "undelivered-feedback-plan";
+        await savePlan(fixture.projectRoot, "review", "# Review this change", {
+            planId,
+            classification: "PLANNED_CHANGE",
+            status: "approved",
+        });
+        let request: Parameters<WorkspaceSessionContinuationService["answerInteraction"]>[0] | undefined;
+        let acceptedSource: ReturnType<typeof getPlanReviewOperationReference>;
+        const decision = { approved: false, feedback: "Clarify the deployment requirements." };
+        await withExistingRuntimeInteraction(
+            fixture,
+            {
+                type: "plan_review",
+                prompt: "Review this Plan",
+                _meta: { planId, planName: "review", planningAgentName: "planner" },
+            },
+            async ({ service, store, reference }) => {
+                request = {
+                    ...reference,
+                    requestId: "undelivered-review-feedback",
+                    response: decision,
+                };
+                const operation = service.operations.get(reference.operationId);
+                const answer = operation?.answer;
+                assert(answer && operation.planReviewVersion);
+                acceptedSource = getPlanReviewOperationReference(operation.planReviewVersion);
+                assert(acceptedSource);
+                answer.resolve = () => {
+                    throw new Error("Interrupted before Session delivery.");
+                };
+                await assert.rejects(() => service.answerInteraction(request!), /Interrupted before Session delivery/);
+                const pending = store.getLastPlanReview(reference.runwieldSessionId, reference.projectId);
+                assert(pending);
+                assertEquals(pending.submission, undefined);
+                assertEquals(pending.handledOperationId, undefined);
+                assertEquals((await loadPlan(fixture.projectRoot, "review"))?.attrs.status, "draft");
+            },
+        );
+        assert(request && acceptedSource);
+        const store = openOwnerCoordinationStore();
+        const restarted = new WorkspaceSessionContinuationService({ store });
+        try {
+            assertEquals(await restarted.answerInteraction(request), { status: "accepted" });
+            const saved = store.getLastPlanReview(request.runwieldSessionId!, request.projectId);
+            assert(saved);
+            assertEquals(saved.submission, undefined);
+            assertEquals(saved.handledOperationId, undefined);
+            const accepted = await recoverPlanReviewResult(fixture.projectRoot, acceptedSource, decision);
+            assertEquals(accepted?.feedback, decision.feedback);
+        } finally {
+            await restarted.close();
+            store.close();
+        }
+    });
 });
 
 test("a fresh Workspace acknowledges a committed review after losing the original answer reply", async () => {

@@ -493,6 +493,9 @@ export async function dispatchPostTriage({
             const slicerResult = await runSlicerAgent({
                 planName,
                 triageMeta: slicerTriageMeta,
+                reviewFeedback: decision.payload.reviewFeedback,
+                reviewImages: decision.payload.reviewImages,
+                decompositionApproval: decision.payload.decompositionApproval,
                 hostedSession,
                 sessionManager,
             });
@@ -506,9 +509,6 @@ export async function dispatchPostTriage({
                     decisionKind: decision.kind,
                 },
             });
-            if (!slicerResult.ok) {
-                await activateAgent(agentName);
-            }
             return;
         }
 
@@ -547,6 +547,7 @@ export async function dispatchPostTriage({
         const planName = String(decision.payload.planName);
         const decisionTriageMeta = normalizeTriageOutcome(decision.payload.triageMeta) || normalizedTriage;
         const approval = decision.payload.approval;
+        const { reviewFeedback, reviewImages } = decision.payload;
         const approvalEvidence = approval && (await readApprovedExecutionEvidence(projectRoot, planName, approval));
         checkCanceled();
         if (approval && !approvalEvidence) {
@@ -562,6 +563,8 @@ export async function dispatchPostTriage({
                         planName,
                         triageMeta: decisionTriageMeta,
                         routerMessage: userRequest,
+                        reviewFeedback,
+                        reviewImages,
                         approvalEvidence,
                     },
                 };
@@ -576,6 +579,8 @@ export async function dispatchPostTriage({
                     planName,
                     triageMeta: { ...decisionTriageMeta, ...approvedPlan?.attrs },
                     routerMessage: userRequest,
+                    reviewFeedback,
+                    reviewImages,
                     approvalEvidence: evidence.evidence,
                 },
             };
@@ -587,6 +592,8 @@ export async function dispatchPostTriage({
                 triageMeta: decisionTriageMeta,
                 approvalEvidence,
                 routerMessage: userRequest,
+                reviewFeedback,
+                reviewImages,
                 sessionManager,
                 hostedSession,
             });

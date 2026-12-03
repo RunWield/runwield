@@ -3,6 +3,9 @@ import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { serveHttp } from "../http-server.ts";
 import { getCwd } from "../../constants.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
+import { PhotonImage } from "@silvia-odwyer/photon-node";
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { stat as fsStat, readFile as fsReadFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -11,7 +14,18 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { join } from "node:path";
 import { deferred, makeControlFixture, within } from "./session-save-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
-import { parseRemoteSessionTranscript, type RemoteSessionRequest } from "./session-protocol.ts";
+import { savePlanReviewImages } from "../session/image-attachments.ts";
+import {
+    MAX_PLAN_REVIEW_IMAGE_PART,
+    MAX_SESSION_BYTES,
+    parseRemoteSessionTranscript,
+    sessionDigest,
+    type RemotePlanReviewAppend,
+    type RemotePlanReviewAttachmentQuery,
+    type RemotePlanReviewImagePart,
+    type RemoteSessionRequest,
+    type RemoteSessionResponse,
+} from "./session-protocol.ts";
 import process from "node:process";
 
 type ControlFixture = Awaited<ReturnType<typeof makeControlFixture>>;
@@ -26,6 +40,8 @@ interface ClientOptions {
         | "lifecycle"
         | "mount"
         | "reload"
+        | "review-image"
+        | "review-image-reload"
         | "worker-fault";
     blockedMethod?: string;
     faultGate?: string;
@@ -33,9 +49,16 @@ interface ClientOptions {
     operation?: string;
     measure?: boolean;
     holdWorkerAppend?: boolean;
+    reviewImage?: RemotePlanReviewAttachmentQuery;
+}
+interface ImageEvidence {
+    digest: string;
+    byteLength: number;
+    mimeType: string;
 }
 interface ClientResult {
     failed?: boolean;
+    aborted?: boolean;
     stopped?: boolean;
     readStopped?: boolean;
     writeStopped?: boolean;
@@ -57,6 +80,8 @@ interface ClientResult {
     cwd?: string;
     samples?: Array<{ kind: string; sequence: number; latencyMs: number; accepted: boolean }>;
     hydratedContents?: string;
+    normalizedImage?: ImageEvidence;
+    savedImage?: ImageEvidence;
 }
 
 /** Proxy only the genuine HTTP boundary. All accepted requests reach the actual control service and owner. */
@@ -140,6 +165,51 @@ function startClient(f: ControlFixture, baseUrl: string, options: ClientOptions)
     };
 }
 
+function recordReviewImage(f: ControlFixture, bytes: Uint8Array, mimeType: string) {
+    const segment = f.store.getCurrentSessionSegment(f.session.runwieldSessionId);
+    assert(segment);
+    const approvalImages = savePlanReviewImages(
+        [{ name: "review evidence", base64: Buffer.from(bytes).toString("base64"), mimeType }],
+        segment,
+    );
+    assert(approvalImages);
+    const review = { planId: "image-review-plan", planName: "image-review", planningAgentName: "planner" };
+    f.store.recordLastPlanReview(f.proof, review);
+    f.store.recordLastPlanReview(f.proof, {
+        ...review,
+        submission: {
+            planId: review.planId,
+            operationId: crypto.randomUUID(),
+            documentRevision: "a".repeat(64),
+            decisionDigest: "b".repeat(64),
+        },
+        approvalImages,
+    });
+    return { segmentId: segment.segmentId, ref: approvalImages.attachments[0].ref };
+}
+
+function detailedReviewImage(): Uint8Array {
+    // Seeded pixel noise keeps Pi's resized JPEG above the Session request limit.
+    const side = 3700;
+    const pixels = new Uint8Array(side * side * 4);
+    let random = 0x9856ba12;
+    for (let index = 0; index < pixels.length; index += 4) {
+        random ^= random << 13;
+        random ^= random >>> 17;
+        random ^= random << 5;
+        pixels[index] = random;
+        pixels[index + 1] = random >>> 8;
+        pixels[index + 2] = random >>> 16;
+        pixels[index + 3] = 255;
+    }
+    const image = new PhotonImage(pixels, side, side);
+    try {
+        return image.get_bytes_jpeg(75);
+    } finally {
+        image.free();
+    }
+}
+
 async function assertFileFree(f: ControlFixture, markerExpected: boolean) {
     const files = Array.from(readdirSync(f.remoteProject, { withFileTypes: true }))
         .map((entry) => entry.name)
@@ -152,6 +222,143 @@ async function assertFileFree(f: ControlFixture, markerExpected: boolean) {
     await assertRejects(() => fsStat(join(f.home, ".wld", "sessions")), Error, "ENOENT");
     await assertRejects(() => fsStat(join(f.home, ".pi", "agent", "sessions")), Error, "ENOENT");
 }
+
+for (const disconnect of [false, true]) {
+    test(
+        disconnect
+            ? "disconnect after the owner receives a resized Plan review image part preserves the committed transcript"
+            : "remote owner commits every resized Plan review image part and fresh Pi reload sees the exact bytes",
+        async () => {
+            const f = await makeControlFixture({ committedLegacy: true });
+            let proxy: ReturnType<typeof startTransport> | undefined;
+            let client: ReturnType<typeof startClient> | undefined;
+            let reload: ReturnType<typeof startClient> | undefined;
+            try {
+                const source = detailedReviewImage();
+                const reviewImage = recordReviewImage(f, source, "image/jpeg");
+                const initialEvidence = f.owner.inspect().evidence;
+                const digest = createHash("sha256");
+                let offset = 0;
+                let partCount = 0;
+                let appendDigest: string | undefined;
+                await f.ready();
+                proxy = startTransport(f, async (input, response) => {
+                    if (input.kind === "plan-review-append") {
+                        const append: RemotePlanReviewAppend = JSON.parse(input.contents);
+                        assertEquals(append.blocks, [{ ...reviewImage, index: 0 }]);
+                        assert(input.contents.length < 4096);
+                        assertEquals(response.status, 200);
+                        appendDigest = append.digest;
+                    }
+                    if (input.kind !== "plan-review-image-part") return response;
+                    assertEquals(response.status, 200);
+                    const receipt: RemoteSessionResponse = await response.json();
+                    assertEquals(receipt.evidence, initialEvidence);
+                    const part: RemotePlanReviewImagePart = JSON.parse(input.contents);
+                    assertEquals(
+                        { segmentId: part.segmentId, ref: part.ref, index: part.index, offset: part.offset },
+                        {
+                            ...reviewImage,
+                            index: 0,
+                            offset,
+                        },
+                    );
+                    assert(part.data.length > 0 && part.data.length <= MAX_PLAN_REVIEW_IMAGE_PART);
+                    assertEquals(await fsReadFile(f.transcriptPath, "utf8"), f.initial);
+                    digest.update(part.data, "base64");
+                    offset += part.data.length;
+                    partCount++;
+                    if (disconnect) {
+                        return new Response(
+                            new ReadableStream<Uint8Array>({
+                                start(controller) {
+                                    controller.error(new Error("Disconnected after staging a Plan review image part"));
+                                },
+                            }),
+                        );
+                    }
+                    return Response.json(receipt);
+                });
+                client = startClient(f, proxy.baseUrl, { mode: "review-image", reviewImage, timeoutMs: 10_000 });
+                const result = await client.result();
+                assert(result.normalizedImage);
+                assert(result.normalizedImage.digest !== sessionDigest(source));
+                if (disconnect) {
+                    assertEquals(partCount, 1);
+                    assertEquals(appendDigest, undefined);
+                    assertEquals(result, {
+                        normalizedImage: result.normalizedImage,
+                        failed: true,
+                        aborted: true,
+                        readStopped: true,
+                        checkpointStopped: true,
+                    });
+                    f.owner.markUncertain();
+                    f.owner.recoverUncertain();
+                    const state = f.store.inspectSessionActivation(f.session.runwieldSessionId);
+                    assertEquals(state.activation?.state, "idle");
+                    assertEquals(state.generation?.digestHex, initialEvidence.digestHex);
+                    assertEquals(await fsReadFile(f.transcriptPath, "utf8"), f.initial);
+                    return;
+                }
+
+                assert(partCount > 1 && offset > MAX_SESSION_BYTES);
+                assertEquals(offset, Math.ceil(result.normalizedImage.byteLength / 3) * 4);
+                assertEquals(digest.digest("hex"), result.normalizedImage.digest);
+                assertEquals(result.savedImage, result.normalizedImage);
+                const persisted = await fsReadFile(f.transcriptPath, "utf8");
+                const persistedEntry = persisted.slice(f.initial.length);
+                assertEquals(sessionDigest(persistedEntry), appendDigest);
+                const state = f.store.inspectSessionActivation(f.session.runwieldSessionId);
+                assertEquals(state.generation?.digestHex, sessionDigest(persisted));
+                const proof = f.store.acquireSessionActivation({
+                    runwieldSessionId: f.session.runwieldSessionId,
+                    projectId: f.session.projectId,
+                    ownerInstanceId: "reloaded-plan-review-owner",
+                    ownerProcessKind: "test",
+                    phase: "preparing",
+                    expectedGeneration: state.generation?.generation ?? null,
+                });
+                const freshOwner = f.store.createRemoteSessionOwner(proof);
+                f.control.registerSessionOperation(freshOwner.operation);
+                const ordinaryAppend = await f.post(
+                    "/session/request",
+                    JSON.stringify({ ...f.request("append", 1, persistedEntry), operation: freshOwner.operation }),
+                );
+                assertEquals(ordinaryAppend.status, 400);
+                await ordinaryAppend.text();
+                reload = startClient(f, f.baseUrl, { mode: "review-image-reload", operation: freshOwner.operation });
+                assertEquals(await reload.result(), { savedImage: result.normalizedImage, file: null });
+                await assertFileFree(f, false);
+            } finally {
+                await reload?.close();
+                await client?.close();
+                await proxy?.close();
+                await f.close();
+            }
+        },
+    );
+}
+
+test("the owner requires authentication and a prior approved image read before staging a Plan review image part", async () => {
+    const f = await makeControlFixture();
+    try {
+        const reviewImage = recordReviewImage(f, Buffer.from("AQIDBA==", "base64"), "image/png");
+        await f.ready();
+        f.owner.handle(f.request("hydrate", 0));
+        const part: RemotePlanReviewImagePart = { ...reviewImage, index: 0, offset: 0, data: "BQYHCA==" };
+        const body = JSON.stringify(f.request("plan-review-image-part", 1, JSON.stringify(part)));
+        const unauthorized = await f.post("/session/request", body, "invalid-credential");
+        assertEquals(unauthorized.status, 401);
+        await unauthorized.text();
+        const unread = await f.post("/session/request", body);
+        assertEquals(unread.status, 409);
+        await unread.text();
+        assertEquals(await fsReadFile(f.transcriptPath, "utf8"), f.initial);
+    } finally {
+        await f.close();
+    }
+});
 
 test("remote append cannot return or authorize a dependent action before laptop acknowledgement", async () => {
     const f = await makeControlFixture();

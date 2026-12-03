@@ -293,6 +293,7 @@ export {
 export {
     preparePlanReviewVersion,
     planReviewDocumentRevision,
+    getPlanReviewSubmissionSource,
     refreshPlanReviewVersion,
     SupersededPlanReviewError,
     PlanReviewRecoveryRequiredError,
@@ -302,7 +303,17 @@ export {
     snapshotSequenceReviewPresentation,
     applyPlanReviewConversation,
     validatePlanReviewSequence,
+    acceptPlanReview,
+    createPlanReviewSubmission,
+    recoverAcceptedPlanReview,
 } from "./lifecycle-review.ts";
+export {
+    AcceptedPlanReviewSupersededError,
+    finishAcceptedIndividualPlanReadiness,
+    finishAcceptedRetainedExecutionStart,
+    retainedApprovalControllerEvidence,
+    retainedApprovedExecutionStillCurrent,
+} from "./approval-readiness.ts";
 export { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOptions } from "./authoring.ts";
 export {
     registeredWorkRecords,

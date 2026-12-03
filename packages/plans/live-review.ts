@@ -11,6 +11,33 @@ import { mergeFrontMatterText, parsePlanFrontMatter } from "./format.ts";
 import { reviewFrontMatterEvidence, reviewSourceStillMatches } from "./review-markdown.ts";
 import { operationDigest, operationHash } from "./operation-receipts.ts";
 
+export interface PlanReviewSubmissionSource {
+    planId: PlanId;
+    operationId: string;
+    documentRevision: string;
+}
+
+export function reviewOperationForDocument(
+    { operationId, planId }: Pick<PlanReviewSubmissionSource, "operationId" | "planId">,
+    revision: string,
+) {
+    return { operationId: operationDigest(JSON.stringify([operationId, revision])).slice(0, 36), planId };
+}
+
+/** Check an answer from the originally opened source or a verified refreshed display. */
+export function planReviewSubmissionMatchesInteraction(
+    original: PlanReviewSubmissionSource,
+    submission: { planId: string; operationId: string; documentRevision: string },
+): boolean {
+    return (
+        original.planId === submission.planId &&
+        submission.operationId ===
+            (submission.documentRevision === original.documentRevision
+                ? original.operationId
+                : reviewOperationForDocument(original, submission.documentRevision).operationId)
+    );
+}
+
 export interface SharedPlanReviewEvidence {
     planId: string;
     runwieldSessionId?: string;

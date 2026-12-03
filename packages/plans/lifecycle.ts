@@ -21,6 +21,14 @@ export interface PlanReviewVersion {
     readonly revision: string;
 }
 
+/** Identifies one displayed source and answer without carrying any of its content. */
+export interface ReviewAnswerReference {
+    planId: string;
+    operationId: string;
+    documentRevision: string;
+    decisionDigest: string;
+}
+
 export type PlanApprovalAction = "run" | "decompose" | "later";
 
 /** An explicit answer submitted with the Plan review. */
@@ -866,6 +874,7 @@ export function buildPlanEventUpdates(
     if (event === "review_feedback") {
         updates.failureReason = null;
     }
+    if (targetStatus === "draft" && updates.retainedReviewApprovalId) updates.retainedReviewApprovalId = undefined;
 
     if (event === "review_approved") {
         updates.failureReason = null;
@@ -880,9 +889,11 @@ export function buildPlanEventUpdates(
         updates.userVerificationNote = null;
         updates.closedWithoutVerificationReason = null;
         updates.closedWithoutVerificationAt = null;
+        if (updates.retainedReviewExecution) updates.retainedReviewExecution = null;
     }
 
     if (event === "execution_started") {
+        if (updates.retainedReviewExecution) updates.retainedReviewExecution = null;
         updates.executionMode = details.nonGitInPlace ? "non_git_in_place" : "worktree";
         updates.deliveryEvidence = null;
         if (details.nonGitInPlace) {

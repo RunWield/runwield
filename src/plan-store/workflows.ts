@@ -136,27 +136,6 @@ export async function assertPackageWorkflowInput(
     await projectPlanFiles.forOwner(selection.identity).assertReviewInput(planName, selection, input, equivalence);
 }
 
-/** Bind a resolved default before reserving the attempt, preserving the reviewed document references. */
-export async function resolvePackageExecutionTarget(planName: string, targetBranch: string): Promise<void> {
-    const plan = await selectedPackage(planName);
-    if (plan.metadata.definition.targetBranch) return;
-    const workflow = { ...plan.metadata.workflow };
-    if (!workflow.readiness) throw new Error("Execution requires retained package readiness input.");
-    await assertPackageWorkflowInput(planName, workflow.readiness);
-    const input = await projectPlanFiles
-        .forOwner(currentPackageSelection()!.identity)
-        .bindReviewInputTarget(plan, workflow.readiness, targetBranch);
-    workflow.review = input;
-    workflow.readiness = input;
-    if (workflow.attempt) workflow.attempt = { ...workflow.attempt, input };
-    await updatePackageWorkflowMetadata(
-        planName,
-        { targetBranch },
-        (await loadPackageWorkflowPlan(planName)).revision,
-        workflow,
-    );
-}
-
 /** Only positive settlement evidence releases the personal owner's attempt guard. */
 export async function releaseSettledPackageAttempt(planName: string): Promise<void> {
     await packageWorkflowLocks([planName], async () => {
@@ -210,13 +189,12 @@ export async function reservePlanExecution(planName: string, request: PlanExecut
             packageWorkflowRevision(await selectedPackage(planName)) !== request.expectedRevision
         )
             throw new Error("Plan revision changed after approval. Open the saved Plan before starting execution.");
-        if (request.targetBranch) await resolvePackageExecutionTarget(planName, request.targetBranch);
         const plan = await selectedPackage(planName);
         const attemptId =
             plan.metadata.workflow?.attempt?.attemptId ||
             request.suggestedAttemptId ||
             `${request.executionMode ? "non-git-" : ""}${crypto.randomUUID().slice(0, 8)}`;
-        await reservePackageExecution(planName, attemptId, request.executionMode);
+        await reservePackageExecution(planName, attemptId, request.executionMode, request.targetBranch);
         return attemptId;
     });
 }
@@ -297,10 +275,11 @@ export async function readFrozenPlanExecutionDocuments(
     };
 }
 
-export async function reservePackageExecution(
+async function reservePackageExecution(
     planName: string,
     attemptId: string,
     executionMode?: "non_git_in_place",
+    targetBranch?: string,
 ): Promise<void> {
     const selection = currentPackageSelection()!;
     const plan = await selectedPackage(planName);
@@ -322,24 +301,37 @@ export async function reservePackageExecution(
             (entry && entry.planId !== plan.metadata.planId)
         )
             throw new Error("Recorded package execution attempt is missing or replaced.");
-        await assertPackageWorkflowInput(planName, plan.metadata.workflow?.readiness || existing.input);
-        return;
+        if (plan.metadata.definition.targetBranch || !targetBranch) {
+            await assertPackageWorkflowInput(planName, plan.metadata.workflow?.readiness || existing.input);
+            return;
+        }
     }
-    const input = plan.metadata.workflow?.readiness;
+    const workflow = { ...plan.metadata.workflow };
+    const input = workflow.readiness;
     if (!input) throw new Error("Execution requires retained package readiness input.");
     await assertPackageWorkflowInput(planName, input);
+    const resolvedTargetBranch = plan.metadata.definition.targetBranch ? undefined : targetBranch;
+    const reservedInput = resolvedTargetBranch
+        ? await projectPlanFiles.forOwner(selection.identity).bindReviewInputTarget(plan, input, resolvedTargetBranch)
+        : input;
     await updatePlanPackageMetadata(selection.identity, plan.metadata.planId, plan.metadata.revision, {
+        ...(resolvedTargetBranch && {
+            definition: { ...plan.metadata.definition, targetBranch: resolvedTargetBranch },
+        }),
         workflow: {
-            ...plan.metadata.workflow,
-            generatedArtifact: undefined,
-            attempt: {
-                ...(executionMode ? { executionMode } : {}),
-                personalOwner: selection.identity.personalOwner.identity,
-                repositoryId: selection.identity.repositoryId,
-                repositoryRoot: executionRepositoryRoot(selection.identity),
-                attemptId,
-                input,
-            },
+            ...workflow,
+            ...(resolvedTargetBranch && { review: reservedInput, readiness: reservedInput }),
+            ...(!existing && { generatedArtifact: undefined }),
+            attempt: existing
+                ? { ...existing, input: reservedInput }
+                : {
+                      ...(executionMode ? { executionMode } : {}),
+                      personalOwner: selection.identity.personalOwner.identity,
+                      repositoryId: selection.identity.repositoryId,
+                      repositoryRoot: executionRepositoryRoot(selection.identity),
+                      attemptId,
+                      input: reservedInput,
+                  },
         },
     });
 }

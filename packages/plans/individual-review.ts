@@ -5,11 +5,17 @@ import { readCheckoutPlan, readCheckoutPlanFile, storedCheckoutPlanPath } from "
 import { restoreOwnPlanWrite } from "./checkout-rollback.ts";
 import { writeRetainedPlanMarkdown } from "./checkout-markdown.ts";
 import { assertSharedPlanWriteAllowed, SharedPlanLockError } from "./collaboration-lock.ts";
-import { pickControllerState, stripRuntimeFields, WORKTREE_CONTEXT_FIELDS } from "./controller-state.ts";
+import {
+    pickControllerState,
+    stripRuntimeFields,
+    WORKTREE_CONTEXT_FIELDS,
+    type WorkflowControllerState,
+} from "./controller-state.ts";
 import type { PlanFrontMatter } from "./document.ts";
 import {
     getPlanRevisionForText,
     injectFrontMatter,
+    mergeFrontMatterText,
     parsePlanFrontMatter,
     type PlanExecutionPolicy,
     type PlanTextLoaded,
@@ -27,11 +33,16 @@ import {
 import { loadPackageWorkflowPlan, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
 import {
     sameReviewControllerEvidence,
+    reviewControllerEvidence,
     type IndividualReviewSource,
     type SharedPlanReviewEvidence,
 } from "./live-review.ts";
 import {
     captureBatchOperation,
+    operationDigest,
+    hasRetainedReviewCommit,
+    runReceiptedOperation,
+    type BatchOperationIntent,
     projectPlanReviewApproval,
     readPendingRetainedReview,
     retainPlanReviewOperationResult,
@@ -476,27 +487,231 @@ async function writeRetainedReviewProof(documentRoot: string, proof: RetainedRev
     const identity = { planName: proof.planName, planId: proof.planId };
     const controller = await readControllerRecord(documentRoot, identity);
     const revision = controller?.revision || 0;
+    const controllerState = controller?.state || {};
+    const equals = proof.beforeController ? sameReviewControllerEvidence : controllerStatesEqual;
     const alreadyWritten =
-        controllerStatesEqual(controller?.state || {}, proof.controllerState) &&
+        equals(controllerState, proof.controllerState) &&
         JSON.stringify(controller?.recovery) === JSON.stringify(proof.controllerRecovery);
-    if (revision !== proof.controllerRevision && (!alreadyWritten || revision !== proof.controllerRevision + 1))
+    const stagedSourceStillCurrent =
+        proof.beforeController &&
+        sameReviewControllerEvidence(controllerState, proof.beforeController.state) &&
+        JSON.stringify(controller?.recovery) === JSON.stringify(proof.beforeController.recovery);
+    const compatible = proof.beforeController
+        ? alreadyWritten || stagedSourceStillCurrent
+        : revision === proof.controllerRevision || (alreadyWritten && revision === proof.controllerRevision + 1);
+    if (!compatible)
         throw new StaleRetainedReviewWriteError(
             "The Plan controller changed after review. Current edits were preserved.",
         );
     if (current.revision !== proof.afterRevision)
         await writeRetainedPlanMarkdown(current.path, proof.markdown, proof.beforeRevision);
     if (!alreadyWritten) {
-        const clears = Object.fromEntries(Object.keys(controller?.state || {}).map((field) => [field, undefined]));
+        const clears = Object.fromEntries(Object.keys(controllerState).map((field) => [field, undefined]));
+        const after = { ...proof.controllerState };
+        if (proof.beforeController) {
+            const before = proof.beforeController.state;
+            if (controllerState.updatedAt !== before.updatedAt) after.updatedAt = controllerState.updatedAt;
+            if (controllerState.collaborationSyncedAt !== before.collaborationSyncedAt)
+                after.collaborationSyncedAt = controllerState.collaborationSyncedAt;
+            if (
+                after.validationCheckpoint &&
+                controllerState.validationCheckpoint &&
+                sameReviewControllerEvidence(
+                    { validationCheckpoint: controllerState.validationCheckpoint },
+                    { validationCheckpoint: after.validationCheckpoint },
+                )
+            )
+                after.validationCheckpoint = controllerState.validationCheckpoint;
+        }
         await writeControllerState(
             documentRoot,
             identity,
-            { ...clears, ...proof.controllerState },
+            { ...clears, ...after },
             {
                 expectedRevision: revision,
                 recovery: proof.controllerRecovery ?? null,
             },
         );
     }
+}
+
+/** Stage exact checkout bytes before either write and finish the same writes on replay. */
+export async function settleRetainedReviewExecutionWrite(
+    cwd: string,
+    planName: string,
+    expectedRevision?: string,
+    prepared?: Pick<RetainedReviewCommit, "markdown" | "controllerState">,
+) {
+    if (!captureBatchOperation()) throw new Error("Execution start requires its saved review operation.");
+    const current = await readCheckoutPlan(cwd, planName);
+    if (current.kind !== "loaded" || !current.attrs.planId)
+        throw new StaleRetainedReviewWriteError("The retained execution Plan is unavailable.");
+    const pending = readPendingRetainedReview()?.retained;
+    if (pending) {
+        await writeRetainedReviewProof(cwd, pending, current);
+        return pending.afterRevision;
+    }
+    if (
+        !prepared ||
+        current.revision !== expectedRevision ||
+        current.attrs.status !== "ready_for_work" ||
+        prepared.controllerState.retainedReviewExecution?.controllerRevision !== current.controllerRevision + 1
+    )
+        throw new StaleRetainedReviewWriteError("The accepted Plan changed before execution started.");
+    const planId = current.attrs.planId;
+    const controller = await readControllerRecord(cwd, { planName, planId });
+    const afterRevision = await getPlanRevisionForText(prepared.markdown);
+    const controllerState = { ...controller?.state, ...prepared.controllerState };
+    const execution = controllerState.retainedReviewExecution!;
+    controllerState.retainedReviewExecution = {
+        ...execution,
+        controllerEvidence: retainedExecutionControllerEvidence(controllerState),
+    };
+    const proof: RetainedReviewCommit = {
+        path: current.path,
+        planName,
+        planId,
+        beforeRevision: current.revision,
+        afterRevision,
+        markdown: prepared.markdown,
+        controllerRevision: current.controllerRevision,
+        beforeController: { state: controller?.state || {}, recovery: controller?.recovery },
+        controllerState,
+    };
+    retainPlanReviewOperationResult({ approved: true, revision: afterRevision }, proof);
+    await writeRetainedReviewProof(cwd, proof, current);
+    return afterRevision;
+}
+
+/** Fingerprint the controller semantics retained with a review. */
+export function retainedApprovalControllerEvidence(source: WorkflowControllerState) {
+    return operationDigest(JSON.stringify(reviewControllerEvidence(source)));
+}
+
+function retainedExecutionControllerEvidence({
+    retainedReviewExecution: _execution,
+    ...source
+}: WorkflowControllerState) {
+    return retainedApprovalControllerEvidence(source);
+}
+
+/** Confirm the approved in-place start across later bookkeeping writes. */
+export function retainedExecutionControllerStillCurrent(source: WorkflowControllerState, controllerRevision?: number) {
+    const execution = source.retainedReviewExecution;
+    return Boolean(
+        execution &&
+        (execution.controllerEvidence
+            ? execution.controllerEvidence === retainedExecutionControllerEvidence(source)
+            : execution.controllerRevision === controllerRevision),
+    );
+}
+
+/** Finish an interrupted review whose admitted Markdown write reached its after revision. */
+export async function recoverRetainedIndividualReviewReceipt(
+    cwd: string,
+    directory: string,
+    intent: BatchOperationIntent,
+) {
+    if (!hasRetainedReviewCommit(directory, intent.operationId)) return;
+    const unaccepted = new Error("Retained review did not write its accepted Plan.");
+    try {
+        await runReceiptedOperation(directory, intent.operationId, intent.digest, intent.planId, async () => {
+            const proof = readPendingRetainedReview()?.retained;
+            if (!proof || proof.planId !== intent.planId || proof.beforeRevision === proof.afterRevision)
+                throw unaccepted;
+            return await withOrderedTransitionResources(
+                cwd,
+                reviewLockResources(proof.planName, proof.worktreeId),
+                async () => {
+                    const current = await readCheckoutPlan(cwd, proof.planName);
+                    if (current.kind !== "loaded" || current.revision !== proof.afterRevision) throw unaccepted;
+                    await writeRetainedReviewProof(cwd, proof, current);
+                    return { revision: proof.afterRevision };
+                },
+            );
+        });
+    } catch (error) {
+        if (error !== unaccepted) throw error;
+    }
+}
+
+interface RetainedApprovalReadiness {
+    cwd: string;
+    planName: string;
+    planId: string;
+    revision: string;
+    event: "readiness_passed" | "epic_readiness_passed";
+    accepted: RetainedReviewCommit;
+}
+
+/** Keep checkout readiness tied to the exact accepted controller generation. */
+export async function verifyRetainedApprovalController(cwd: string, proof: RetainedReviewCommit) {
+    const { planName, planId, controllerRevision, controllerState, controllerRecovery } = proof;
+    const controller = await readControllerRecord(cwd, { planName, planId });
+    const revision = controller?.revision ?? 0;
+    const anchored = controllerState.retainedReviewApprovalId || controllerState.retainedReviewExecution;
+    const matches = anchored ? sameReviewControllerEvidence : controllerStatesEqual;
+    if (
+        (!anchored && revision !== controllerRevision && revision !== controllerRevision + 1) ||
+        !matches(controller?.state || {}, controllerState) ||
+        JSON.stringify(controller?.recovery) !== JSON.stringify(controllerRecovery)
+    )
+        throw new StaleRetainedReviewWriteError("The reviewed Plan's controller changed.");
+    return revision;
+}
+
+/** Retain the exact next checkout state before changing either the document or the controller. */
+export async function commitRetainedApprovalReadiness({
+    cwd,
+    planName,
+    planId,
+    revision,
+    event,
+    accepted,
+}: RetainedApprovalReadiness) {
+    if (!captureBatchOperation()) throw new Error("Readiness requires its acceptance operation.");
+    return await withOrderedTransitionResources(cwd, [{ kind: "plan", id: planName }], async () => {
+        const current = await readCheckoutPlan(cwd, planName);
+        if (current.kind !== "loaded" || current.attrs.planId !== planId)
+            throw new StaleRetainedReviewWriteError("The approved Plan is unavailable.");
+        const pending = readPendingRetainedReview()?.retained;
+        if (pending) {
+            await writeRetainedReviewProof(cwd, pending, current);
+            return { revision: pending.afterRevision };
+        }
+        if (current.revision !== revision || current.attrs.status !== "approved")
+            throw new StaleRetainedReviewWriteError("The Plan changed after approval.");
+        assertRetainedReviewSource(accepted, current);
+        await verifyRetainedApprovalController(cwd, accepted);
+        assertSharedPlanWriteAllowed(current.attrs);
+        const updates = buildPlanEventUpdates(event, "approved", { triageMeta: current.attrs });
+        const { status, userVerificationNote, closedWithoutVerificationReason, closedWithoutVerificationAt } = updates;
+        const markdown = planDocumentMarkdown(
+            mergeFrontMatterText(current.markdown, {
+                status,
+                userVerificationNote,
+                closedWithoutVerificationReason,
+                closedWithoutVerificationAt,
+            }),
+        );
+        const controller = await readControllerRecord(cwd, { planName, planId });
+        if (controller?.state.updatedAt) updates.updatedAt = controller.state.updatedAt;
+        const proof: RetainedReviewCommit = {
+            path: current.path,
+            planId,
+            planName,
+            beforeRevision: revision,
+            afterRevision: await getPlanRevisionForText(markdown),
+            markdown,
+            controllerRevision: current.controllerRevision,
+            beforeController: { state: controller?.state || {}, recovery: controller?.recovery },
+            controllerState: { ...controller?.state, ...pickControllerState(updates) },
+            controllerRecovery: controller?.recovery,
+        };
+        retainPlanReviewOperationResult({ approved: true, revision: proof.afterRevision }, proof);
+        await writeRetainedReviewProof(cwd, proof, current);
+        return { revision: proof.afterRevision };
+    });
 }
 
 type RetainedReviewDecisionSource = Pick<
@@ -533,12 +748,14 @@ async function writeRetainedReviewDecision(
     }
     const { nextMarkdown, nextAttrs, decisionResult } = applyRetainedReviewMarkdown(beforePlan, prepared, review);
     const identity = { planName, planId: beforePlan.attrs.planId };
+    const operation = captureBatchOperation();
     const updates = pickControllerState(nextAttrs);
+    if (review.approved) updates.retainedReviewApprovalId = operation?.operationId ?? crypto.randomUUID();
     const decision = {
         ...decisionResult,
         ...(review.approved && { planAttrs: projectPlanReviewApproval(nextAttrs) }),
     };
-    if (captureBatchOperation() && identity.planId) {
+    if (operation && identity.planId) {
         const controller = await readControllerRecord(cwd, identity);
         const markdown = planDocumentMarkdown(nextMarkdown);
         const revision = await getPlanRevisionForText(markdown);
@@ -550,6 +767,7 @@ async function writeRetainedReviewDecision(
             afterRevision: revision,
             markdown,
             controllerRevision: beforePlan.controllerRevision,
+            beforeController: { state: controller?.state || {}, recovery: controller?.recovery },
             controllerState: { ...controller?.state, ...updates },
             controllerRecovery: reopenWorktreeId ? undefined : controller?.recovery,
             worktreeId: reopenWorktreeId,

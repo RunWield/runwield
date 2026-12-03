@@ -1048,15 +1048,21 @@ test("owner Workspace reviews a complete Sequence and rejects stale sibling evid
             answers[0]._meta.sequenceDecision.documents.map((doc) => doc.planId),
             documents.map((doc) => doc.planId),
         );
-        assertEquals((await loadPlan(root, "sequence"))?.attrs.status, "draft", "the workflow owns the grouped commit");
+        assertEquals((await loadPlan(root, "sequence"))?.attrs.status, "ready_for_work");
+        const laterDocuments = await prepareSequenceReviewPresentation(root, "sequence");
+        const laterVersion = await prepareSequenceReviewVersion(root, "sequence", laterDocuments, "sequence-session");
         service.operations.set("sequence-review", {
             ...service.operations.get("sequence-review"),
-            planReviewVersion,
+            planReviewVersion: laterVersion,
             liveInteraction: {
                 interactionId: "sequence-chat",
                 request: {
                     type: "plan_review",
-                    planReview: { planId: documents[0].planId, planName: "sequence", sequenceDocuments: documents },
+                    planReview: {
+                        planId: laterDocuments[0].planId,
+                        planName: "sequence",
+                        sequenceDocuments: laterDocuments,
+                    },
                 },
             },
             answer: {
@@ -1074,7 +1080,7 @@ test("owner Workspace reviews a complete Sequence and rejects stale sibling evid
                 approved: false,
                 feedback: "Clarify the group.",
                 conversationTurn: true,
-                documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
+                documents: laterDocuments.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
             },
         });
         assertEquals(answers[1]._meta.conversationTurn, true);

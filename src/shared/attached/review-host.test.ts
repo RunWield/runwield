@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { mkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { NO_OPEN_BROWSER_PORT } from "../browser-port.ts";
 import { ensureReviewHosted, stopHostedAttachedReviews } from "./review-host.ts";
@@ -17,6 +18,7 @@ import {
     triageReportInput,
     planWrittenInput,
     runOperation,
+    spawnAttachedCli,
     submitReview,
     withProject,
 } from "./attached-test-fixture.ts";
@@ -148,6 +150,14 @@ test("the production decision route acknowledges only a committed Attached outco
             assertEquals(approved.status, 200);
             await approved.text();
             assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "ready_for_work");
+            const committed = await loadAttachedWorkflowRecord(locateAttachedWorkflows(root), workflow.workflowId);
+            assert(committed.status === "found");
+            assertEquals(committed.record.review?.outcome, { kind: "approved", approvalAction: "run" });
+            await stopHostedAttachedReviews();
+            const resumed = await spawnAttachedCli("status", root, { workflowId: workflow.workflowId });
+            assert(resumed.result.ok);
+            assertEquals(resumed.result.workflow.nextAction.kind, "plan_ready");
+            assertEquals(await listEntries(root), []);
         } finally {
             await stopHostedAttachedReviews();
         }

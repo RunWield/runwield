@@ -1,7 +1,17 @@
 import { join } from "node:path";
+import type { FileEntry } from "@earendil-works/pi-coding-agent";
+import { Buffer } from "node:buffer";
+import type { ImageAttachment } from "@runwield/session-runtime/events";
 import { RUNWIELD_SOURCE_ROOT } from "../../../runtime-root.ts";
 import {
     MAX_SESSION_BYTES,
+    MAX_SESSION_SNAPSHOT_BYTES,
+    MAX_PLAN_REVIEW_IMAGE_BASE64,
+    MAX_PLAN_REVIEW_IMAGE_PART,
+    type RemotePlanReviewAppend,
+    type RemotePlanReviewAttachmentQuery,
+    type RemotePlanReviewImageBlock,
+    type RemotePlanReviewImagePart,
     type RemoteSessionConnection,
     type RemoteSessionRequest,
     type RemoteSessionResponse,
@@ -19,6 +29,10 @@ export class RemoteSessionSaveBridge {
     #abort = new AbortController();
     #worker: Worker;
     #savedContents: string | null = null;
+    #reviewAttachments = new Map<
+        string,
+        { reference: RemotePlanReviewAttachmentQuery; digest: string; mimeType: string }
+    >();
 
     constructor(connection: RemoteSessionConnection) {
         const url = new URL(connection.baseUrl);
@@ -100,7 +114,82 @@ export class RemoteSessionSaveBridge {
         };
     }
 
-    request(kind: RemoteSessionRequest["kind"], contents = ""): RemoteSessionResponse {
+    readPlanReviewAttachment(reference: RemotePlanReviewAttachmentQuery): ImageAttachment {
+        const { contents } = this.request("plan-review-attachment-read", JSON.stringify(reference));
+        const image: ImageAttachment = JSON.parse(contents);
+        if (
+            !image ||
+            Object.keys(image).sort().join(",") !== "base64,mimeType" ||
+            typeof image.base64 !== "string" ||
+            image.base64.length > MAX_PLAN_REVIEW_IMAGE_BASE64 ||
+            typeof image.mimeType !== "string"
+        )
+            return this.fail(new Error("Invalid laptop Plan review attachment"));
+        this.#reviewAttachments.set(reference.ref, {
+            reference,
+            digest: sessionDigest(Buffer.from(image.base64, "base64")),
+            mimeType: image.mimeType,
+        });
+        return image;
+    }
+
+    /** Keep oversized approved image bytes out of ordinary Session append requests. */
+    append(entry: FileEntry) {
+        const contents = `${JSON.stringify(entry)}\n`;
+        if (
+            Buffer.byteLength(contents) <= MAX_SESSION_BYTES ||
+            entry.type !== "message" ||
+            entry.message.role !== "user"
+        )
+            return this.request("append", contents);
+        const skeleton = structuredClone(entry);
+        if (skeleton.message.role !== "user" || !Array.isArray(skeleton.message.content))
+            return this.request("append", contents);
+        const images = skeleton.message.content.flatMap((block, index) =>
+            block.type === "image" ? [{ index, block }] : [],
+        );
+        const candidates = [...this.#reviewAttachments.values()];
+        if (!images.length || images.length > candidates.length) return this.request("append", contents);
+        const available = new Set(candidates);
+        const assignments = images.map(({ index, block }) => {
+            const digest = sessionDigest(Buffer.from(block.data, "base64"));
+            const exact = candidates.find(
+                (candidate) =>
+                    available.has(candidate) && candidate.digest === digest && candidate.mimeType === block.mimeType,
+            );
+            if (exact) available.delete(exact);
+            return { index, block, exact };
+        });
+        const blocks: RemotePlanReviewImageBlock[] = [];
+        const normalized: { reference: RemotePlanReviewImageBlock; data: string }[] = [];
+        for (const { index, block, exact } of assignments) {
+            const source = exact ?? available.values().next().value;
+            if (!source || block.data.length > MAX_PLAN_REVIEW_IMAGE_BASE64)
+                return this.fail(new Error("Approved Session image exceeds its append limit"));
+            available.delete(source);
+            const reference = { ...source.reference, index };
+            blocks.push(reference);
+            if (!exact) normalized.push({ reference, data: block.data });
+            block.data = "";
+        }
+        const request: RemotePlanReviewAppend = { entry: skeleton, blocks, digest: sessionDigest(contents) };
+        const payload = JSON.stringify(request);
+        if (Buffer.byteLength(payload) > MAX_SESSION_BYTES || Buffer.byteLength(contents) > MAX_SESSION_SNAPSHOT_BYTES)
+            return this.fail(new Error("Approved Session image entry exceeds its append limit"));
+        for (const { reference, data } of normalized) {
+            for (let offset = 0; offset < data.length; offset += MAX_PLAN_REVIEW_IMAGE_PART) {
+                const part: RemotePlanReviewImagePart = {
+                    ...reference,
+                    offset,
+                    data: data.slice(offset, offset + MAX_PLAN_REVIEW_IMAGE_PART),
+                };
+                this.request("plan-review-image-part", JSON.stringify(part));
+            }
+        }
+        return this.request("plan-review-append", payload, contents);
+    }
+
+    request(kind: RemoteSessionRequest["kind"], contents = "", expandedAppend?: string): RemoteSessionResponse {
         this.assertHealthy();
         const input: RemoteSessionRequest = {
             operation: this.#connection.operation,
@@ -110,16 +199,18 @@ export class RemoteSessionSaveBridge {
         };
         try {
             validateSessionRequest(input);
-            // Attachment reads carry at most MAX_SESSION_BYTES raw bytes, expanded to base64 plus envelope.
+            // Attachment reads expand the applicable raw-byte limit to base64 plus the response envelope.
             const capacity =
                 kind === "hydrate" ||
                 kind === "inspect" ||
                 kind === "records" ||
                 kind === "plan-sessions" ||
                 kind === "rollover"
-                    ? MAX_SESSION_BYTES * 6 + 4096
-                    : kind === "attachment-read"
-                      ? Math.ceil(MAX_SESSION_BYTES / 3) * 4 + 4096
+                    ? MAX_SESSION_SNAPSHOT_BYTES
+                    : kind === "attachment-read" || kind === "plan-review-attachment-read"
+                      ? (kind === "attachment-read"
+                            ? Math.ceil(MAX_SESSION_BYTES / 3) * 4
+                            : MAX_PLAN_REVIEW_IMAGE_BASE64) + 4096
                       : ["attachment", "artifact", "plan-association", "plan-review"].includes(kind)
                         ? new TextEncoder().encode(contents).length * 6 + 4096
                         : 4096;
@@ -158,8 +249,8 @@ export class RemoteSessionSaveBridge {
             const intended =
                 kind === "hydrate" || kind === "inspect"
                     ? response.contents
-                    : kind === "append"
-                      ? (this.#savedContents ?? "") + contents
+                    : kind === "append" || kind === "plan-review-append"
+                      ? (this.#savedContents ?? "") + (expandedAppend ?? contents)
                       : kind === "rewrite"
                         ? contents
                         : this.#savedContents;

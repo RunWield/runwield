@@ -22,7 +22,9 @@ for (const scenario of [
             ? "Workspace accepts an old review tab after controller bookkeeping and a reload"
             : scenario === "legacy meaningful"
               ? "Workspace requires a refresh after the Plan shown in an old review tab changes"
-              : `Workspace retries the ${scenario} review answer after the live Session ends`,
+              : scenario === "uncommitted sequence"
+                ? "Workspace leaves the Sequence open when an older Session peer cannot save approvals"
+                : `Workspace retries the ${scenario} review answer after the simulated Session peer disconnects`,
         async () => {
             await withProcessGlobalTestLock(async () => {
                 const legacy = scenario === "legacy bookkeeping" || scenario === "legacy meaningful";
@@ -67,7 +69,7 @@ for (const scenario of [
                             }
                             const { binding, command }: ProjectStoreRequest = await request.clone().json();
                             requests.push(command.kind);
-                            if (!loseReviewReply && command.kind === "lookup-review-decision" && rejectFirstLookup) {
+                            if (!loseReviewReply && command.kind === "resume-review-decision" && rejectFirstLookup) {
                                 rejectFirstLookup = false;
                                 return new Response(null, { status: 503 });
                             }
@@ -172,16 +174,17 @@ for (const scenario of [
                             "uncommitted sequence": [],
                         }[scenario],
                     );
-                    assert.equal(
-                        outgoing.filter((kind) => kind === "lookup-review-decision").length,
-                        scenario === "uncommitted sequence" ? 1 : 0,
-                    );
-                    assert.equal(reconnected.filter((kind) => kind === "lookup-review-decision").length, 2);
-                    assert(
-                        reconnected.every((kind) =>
-                            ["/project-store/inspect", "lookup-review-decision", "resolve-plan"].includes(kind),
-                        ),
-                    );
+                    assert.equal(outgoing.filter((kind) => kind === "lookup-review-decision").length, 0);
+                    if (scenario === "uncommitted sequence") {
+                        assert.deepEqual(reconnected, []);
+                    } else {
+                        assert.equal(reconnected.filter((kind) => kind === "resume-review-decision").length, 2);
+                        assert(
+                            reconnected.every((kind) =>
+                                ["/project-store/inspect", "resume-review-decision", "resolve-plan"].includes(kind),
+                            ),
+                        );
+                    }
                 } finally {
                     first.stop(true);
                     second.stop(true);

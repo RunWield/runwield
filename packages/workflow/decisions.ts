@@ -39,6 +39,7 @@ export interface WorkflowDecisionPayload {
     planName?: string;
     triageMeta?: Partial<PlanFrontMatter>;
     approval?: PlanWrittenEventPayload["approval"];
+    decompositionApproval?: PlanWrittenEventPayload["decompositionApproval"];
     reviewFeedback?: string;
     reviewImages?: PlanWrittenEventPayload["images"];
     agentName?: string;
@@ -123,6 +124,7 @@ export function decidePostPlanning(
         };
         if (planOutcome.feedback) payload.reviewFeedback = planOutcome.feedback;
         if (planOutcome.images?.length) payload.reviewImages = planOutcome.images;
+        if (planOutcome.decompositionApproval) payload.decompositionApproval = planOutcome.decompositionApproval;
         return decision("start_slicer", payload);
     }
 

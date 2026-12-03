@@ -69,6 +69,7 @@ import { CollaborationStyles, resolveExecutionOwner } from "./execution-collabor
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
+import { finishAcceptedRetainedExecutionStart, retainedApprovalControllerEvidence } from "../../plan-store/index.ts";
 
 export function normalizeExecutionTargetBranch(value) {
     if (typeof value !== "string") return undefined;
@@ -301,6 +302,8 @@ export interface ExecutionStartOptions {
     planName: string;
     expectedPlanId?: string;
     expectedRevision?: string;
+    expectedControllerEvidence?: string;
+    reviewOperationId?: string;
     triageMeta?: Partial<import("@runwield/plans").PlanFrontMatter>;
     currentStatus?: import("@runwield/plans/lifecycle").PlanStatus;
     cwd?: string;
@@ -338,6 +341,8 @@ async function startActiveExecutionWorkflowInScope({
     planName,
     expectedPlanId,
     expectedRevision: reviewedRevision,
+    expectedControllerEvidence,
+    reviewOperationId,
     triageMeta = {},
     currentStatus,
     hostedSession,
@@ -412,9 +417,18 @@ async function startActiveExecutionWorkflowInScope({
     const stablePlanId = "planId" in planIdentity ? planIdentity.planId : planIdentity.id;
     const effectiveTriageMeta = { ...triageMeta, planId: stablePlanId };
     hostedSession?.setWorkflowExecutionContext?.({ planName, triageMeta: effectiveTriageMeta });
-    if (hostedSession?.getManagedOperationCapability?.()) {
-        hostedSession?.recordPlanAssociation?.({ planId: stablePlanId, planName, purpose: "execution" });
-    }
+    const recordExecutionAssociation = (reviewAttemptId?: string) => {
+        if (hostedSession?.getManagedOperationCapability?.()) {
+            hostedSession.recordPlanAssociation({
+                planId: stablePlanId,
+                planName,
+                purpose: "execution",
+                reviewOperationId,
+                reviewAttemptId,
+            });
+        }
+    };
+    if (!reviewOperationId) recordExecutionAssociation();
     let executionAgent = resolveExecutionOwner(effectiveTriageMeta);
     const collaborationState = {
         collaborationStyle,
@@ -430,13 +444,54 @@ async function startActiveExecutionWorkflowInScope({
             );
         }
         emitPreparingInPlaceExecution(hostedSession);
+        const suggestedAttemptId = triageMeta.worktreeId || reviewOperationId;
+        if (reviewOperationId) recordExecutionAssociation(suggestedAttemptId);
         const attemptId = await reservePlanExecution(planName, {
-            suggestedAttemptId: triageMeta.worktreeId,
+            suggestedAttemptId,
             executionMode: "non_git_in_place",
             expectedRevision,
         });
+        if (reviewOperationId && attemptId !== suggestedAttemptId)
+            throw new Error("A different attempt already owns this Plan.");
         const canonicalPlan = await planDocumentsForCheckout(projectRoot).load(planName);
         if (!canonicalPlan) throw new Error(`Plan not found: ${planName}`);
+        if (reviewOperationId && !hasCanonicalPlanAccess()) {
+            if (!expectedRevision) throw new Error("In-place execution requires its approved Plan revision.");
+            if (canonicalPlan.attrs.status === "ready_for_work") emitUpdatingPlanStatusToInProgress(hostedSession);
+            await finishAcceptedRetainedExecutionStart({
+                cwd: projectRoot,
+                planName,
+                planId: stablePlanId,
+                expectedRevision,
+                expectedControllerEvidence,
+                reviewOperationId,
+                attemptId,
+            });
+            const activeWorkflow = {
+                planName,
+                triageMeta: effectiveTriageMeta,
+                executionAgent,
+                executionStarted: true,
+                executionAttemptStartedAtMs: now(),
+                ...collaborationState,
+                projectRoot,
+                executionCwd: projectRoot,
+                executionMode: "non_git_in_place" as const,
+                nonGitInPlace: true,
+            };
+            await recordWorkflowMetricFn(
+                {
+                    category: "execution",
+                    event: "non_git_in_place_execution_started",
+                    planName,
+                    details: { gitState: gitProbe.state },
+                },
+                projectRoot,
+            );
+            await completeExecutionSetup(activeWorkflow.executionCwd);
+            hostedSession?.setActiveExecutionWorkflow(activeWorkflow);
+            return activeWorkflow;
+        }
         await healSettledTransitionRecords(projectRoot, { planName, evidenceProjectRoot: projectRoot });
         const needsExecutionStartedEvent = canonicalPlan.attrs.status !== "in_progress";
         const transition = await runExecutionPreparationTransition({
@@ -447,6 +502,13 @@ async function startActiveExecutionWorkflowInScope({
             expectedRevision: canonicalPlan?.revision,
             expectedPlanEvent: needsExecutionStartedEvent,
             prepare: async ({ beforePlan, markEffect }) => {
+                if (
+                    expectedControllerEvidence &&
+                    (!beforePlan || retainedApprovalControllerEvidence(beforePlan.attrs) !== expectedControllerEvidence)
+                )
+                    throw new Error(
+                        "Plan controller changed after approval. Open the saved Plan before starting execution.",
+                    );
                 if (
                     expectedRevision &&
                     !hasCanonicalPlanAccess() &&
@@ -593,9 +655,7 @@ async function startActiveExecutionWorkflowInScope({
         Object.assign(effectiveTriageMeta, preflightCanonicalPlanSource.attrs, { planId: stablePlanId });
         executionAgent = resolveExecutionOwner(effectiveTriageMeta);
         hostedSession?.setWorkflowExecutionContext?.({ planName, triageMeta: effectiveTriageMeta });
-        if (hostedSession?.getManagedOperationCapability?.()) {
-            hostedSession?.recordPlanAssociation?.({ planId: stablePlanId, planName, purpose: "execution" });
-        }
+        if (!reviewOperationId) recordExecutionAssociation();
     }
     targetBranch = normalizeExecutionTargetBranch(preflightCanonicalPlanSource.attrs.targetBranch);
     const standalone = isStandalonePlannedChange(preflightCanonicalPlanSource.attrs);
@@ -613,11 +673,15 @@ async function startActiveExecutionWorkflowInScope({
         : adoptPlanBranch
           ? defaultPlanBranchName(planName)
           : deliveryBranch || (await resolveCurrentBranch(projectRoot));
+    const suggestedAttemptId = reusable?.id || triageMeta.worktreeId || reviewOperationId;
+    if (reviewOperationId) recordExecutionAssociation(suggestedAttemptId);
     const attemptId = await reservePlanExecution(planName, {
         targetBranch: resolvedTargetBranch,
-        suggestedAttemptId: reusable?.id || triageMeta.worktreeId,
+        suggestedAttemptId,
         expectedRevision,
     });
+    if (reviewOperationId && attemptId !== suggestedAttemptId)
+        throw new Error("A different attempt already owns this Plan.");
     const worktrees = await openHostCheckoutWorktrees(projectRoot);
     const attempt = worktrees.forAttempt(attemptId);
     const worktreePlanId = requireWorktreePlanId(stablePlanId);
@@ -667,6 +731,13 @@ async function startActiveExecutionWorkflowInScope({
         expectedPlanEvent: needsExecutionStartedEvent,
         resumeInterrupted: sourceLocation.resumeInterruptedPreparation === true,
         prepare: async ({ beforePlan, markEffect, registerRollback }) => {
+            if (
+                expectedControllerEvidence &&
+                (!beforePlan || retainedApprovalControllerEvidence(beforePlan.attrs) !== expectedControllerEvidence)
+            )
+                throw new Error(
+                    "Plan controller changed after approval. Open the saved Plan before starting execution.",
+                );
             let canonicalPlanSource = await loadCanonicalPlanSource(planAuthorityRoot, planName);
             if (canonicalPlanSource.kind !== "loaded") {
                 throw new Error(

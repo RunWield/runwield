@@ -256,7 +256,7 @@ function installSessionPersistence(sessionManager: SessionManager, bridge?: Remo
     function persist(entry: SessionEntry) {
         if (bridge) {
             bridge.assertHealthy();
-            bridge.request("append", `${JSON.stringify(entry)}\n`);
+            bridge.append(entry);
             return;
         }
         const transcriptPath = sessionManager.getSessionFile?.();

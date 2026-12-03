@@ -8,6 +8,8 @@ import {
     prepareSequenceReviewVersion,
 } from "../../plan-store/index.ts";
 import { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";
+import { recoverAcceptedPlanReview } from "../../plan-store/index.ts";
+import { finishAcceptedIndividualPlanReadiness } from "../../shared/workflow/accepted-plan-review.ts";
 /**
  * @module cmd/load-plan/plan-review-flow
  * Direct Plan Review handling for Plans loaded from disk.
@@ -224,7 +226,10 @@ export async function reviewLoadedPlanDirectly({
             return { keepPlanAgentActive: true, reviewUnanswered: true };
         }
         const response = recovered.response;
-        if (!response.sequenceDecision) {
+        const submission = response.committedPlanReview;
+        const committed = submission && (await recoverAcceptedPlanReview(documentRoot, submission, plan.planName));
+        if (submission && !committed) throw new Error("The accepted Sequence review is unavailable.");
+        if (!response.sequenceDecision && !committed) {
             uiAPI.appendSystemMessage(
                 "The review response omitted the Sequence decisions. Reopen the complete review.",
                 true,
@@ -232,12 +237,14 @@ export async function reviewLoadedPlanDirectly({
             );
             return { keepPlanAgentActive: true };
         }
-        const applied = await applySequencePlanReviewForWorkflow(
-            documentRoot,
-            displayedVersion,
-            response.sequenceDecision,
-            response.documentRevision,
-        );
+        const applied =
+            committed ??
+            (await applySequencePlanReviewForWorkflow(
+                documentRoot,
+                displayedVersion,
+                response.sequenceDecision!,
+                response.documentRevision,
+            ));
         if (applied.cancellationReason) {
             uiAPI.appendSystemMessage(applied.feedback || "Reopen the complete Sequence review.", true, "RunWield");
             return { keepPlanAgentActive: true };
@@ -308,7 +315,10 @@ export async function reviewLoadedPlanDirectly({
             uiAPI,
         });
         if (!confirmed) return { keepPlanAgentActive: false };
-        const approvalEvidence = await readApprovedExecutionEvidence(documentRoot, sequence.planName, approval);
+        const approvalEvidence = await readApprovedExecutionEvidence(documentRoot, sequence.planName, {
+            ...approval,
+            ...(submission && { reviewOperationId: submission.operationId }),
+        });
         if (!approvalEvidence) {
             uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
             return { keepPlanAgentActive: true };
@@ -384,7 +394,10 @@ export async function reviewLoadedPlanDirectly({
         return { keepPlanAgentActive: true, reviewUnanswered: true };
     }
 
-    const reviewResult = recoverableReview.response;
+    const submission = recoverableReview.response.committedPlanReview;
+    const committed = submission && (await recoverAcceptedPlanReview(projectRoot, submission, plan.planName));
+    if (submission && !committed) throw new Error("The accepted Plan review is unavailable.");
+    const reviewResult = { ...recoverableReview.response, ...committed };
 
     if (reviewResult.remoteReview) {
         uiAPI.appendSystemMessage(
@@ -437,7 +450,18 @@ export async function reviewLoadedPlanDirectly({
                 ...plan,
                 revision: reviewResult.revision || plan.revision,
             });
-            await applyObservedPlanEvent(projectRoot, observed, "epic_readiness_passed");
+            const ready =
+                submission && committed
+                    ? (
+                          await finishAcceptedIndividualPlanReadiness(
+                              projectRoot,
+                              plan.planName,
+                              committed,
+                              submission.operationId,
+                          )
+                      )?.evidence
+                    : undefined;
+            if (!ready) await applyObservedPlanEvent(projectRoot, observed, "epic_readiness_passed");
             plan.attrs.status = "ready_for_decomposition";
             uiAPI.appendSystemMessage(
                 `PROJECT Epic ready for decomposition or child plan selection: ${plan.planName}`,
@@ -450,6 +474,13 @@ export async function reviewLoadedPlanDirectly({
                     triageMeta: plan.attrs,
                     reviewFeedback: reviewResult.feedback,
                     reviewImages: reviewResult.images,
+                    ...(ready && {
+                        decompositionApproval: {
+                            planId: ready.planId,
+                            revision: ready.revision,
+                            ...(submission && { review: { submission, planningAgentName: agentName } }),
+                        },
+                    }),
                 });
             } else {
                 uiAPI.appendSystemMessage(
@@ -464,7 +495,20 @@ export async function reviewLoadedPlanDirectly({
         }
 
         if (reviewResult.revision) plan.revision = reviewResult.revision;
-        const ready = await prepareApprovedPlanForWork(projectRoot, plan, uiAPI);
+        const prepared =
+            submission && committed
+                ? await finishAcceptedIndividualPlanReadiness(
+                      projectRoot,
+                      plan.planName,
+                      committed,
+                      submission.operationId,
+                  )
+                : undefined;
+        if (prepared) {
+            plan.revision = prepared.evidence.revision;
+            plan.attrs.status = "ready_for_work";
+        }
+        const ready = prepared || (await prepareApprovedPlanForWork(projectRoot, plan, uiAPI));
         if (!ready) {
             return { keepPlanAgentActive: true };
         }
@@ -481,7 +525,12 @@ export async function reviewLoadedPlanDirectly({
             const approvalEvidence =
                 planId &&
                 plan.revision &&
-                (await readApprovedExecutionEvidence(projectRoot, plan.planName, { planId, revision: plan.revision }));
+                (await readApprovedExecutionEvidence(projectRoot, plan.planName, {
+                    planId,
+                    revision: plan.revision,
+                    ...(submission && { reviewOperationId: submission.operationId }),
+                    controllerEvidence: prepared?.controllerEvidence,
+                }));
             if (!approvalEvidence) {
                 uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
                 return { keepPlanAgentActive: true };

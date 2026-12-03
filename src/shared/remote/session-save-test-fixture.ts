@@ -108,8 +108,8 @@ export function customEntry(id = "effect-1", parentId: string | null = null): st
     )} \n`;
 }
 
-export async function makeControlFixture() {
-    const fixture = await makeSessionFixture();
+export async function makeControlFixture(options: SessionFixtureOptions = {}) {
+    const fixture = await makeSessionFixture(options);
     const identity = { buildId: "a".repeat(64), protocol: 1 };
     const control = startRemoteControlService(identity);
     control.registerSessionOperation(fixture.owner.operation);

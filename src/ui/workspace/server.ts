@@ -1717,14 +1717,16 @@ export function startWorkspaceServer(options: StartWorkspaceServerOptions) {
         }),
     );
     if (options.mode !== "owner") return server;
-    const finished = server.finished.finally(() => (app as ReturnType<typeof createOwnerWorkspaceApp>).close());
+    const owner = app as ReturnType<typeof createOwnerWorkspaceApp>;
+    owner.sessionContinuation.recoverPendingWorkspacePlanReviews();
+    const finished = server.finished.finally(() => owner.close());
     return new Proxy(server, {
         get(target, property) {
             if (property === "finished") return finished;
             if (property === "shutdown") {
                 return async () => {
                     await target.shutdown();
-                    await (app as ReturnType<typeof createOwnerWorkspaceApp>).close();
+                    await owner.close();
                 };
             }
             const value = Reflect.get(target, property, target);

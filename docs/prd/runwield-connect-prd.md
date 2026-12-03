@@ -517,13 +517,15 @@ the external host. The host continues to own its conversation and model calls.
 
 **Requirement: Preserve the selected Plan approval action.**
 
-Approve & Run authorizes immediate execution after readiness. Approve for Later leaves the Plan `ready_for_work` and
-starts no execution. Claude reports that it is saved; `/wld:implement` starts it later. If recovery finds approval
-without a saved approval action, Claude does not infer permission to run. Shared execution completes readiness when a
-crash left the Plan `approved`. A review decision checks the displayed Plan and its workflow evidence under the Plan lock. A newer Core decision
-supersedes a stale Attached round. A bookkeeping write preserves the open review and its chat. Pending draft review follows the
-[Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle): feedback does not create a separate status. Status reads
-remain read-only, and reopening refreshes the review basis without replacing the pending round.
+Plans checks the displayed Plan and its workflow evidence under the Plan lock. It saves the decision before the
+Attached browser acknowledges it. Normal status recovers that decision after process loss and finishes readiness
+through the shared Workflow. Inspect-only status is read-only.
+
+Approve & Run authorizes immediate execution of the revision that passed readiness. Approve for Later leaves the
+Plan `ready_for_work` until the user invokes `/wld:implement`. An approval with no saved Run action remains saved
+for later. A newer Core decision supersedes a stale Attached round. A bookkeeping write preserves the open review
+and its chat. Reopening refreshes the review basis without replacing the pending round. Pending draft review follows
+the [Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle).
 
 **Acceptance scenarios:**
 
@@ -533,8 +535,12 @@ remain read-only, and reopening refreshes the review basis without replacing the
 
 - **Save for later:** After Approve for Later, status reports `plan_saved`, no execution worktree exists, and
   `/wld:implement` starts the ready Plan. Approve & Run still reports `plan_ready` and continues immediately.
-- **Approval recovery:** After process loss between approval and readiness, status reports saved work without inventing
-  an approval action. Explicit implementation completes readiness and starts execution.
+- **Approval recovery:** Given Plans saved an Attached decision before the process stopped, a fresh host finishes
+  readiness and reports `plan_saved` for Approve for Later or `plan_ready` for Approve & Run. Status creates no
+  execution attempt. After Approve & Run, the host's execution request starts the reviewed revision and replay
+  returns the same attempt. Inspect-only status leaves the pending workflow and Plan unchanged.
+- **Approval from another surface:** Given Core independently approved the Plan, Attached reports `plan_saved`
+  unless it has a saved Run action for that approval.
 - **Concurrent review:** After Core records a newer decision, the older Attached round is rejected without changing
   the Plan or its pending Attached outcome.
 

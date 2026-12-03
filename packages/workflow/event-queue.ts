@@ -6,7 +6,7 @@
  * audit data only.
  */
 
-import type { ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
+import type { PlanWorktreeExpectation, ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
 import type { TriageOutcome } from "@runwield/tools";
 import { isRootOwnedSession, withWorkflowEventSource, workflowEventSource, type OwningSession } from "./event-owner.ts";
 
@@ -24,6 +24,15 @@ export type WorkflowToolEventKind =
 
 export type WorkflowToolEventOwnerKind = "root" | "isolated";
 
+export interface PlanDecompositionApproval {
+    planId: string;
+    revision: string;
+    review?: {
+        submission: import("@runwield/plans/lifecycle").ReviewAnswerReference;
+        planningAgentName: string;
+    };
+}
+
 /** Reports the planning outcome and any review feedback needed to continue. */
 export interface PlanWrittenEventPayload {
     outcome:
@@ -36,7 +45,12 @@ export interface PlanWrittenEventPayload {
         | "repair_required"
         | "no_call";
     planName?: string;
-    approval?: ProjectPlanLifecycleResult;
+    approval?: ProjectPlanLifecycleResult & {
+        reviewOperationId?: string;
+        worktree?: PlanWorktreeExpectation;
+        controllerEvidence?: string;
+    };
+    decompositionApproval?: PlanDecompositionApproval;
     triageMeta?: import("./state.ts").TriageMeta;
     feedback?: string;
     images?: { base64: string; mimeType: string }[];

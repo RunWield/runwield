@@ -16,6 +16,7 @@ import {
     BACKEND_CONTINUATION_REQUEST,
     completeRequestDispatch,
     failRequestDispatch,
+    hasRecordedRequestDispatch,
     INTERRUPTED_CONTINUATION_REQUEST,
     prepareRequestDispatch,
     readRequestAttemptEntries,
@@ -41,6 +42,29 @@ function transcriptText(manager: SessionManager): string {
         .map((block) => block.text || "")
         .join("\n");
 }
+
+test("an interrupted dispatch needs a recorded prompt from its own attempt", () => {
+    const manager = SessionManager.inMemory(getCwd());
+    appendUserMessage(manager, "Earlier Plan review");
+    const beforeHandoff = manager.getLeafId();
+    const handoff = {
+        userRequest: "Decompose the approved Epic",
+        dispatchKind: "interactive",
+        backend: "pi",
+        taskId: "review-operation",
+    } as const;
+    const failed = prepareRequestDispatch(manager, handoff);
+    assertEquals(hasRecordedRequestDispatch(manager, handoff.taskId), false);
+    failRequestDispatch(manager, failed, false);
+    appendUserMessage(manager, "An unrelated later reply");
+    assertEquals(hasRecordedRequestDispatch(manager, handoff.taskId), false);
+
+    prepareRequestDispatch(manager, handoff);
+    appendUserMessage(manager, handoff.userRequest);
+    manager.branch(beforeHandoff!);
+    assertEquals(hasRecordedRequestDispatch(manager, handoff.taskId), true);
+    assertEquals(hasRecordedRequestDispatch(manager, "other-review-operation"), false);
+});
 
 test("Plan backend retry keeps one Plan body and uses a stable request ID", () => {
     const manager = SessionManager.inMemory(getCwd());

@@ -390,6 +390,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     triageMeta,
                     reviewFeedback,
                     reviewImages,
+                    decompositionApproval: planningDecision.payload.decompositionApproval,
                     hostedSession,
                     sessionManager,
                 }),
@@ -405,9 +406,6 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     decisionKind: planningDecision.kind,
                 },
             });
-            if (!slicerResult.ok) {
-                await switchActiveAgent(hostedSession, { agentName });
-            }
             completeWorkflowTransition();
             requestAgentStoppedAttention();
             return { kind: "complete" };

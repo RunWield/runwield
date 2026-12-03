@@ -4,6 +4,7 @@
  */
 
 import type { PlanFrontMatter } from "@runwield/plans";
+import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import type { SessionArtifactKind } from "../../src/shared/session/file-session-store-types.ts";
@@ -193,6 +194,7 @@ export interface RuntimeInteractionResponseMetadata {
     images?: readonly (RuntimeInteractionReviewImage | RuntimeInteractionImageReference)[];
     annotations?: readonly CodeReviewAnnotation[];
     sequenceDecision?: SequenceReviewDecision;
+    committedPlanReview?: ReviewAnswerReference;
     recoveryRequired?: RuntimeInteractionReviewRecovery;
     remoteReview?: boolean;
     reviewerUrl?: string;

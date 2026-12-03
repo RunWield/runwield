@@ -126,6 +126,10 @@ interface PlanFileIssue {
 
 export interface PlanWriteOptions extends ChildPlanWriteOptions {
     collaborationLockBypass?: symbol;
+    retainedReviewExecution?: Pick<
+        NonNullable<PlanFrontMatter["retainedReviewExecution"]>,
+        "reviewOperationId" | "attemptId"
+    >;
     onChildPlanWritten?: (result: SavedChildFeaturePlan) => Promise<void> | void;
 }
 
@@ -1242,23 +1246,41 @@ export async function updateRetainedPlanFrontMatter(
             /** @type {Record<string, unknown>} */ normalizedOverrides[key] =
                 /** @type {Record<string, unknown>} */ normalizedAttrs[key];
         }
-        await writeControllerState(
-            cwd,
-            { planName, planId: result.attrs.planId },
-            pickControllerState({ ...updates, updatedAt: attrs.updatedAt }),
-            {
-                expectedRevision: options.expectedControllerRevision,
-                ...(updates.worktreeId === null ? { recovery: null } : {}),
-            },
-        );
         const changesDocument = Object.keys(stripRuntimeFields(updates)).some((key) => key !== "summary");
         const withFm = planDocumentMarkdown(
             changesDocument ? mergeFrontMatterText(result.markdown, normalizedOverrides) : result.markdown,
         );
-        const revision =
-            withFm === result.markdown
-                ? result.revision
-                : await writePlanMarkdownWithRevision(result.path, withFm, result.revision);
+        const retainedReviewExecution = options.retainedReviewExecution && {
+            ...options.retainedReviewExecution,
+            revision: await getPlanRevisionForText(withFm),
+            controllerRevision: result.controllerRevision + 1,
+        };
+        let revision: string;
+        if (retainedReviewExecution) {
+            const { settleRetainedReviewExecutionWrite } = await import("@runwield/plans/individual-review");
+            revision = await settleRetainedReviewExecutionWrite(cwd, planName, result.revision, {
+                markdown: withFm,
+                controllerState: pickControllerState({
+                    ...updates,
+                    updatedAt: attrs.updatedAt,
+                    retainedReviewExecution,
+                }),
+            });
+        } else {
+            await writeControllerState(
+                cwd,
+                { planName, planId: result.attrs.planId },
+                pickControllerState({ ...updates, updatedAt: attrs.updatedAt }),
+                {
+                    expectedRevision: options.expectedControllerRevision,
+                    ...(updates.worktreeId === null ? { recovery: null } : {}),
+                },
+            );
+            revision =
+                withFm === result.markdown
+                    ? result.revision
+                    : await writePlanMarkdownWithRevision(result.path, withFm, result.revision);
+        }
         const { attrs: committedAttrs } = await prepareControllerMetadata(
             result.path,
             parsePlanFrontMatter(withFm).attrs,
