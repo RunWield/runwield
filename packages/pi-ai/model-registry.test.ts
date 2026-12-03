@@ -1,11 +1,10 @@
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import type { FetchRequest } from "../../src/shared/fetch-request.ts";
+import type { ModelDiscoveryNetworkPort } from "@runwield/pi-ai/models";
 import { test } from "node:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
-import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
 import { join } from "node:path";
 import {
     discoverProviderModel,
@@ -176,7 +175,7 @@ for (const mode of ["default", "explicit-vision", "allowlist"] as const) {
                 refreshOnCreate: false,
             });
             const registry = new RunWieldModelRegistry({ configDir: tempDir, runtime });
-            const fetchFixture: FetchRequest = (input, init) => {
+            const fetchFixture: ModelDiscoveryNetworkPort["fetch"] = (input, init) => {
                 assertEquals(String(input), "https://provider.example/v1/models");
                 assertEquals(new Headers(init?.headers).get("authorization"), "Bearer fixture-key");
                 return Promise.resolve(Response.json({ data: [{ id: "vision-model" }, { id: "text-model" }] }));
