@@ -21,7 +21,7 @@ export function readValidationReviewState(
     };
 }
 
-export function makeValidationCheckpoint(args: {
+interface ValidationCheckpointInput {
     attemptId: string;
     generation: string;
     status: string;
@@ -48,7 +48,9 @@ export function makeValidationCheckpoint(args: {
     publicationRepairs?: number;
     hostRecorder?: ValidationCheckpoint["hostRecorder"];
     candidateIdentity?: string;
-}): ValidationCheckpoint {
+}
+
+export function makeValidationCheckpoint(args: ValidationCheckpointInput): ValidationCheckpoint {
     return {
         version: VALIDATION_CHECKPOINT_VERSION,
         attemptId: args.attemptId,

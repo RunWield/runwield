@@ -20,8 +20,7 @@ import { getHomeDir } from "../../constants.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { getWorkflowMetricsFilePath } from "./metrics.ts";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
-import { createLedger } from "./review-ledger.ts";
+import { makeValidationCheckpoint, createLedger } from "@runwield/workflow/state";
 import { complete, coverage, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 import { type ValidationHostResume } from "@runwield/workflow/host-contract";
 

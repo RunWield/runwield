@@ -1,5 +1,5 @@
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import process from "node:process";
 import { planFixtureJournalDirectory, seedPlan, seedPlanController } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";

@@ -21,7 +21,7 @@ import { createEngineValidationArgs } from "./validation.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { runReviewerRound } from "./validation-semantic.ts";
 import { type ReviewLedger } from "@runwield/plans/controller-state";
-import { createLedger } from "./review-ledger.ts";
+import { createLedger, type TriageMeta } from "@runwield/workflow/state";
 import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import {
     git,
@@ -42,7 +42,6 @@ import { type AssistantMessage, type TextContent, type ToolResultMessage } from 
 import { type SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import { type WorkflowContext } from "@runwield/session-runtime/events";
-import type { TriageMeta } from "@runwield/workflow/state";
 import { type ReviewAdvisoryInput, type ReviewCompleteParams, type ReviewFindingInput } from "@runwield/tools";
 import { type ValidationLoopArgs } from "./validation-types.ts";
 

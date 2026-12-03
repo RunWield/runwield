@@ -1,5 +1,5 @@
 /**
- * @module shared/workflow/validation-scope
+ * @module workflow/validation-scope
  * Whether Workflow Validation applies at all, and what counts as implementation work.
  *
  * These are policy decisions, not review mechanics: they run before any reviewer,
@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { isPlannedChangeClassification } from "@runwield/plans/format";
 import { isRunWieldOwnedRuntimePath } from "@runwield/project-runtime/owned-paths";
-import type { TriageMeta } from "@runwield/workflow/state";
+import type { TriageMeta } from "./state.ts";
 
 /**
  * A Plan document, as opposed to implementation work.

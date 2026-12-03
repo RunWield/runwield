@@ -22,7 +22,7 @@ import {
     planDocumentsForCheckout,
 } from "../../plan-store/index.ts";
 import { normalizeWorkflowPlanName } from "@runwield/session-runtime/transcript";
-import { normalizeLedger, renderOpenItems } from "../../shared/workflow/review-ledger.ts";
+import { normalizeLedger, renderOpenItems } from "@runwield/workflow/state";
 import type { HostedSession } from "@runwield/session-runtime/host";
 
 export interface ReAnchorOptions {

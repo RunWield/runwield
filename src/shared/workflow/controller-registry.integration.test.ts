@@ -29,7 +29,7 @@ import { savePlan } from "../../plan-store.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { addEntry, getWorktreeRegistryPath, pruneEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { loadPlanActionEvidence } from "./plan-actions.ts";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { PLAN_RUNTIME_FIELDS } from "@runwield/plans/controller-state";
 import { controllerRecordPath, prepareControllerView, readControllerRecord } from "@runwield/plans/workflow-controller";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";

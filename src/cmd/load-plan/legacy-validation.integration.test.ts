@@ -22,7 +22,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { findById } from "@runwield/project-runtime/test-fixtures";
 import type { ControllerRecord } from "@runwield/plans/controller-state";
-import { makeValidationCheckpoint } from "../../shared/workflow/validation-checkpoint.ts";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { runLocalCI } from "../../shared/workflow/validation-local-ci.ts";
 import { runWorkflowValidationToStableBoundary } from "../../shared/workflow/validation.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";

@@ -12,11 +12,15 @@ import { dispatchPostTriage } from "../workflow/orchestrator.ts";
 import { systemLocalCIPort } from "../workflow/validation-local-ci.ts";
 import { createGitPort } from "../git-port.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
-import { decidePostExecution, decidePostPlanning, summarizeWorkflowDecision } from "@runwield/workflow/decisions";
+import {
+    decidePostExecution,
+    decidePostPlanning,
+    shouldRunWorkflowValidation,
+    summarizeWorkflowDecision,
+} from "@runwield/workflow/decisions";
 import { recordWorkflowMetric } from "../workflow/metrics.ts";
 import {
     runMechanicalValidation,
-    shouldRunWorkflowValidation,
     SYSTEM_SEMANTIC_REVIEW_PORT,
     type WorkflowValidationResult,
 } from "../workflow/validation.ts";

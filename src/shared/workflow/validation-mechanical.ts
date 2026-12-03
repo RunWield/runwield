@@ -21,7 +21,7 @@ import { clampCycle, emitProgress, emitStatus, repairBlockedReason } from "./val
 import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
 import { ValidationInteractionTypes } from "./validation-ports.ts";
 import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
-import { buildValidationUserMessage } from "@runwield/workflow/decisions";
+import { buildValidationUserMessage, candidateIdentity } from "@runwield/workflow/decisions";
 import {
     decideValidationRecovery,
     readValidationRetryPolicy,
@@ -30,7 +30,6 @@ import {
 } from "./validation-recovery.ts";
 
 import type { CiRunEvidence } from "@runwield/plans/controller-state";
-import { candidateIdentity } from "./validation-scope.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { runValidationCommand, saveValidationCommand } from "./validation-local-ci.ts";
 import { ValidationHostShutdown } from "@runwield/workflow/host-contract";

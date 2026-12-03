@@ -12,7 +12,7 @@ import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../session/session.ts";
 
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
+import { makeValidationCheckpoint, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import {
     attachRecorder,
     makeUi,
@@ -24,7 +24,6 @@ import {
 } from "./validation-test-helpers.ts";
 
 import type { SemanticReviewPort } from "./validation-session-adapter.ts";
-import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { LocalCIPort } from "./validation-local-ci.ts";
 
 type RepairMessages = Awaited<ReturnType<SemanticReviewPort["runIsolatedAgentSession"]>>;

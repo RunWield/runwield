@@ -1,5 +1,5 @@
 /**
- * @module shared/workflow/review-ledger
+ * @module workflow/review-ledger
  * Mutable Review Issue Ledger for one semantic review attempt.
  *
  * The ledger is what makes review rounds converge instead of rediscovering the
@@ -22,14 +22,11 @@ export function createLedger(): ReviewLedger {
 }
 
 /** Rehydrate a ledger carried across a validation pause, tolerating absent or malformed state. */
-export function normalizeLedger(value: unknown): ReviewLedger {
+export function normalizeLedger(value: ReviewLedger | null | undefined): ReviewLedger {
     if (!value || typeof value !== "object") return createLedger();
-    const candidate = value as { items?: unknown; sequence?: unknown };
-    const items: LedgerItem[] = Array.isArray(candidate.items)
-        ? candidate.items.flatMap((entry): LedgerItem[] => {
-              if (!entry || typeof entry !== "object") return [];
-              const item = entry as Record<string, unknown>;
-              if (typeof item.id !== "string" || !item.id) return [];
+    const items: LedgerItem[] = Array.isArray(value.items)
+        ? value.items.flatMap((item: LedgerItem): LedgerItem[] => {
+              if (!item || typeof item !== "object" || typeof item.id !== "string" || !item.id) return [];
               return [
                   {
                       id: item.id,
@@ -50,9 +47,7 @@ export function normalizeLedger(value: unknown): ReviewLedger {
           })
         : [];
     const sequence =
-        typeof candidate.sequence === "number" && candidate.sequence >= items.length
-            ? candidate.sequence
-            : items.length;
+        typeof value.sequence === "number" && value.sequence >= items.length ? value.sequence : items.length;
     return { items, sequence };
 }
 
@@ -60,12 +55,8 @@ export function openItems(ledger: ReviewLedger): LedgerItem[] {
     return ledger.items.filter((item) => item.resolvedInRound == null);
 }
 
-export function resolvedItems(ledger: ReviewLedger): LedgerItem[] {
+function resolvedItems(ledger: ReviewLedger): LedgerItem[] {
     return ledger.items.filter((item) => item.resolvedInRound != null);
-}
-
-export function hasOpenItems(ledger: ReviewLedger): boolean {
-    return openItems(ledger).length > 0;
 }
 
 /** Accepted repair completion claims every supplied open issue is settled; only review confirms it. */
@@ -99,6 +90,12 @@ export function unaccountedOpenItems(ledger: ReviewLedger, findings: ReviewFindi
         .filter((id) => !mentioned.has(id));
 }
 
+interface RoundFindingsResult {
+    ledger: ReviewLedger;
+    resolvedCount: number;
+    appendedCount: number;
+}
+
 /**
  * Apply one round's Reviewer result to the ledger.
  *
@@ -111,7 +108,7 @@ export function applyRoundFindings(
     ledger: ReviewLedger,
     findings: ReviewFinding[],
     round: number,
-): { ledger: ReviewLedger; resolvedCount: number; appendedCount: number } {
+): RoundFindingsResult {
     const next: ReviewLedger = {
         items: ledger.items.map((item) => ({ ...item })),
         sequence: ledger.sequence,

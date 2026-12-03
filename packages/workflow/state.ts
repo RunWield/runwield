@@ -108,3 +108,15 @@ export {
     type ReviewDiffSize,
     type ReviewDiffSpan,
 } from "./review-inspection.ts";
+
+export {
+    applyRoundFindings,
+    claimReviewFixes,
+    createLedger,
+    normalizeLedger,
+    openItems,
+    renderOpenItems,
+    renderResolvedItems,
+    unaccountedOpenItems,
+} from "./review-ledger.ts";
+export { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";

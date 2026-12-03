@@ -1,5 +1,5 @@
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
-import { makeValidationCheckpoint } from "../../shared/workflow/validation-checkpoint.ts";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,

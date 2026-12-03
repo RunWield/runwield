@@ -1,4 +1,8 @@
-import { validationCheckpointCanResume } from "@runwield/workflow/state";
+import {
+    validationCheckpointCanResume,
+    makeValidationCheckpoint,
+    readValidationReviewState,
+} from "@runwield/workflow/state";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import { mkdtempSync as fsMkdtempSync, rmSync as fsRmSync } from "node:fs";
@@ -20,7 +24,6 @@ import {
     recordAcceptedTaskCompletion,
 } from "@runwield/workflow/completion-outbox";
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
-import { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";
 
 import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
 

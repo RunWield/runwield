@@ -15,7 +15,7 @@ import { workflowEvents } from "@runwield/workflow/events";
 import type { ReviewLedger } from "@runwield/plans/controller-state";
 import type { ReviewInspection } from "@runwield/workflow/state";
 
-import { normalizeReviewOutcome } from "../shared/workflow/review-outcome.ts";
+import { normalizeReviewOutcome } from "@runwield/workflow/decisions";
 
 const definition = toolRegistry.get("review_complete").definition;
 

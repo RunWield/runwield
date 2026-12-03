@@ -1,5 +1,5 @@
 import type { WorkRecordFrontMatter } from "@runwield/plans/work-records";
-import { makeValidationCheckpoint } from "../../workflow/validation-checkpoint.ts";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 export function recordAttrs(overrides: Partial<WorkRecordFrontMatter> = {}): WorkRecordFrontMatter {
     return {
         kind: "work_record",

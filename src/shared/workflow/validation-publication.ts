@@ -53,7 +53,14 @@ import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/proj
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
-import { shouldContinueParentEpicAfterValidation } from "./validation-scope.ts";
+import {
+    shouldContinueParentEpicAfterValidation,
+    buildValidationUserMessage,
+    classifyValidationOperationalError,
+    validationUserMessage,
+    type GitPublicationErrorKind,
+    type ValidationOperationalFailure,
+} from "@runwield/workflow/decisions";
 import type {
     PhaseContext,
     PublicationOutcome,
@@ -77,13 +84,6 @@ import {
 import { recordLifecycleEvent } from "./validation-context.ts";
 import { completeProgressRecord, emitProgress, emitStatus, updateProgressRecord } from "./validation-emit.ts";
 import { pauseForUserAction } from "@runwield/workflow/interactions";
-import {
-    buildValidationUserMessage,
-    classifyValidationOperationalError,
-    validationUserMessage,
-    type GitPublicationErrorKind,
-    type ValidationOperationalFailure,
-} from "@runwield/workflow/decisions";
 import {
     decideValidationRecovery,
     readValidationRetryPolicy,

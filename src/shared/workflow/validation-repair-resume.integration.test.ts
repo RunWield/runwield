@@ -13,7 +13,7 @@ import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { TASK_COMPLETION_CUSTOM_TYPE } from "@runwield/workflow/completion-outbox";
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { type SemanticReviewPort } from "./validation-session-adapter.ts";
 import { continueWorkflowValidation } from "./validation.ts";
 import { runLocalCI } from "./validation-local-ci.ts";
