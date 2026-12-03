@@ -1,4 +1,4 @@
-import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
+import { seedPlan, seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-nocheck: Owner-service result records have implicit types.
@@ -179,7 +179,13 @@ test("ordinary Core browser review rejects a concurrent package edit and reloads
     const abort = new AbortController();
     let completion;
     try {
+        const parent = await create(f.identity, {
+            planId: "plan-parent",
+            name: "parent",
+            definition: { classification: "PROJECT", status: "draft" },
+        });
         const plan = await create(f.identity, {
+            parentPlanId: parent.metadata.planId,
             definition: {
                 classification: "PLANNED_CHANGE",
                 status: "draft",
@@ -203,6 +209,17 @@ test("ordinary Core browser review rejects a concurrent package edit and reloads
         );
         const surface = await ready;
         const original = await readReviewPagePayload(surface.url);
+        const updateController = async (
+            planId: string,
+            planName: string,
+            updates: Parameters<typeof seedPlanController>[2],
+        ) =>
+            withPlanAccess(f.root, (await selectPlanAccess(f.root, planId))!, () =>
+                seedPlanController(f.root, { planName }, updates),
+            );
+        await updateController("plan-one", "one", { updatedAt: "2026-11-01T00:00:00.000Z" });
+        await updateController("plan-parent", "parent", { updatedAt: "2026-11-01T00:00:00.000Z" });
+        equal((await readReviewPagePayload(surface.url)).documentRevision, original.documentRevision);
         const fileUrl = new URL(surface.url);
         fileUrl.pathname = "/api/file-content";
         fileUrl.searchParams.set("path", "../../README.md");
@@ -233,8 +250,15 @@ test("ordinary Core browser review rejects a concurrent package edit and reloads
         const current = await readReviewPagePayload(surface.url);
         assert(current.documentRevision !== original.documentRevision);
         assertStringIncludes(current.linkedFiles?.["validation.md"] || "", "Changed validation");
+        await updateController("plan-parent", "parent", { failureReason: "The parent needs a new review." });
+        equal((await decide(current.documentRevision)).status, 409);
+        const refreshed = await readReviewPagePayload(surface.url);
+        assert(refreshed.documentRevision !== current.documentRevision);
+        await updateController("plan-one", "one", { updatedAt: "2026-11-02T00:00:00.000Z" });
+        equal((await readReviewPagePayload(surface.url)).documentRevision, refreshed.documentRevision);
         equal((await decide(original.documentRevision)).status, 409);
-        equal((await decide(current.documentRevision)).status, 200);
+        equal((await decide(current.documentRevision)).status, 409);
+        equal((await decide(refreshed.documentRevision)).status, 200);
         const result = await completion;
         assert(result.approved, JSON.stringify(result));
     } finally {

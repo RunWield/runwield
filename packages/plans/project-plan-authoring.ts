@@ -36,6 +36,7 @@ import {
     listPlanPackages,
     packageDefinitionStrings,
     packageWorkflowRevision,
+    preservePlanDefinitionOrder,
     readPlanPackage,
     resolvePlanPackageReference,
     withPlanPackageCatalogDiscovery,
@@ -255,6 +256,7 @@ async function saveCanonicalPlan(
                         { previous: documents["validation.md"], next: nextValidation },
                     ],
                 }));
+            const nextDefinition = review ? { ...definition, status: review.definition.status } : definition;
             const write: PlanPackageBatchWrite = {
                 before: current ? { metadata: current.metadata, documents } : null,
                 metadata: {
@@ -269,7 +271,9 @@ async function saveCanonicalPlan(
                     planId,
                     revision: (current?.metadata.revision || 0) + 1,
                     ...review,
-                    definition: review ? { ...definition, status: review.definition.status } : definition,
+                    definition: current
+                        ? preservePlanDefinitionOrder(current.metadata.definition, nextDefinition)
+                        : nextDefinition,
                     parentPlanId,
                     dependencyPlanIds,
                 },

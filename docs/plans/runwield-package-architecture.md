@@ -320,12 +320,21 @@ implementation of review writes, Sequence transactions and their recovery out of
 [Catalog transitions](../../packages/plans/catalog-lifecycle.ts) · [Individual decisions](../../src/plan-store/review.ts) ·
 [Sequence decisions](../../src/plan-store/sequence-review.ts) · [Recovery](../../src/plan-store/transitions.ts)
 
-Review work still open in this pass:
+Plans owns the comparison between the displayed review and the current input. All review surfaces keep the original
+review usable across bookkeeping writes and check the Plan, required documents, family, execution policy and
+workflow evidence when accepting the decision.
+The personal Plan package owner records consecutive bookkeeping generations in
+`.wld/projects/<projectId>/internal/plan-packages/review-continuity/<planId>.json` under the owner's home. The record
+binds its range to the exact committed metadata bytes, so an older managed SSH capture can remain valid without
+rewriting its retained input. If the review predates the continuity record, the owner needs its original generation.
 
-- Managed individual review requires a refresh after any controller revision change. Accepting timestamp-only updates requires the owner to compare captured controller evidence while ignoring the update timestamp.
+Explicit refresh reads the current Plan or regenerates the code diff. Workspace carries the version each tab displayed
+through to the owner. A Sequence version includes the parent and all displayed children.
+
+Remaining review recovery work
+
 - A retained checkout can finish an interrupted review write when the original review is replayed. If the Session loses that review before the write finishes, the Workspace can retrieve only a settled decision.
 - Attached approval and execution readiness have separate committed generations. Recovery between them still depends on the Attached workflow. A Sequence answer forwarded to a Session that dies before committing the decision requires reopening the review.
-- Refresh should read the current Plan text or regenerate the current code diff. Each tab submits against the version it actually displayed. For a Sequence, that version must cover the parent and all displayed children. Workspace needs to carry the displayed revision through to the owner when a review crosses processes.
 
 ## Project-bound Plan Store
 

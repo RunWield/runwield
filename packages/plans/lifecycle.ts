@@ -65,6 +65,7 @@ export interface SequenceReviewPresentation {
     planPath: string;
     plan: string;
     revision: string;
+    reviewRevision?: string;
     frontmatter: PlanFrontMatter;
     executionAgent?: "engineer" | "frontend-engineer";
     collaborationRecommendation?: "autonomous" | "pair";

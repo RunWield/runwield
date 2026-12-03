@@ -579,10 +579,13 @@ export function individualReviewDocumentRevision(
 interface SequenceReviewRevision {
     planId: string;
     revision: string;
+    reviewRevision?: string;
 }
 
 export function sequenceReviewDocumentRevision(documents: readonly SequenceReviewRevision[]): string {
-    return operationDigest(JSON.stringify(documents.map(({ planId, revision }) => [planId, revision])));
+    return operationDigest(
+        JSON.stringify(documents.map(({ planId, revision, reviewRevision }) => [planId, reviewRevision ?? revision])),
+    );
 }
 
 function managedReviewAnswerDigest(binding: ProjectStoreBinding, reference: ReviewAnswerReference): string {

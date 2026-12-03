@@ -20,7 +20,7 @@ import { createOwnerWorkspaceApp } from "../server.ts";
 
 interface ReviewRecoveryInput extends Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> {
     planName: string;
-    scenario: "individual" | "committed sequence" | "uncommitted sequence";
+    scenario: "individual" | "committed sequence" | "uncommitted sequence" | "legacy bookkeeping" | "legacy meaningful";
     reconnectPort: number;
     dbPath: string;
     sessionBaseDir: string;
@@ -39,7 +39,8 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
     const operationId = randomUUID();
     const interactionId = randomUUID();
     const reference = { projectId, runwieldSessionId, operationId, interactionId };
-    const sequence = scenario !== "individual";
+    const legacy = scenario === "legacy bookkeeping" || scenario === "legacy meaningful";
+    const sequence = scenario === "committed sequence" || scenario === "uncommitted sequence";
     const origin = "http://127.0.0.1:8787";
     const store = openOwnerCoordinationStore({ dbPath, sessionBaseDir });
     // Native Workspace stores open before activating the managed execution process.
@@ -71,6 +72,12 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
         const version = serializePlanReviewVersion(displayedVersion);
         const planReview = getPlanReviewOperationReference(displayedVersion);
         assert(version && planReview);
+        if (legacy) {
+            assert(version.source.kind === "individual" && version.source.review.packageInput);
+            delete version.source.review.reviewDocumentRevision;
+            delete version.source.review.packageInput.reviewDocumentsRevision;
+            delete version.source.review.packageInput.reviewWorkflowRevision;
+        }
         const { planId } = planReview;
         const key = createHash("sha256")
             .update(`${getHomeDir()}:${runwieldSessionId}:${operationId}`)
@@ -155,8 +162,11 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
         });
         let releaseActivation = true;
         try {
+            const original = await app.sessionContinuation.liveSession(projectId, runwieldSessionId);
             const live = await app.sessionContinuation.getLivePlanReview({ ...reference, planId });
-            const documentRevision = live?.request.planReview?.documentRevision;
+            const documentRevision = legacy
+                ? original.operation?.liveInteraction?.request.planReview?.documentRevision
+                : live?.request.planReview?.documentRevision;
             assert(documentRevision);
             assert(await staleApp.sessionContinuation.getLivePlanReview({ ...reference, planId }));
             const decision = {
@@ -201,6 +211,34 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
                     runwieldSessionId,
                 });
             assert.equal(receipt(), null);
+            if (legacy) {
+                const effect = await fetch(`http://127.0.0.1:${input.connection.port}/fixture-review-update`);
+                assert.equal(effect.status, 200, await effect.text());
+                const current = await loadPlan(cwd, planName);
+                assert(current && current.revision !== draft.revision);
+                const refreshed = await staleApp.sessionContinuation.getLivePlanReview({ ...reference, planId });
+                const refreshedRevision = refreshed?.request.planReview?.documentRevision;
+                assert(refreshedRevision && refreshedRevision !== documentRevision);
+                const initial = await post(app, requestId);
+                if (scenario === "legacy meaningful") {
+                    const stale = await initial.text();
+                    assert.equal(initial.status, 409, stale);
+                    assert.match(stale, /Plan documents changed/i);
+                    assert.equal(receipt(), null);
+                    assert.equal((await loadPlan(cwd, planName))?.body, "# Edited while the old tab was open\n");
+                    const currentAnswer = {
+                        ...browserAnswer,
+                        _meta: { ...browserAnswer._meta, documentRevision: refreshedRevision },
+                    };
+                    const refreshedResult = await post(staleApp, randomUUID(), currentAnswer);
+                    assert.equal(refreshedResult.status, 202, await refreshedResult.text());
+                } else {
+                    assert.equal(initial.status, 202, await initial.text());
+                    assert.deepEqual(receipt()?.resultBody?.planReview, { ...planReview, documentRevision });
+                }
+                assert.equal((await loadPlan(cwd, planName))?.attrs.status, "approved");
+                return;
+            }
             const initial = await post(app, requestId);
             if (sessionFailure) throw sessionFailure;
             // Drop the first reply after the handler runs. For individual review the owner reply was also lost.

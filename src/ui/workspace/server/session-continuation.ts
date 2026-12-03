@@ -2322,7 +2322,9 @@ export class WorkspaceSessionContinuationService {
                 if (!recoveredPlanDecision) {
                     if (existing?.status === "failed")
                         throw new Error(existing.errorMessage || "Live Workspace interaction is not available.");
-                    const refreshed = await refreshPlanReviewVersion(root, version).catch((error) => {
+                    const refreshed = await refreshPlanReviewVersion(root, version, {
+                        legacyDocumentRevision: shown ?? planReviewDocumentRevision(version),
+                    }).catch((error) => {
                         if (error instanceof PlanReviewRecoveryRequiredError) return error;
                         if (error instanceof SupersededPlanReviewError) {
                             operation?.answer?.reject(error);

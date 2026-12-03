@@ -1,5 +1,6 @@
 import { currentManagedPlanSelection } from "@runwield/plans/managed-plan-scope";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
+import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
 import { readManagedPlan } from "@runwield/plans/managed-plan-client";
@@ -47,7 +48,16 @@ export async function preparePlanReviewDocument(path: string, expectedRevision?:
         await assertPackageWorkflowInput({ planId: selection.planId }, packageInput);
         const current = await loadPackageWorkflowPlan({ planId: selection.planId });
         if (document.revision !== current.revision) throw new StalePlanWriteError(document.revision, current.revision);
-        return { document, packageInput, access: capturePlanAccess() };
+        const files = projectPlanFiles.forOwner(selection.identity);
+        const [reviewDocumentsRevision, reviewWorkflowRevision] = await Promise.all([
+            files.reviewInputDocumentsRevision(packageInput),
+            files.reviewWorkflowRevision({ planId: selection.planId }, selection),
+        ]);
+        return {
+            document,
+            packageInput: { ...packageInput, reviewDocumentsRevision, reviewWorkflowRevision },
+            access: capturePlanAccess(),
+        };
     });
 }
 

@@ -24,6 +24,8 @@ import { PlanNotFoundError, StalePlanWriteError, type PlanAuthoringInput } from 
 import { projects, type HomeProjectOwner } from "@runwield/projects";
 import { plans } from "@runwield/plans";
 import { isEpicArtifactName, normalizePlanServerUrl } from "@runwield/plans/format";
+import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
+import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import { openPlanStoreForCheckout, requirePlanId } from "./project-plans.ts";
 import { authorCheckoutPlan, projectPlanAuthoring } from "@runwield/plans/project-plan-authoring";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
@@ -82,6 +84,7 @@ import {
     readPlanPackagePublication,
     withPlanPackageCatalogDiscovery,
     withPlanPackageCatalogRead,
+    type LoadedPlanPackage,
 } from "@runwield/plans/package-storage";
 import { withLocalPlanWorkflow, readLocalHomeStore } from "./access.ts";
 import { packageWorkflowLocks, selectedPackage } from "./workflows.ts";
@@ -124,11 +127,12 @@ function reviewAnswerReceipt(
     const documentRevision =
         command.kind === "sequence-decision"
             ? sequenceReviewDocumentRevision(command.documents)
-            : individualReviewDocumentRevision(
+            : (command.reviewDocumentRevision ??
+              individualReviewDocumentRevision(
                   command.expectedRevision,
                   command.controllerRevision ?? undefined,
                   command.sourceWorktree,
-              );
+              ));
     return {
         binding,
         reference: {
@@ -196,6 +200,48 @@ export class PreparedProjectStore {
             throw new Error("Project store authority changed.");
         return owner.identity;
     }
+    private async reviewWorktree(plan: LoadedPlanPackage): Promise<PlanWorktreeExpectation> {
+        const { name, planId, workflow } = plan.metadata;
+        const readEntry = async () => {
+            if (!this.homeOwner) {
+                const evidence = await readPlanActionWorktreeEvidence(this.cwd, planId);
+                if (evidence.kind === "ok") return evidence.live;
+                throw new ProjectStorePreconditionError(evidence.message);
+            }
+            const attempt = workflow?.attempt;
+            if (!attempt) return null;
+            if (!this.launch) throw new ProjectStorePreconditionError("Review execution evidence is unavailable.");
+            const { proveManagedExecutionRecovery } = await import("../shared/remote/project-store-launch.ts");
+            const { entry } = await proveManagedExecutionRecovery(
+                this.launch,
+                {
+                    projectId: this.homeOwner.projectId,
+                    repositoryId: this.homeOwner.repositoryId,
+                    personalOwner: this.homeOwner.personalOwner.identity,
+                    planId,
+                    planName: name,
+                    attemptId: attempt.attemptId,
+                    purpose: "active",
+                },
+                this.signal,
+            );
+            return entry;
+        };
+        const entry = await readEntry();
+        if (!entry) return { kind: "none" };
+        if (entry.planId !== planId || !entry.baseBranch || !entry.baseRef || !entry.baseCommit)
+            throw new ProjectStorePreconditionError("Review worktree base evidence is unavailable.");
+        return {
+            kind: "attempt",
+            id: entry.id,
+            planId: entry.planId,
+            status: entry.status,
+            branch: entry.branch,
+            baseBranch: entry.baseBranch,
+            baseRef: entry.baseRef,
+            baseCommit: entry.baseCommit,
+        };
+    }
     async author(input: PlanAuthoringInput): Promise<ProjectStoreDocument> {
         const author = async () => {
             await authorCheckoutPlan(this.cwd, input);
@@ -225,6 +271,34 @@ export class PreparedProjectStore {
         const { retainReviewAnswer, shareAssertion, pushAssertion } = options ?? {};
         const owner = this.owner();
         const directory = planOperationReceiptDirectory(owner);
+        if (command.kind === "check-review-source") {
+            const reviewSourceMatches = await withPlanPackageCatalogRead(owner, async () => {
+                const target = { planId: command.planId };
+                const plans = projectPlanFiles.forOwner(owner);
+                try {
+                    const plan = await plans.select(target, target);
+                    await plans.assertManagedReviewSource(
+                        target,
+                        target,
+                        {
+                            revision: command.expectedRevision,
+                            status: command.sourceStatus,
+                            markdown: command.sourceMarkdown,
+                            controllerRevision: command.controllerRevision,
+                            input: command.input,
+                            sourceWorktree: command.sourceWorktree,
+                            currentWorktree: await this.reviewWorktree(plan),
+                        },
+                        "exact",
+                    );
+                    return true;
+                } catch (error) {
+                    if (error instanceof ProjectStorePreconditionError) return false;
+                    throw error;
+                }
+            });
+            return { binding: this.binding, result: { reviewSourceMatches } };
+        }
         if (command.kind === "lookup-review-decision") {
             const { planId, reviewOperationId, documentRevision, decisionDigest } = command;
             const reviewCommitted = await withPlanPackageCatalogRead(owner, () =>
@@ -972,73 +1046,41 @@ export class PreparedProjectStore {
                             operationDigest(JSON.stringify({ binding: this.binding, command })),
                             command.planId,
                             async () => {
-                                const plan = await selectedPackage({ planId: command.planId });
-                                const name = plan.metadata.name;
-                                const worktree = command.sourceWorktree;
-                                if (worktree && this.homeOwner) {
-                                    const attempt = plan.metadata.workflow?.attempt;
-                                    if (worktree.kind === "none") {
-                                        if (attempt)
-                                            throw new ProjectStorePreconditionError("Review execution changed.");
-                                    } else {
-                                        if (attempt?.attemptId !== worktree.id || !this.launch)
-                                            throw new ProjectStorePreconditionError("Review execution changed.");
-                                        const { proveManagedExecutionRecovery } =
-                                            await import("../shared/remote/project-store-launch.ts");
-                                        const { entry } = await proveManagedExecutionRecovery(
-                                            this.launch,
-                                            {
-                                                projectId: owner.projectId,
-                                                repositoryId: owner.repositoryId,
-                                                personalOwner: owner.personalOwner.identity,
-                                                planId: command.planId,
-                                                planName: name,
-                                                attemptId: attempt.attemptId,
-                                                purpose: "active",
-                                            },
-                                            this.signal,
-                                        );
-                                        if (
-                                            entry.planId !== worktree.planId ||
-                                            entry.status !== worktree.status ||
-                                            entry.branch !== worktree.branch ||
-                                            entry.baseBranch !== worktree.baseBranch ||
-                                            entry.baseRef !== worktree.baseRef ||
-                                            entry.baseCommit !== worktree.baseCommit
-                                        )
-                                            throw new ProjectStorePreconditionError("Review worktree changed.");
-                                    }
-                                }
-                                const document = await loadPlan(this.cwd, name);
-                                if (
-                                    !document ||
-                                    (command.controllerRevision === null &&
-                                        document.revision !== command.expectedRevision)
-                                )
-                                    throw new ProjectStorePreconditionError("Plan changed after review opened.");
+                                const target = { planId: command.planId };
+                                const name = (await selectedPackage(target)).metadata.name;
                                 const { applySharedPlanReviewDecision } = await import("./review.ts");
                                 const reviewed = await withLocalPlanWorkflow(this.cwd, name, () =>
-                                    applySharedPlanReviewDecision({
-                                        cwd: this.cwd,
-                                        planName: name,
-                                        planPath: document.path,
-                                        planWithFrontMatter: command.sourceMarkdown,
-                                        planRevision: command.expectedRevision,
-                                        originalAttrs: { ...document.attrs, status: command.sourceStatus },
-                                        expectedControllerRevision: command.controllerRevision ?? undefined,
-                                        requireExactPlanRevision: command.controllerRevision === null,
-                                        packageInput: command.input,
-                                        decision: command.decision,
-                                        trustedClassification: command.classification,
-                                        trustedWorkKind: command.workKind ?? undefined,
-                                        ...(worktree &&
-                                            !this.homeOwner && {
-                                                reviewEvidence: {
-                                                    planId: command.planId,
-                                                    status: command.sourceStatus,
-                                                    worktree,
-                                                },
-                                            }),
+                                    packageWorkflowLocks([target], async () => {
+                                        const plan = await selectedPackage(target);
+                                        const currentWorktree = await this.reviewWorktree(plan);
+                                        await projectPlanFiles
+                                            .forOwner(owner)
+                                            .assertManagedReviewSource(target, currentPackageSelection()!, {
+                                                revision: command.expectedRevision,
+                                                status: command.sourceStatus,
+                                                markdown: command.sourceMarkdown,
+                                                controllerRevision: command.controllerRevision,
+                                                input: command.input,
+                                                sourceWorktree: command.sourceWorktree,
+                                                currentWorktree,
+                                            });
+                                        const document = await loadPlan(this.cwd, name);
+                                        if (!document)
+                                            throw new ProjectStorePreconditionError("Reviewed Plan is unavailable.");
+                                        return await applySharedPlanReviewDecision({
+                                            cwd: this.cwd,
+                                            planName: name,
+                                            planPath: document.path,
+                                            planWithFrontMatter: command.sourceMarkdown,
+                                            planRevision: command.expectedRevision,
+                                            reviewDocumentRevision: command.reviewDocumentRevision,
+                                            // The locked owner proof above authenticates the captured generation.
+                                            originalAttrs: document.attrs,
+                                            packageInput: command.input,
+                                            decision: command.decision,
+                                            trustedClassification: command.classification,
+                                            trustedWorkKind: command.workKind ?? undefined,
+                                        });
                                     }),
                                 );
                                 if (reviewed.recoveryRequired) throw new Error(reviewed.recoveryRequired.message);
@@ -1208,12 +1250,25 @@ export class PreparedProjectStore {
                     return { presentation };
                 }
                 if (command.kind === "capture-review") {
-                    const { capturePlanReviewInput } = await import("./review-snapshots.ts");
+                    const target = { planId: command.planId };
                     const reviewInput = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                        capturePlanReviewInput(this.cwd, plan.metadata.name, command.expectedRevision),
+                        packageWorkflowLocks([target], async () =>
+                            projectPlanFiles
+                                .forOwner(owner)
+                                .captureManagedReviewInput(target, currentPackageSelection()!, {
+                                    revision: command.expectedRevision,
+                                    worktree: await this.reviewWorktree(await selectedPackage(target)),
+                                }),
+                        ),
                     );
-                    if (!reviewInput) throw new Error("Retained review input is unavailable.");
-                    return { reviewInput };
+                    return {
+                        reviewInput: {
+                            ...reviewInput,
+                            reviewDocumentsRevision: await projectPlanFiles
+                                .forOwner(owner)
+                                .reviewInputDocumentsRevision(reviewInput),
+                        },
+                    };
                 }
                 if (command.kind === "check-publication-owner") {
                     if (command.claim.planId !== command.planId || command.claim.planName !== plan.metadata.name)

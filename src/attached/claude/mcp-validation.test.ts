@@ -1,4 +1,4 @@
-import { saveAttachedReviewChat } from "../../shared/attached/coordinator.ts";
+import { openAttachedReviewRound, saveAttachedReviewChat } from "../../shared/attached/coordinator.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, writeFile as fsWriteFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
@@ -212,12 +212,14 @@ test("MCP status is compact by default and workers fetch complete current instru
         assertEquals(fullPlan.workflow.review?.status, "pending");
 
         assert(plan.review);
+        const opened = await openAttachedReviewRound(fixture.root, plan.workflowId);
+        assert(opened.kind === "opened");
         await saveAttachedReviewChat(
             fixture.root,
             plan.workflowId,
             plan.review.actionId,
             { feedback: "Pending parity question" },
-            plan.review.planRevision,
+            opened.basis.displayedVersion,
         );
         const chatArguments = { workflowId: plan.workflowId, actionId: plan.review.actionId };
         const pendingResponse = await client.callTool({ name: "get_pending_chat", arguments: chatArguments });

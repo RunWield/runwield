@@ -1,17 +1,47 @@
 import { randomUUID } from "node:crypto";
+import { splitYamlFrontMatter } from "@runwield/parsing/front-matter";
 import { isPlanId, type PlanId } from "@runwield/plan-storage-format";
 import type { ProjectId, ProjectIdentity } from "@runwield/projects";
+import { canonicalJson } from "@runwield/resources/canonical-json";
+import { pickControllerState, PLAN_RUNTIME_FIELDS, type WorkflowControllerState } from "./controller-state.ts";
 import type { PlanFrontMatter } from "./document.ts";
 import type { PlanReviewVersion, PlanWorktreeExpectation, SequenceReviewPresentation } from "./lifecycle.ts";
 import type { PackageWorkflowInput } from "./package-storage.ts";
-import { reviewSourceStillMatches } from "./review-markdown.ts";
-import { operationDigest } from "./operation-receipts.ts";
+import { mergeFrontMatterText, parsePlanFrontMatter } from "./format.ts";
+import { reviewFrontMatterEvidence, reviewSourceStillMatches } from "./review-markdown.ts";
+import { operationDigest, operationHash } from "./operation-receipts.ts";
 
 export interface SharedPlanReviewEvidence {
     planId: string;
     runwieldSessionId?: string;
     status: string;
     worktree: PlanWorktreeExpectation;
+}
+
+/** Keep operational evidence that can change what a reviewer is approving. */
+export function reviewControllerEvidence(source: WorkflowControllerState) {
+    const {
+        updatedAt: _updated,
+        collaborationSyncedAt: _synced,
+        validationCheckpoint,
+        ...state
+    } = pickControllerState(source);
+    if (!validationCheckpoint) return state;
+    const {
+        updatedAt: _checkpointUpdated,
+        ownerPid: _pid,
+        ownerHostname: _host,
+        ownerIdentity: _owner,
+        ...checkpoint
+    } = validationCheckpoint;
+    return { ...state, validationCheckpoint: checkpoint };
+}
+
+export function sameReviewControllerEvidence(left: WorkflowControllerState, right: WorkflowControllerState): boolean {
+    return (
+        canonicalJson(JSON.stringify(reviewControllerEvidence(left))) ===
+        canonicalJson(JSON.stringify(reviewControllerEvidence(right)))
+    );
 }
 
 export interface IndividualReviewSource {
@@ -22,6 +52,8 @@ export interface IndividualReviewSource {
     planWithFrontMatter: string;
     planRevision: string;
     expectedControllerRevision?: number;
+    reviewDocumentRevision?: string;
+    retainedTextRevision?: string;
     originalAttrs: PlanFrontMatter;
     trustedClassification?: PlanFrontMatter["classification"];
     trustedWorkKind?: PlanFrontMatter["workKind"];
@@ -29,8 +61,81 @@ export interface IndividualReviewSource {
     reviewEvidence?: SharedPlanReviewEvidence;
 }
 
+/** Keep retained Markdown bytes and historical YAML formatting outside runtime fields. */
+export function retainedReviewTextRevision(markdown: string): string {
+    const overrides: Partial<PlanFrontMatter> = Object.fromEntries(
+        PLAN_RUNTIME_FIELDS.map((field) => [field, undefined]),
+    );
+    return operationHash(splitYamlFrontMatter(markdown) ? mergeFrontMatterText(markdown, overrides) : markdown);
+}
+
+/** Browser freshness is independent of the generation and receipt for the eventual write. */
+export function individualReviewFreshness(source: IndividualReviewSource, packageDocumentsRevision?: string): string {
+    const { packageInput, originalAttrs, planWithFrontMatter, reviewEvidence } = source;
+    return operationDigest(
+        JSON.stringify({
+            definition: packageInput?.definitionHash,
+            documents: packageDocumentsRevision ?? packageInput?.reviewDocumentsRevision,
+            workflow: packageInput?.reviewWorkflowRevision,
+            frontMatter: reviewFrontMatterEvidence(originalAttrs),
+            text: packageInput
+                ? undefined
+                : (source.retainedTextRevision ?? retainedReviewTextRevision(planWithFrontMatter)),
+            classification: source.trustedClassification,
+            workKind: source.trustedWorkKind,
+            controller: reviewControllerEvidence(originalAttrs),
+            status: reviewEvidence?.status,
+            worktree: reviewEvidence?.worktree,
+        }),
+    );
+}
+
 export interface SequenceReviewDocument extends Omit<SequenceReviewPresentation, "body"> {
     packageInput?: PackageWorkflowInput;
+}
+
+export function sequenceReviewBody(plan: string, packaged: boolean): string {
+    return packaged ? plan : parsePlanFrontMatter(plan).body;
+}
+
+/** A browser tab identifies the exact displayed documents and the owner's reviewed workflow state. */
+export function sequenceReviewFreshness(document: SequenceReviewDocument): string {
+    const { packageInput, frontmatter, plan, planName, executionAgent, collaborationRecommendation } = document;
+    return operationDigest(
+        JSON.stringify({
+            planName,
+            executionAgent,
+            collaborationRecommendation,
+            workflow: packageInput?.reviewWorkflowRevision,
+            documents: packageInput?.reviewDocumentsRevision,
+            text: packageInput ? plan : retainedReviewTextRevision(plan),
+            frontMatter: packageInput ? undefined : reviewFrontMatterEvidence(frontmatter),
+            controller: packageInput ? undefined : reviewControllerEvidence(frontmatter),
+        }),
+    );
+}
+
+/** Lifecycle writes may preserve live Markdown formatting while applying a reviewed decision. */
+export function sequenceMemberStillMatches(
+    current: SequenceReviewDocument,
+    displayed: SequenceReviewDocument,
+): boolean {
+    const packaged = Boolean(current.packageInput);
+    const currentWorkflow = current.packageInput?.reviewWorkflowRevision;
+    const displayedWorkflow = displayed.packageInput?.reviewWorkflowRevision;
+    return (
+        current.planId === displayed.planId &&
+        current.planName === displayed.planName &&
+        (currentWorkflow === undefined || displayedWorkflow === undefined || currentWorkflow === displayedWorkflow) &&
+        current.executionAgent === displayed.executionAgent &&
+        current.collaborationRecommendation === displayed.collaborationRecommendation &&
+        sameReviewControllerEvidence(current.frontmatter, displayed.frontmatter) &&
+        reviewSourceStillMatches(
+            { attrs: current.frontmatter, body: sequenceReviewBody(current.plan, packaged) },
+            displayed.frontmatter,
+            sequenceReviewBody(displayed.plan, packaged),
+        )
+    );
 }
 
 export function sequenceReviewMatchesDisplay(
@@ -42,18 +147,12 @@ export function sequenceReviewMatchesDisplay(
         current.length === displayed.length &&
         current.every((doc, index) => {
             const observed = displayed[index];
-            return (
-                doc.planId === observed.planId &&
-                doc.revision === observed.revision &&
-                doc.plan === observed.plan &&
-                doc.executionAgent === observed.executionAgent &&
-                doc.collaborationRecommendation === observed.collaborationRecommendation &&
-                reviewSourceStillMatches(
-                    { attrs: doc.frontmatter, body: doc.plan },
-                    observed.frontmatter,
-                    observed.plan,
-                )
-            );
+            if (!sequenceMemberStillMatches(doc, observed)) return false;
+            if (doc.reviewRevision !== undefined && observed.reviewRevision !== undefined)
+                return doc.reviewRevision === observed.reviewRevision;
+            // Older package displays have no proof for the other required documents.
+            if (doc.packageInput) return doc.revision === observed.revision;
+            return retainedReviewTextRevision(doc.plan) === retainedReviewTextRevision(observed.plan);
         })
     );
 }

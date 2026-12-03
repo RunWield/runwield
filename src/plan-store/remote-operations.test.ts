@@ -517,6 +517,35 @@ test("a managed Sequence lookup confirms only a completed decision for the full 
             ).result,
             { reviewCommitted: false },
         );
+        const { seedPlanController } = await import("../shared/testing/plan-state-fixture.ts");
+        const { withLocalPlanWorkflow } = await import("./index.ts");
+        const child = documents[1];
+        await withLocalPlanWorkflow(fixture.root, child.planName, () =>
+            seedPlanController(fixture.root, { planName: child.planName }, { updatedAt: "2026-12-02T15:00:00Z" }),
+        );
+        const snapshot = await client.execute({ kind: "sequence-snapshot", planId: parent.planId });
+        ok("sequenceDocuments" in snapshot.result);
+        ok(snapshot.result.sequenceDocuments[1].revision !== child.revision);
+        equal(sequenceReviewDocumentRevision(snapshot.result.sequenceDocuments), lookup.documentRevision);
+        for (const member of documents) {
+            ok(member.packageInput);
+            const { inputs, definitionHash } = member.packageInput;
+            deepEqual(
+                (
+                    await client.execute({
+                        kind: "check-review-source",
+                        planId: member.planId,
+                        expectedRevision: member.revision,
+                        sourceStatus: member.frontmatter.status,
+                        sourceMarkdown: member.plan,
+                        controllerRevision: null,
+                        sourceWorktree: { kind: "none" },
+                        input: { inputs, definitionHash },
+                    })
+                ).result,
+                { reviewSourceMatches: true },
+            );
+        }
         await client.execute(command);
         const reconnected = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
         deepEqual((await reconnected.execute(lookup)).result, { reviewCommitted: true });
@@ -576,6 +605,285 @@ test("an ordinary managed review approves its unchanged displayed source", async
     });
 });
 
+test("managed review checks the original retained generation, and can commit after a timestamp update", async () => {
+    const { readPlanPackage, updatePlanPackageMetadata } = await import("@runwield/plans/package-storage");
+    const { seedPlanController } = await import("../shared/testing/plan-state-fixture.ts");
+    const { planReviewDocumentRevision, preparePlanReviewVersion, withLocalPlanWorkflow } = await import("./index.ts");
+    const fixture = await packageFixture();
+    try {
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Reviewed Plan\n" });
+        const before = (await loadPlan(fixture.root, "proposal"))!;
+        const planId = before.attrs.planId!;
+        const client = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
+        const { result } = await client.execute({ kind: "capture-review", planId, expectedRevision: before.revision });
+        ok("reviewInput" in result);
+        ok(result.reviewInput.reviewDocumentsRevision);
+        const decision = { approved: true, approvalAction: "later" } as const;
+        const { displayedVersion } = await preparePlanReviewVersion(fixture.root, "proposal", before.path);
+        const reviewDocumentRevision = planReviewDocumentRevision(displayedVersion);
+        ok(reviewDocumentRevision);
+        await withLocalPlanWorkflow(fixture.root, "proposal", () =>
+            seedPlanController(fixture.root, { planName: "proposal" }, { updatedAt: "2026-11-05T12:00:00Z" }),
+        );
+        const observed = await readPlanPackage(fixture.identity, { planId });
+        ok(observed.kind === "loaded");
+        const { definition, references, revision } = observed.metadata;
+        const { classification, status, ...details } = definition;
+        await updatePlanPackageMetadata(fixture.identity, planId, revision, {
+            references: { ...references, sessionIds: [randomUUID()] },
+            definition: { status, ...details, classification },
+        });
+        const current = (await loadPlan(fixture.root, "proposal"))!;
+        const command = {
+            kind: "review-decision",
+            operationId: randomUUID(),
+            planId,
+            expectedRevision: before.revision,
+            sourceStatus: before.attrs.status,
+            sourceMarkdown: before.markdown,
+            controllerRevision: before.controllerRevision,
+            sourceWorktree: { kind: "none" },
+            input: result.reviewInput,
+            reviewDocumentRevision,
+            decision,
+            classification: "PLANNED_CHANGE",
+            workKind: null,
+        } as const;
+        await rejects(
+            client.execute({ ...command, operationId: randomUUID(), sourceMarkdown: "# Different reviewed text\n" }),
+            /evidence changed/,
+        );
+        await rejects(
+            client.execute({
+                ...command,
+                operationId: randomUUID(),
+                expectedRevision: current.revision,
+                controllerRevision: current.controllerRevision,
+            }),
+            /evidence changed/,
+        );
+        deepEqual(await loadPlan(fixture.root, "proposal"), current);
+        const committed = await client.execute(command);
+        ok("reviewResult" in committed.result && committed.result.reviewResult?.approved);
+        deepEqual(await client.execute(command), committed);
+        deepEqual(
+            (
+                await client.execute({
+                    kind: "lookup-review-decision",
+                    planId,
+                    reviewOperationId: command.operationId,
+                    documentRevision: reviewDocumentRevision,
+                    decisionDigest: planReviewAnswerDigest(decision),
+                })
+            ).result,
+            { reviewCommitted: true },
+        );
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("old managed captures accept only owner-proven bookkeeping generations", async () => {
+    const { capturePlanReviewInput } = await import("../shared/testing/plan-query-fixture.ts");
+    const { withLocalPlanWorkflow } = await import("./index.ts");
+    const { seedPlanController } = await import("../shared/testing/plan-state-fixture.ts");
+    const fixture = await packageFixture();
+    try {
+        for (const planName of ["unchanged", "bookkeeping", "staged", "substantive", "unproven"] as const) {
+            await authorCheckoutPlan(fixture.root, { planName, contextMarkdown: "# Original\n" });
+            const before = (await loadPlan(fixture.root, planName))!;
+            // A local package capture has the historic input manifest without managed review evidence.
+            const input = await capturePlanReviewInput(fixture.root, planName, before.revision);
+            ok(input);
+            const command = {
+                kind: "review-decision",
+                operationId: randomUUID(),
+                planId: before.attrs.planId!,
+                expectedRevision: before.revision,
+                sourceStatus: before.attrs.status,
+                sourceMarkdown: before.markdown,
+                controllerRevision: null,
+                input,
+                decision: { approved: true, approvalAction: "later" },
+                classification: "PLANNED_CHANGE",
+                workKind: null,
+            } as const;
+            const client = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
+            if (planName !== "unchanged") {
+                const timestamp = (updatedAt: string) =>
+                    withLocalPlanWorkflow(fixture.root, planName, () =>
+                        seedPlanController(fixture.root, { planName }, { updatedAt }),
+                    );
+                await timestamp("2026-11-05T12:00:00Z");
+                const metadataPath = join(dirname(before.path), "plan.wld.json");
+                const previousMetadata = await readFile(metadataPath);
+                if (planName === "substantive") {
+                    await withLocalPlanWorkflow(fixture.root, planName, () =>
+                        seedPlanController(fixture.root, { planName }, { failureReason: "New controller evidence" }),
+                    );
+                }
+                await timestamp("2026-11-05T13:00:00Z");
+                if (planName === "staged") await writeFile(metadataPath, previousMetadata);
+                if (planName === "unproven") {
+                    const directory = planOperationReceiptDirectory(fixture.identity);
+                    await unlink(join(directory, "review-continuity", `${command.planId}.json`));
+                }
+            }
+            if (planName === "substantive" || planName === "unproven") {
+                await rejects(client.execute(command), /evidence changed/);
+                equal((await loadPlan(fixture.root, planName))?.attrs.status, "draft");
+            } else {
+                const committed = await client.execute(command);
+                ok("reviewResult" in committed.result && committed.result.reviewResult?.approved);
+            }
+        }
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("a legacy managed family digest survives key reorder requests for the child and parent", async () => {
+    const { readPlanPackage, updatePlanPackageMetadata } = await import("@runwield/plans/package-storage");
+    const { capturePlanReviewInput } = await import("../shared/testing/plan-query-fixture.ts");
+    const fixture = await packageFixture();
+    try {
+        const tickets = [{ url: "https://example.test/tickets/1", title: "Preserve this ticket" }];
+        await authorCheckoutPlan(fixture.root, {
+            planName: "family",
+            contextMarkdown: "# Epic\n",
+            definition: { classification: "PROJECT", type: "epic", tickets },
+        });
+        await authorCheckoutPlan(fixture.root, {
+            planName: "family/child",
+            parentPlan: "family",
+            contextMarkdown: "# Child\n",
+            definition: { title: "Child work", tickets },
+        });
+        const displayed = (await loadPlan(fixture.root, "family/child"))!;
+        const captured = await capturePlanReviewInput(fixture.root, "family/child", displayed.revision);
+        ok(captured);
+        equal(captured.inputs.length, 2);
+        const family = await Promise.all(
+            captured.inputs.map(({ planId }) => readPlanPackage(fixture.identity, { planId })),
+        );
+        if (!family.every((member) => member.kind === "loaded")) throw new Error("Review family is unavailable.");
+        // Reproduce the old ordered serialization from the actual captured package metadata.
+        const definitionHash = hash(
+            JSON.stringify(
+                family.map(({ metadata }) => {
+                    const { status: _status, ...definition } = metadata.definition;
+                    return {
+                        planId: metadata.planId,
+                        definition,
+                        parentPlanId: metadata.parentPlanId,
+                        dependencyPlanIds: metadata.dependencyPlanIds,
+                    };
+                }),
+            ),
+        );
+        ok(definitionHash !== captured.definitionHash);
+        for (const { metadata } of family) {
+            const { status, classification, tickets, ...details } = metadata.definition;
+            const reordered = {
+                ...details,
+                status,
+                classification,
+                tickets: tickets?.map(({ url, ...ticket }) => ({ ...ticket, url })),
+            };
+            ok(JSON.stringify(reordered) !== JSON.stringify(metadata.definition));
+            const updated = await updatePlanPackageMetadata(fixture.identity, metadata.planId, metadata.revision, {
+                definition: reordered,
+                controller: { ...metadata.controller, updatedAt: "2026-11-05T14:00:00Z" },
+            });
+            equal(updated.revision, metadata.revision + 1);
+            equal(JSON.stringify(updated.definition), JSON.stringify(metadata.definition));
+        }
+        const client = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
+        const source = {
+            planId: displayed.attrs.planId!,
+            expectedRevision: displayed.revision,
+            sourceStatus: displayed.attrs.status,
+            sourceMarkdown: displayed.markdown,
+            controllerRevision: null,
+            sourceWorktree: { kind: "none" },
+            input: { inputs: captured.inputs, definitionHash },
+        } as const;
+        const checked = await client.execute({ ...source, kind: "check-review-source" });
+        deepEqual(checked.result, { reviewSourceMatches: true });
+        const refused = await client.execute({
+            ...source,
+            kind: "check-review-source",
+            input: { ...source.input, definitionHash: "0".repeat(64) },
+        });
+        deepEqual(refused.result, { reviewSourceMatches: false });
+        const committed = await client.execute({
+            ...source,
+            kind: "review-decision",
+            operationId: randomUUID(),
+            decision: { approved: true, approvalAction: "later" },
+            classification: "PLANNED_CHANGE",
+            workKind: null,
+        });
+        ok("reviewResult" in committed.result && committed.result.reviewResult?.approved);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("managed review rejects changed policy and workflow documents before recording an answer", async () => {
+    const fixture = await packageFixture();
+    try {
+        const client = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
+        for (const planName of ["policy-example", "validation-example"] as const) {
+            await authorCheckoutPlan(fixture.root, {
+                planName,
+                contextMarkdown: "# Proposal\n",
+                validationMarkdown: "Run the original check.\n",
+            });
+            const displayed = (await loadPlan(fixture.root, planName))!;
+            const planId = displayed.attrs.planId!;
+            const raw = { planId, expectedRevision: displayed.revision };
+            const { result } = await client.execute({ ...raw, kind: "capture-review" });
+            ok("reviewInput" in result);
+            const write = { ...raw, operationId: randomUUID() };
+            if (planName === "policy-example") {
+                await client.execute({
+                    ...write,
+                    kind: "save-definition",
+                    changes: { executionAgent: "frontend-engineer" },
+                });
+            } else {
+                await client.execute({
+                    ...write,
+                    kind: "save-document",
+                    resource: "validation.md",
+                    body: "Run a different check.\n",
+                });
+            }
+            const afterWrite = await loadPlan(fixture.root, planName);
+            await rejects(
+                client.execute({
+                    ...raw,
+                    kind: "review-decision",
+                    operationId: randomUUID(),
+                    sourceStatus: displayed.attrs.status,
+                    sourceMarkdown: displayed.markdown,
+                    controllerRevision: displayed.controllerRevision,
+                    sourceWorktree: { kind: "none" },
+                    input: result.reviewInput,
+                    decision: { approved: true, approvalAction: "later" },
+                    classification: "PLANNED_CHANGE",
+                    workKind: null,
+                }),
+                /evidence changed/,
+            );
+            deepEqual(await loadPlan(fixture.root, planName), afterWrite);
+        }
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 test("public managed review replays a legacy revision-only reply with the original approved policy", async () => {
     const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
     const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
@@ -591,7 +899,16 @@ test("public managed review replays a legacy revision-only reply with the origin
                 const upstream = new Request(new URL(path, fixture.endpoint), request);
                 if (path !== "/project-store") return await fetch(upstream);
                 const payload: ProjectStoreRequest = await upstream.clone().json();
+                if (payload.command.kind === "capture-review") {
+                    const response = await fetch(upstream);
+                    if (!response.ok) return response;
+                    const reply: ProjectStoreReply = await response.json();
+                    ok("reviewInput" in reply.result);
+                    const { reviewDocumentsRevision: _capability, ...legacyInput } = reply.result.reviewInput;
+                    return Response.json({ ...reply, result: { reviewInput: legacyInput } });
+                }
                 if (payload.command.kind !== "review-decision") return await fetch(upstream);
+                equal(payload.command.reviewDocumentRevision, undefined);
                 const response = await fetch(upstream);
                 if (!response.ok) return response;
                 requests.push(payload);
@@ -634,11 +951,12 @@ test("public managed review replays a legacy revision-only reply with the origin
 });
 
 for (const scenario of [
-    { wire: "current", update: "meaningful controller evidence" },
-    { wire: "current", update: "controller timestamp only" },
-    { wire: "legacy", update: "meaningful controller evidence" },
+    { wire: "current", update: "meaningful controller evidence", approved: false },
+    { wire: "current", update: "controller timestamp only", approved: true },
+    { wire: "legacy", update: "meaningful controller evidence", approved: false },
+    { wire: "legacy", update: "controller timestamp only", approved: true },
 ] as const) {
-    test(`a ${scenario.wire} managed review requires a refresh after changing ${scenario.update}`, async () => {
+    test(`a ${scenario.wire} managed review ${scenario.approved ? "can proceed" : "requires a refresh"} after changing ${scenario.update}`, async () => {
         const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
         const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
         const { seedPlanController } = await import("../shared/testing/plan-state-fixture.ts");
@@ -677,7 +995,11 @@ for (const scenario of [
                                     headers: { ...fixture.headers, "Content-Type": "application/json" },
                                     body: JSON.stringify({
                                         ...payload,
-                                        command: { ...command, controllerRevision: null },
+                                        command: {
+                                            ...command,
+                                            controllerRevision: null,
+                                            reviewDocumentRevision: undefined,
+                                        },
                                     }),
                                 });
                         }
@@ -688,12 +1010,14 @@ for (const scenario of [
             try {
                 ok(await fixture.run("managed-author"));
                 deepEqual(JSON.parse(await fixture.run("managed-live-review", proxy.port)), {
-                    approved: false,
-                    cancellationReason: "stale_plan_review",
+                    approved: scenario.approved,
+                    ...(!scenario.approved && { cancellationReason: "stale_plan_review" }),
                 });
                 ok(changedPlan);
-                deepEqual(await loadPlan(fixture.root, "repeatable"), changedPlan);
-                deepEqual(JSON.parse(await fixture.run("managed-live-review")), { approved: true });
+                if (!scenario.approved) {
+                    deepEqual(await loadPlan(fixture.root, "repeatable"), changedPlan);
+                    deepEqual(JSON.parse(await fixture.run("managed-live-review")), { approved: true });
+                }
                 equal((await loadPlan(fixture.root, "repeatable"))?.attrs.status, "approved");
             } finally {
                 proxy.stop(true);

@@ -1,4 +1,4 @@
-import { recordPlanEvent, legacyPlanFixturePath } from "../shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, legacyPlanFixturePath, seedPlanController } from "../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -557,22 +557,19 @@ for (const { name, original, current, matches } of [
     });
 }
 
-for (const stale of [true, false]) {
-    test(`shared review ${stale ? "rejects old" : "accepts current"} controller evidence on unchanged draft status`, async () => {
+for (const change of ["meaningful", "timestamp"] as const) {
+    test(`shared review ${change === "meaningful" ? "rejects new controller evidence" : "accepts controller bookkeeping"} on unchanged draft status`, async () => {
         const fixture = await makePlanFile({ status: "draft" });
         return await withRetainedPlanFixture(fixture.dir, async () => {
             try {
                 const reviewed = await loadPlan(fixture.dir, "plan");
                 assert(reviewed);
-                if (stale) {
-                    await recordPlanEvent({
-                        cwd: fixture.dir,
-                        planName: "plan",
-                        event: "review_feedback",
-                        currentStatus: "draft",
-                        details: { failureReason: "New Core feedback." },
-                    });
-                }
+                const stale = change === "meaningful";
+                await seedPlanController(
+                    fixture.dir,
+                    { planName: "plan", planId: reviewed.attrs.planId },
+                    stale ? { failureReason: "New Core feedback." } : { updatedAt: "2026-11-01T00:00:00.000Z" },
+                );
                 const before = await loadPlan(fixture.dir, "plan");
                 assert(before);
                 assertEquals(

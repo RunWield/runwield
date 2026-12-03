@@ -589,6 +589,30 @@ export async function captureManagedReview(
         return result.reviewInput;
     });
 }
+export async function managedReviewSourceStillMatches(
+    review: import("@runwield/plans/live-review").IndividualReviewSource,
+): Promise<boolean> {
+    const { packageInput, reviewEvidence } = review;
+    if (!packageInput || !reviewEvidence) return false;
+    return await withManagedProjectConnection(async () => {
+        const result = (
+            await (
+                await client(review.cwd, true)
+            ).execute({
+                kind: "check-review-source",
+                planId: reviewEvidence.planId,
+                expectedRevision: review.planRevision,
+                sourceStatus: review.originalAttrs.status ?? "draft",
+                sourceMarkdown: review.planWithFrontMatter,
+                controllerRevision: review.expectedControllerRevision ?? null,
+                sourceWorktree: reviewEvidence.worktree,
+                input: packageInput,
+            })
+        ).result;
+        return "reviewSourceMatches" in result && result.reviewSourceMatches;
+    });
+}
+
 export async function applyManagedReview(
     options: import("./review.ts").SharedPlanReviewActionOptions,
     disposition?: "prepare_execution",
@@ -614,6 +638,10 @@ export async function applyManagedReview(
                 sourceStatus: options.originalAttrs.status,
                 sourceMarkdown: options.planWithFrontMatter,
                 controllerRevision: options.expectedControllerRevision ?? null,
+                ...(options.reviewDocumentRevision &&
+                    options.packageInput.reviewDocumentsRevision && {
+                        reviewDocumentRevision: options.reviewDocumentRevision,
+                    }),
                 classification: options.trustedClassification,
                 workKind: options.trustedWorkKind ?? null,
                 ...(options.reviewEvidence && { sourceWorktree: options.reviewEvidence.worktree }),

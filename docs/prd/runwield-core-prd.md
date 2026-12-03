@@ -306,13 +306,13 @@ review of the current Plan. Approve & Run authorizes the Plan revision that pass
 authorizes the selected child at its committed revision. If the Plan or child changes during confirmation or
 before a recovered decision reaches execution, the original approval stays recorded and that run stays unstarted.
 
-**Requirement: Package review proves the complete input.** Ordinary local and manual-SSH canonical packages use the
-same approval/readiness rules over every required document and parent context. Changes to resource membership,
-validation content or execution policy require current review. Formatting-only review captures the new exact bytes;
-controller timestamps and unrelated sibling edits do not invalidate unchanged required input. Reply-only review keeps
-status unchanged. Single-Plan and Sequence decisions recheck the complete input after saving reviewed edits and before
+**Requirement: Package review proves the complete input.** Local, Attached and managed SSH reviews check the
+required documents and parent context before accepting a decision. Changes to resource membership,
+validation content or execution policy require current review. Formatting-only review captures the new exact bytes.
+A bookkeeping-only write, including a new controller timestamp or storage generation, keeps the displayed review
+valid on every host. Unrelated sibling edits also leave it valid. Reply-only review keeps status unchanged. Single-Plan and Sequence decisions recheck the complete input after saving reviewed edits and before
 acceptance. A refused stale review preserves editor bytes and permits a fresh review after restart without manual
-journal repair. Managed-remote workflows retain their existing admitted source contract.
+journal repair. The managed owner verifies the reviewed input against the admitted Project.
 
 **Requirement: Reply or revise in Plan review.** Planner or Architect replies in chat to explain, clarify, or ask back.
 It revises the Plan and calls `plan_written` when the answer changes scope, behavior, a decision, or verification; when
@@ -369,6 +369,7 @@ stays light, terminal animations pause during human input, and the decision cont
 
 **Acceptance scenarios:**
 
+- Given an individual Plan or Sequence open in two tabs, when the only intervening write updates bookkeeping, the original tab can still submit its decision. If required validation instructions or workflow evidence also changed, the owner rejects the old decision and preserves the draft.
 - Given an Epic open for review, the user exchanges two messages with Architect and both replies stay on the review
   page; the review stays open until an explicit review action.
 - Given a draft, approved, or ready Plan in review, when the owner asks a question and the Agent only replies, the

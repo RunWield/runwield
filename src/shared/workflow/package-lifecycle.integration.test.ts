@@ -15,18 +15,21 @@ import { workflowEpicArtifacts } from "../../plan-store/index.ts";
 import {
     applyPlanReviewConversation,
     openProjectPlanLifecycle,
+    planReviewDocumentRevision,
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
+    refreshPlanReviewVersion,
 } from "../../plan-store/index.ts";
 import { PLAN_APPROVAL_ACTIONS } from "./plan-approval.ts";
 import { test } from "node:test";
 import { equal, deepEqual, ok, rejects } from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { create, read, packageFixture } from "../testing/plan-package-fixture.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
-import { loadPackageWorkflowPlan } from "../../plan-store/workflows.ts";
+import { capturePackageWorkflowInput, loadPackageWorkflowPlan } from "../../plan-store/workflows.ts";
 import { withPackageWorkflow } from "../../plan-store/workflows.ts";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
@@ -576,6 +579,15 @@ for (const resource of ["context.md", "validation.md"] as const) {
                     const displayedVersion = await prepareSequenceReviewVersion(f.root, "sequence", documents);
                     const formatted = "# Plan\n\nA sentence\nwith words.\n";
                     await fs.writeFile(join(child.path, resource), formatted);
+                    if (resource === "validation.md") {
+                        const legacyDisplay = documents.map(({ reviewRevision: _reviewRevision, ...doc }) => doc);
+                        await rejects(
+                            prepareSequenceReviewVersion(f.root, "sequence", legacyDisplay),
+                            /changed before the Sequence review opened/,
+                        );
+                    }
+                    const refreshed = await refreshPlanReviewVersion(f.root, displayedVersion);
+                    ok(refreshed.documentRevision !== planReviewDocumentRevision(displayedVersion));
                     const lifecycle = openProjectPlanLifecycle(f.identity.projectId, { admitted: f.identity });
                     const result = await lifecycle.applyEvent(displayedVersion.planId, {
                         event: "review_approved",
@@ -602,3 +614,93 @@ for (const resource of ["context.md", "validation.md"] as const) {
         }
     });
 }
+
+test("replacing a parent review receipt invalidates every displayed Sequence member", async () => {
+    const f = await packageFixture();
+    try {
+        const parent = await create(f.identity, {
+            planId: "sequence",
+            name: "sequence",
+            definition: { classification: "PROJECT", type: "sequence", status: "draft" },
+        });
+        await create(f.identity, {
+            planId: "child",
+            name: "child",
+            parentPlanId: parent.metadata.planId,
+            definition: { classification: "PLANNED_CHANGE", status: "draft", order: 1 },
+        });
+        await withPackageWorkflow(
+            f.root,
+            { identity: f.identity, planId: parent.metadata.planId, expectedRevision: parent.metadata.revision },
+            async () => {
+                const retainedReview = await capturePackageWorkflowInput("sequence");
+                const current = await read(f.identity, "sequence");
+                const { status: _status, ...definition } = current.metadata.definition;
+                const oldReviewDigest = createHash("sha256")
+                    .update(
+                        JSON.stringify([
+                            {
+                                planId: current.metadata.planId,
+                                definition,
+                                parentPlanId: current.metadata.parentPlanId,
+                                dependencyPlanIds: current.metadata.dependencyPlanIds,
+                            },
+                        ]),
+                    )
+                    .digest("hex");
+                ok(oldReviewDigest !== retainedReview.definitionHash);
+                await updatePlanPackageMetadata(f.identity, "sequence", current.metadata.revision, {
+                    workflow: {
+                        ...current.metadata.workflow,
+                        review: { ...retainedReview, definitionHash: oldReviewDigest },
+                    },
+                });
+                const documents = await prepareSequenceReviewPresentation(f.root, "sequence");
+                const displayedVersion = await prepareSequenceReviewVersion(f.root, "sequence", documents);
+                const revision = planReviewDocumentRevision(displayedVersion);
+
+                const equivalentReview = await capturePackageWorkflowInput("sequence");
+                const bookkeeping = await read(f.identity, "sequence");
+                await updatePlanPackageMetadata(f.identity, "sequence", bookkeeping.metadata.revision, {
+                    workflow: { ...bookkeeping.metadata.workflow, review: equivalentReview },
+                });
+                equal((await refreshPlanReviewVersion(f.root, displayedVersion)).documentRevision, revision);
+
+                const revisedDefinition = await read(f.identity, "sequence");
+                await updatePlanPackageMetadata(f.identity, "sequence", revisedDefinition.metadata.revision, {
+                    definition: { ...current.metadata.definition, title: "A different reviewed definition" },
+                });
+                const changedReview = await capturePackageWorkflowInput("sequence");
+                const before = await read(f.identity, "sequence");
+                await updatePlanPackageMetadata(f.identity, "sequence", before.metadata.revision, {
+                    definition: current.metadata.definition,
+                    workflow: { ...before.metadata.workflow, review: changedReview },
+                });
+
+                const lifecycle = openProjectPlanLifecycle(f.identity.projectId, { admitted: f.identity });
+                const decision = {
+                    event: "review_approved" as const,
+                    approvalAction: "later" as const,
+                    documents: documents.map(({ planId, plan }) => ({ planId, plan })),
+                };
+                const rejected = await lifecycle.applyEvent(displayedVersion.planId, { ...decision, displayedVersion });
+                equal(rejected.cancellationReason, "stale_plan_review");
+                const refreshed = await refreshPlanReviewVersion(f.root, displayedVersion);
+                ok(refreshed.documentRevision !== revision);
+                const revisedMembers = refreshed.sequenceDocuments;
+                ok(revisedMembers);
+                for (const [index, member] of revisedMembers.entries()) {
+                    equal(member.plan, documents[index].plan);
+                    ok(member.reviewRevision !== documents[index].reviewRevision);
+                }
+                const saved = await lifecycle.applyEvent(displayedVersion.planId, {
+                    ...decision,
+                    displayedVersion: refreshed.displayedVersion,
+                });
+                ok(saved.approved, saved.feedback ?? "Refreshed Sequence approval was rejected");
+            },
+        );
+    } finally {
+        await f.cleanup();
+    }
+});

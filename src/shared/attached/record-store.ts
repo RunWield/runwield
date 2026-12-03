@@ -53,6 +53,11 @@ const ATTACHED_DIR_NAME = "attached";
 const WORKFLOWS_DIR_NAME = "workflows";
 const LOCK_WAIT_MS = 10_000;
 const LOCK_RETRY_MS = 20;
+/** Private evidence for the version displayed by the review carrier. */
+interface StoredAttachedReviewRound extends AttachedReviewRound {
+    documentRevision?: string;
+}
+
 /** A lock that names no checkable holder is a crash leftover once it is this old. */
 const UNATTRIBUTABLE_LOCK_STALE_MS = 30_000;
 
@@ -80,7 +85,7 @@ export interface AttachedWorkflowRecord {
     plan: AttachedPlanReference | null;
     /** Marks explicit preparation of this Planner action; paths remain Core-resolved. */
     planningActionId?: string;
-    review: AttachedReviewRound | null;
+    review: StoredAttachedReviewRound | null;
     execution: AttachedExecution | null;
     pendingConsent: AttachedPendingConsent | null;
     closure: AttachedWorkflowClosure | null;

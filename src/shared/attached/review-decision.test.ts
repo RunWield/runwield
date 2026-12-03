@@ -388,6 +388,44 @@ test("reopening after a controller-only draft update rejects the old browser bas
     });
 });
 
+test("a bookkeeping write preserves the open Attached review, its chat and its original approval", async () => {
+    await withProject(async (root) => {
+        const workflow = await submitReview(root);
+        const opened = await openAttachedReviewRound(root, workflow.workflowId);
+        assert(opened.kind === "opened");
+        const chat = { conversationTurn: true, feedback: "Which platforms are supported?" };
+        assertEquals((await applyAttachedReviewDecision(root, workflow.workflowId, opened.basis, chat)).kind, "chat");
+        await seedPlanState(
+            root,
+            "dark-mode-toggle",
+            { updatedAt: "2026-11-05T12:00:00Z" },
+            {},
+            {
+                expectedRevision: opened.basis.review.planRevision,
+            },
+        );
+        const current = await loadPlan(root, "dark-mode-toggle");
+        assert(current && current.controllerRevision !== opened.basis.review.controllerRevision);
+        const followUp = { conversationTurn: true, feedback: "Does that include Linux?" };
+        assertEquals(
+            (await applyAttachedReviewDecision(root, workflow.workflowId, opened.basis, followUp)).kind,
+            "chat",
+        );
+        const reopened = await openAttachedReviewRound(root, workflow.workflowId);
+        assert(reopened.kind === "opened");
+        assertEquals(
+            reopened.basis.review.chat?.turns.map((turn) => turn.message),
+            [chat.feedback, followUp.feedback],
+        );
+        assertEquals(reopened.basis.review.documentRevision, opened.basis.review.documentRevision);
+        assertEquals(
+            (await applyAttachedReviewDecision(root, workflow.workflowId, opened.basis, approval)).kind,
+            "approved",
+        );
+        assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "ready_for_work");
+    });
+});
+
 test("a controller-only Core update rejects a pinned Attached draft decision without writes", async () => {
     await withProject(async (root) => {
         const workflow = await submitReview(root);
