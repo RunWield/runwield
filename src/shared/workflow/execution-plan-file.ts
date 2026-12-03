@@ -1,4 +1,4 @@
-import { loadPackageWorkflowPlan } from "../../plan-store/workflows.ts";
+import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { lstat as fsLstat, mkdir as fsMkdir, readFile as fsReadFile } from "node:fs/promises";
@@ -14,7 +14,7 @@ import {
     parsePlanFrontMatter,
     planDocumentMarkdown,
 } from "@runwield/plans/format";
-import { atomicWriteTextFileIfAbsent } from "../atomic-text-file.ts";
+import { atomicWriteTextFileIfAbsent } from "@runwield/resources/fs";
 
 /**
  * /*

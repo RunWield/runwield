@@ -21,9 +21,12 @@ import {
     mutateManagedPlan,
     readManagedActivePlanById,
     readManagedPlan,
+    readManagedRetainedExecution,
     readManagedRetentionPreviewText,
 } from "@runwield/plans/managed-plan-client";
 import { listManagedPlans, readManagedArchive } from "@runwield/plans/managed-plan-catalog";
+import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
+import { writeManagedRetainedController } from "@runwield/plans/managed-plan-client";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import type { ArchiveProjectPlan, ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
 import type { PlanDocumentView, PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
@@ -35,15 +38,8 @@ import {
     managedPersonalStoreActive,
     withManagedProjectConnection,
 } from "@runwield/plans/managed-project-connection";
-import {
-    currentManagedPlanSelection,
-    withManagedPlanSelection,
-    type ManagedPlanSelection,
-} from "@runwield/plans/managed-plan-scope";
-import {
-    currentManagedRetainedExecution,
-    type RetainedManagedExecution,
-} from "@runwield/plans/managed-retained-execution";
+import { currentManagedPlanSelection } from "@runwield/plans/managed-plan-scope";
+import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
 import {
     ProjectStorePreconditionError,
     PlanPushServerMismatchError,
@@ -51,7 +47,6 @@ import {
 } from "@runwield/plans/store-errors";
 import {
     ProjectStoreRequestRefusedError,
-    sameProjectStoreBinding,
     validateProjectStoreRequest,
     type ProjectStoreCommand,
 } from "@runwield/plans/project-store-wire";
@@ -62,19 +57,10 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { mountedPersonalGlobalRoot, personalGlobalRoot } from "@runwield/resources/personal";
 import { readFile } from "node:fs/promises";
-import {
-    operationDigest,
-    operationHash,
-    projectPlanReviewApproval,
-    type ReviewAnswerReference,
-    type SavedChildFeaturePlan,
-    type SequenceReviewResult,
-    type SharedPlanReviewActionResult,
-} from "@runwield/plans/operation-receipts";
+import { operationDigest, operationHash, type SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import type { ManagedExecutionRecreationContext } from "./recovery.ts";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import type { UnsharePlanConfirmation, UnsharePlanOptions, UnsharePlanResult } from "@runwield/plans/sharing";
-import type { WorkflowIdentity } from "@runwield/plans/retained-checkout";
 import {
     decodePackageMarkdown,
     normalizePlanServerUrl,
@@ -91,54 +77,6 @@ export function managedDocumentRoot(cwd: string): string {
     const inspected = projects.checkout.inspect(cwd);
     if (inspected.kind !== "existing") throw new Error("Managed document requires admitted identity.");
     return join(mountedPersonalGlobalRoot() ?? personalGlobalRoot(), "projects", inspected.identity.projectId, "plans");
-}
-export async function selectManagedPlan(cwd: string, reference: string, byId = false): Promise<ManagedPlanSelection> {
-    return await withManagedProjectConnection(async () => {
-        const owner = await client(cwd, true);
-        const retained = await readManagedRetainedExecution(cwd, reference);
-        if (
-            retained &&
-            (!byId || retained.planId === reference) &&
-            !retained.cleanupComplete &&
-            !retained.abandonmentComplete
-        )
-            return {
-                kind: "managed-plan",
-                binding: owner.binding,
-                planId: retained.planId,
-                planName: retained.planName,
-                retainedAttemptId: retained.attempt.id,
-                revision: operationHash(JSON.stringify(retained.controller)),
-            };
-        const plan = byId ? await readManagedActivePlanById(cwd, reference) : await readManagedPlan(cwd, reference);
-        if (!plan?.attrs.planId || !plan.revision)
-            throw new Error("No canonical Plan or unfinished retained execution matches the requested reference.");
-        const catalog = await listManagedPlans(cwd);
-        const entry = catalog.find((item) => item.attrs.planId === plan.attrs.planId);
-        if (!entry) throw new Error("Managed Plan identity changed during selection.");
-        return {
-            kind: "managed-plan",
-            binding: owner.binding,
-            planId: plan.attrs.planId,
-            planName: entry.name,
-            revision: plan.revision,
-        };
-    });
-}
-export async function withManagedPlan<T>(
-    cwd: string,
-    selection: ManagedPlanSelection,
-    run: () => Promise<T>,
-): Promise<T> {
-    return await withManagedProjectConnection(async () => {
-        const current = await selectManagedPlan(cwd, selection.planId, true);
-        if (!sameProjectStoreBinding(current.binding, selection.binding) || current.revision !== selection.revision)
-            throw new Error("Managed Plan admission changed; reload the current Plan.");
-        const retained = current.retainedAttemptId
-            ? await readManagedRetainedExecution(cwd, current.planId, current.retainedAttemptId)
-            : undefined;
-        return await withManagedPlanSelection(cwd, current, retained, run);
-    });
 }
 export async function mutateManagedExecutionCheckpoint(
     cwd: string,
@@ -573,120 +511,6 @@ export async function verifyManagedRecording(
     return result.manifest;
 }
 
-export async function applyManagedReview(
-    options: import("./review.ts").SharedPlanReviewActionOptions,
-    disposition?: "prepare_execution",
-): Promise<SharedPlanReviewActionResult> {
-    return await withManagedProjectConnection(async () => {
-        if (!options.packageInput) throw new Error("Review requires its retained input.");
-        if (!options.trustedClassification) throw new Error("Review classification is required.");
-        const planId =
-            options.reviewEvidence?.planId ??
-            options.originalAttrs.planId ??
-            (await selectManagedPlan(options.cwd, options.planName)).planId;
-        if (options.expectedSessionId && options.reviewEvidence?.runwieldSessionId !== options.expectedSessionId)
-            return { approved: false, feedback: "Review Session changed.", cancellationReason: "stale_plan_review" };
-        const committed = await mutateManagedPlan(
-            options.cwd,
-            {
-                kind: "review-decision",
-                operationId: options.operationId ?? randomUUID(),
-                planId,
-                expectedRevision: options.planRevision,
-                input: options.packageInput,
-                decision: options.decision,
-                sourceStatus: options.originalAttrs.status,
-                sourceMarkdown: options.planWithFrontMatter,
-                controllerRevision: options.expectedControllerRevision ?? null,
-                ...(options.reviewDocumentRevision &&
-                    options.packageInput.reviewDocumentsRevision && {
-                        reviewDocumentRevision: options.reviewDocumentRevision,
-                    }),
-                classification: options.trustedClassification,
-                workKind: options.trustedWorkKind ?? null,
-                ...(options.reviewEvidence && { sourceWorktree: options.reviewEvidence.worktree }),
-            },
-            "explicit",
-            disposition,
-        ).catch((error) => {
-            if (error instanceof ProjectStorePreconditionError) return null;
-            throw error;
-        });
-        if (!committed)
-            return {
-                approved: false,
-                feedback: "Plan review evidence changed. Reopen the review.",
-                cancellationReason: "stale_plan_review",
-            };
-        const id = plans.identity.parse(planId) ?? undefined;
-        if (committed.reviewResult) {
-            const { approved, conversationTurn, feedback, approvalAction, planAttrs } = committed.reviewResult;
-            return {
-                approved,
-                conversationTurn,
-                feedback,
-                approvalAction,
-                planId: id,
-                revision: committed.revision,
-                ...(approved && planAttrs && { planAttrs: projectPlanReviewApproval(planAttrs) }),
-            };
-        }
-        // Legacy peers returned a revision-only receipt. Use the original reviewed evidence for its handoff.
-        const approved = !options.decision.conversationTurn && options.decision.approved === true;
-        const { executionAgent, collaborationRecommendation } = options.decision;
-        const policy =
-            (executionAgent === "engineer" || executionAgent === "frontend-engineer") &&
-            (collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair")
-                ? { executionAgent, collaborationRecommendation }
-                : {};
-        const approval =
-            approved &&
-            projectPlanReviewApproval({
-                ...options.originalAttrs,
-                status: "approved",
-                classification: options.trustedClassification,
-                workKind: options.trustedWorkKind ?? options.originalAttrs.workKind,
-                ...(options.trustedClassification === "PROJECT"
-                    ? { executionAgent: undefined, collaborationRecommendation: undefined, frontend: undefined }
-                    : policy),
-            });
-        return {
-            approved,
-            conversationTurn: options.decision.conversationTurn,
-            feedback: options.decision.feedback,
-            approvalAction: options.decision.approvalAction,
-            planId: id,
-            revision: committed.revision,
-            ...(approval && { planAttrs: approval }),
-        };
-    });
-}
-
-/** Use the current connection's read-only access, including when the host has just reconnected. */
-export async function hasManagedReviewAnswer(
-    cwd: string,
-    { planId, operationId, documentRevision, decisionDigest }: ReviewAnswerReference,
-): Promise<boolean> {
-    return await withManagedProjectConnection(async () => {
-        const owner = await client(cwd);
-        if (!owner) return false;
-        try {
-            const { result } = await owner.execute({
-                kind: "lookup-review-decision",
-                planId,
-                reviewOperationId: operationId,
-                documentRevision,
-                decisionDigest,
-            });
-            return "reviewCommitted" in result && result.reviewCommitted;
-        } catch (error) {
-            // Older owners reject commands they do not recognize.
-            if (error instanceof ProjectStoreRequestRefusedError && error.status === 400) return false;
-            throw error;
-        }
-    });
-}
-
 export function managedCommittedLifecycleResult(
     planId: PlanId,
     receipt: Awaited<ReturnType<typeof mutateManagedPlan>>,
@@ -841,50 +665,6 @@ export async function restoreManagedPlan(
             attrs: restored.attrs,
             artifacts: [],
         };
-    });
-}
-
-export async function readManagedRetainedExecution(
-    cwd: string,
-    reference: string,
-    attemptId?: string,
-): Promise<RetainedManagedExecution | undefined> {
-    const owner = await client(cwd);
-    if (!owner) return undefined;
-    const result = (await owner.execute({ kind: "read-retained-execution", reference, attemptId: attemptId || null }))
-        .result;
-    if (!("retainedExecution" in result)) throw new Error("Managed owner returned another retained execution result.");
-    return result.retainedExecution ?? undefined;
-}
-
-export async function writeManagedRetainedController(
-    cwd: string,
-    identity: WorkflowIdentity,
-    updates: import("@runwield/plans/controller-state").WorkflowControllerState,
-    options: import("@runwield/plans/controller-state").ControllerWriteOptions,
-): Promise<import("@runwield/plans/controller-state").ControllerRecord> {
-    return await withManagedProjectConnection(async () => {
-        const selected = currentManagedRetainedExecution();
-        if (
-            !selected ||
-            selected.planName !== identity.planName ||
-            (identity.planId && selected.planId !== identity.planId)
-        )
-            throw new Error("Retained controller names another Plan.");
-        const current = await readManagedRetainedExecution(cwd, selected.planId, selected.attempt.id);
-        if (!current) throw new Error("Retained controller is unavailable.");
-        await mutateManagedPlan(cwd, {
-            kind: "checkpoint-retained-execution",
-            operationId: randomUUID(),
-            planId: selected.planId,
-            attemptId: selected.attempt.id,
-            expectedRevision: operationHash(JSON.stringify(current.controller)),
-            updates,
-            options,
-        });
-        const saved = await readManagedRetainedExecution(cwd, selected.planId, selected.attempt.id);
-        if (!saved) throw new Error("Retained controller disappeared after checkpoint.");
-        return saved.controller;
     });
 }
 
@@ -1063,109 +843,6 @@ export async function authorManagedChildren(
         const written = result.children.map((child) => ({ ...child, path: managedLocator(cwd, child.path) }));
         for (const child of written) await onChildPlanWritten?.(child);
         return written;
-    });
-}
-
-export async function snapshotManagedSequence(cwd: string, name: string, planId?: string) {
-    return await withManagedProjectConnection(async () => {
-        const selected = await selectManagedPlan(cwd, planId ?? name, planId !== undefined);
-        const owner = await client(cwd, true);
-        const result = (await owner.execute({ kind: "sequence-snapshot", planId: selected.planId })).result;
-        if (!("sequenceDocuments" in result)) throw new Error("Owner returned another Sequence snapshot.");
-        return result.sequenceDocuments.map((document) => ({
-            ...document,
-            planPath: managedLocator(cwd, document.planPath),
-        }));
-    });
-}
-export async function prepareManagedSequence(
-    cwd: string,
-    name: string,
-    inputs?: import("@runwield/plans/lifecycle").SequenceChildInput[],
-) {
-    return await withManagedProjectConnection(async () => {
-        const current = currentManagedPlanSelection();
-        const selected =
-            current?.planName === name
-                ? await selectManagedPlan(cwd, current.planId, true)
-                : await selectManagedPlan(cwd, name);
-        await mutateManagedPlan(cwd, {
-            kind: "prepare-sequence",
-            planId: selected.planId,
-            operationId: randomUUID(),
-            expectedRevision: selected.revision,
-            inputs: inputs ?? null,
-        });
-        return await snapshotManagedSequence(cwd, selected.planName, selected.planId);
-    });
-}
-type SequenceReviewOptions = import("./sequence-review.ts").ApplySequenceReviewOptions;
-
-async function commitManagedSequenceDecision(options: SequenceReviewOptions) {
-    const parent = options.documents[0];
-    if (!parent) throw new Error("Sequence review has no parent.");
-    const receipt = await mutateManagedPlan(options.cwd, {
-        kind: "sequence-decision",
-        planId: parent.planId,
-        operationId: options.operationId ?? randomUUID(),
-        expectedRevision: parent.revision,
-        documents: options.documents,
-        decision: options.decision,
-    });
-    return { planId: parent.planId, operationId: receipt.operationId };
-}
-
-/** Public review returns the owner-projected decision and keeps the private receipt identity. */
-export async function applyManagedSequenceReview(options: SequenceReviewOptions) {
-    return await withManagedProjectConnection(async () => {
-        const reference = await commitManagedSequenceDecision(options);
-        const owner = await client(options.cwd, true);
-        const { result } = await owner.execute({ kind: "read-sequence-result", ...reference, projection: "review" });
-        if (!("sequenceReview" in result)) throw new Error("Owner returned another Sequence review result.");
-        return { ...result.sequenceReview, managedSequenceOperationId: reference.operationId };
-    });
-}
-
-/** Fetch the exact saved dispatch data only when a workflow needs to continue. */
-export async function readManagedSequenceHandoff(cwd: string, planId: string, operationId: string) {
-    const owner = await client(cwd, true);
-    const { result } = await owner.execute({ kind: "read-sequence-result", planId, operationId });
-    if (!("sequenceResult" in result)) throw new Error("Owner returned another Sequence result.");
-    return result.sequenceResult;
-}
-
-export async function applyManagedSequenceDecision(options: SequenceReviewOptions): Promise<SequenceReviewResult> {
-    return await withManagedProjectConnection(async () => {
-        const { planId, operationId } = await commitManagedSequenceDecision(options);
-        const result = await readManagedSequenceHandoff(options.cwd, planId, operationId);
-        if (options.hostedSession && options.toolCallId && result.workflowOutcome) {
-            if (result.workflowOutcome.outcome === "approved_execute") {
-                const { approval, planName } = result.workflowOutcome;
-                const { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } =
-                    await import("../shared/workflow/plan-actions.ts");
-                if (!approval || !planName || !(await readApprovedExecutionEvidence(options.cwd, planName, approval))) {
-                    const { emitSystemStatus } = await import("@runwield/session-runtime/host");
-                    emitSystemStatus(options.hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
-                    return result;
-                }
-                options.hostedSession.setWorkflowPlanName(planName);
-            }
-            const { workflowEvents } = await import("@runwield/workflow/events");
-            try {
-                workflowEvents(options.hostedSession).publish({
-                    toolCallId: options.toolCallId,
-                    kind: "plan_written",
-                    payload: result.workflowOutcome,
-                });
-            } catch (error) {
-                return {
-                    ...result,
-                    cancellationReason: "sequence_handoff_failed",
-                    feedback: `The Sequence decision was saved, but its workflow handoff could not be published. Reopen the saved Sequence to retry. ${error instanceof Error ? error.message : String(error)}`,
-                };
-            }
-        }
-        return result;
     });
 }
 
@@ -1746,46 +1423,6 @@ export async function recreateManagedExecution(
         const current = await readManagedPlan(cwd, planId);
         if (current?.attrs.planId !== planId) throw new Error("Recovered Plan is unavailable.");
         return current.attrs;
-    });
-}
-
-export async function readManagedRelatedController(cwd: string, member: WorkflowIdentity) {
-    const selected = currentManagedRetainedExecution();
-    if (!selected) throw new Error("Related controller has no original execution admission.");
-    const result = (
-        await (
-            await client(cwd, true)
-        ).execute({
-            kind: "read-retained-family-controller",
-            executionPlanId: selected.planId,
-            attemptId: selected.attempt.id,
-            member,
-        })
-    ).result;
-    if (!("familyController" in result)) throw new Error("Owner returned another family result.");
-    return result.familyController;
-}
-export async function writeManagedRelatedController(
-    cwd: string,
-    member: WorkflowIdentity,
-    updates: import("@runwield/plans/controller-state").WorkflowControllerState,
-    options: import("@runwield/plans/controller-state").ControllerWriteOptions,
-) {
-    return await withManagedProjectConnection(async () => {
-        const selected = currentManagedRetainedExecution();
-        if (!selected) throw new Error("Related controller has no original execution admission.");
-        await mutateManagedPlan(cwd, {
-            kind: "checkpoint-retained-family-controller",
-            operationId: randomUUID(),
-            executionPlanId: selected.planId,
-            attemptId: selected.attempt.id,
-            member,
-            updates,
-            options,
-        });
-        const saved = await readManagedRelatedController(cwd, member);
-        if (!saved) throw new Error("Retained family controller is unavailable after checkpoint.");
-        return saved;
     });
 }
 

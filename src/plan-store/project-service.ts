@@ -87,7 +87,7 @@ import {
     type LoadedPlanPackage,
 } from "@runwield/plans/package-storage";
 import { withLocalPlanWorkflow, readLocalHomeStore } from "./access.ts";
-import { packageWorkflowLocks, selectedPackage } from "./workflows.ts";
+import { packageWorkflowLocks, selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 import { readPlanDocuments, savePlanProse } from "./documents.ts";
 import { savePlanDefinition } from "./definition.ts";
@@ -1183,7 +1183,13 @@ export class PreparedProjectStore {
                             command.operationId,
                             operationDigest(JSON.stringify({ binding: this.binding, command })),
                             command.planId,
-                            async () => {
+                            async (recovering) => {
+                                if (recovering && command.kind === "sequence-decision") {
+                                    const { recoverAcceptedSequenceReview } =
+                                        await import("@runwield/plans/transition-journal");
+                                    const result = await recoverAcceptedSequenceReview(owner);
+                                    if (result) return { revision: result.revision };
+                                }
                                 const plan = await selectedPackage({ planId: command.planId });
                                 const planName = plan.metadata.name;
                                 const members = await (
@@ -1216,15 +1222,29 @@ export class PreparedProjectStore {
                                                 return { ...document, planPath: current.path };
                                             }),
                                         );
-                                        const result = await withLocalPlanWorkflow(this.cwd, planName, () =>
-                                            sequence.applySequenceReviewDecision({
-                                                cwd: this.cwd,
-                                                documents,
-                                                decision: command.decision,
-                                                toolCallId: command.operationId,
-                                            }),
+                                        const { commitPackageSequenceReview } =
+                                            await import("@runwield/plans/sequence-review");
+                                        const { review: result, commit } = await withLocalPlanWorkflow(
+                                            this.cwd,
+                                            planName,
+                                            () =>
+                                                commitPackageSequenceReview({
+                                                    cwd: this.cwd,
+                                                    documents,
+                                                    decision: command.decision,
+                                                    toolCallId: command.operationId,
+                                                }),
                                         );
-                                        retainSequenceOperationResult(result);
+                                        if (commit) {
+                                            const { recordSequenceReviewTransitionOutcome } =
+                                                await import("./transitions.ts");
+                                            await recordSequenceReviewTransitionOutcome(this.cwd, planName, commit);
+                                        }
+                                        if (
+                                            inspectOperationReceipt(directory, command.operationId, command.planId)
+                                                .status !== "completed"
+                                        )
+                                            retainSequenceOperationResult(result);
                                         return {
                                             revision:
                                                 result.revision ?? (await readPlanDocuments(command.planId)).revision,

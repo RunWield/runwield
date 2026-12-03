@@ -7,19 +7,19 @@ import { projects } from "@runwield/projects";
 import { managedPersonalStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
 import {
     readManagedRecordingContext,
-    selectManagedPlan,
-    withManagedPlan,
     generateManagedPreparedRecord,
     settleManagedPublication,
     verifyManagedRecording,
 } from "./managed.ts";
+import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
 import {
     generatePreparedPackageRecord as generateLocalPreparedRecord,
     settlePreparedPackageRecord as settleLocalPreparedRecord,
     readPreparedPackageRecord,
 } from "../shared/work-records/package-recording.ts";
 /** Plan-side recording evidence. Work Record content and publication remain with their owners. */
-import { selectedPackage, withPackageWorkflow } from "./workflows.ts";
+import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
+import { withPackageWorkflow } from "./workflows.ts";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { loadPublishedWorkRecordSource, verifyPackageRecordingDelivery } from "./published-source.ts";
 import { getPlanDocumentRoot } from "../plan-store.ts";
@@ -95,8 +95,8 @@ export async function recordPlanWorkRecord(
 ): Promise<void> {
     const { recordRetainedRecordingBacklink } = await import("./retained-recording.ts");
     if (await recordRetainedRecordingBacklink(source, workRecord)) return;
-    const { withPlanLock, loadPlan, loadArchivedPlan, updateArchivedPlanFrontMatter } =
-        await import("../plan-store.ts");
+    const { loadPlan, loadArchivedPlan, updateArchivedPlanFrontMatter } = await import("../plan-store.ts");
+    const { withPlanLock } = await import("@runwield/plans/checkout-locks");
     const { runPlanFrontMatterTransition } = await import("./transitions.ts");
     await withLocalProjectAction(cwd, () =>
         withPlanLock(cwd, source.name, async () => {
@@ -130,7 +130,8 @@ export async function recordPlanWorkRecord(
 
 /** Assign an identity to an explicit retained archive before recording its provenance. */
 export async function ensureArchivedPlanIdentity(cwd: string, name: string) {
-    const { withPlanCatalogLock, loadArchivedPlan, updateArchivedPlanFrontMatter } = await import("../plan-store.ts");
+    const { loadArchivedPlan, updateArchivedPlanFrontMatter } = await import("../plan-store.ts");
+    const { withPlanCatalogLock } = await import("@runwield/plans/checkout-locks");
     return await withPlanCatalogLock(cwd, async () => {
         const plan = await loadArchivedPlan(cwd, name);
         if (!plan) throw new Error(`Archived Plan not found: ${name}`);

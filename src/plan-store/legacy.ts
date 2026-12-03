@@ -14,7 +14,10 @@ import {
     type LoadedPlanPackage,
 } from "@runwield/plans/package-storage";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
-import { inspectControllerDocumentWorktrees, assertControllerDocumentAvailable } from "./controllers.ts";
+import {
+    inspectControllerDocumentWorktrees,
+    assertControllerDocumentAvailable,
+} from "@runwield/plans/workflow-controller";
 import { healSettledTransitionRecords } from "../shared/workflow/transition-recovery.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { verifyRecordedPublication } from "../shared/workflow/validation-merge-verification.ts";

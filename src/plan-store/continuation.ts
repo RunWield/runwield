@@ -2,7 +2,7 @@ import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { readManagedPlan, readManagedPlanResource } from "@runwield/plans/managed-plan-client";
 /** Intent-specific continuation queries; callers never read a controller file or patch its fields. */
-import { readControllerRecord } from "./controllers.ts";
+import { readControllerRecord } from "@runwield/plans/workflow-controller";
 import { findPlanEvidenceById } from "../plan-store.ts";
 
 export async function readPlanRecordingContinuation(cwd: string, planId: string) {

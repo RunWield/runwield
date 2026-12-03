@@ -9,7 +9,7 @@ import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { prepareWorktreeRegistry } from "../../plan-store/index.ts";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import { WorktreeRegistryAmbiguityError } from "@runwield/project-runtime/registry-inspection";
-import { RegisteredPlanDocumentUnavailableError } from "../../plan-store/index.ts";
+import { RegisteredPlanDocumentUnavailableError } from "@runwield/plans/store-errors";
 import {
     getPlanLifecycleActionMetadata,
     type BasicPlanEvent,

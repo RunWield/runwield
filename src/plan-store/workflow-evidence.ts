@@ -17,12 +17,13 @@ import { validatedRetainedCheckoutSource, withRetainedCheckoutSource } from "@ru
 import { PlanNotFoundError, type ProjectPlanReadAvailability } from "@runwield/plans/store";
 import { readRetainedManagedExecutionBatch } from "./retained-managed-execution.ts";
 import { readManagedActivePlanDocument } from "@runwield/plans/managed-plan-client";
-import { inspectManagedWorkflowAttempts, readManagedRetainedExecution } from "./managed.ts";
+import { inspectManagedWorkflowAttempts } from "./managed.ts";
+import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
 import { readCheckoutWorktreeForPlan } from "@runwield/project-runtime/retained-worktrees";
 import { findPlanById, listPlanDocuments } from "./queries.ts";
 import { planDocumentsForCheckout } from "./project-plans.ts";
 import { loadPlan as loadCheckoutPlan } from "../plan-store.ts";
-import { listControllerDocumentWorktrees } from "./controllers.ts";
+import { listControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { dirname } from "node:path";
 

@@ -24,7 +24,8 @@ import { deleteWorkRecord, listLocalWorkRecords } from "../shared/work-records/s
 import { unfinishedRecordingPins } from "../shared/work-records/package-recording.ts";
 import { withWorkRecordMutation } from "@runwield/plans/work-record-files";
 import { forgetWorkRecordLocations, readWorkRecordLocations } from "../shared/work-records/import.ts";
-import { withPlanCatalogLock, deleteArchivedPlanUnit } from "../plan-store.ts";
+import { deleteArchivedPlanUnit } from "../plan-store.ts";
+import { withPlanCatalogLock } from "@runwield/plans/checkout-locks";
 import {
     listPlanPackages,
     packageWorkflowRevision,

@@ -40,7 +40,7 @@ import {
 import { archiveEpicWithChildren } from "./plan-epic-archive.ts";
 import { readPlanMenuDocument, resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
-import { readPlanExecution } from "../../plan-store/index.ts";
+import { readPlanExecution } from "@runwield/plans/checkout-execution";
 import {
     buildEpicDoneEnoughSummary,
     buildEpicPlanSummary,

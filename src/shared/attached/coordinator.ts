@@ -54,7 +54,7 @@ import { VERSION } from "../version.js";
 
 import { isAnsweredPlanReview } from "../workflow/plan-review-recovery.ts";
 
-import { loadReviewFeedbackImagePaths } from "../workflow/review-feedback-images.ts";
+import { loadReviewFeedbackImagePaths } from "@runwield/plans/review-images";
 import { type ReviewDecision } from "../../ui/workspace/routes/api/review-handlers.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import type { TriageOutcome } from "@runwield/tools";

@@ -41,11 +41,10 @@ import {
 } from "@runwield/plans/package-storage";
 import {
     selectedPackage,
-    assertPackageWorkflowInput,
-    packageController,
     packageWorkflowLocks,
     updatePackageWorkflowMetadata,
-} from "./workflows.ts";
+} from "@runwield/plans/lifecycle-metadata";
+import { assertPackageWorkflowInput, packageController } from "./workflows.ts";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import {
     samePackagePublicationReference,

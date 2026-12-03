@@ -5,8 +5,8 @@ import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/ma
 import { readManagedExecution } from "./managed.ts";
 import { planDocumentsForCheckout } from "./project-plans.ts";
 import { restoreRecreatedPlanExecution } from "./recovery.ts";
+import { getTransitionJournalDir } from "@runwield/plans/transition-journal";
 import {
-    getTransitionJournalDir,
     listTransitionRecoveryRecords,
     replayManagedRecreateTransition,
     runRecoveryTransition,
@@ -152,9 +152,11 @@ export async function replayManagedWorktreeRecreation(
 ): Promise<ManagedRecreateResult | "confirmation" | null> {
     if (!managedPlanStoreActive() || !planId) return null;
     const hostRoot = managedExecutionRoot();
-    const records: RecoveryJournal[] = (await listTransitionRecoveryRecords(hostRoot)).filter(
-        (record: RecoveryJournal) =>
+    const records = (await listTransitionRecoveryRecords(hostRoot)).filter(
+        (record): record is typeof record & RecoveryJournal =>
             record.operation === "recovery_recreate" &&
+            typeof record.transitionId === "string" &&
+            typeof record.state === "string" &&
             record.planName === planName &&
             Boolean(record.intendedPostconditions?.managedRecreation),
     );

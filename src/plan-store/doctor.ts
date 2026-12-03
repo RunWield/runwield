@@ -5,11 +5,12 @@ import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { inspectWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
 import { readControllerRecordAtPath, TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
 import { resolveExistingTargetSnapshot, prepareExistingTargetSnapshot } from "../shared/workflow/planning-target.ts";
-import { inspectManagedOwner, readManagedRetainedExecution } from "./managed.ts";
+import { inspectManagedOwner } from "./managed.ts";
+import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
 import { readLocalHomeStore } from "./index.ts";
 import { listPlanPackages, recoverPlanPackages } from "@runwield/plans/package-storage";
 import { listArchivedPlans } from "./queries.ts";
-import { inspectControllerDocumentWorktrees } from "./controllers.ts";
+import { inspectControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
 import { hasApplicablePublicationReceipt, effectiveDeliveryBranch } from "@runwield/workflow/publication";
 import { platform } from "node:process";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -49,7 +50,7 @@ import {
     isLockHolderUnattributable,
 } from "@runwield/resources/locks";
 import { inspectPlanIdentityDocuments } from "./index.ts";
-import { getTransitionJournalDir } from "./transitions.ts";
+import { getTransitionJournalDir } from "@runwield/plans/transition-journal";
 import { reconcileTransitionRecoveryRecords, type TransitionReconciliation } from "./index.ts";
 import { buildEffectProver, listGitWorktreePaths, runGitLines } from "../shared/workflow/transition-recovery.ts";
 import { prepareWorktreeRegistry } from "./worktree-identities.ts";
@@ -58,7 +59,7 @@ import {
     inspectTargetBranchPlansByParent,
     prepareTargetBranchPlansByParent,
 } from "../shared/workflow/planning-worktree.ts";
-import { prepareControllerView } from "./controllers.ts";
+import { prepareControllerView } from "@runwield/plans/workflow-controller";
 import { verifyRecordedPublication } from "../shared/workflow/validation-merge-verification.ts";
 
 /** A registry attempt as stored, before doctor proves anything about it. */

@@ -4,11 +4,11 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import {
     assertPackageWorkflowInput,
     recoverGeneratedManualQaArtifact,
     saveGeneratedManualQaArtifact,
-    selectedPackage,
 } from "../../plan-store/workflows.ts";
 
 test("generated checklist retains reviewed input and rejects later document edits", async () => {

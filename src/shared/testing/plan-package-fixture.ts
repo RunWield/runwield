@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { createPlanPackage, readPlanPackage } from "@runwield/plans/package-storage";
 import type { CreatePlanPackage, PackageInspection, LoadedPlanPackage } from "@runwield/plans/package-storage";
+import type { SerializedPlanReviewVersion } from "@runwield/plans/live-review";
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
+import type { ProjectStoreCommand } from "@runwield/plans/project-store-wire";
 
 const fixture = defineCommittedGitFixture({ "README.md": "package fixture\n" });
 export const documents = { "context.md": "# A Plan\n\nProse — 世界\n", "validation.md": "# Verify\n\nRun checks.\n" };
@@ -79,6 +82,9 @@ export interface DriverRequest {
         | "evidence";
     executionContextPath?: string;
     operationId?: string;
+    sequenceDecision?: Extract<ProjectStoreCommand, { kind: "sequence-decision" }>;
+    retainSequenceReviewAnswer?: boolean;
+    localSequenceReview?: { version: SerializedPlanReviewVersion; decision: SequenceReviewDecision; sessionId: string };
     barrier?: string;
     expectedRevision?: number;
     boundary?: string;

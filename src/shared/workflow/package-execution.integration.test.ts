@@ -23,11 +23,8 @@ import { equal, ok, rejects, deepEqual } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { create, read, packageFixture, startDriver } from "../testing/plan-package-fixture.ts";
-import {
-    loadPackageWorkflowPlan,
-    withPackageWorkflow,
-    type PackageExecutionContinuation,
-} from "../../plan-store/workflows.ts";
+import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
+import { withPackageWorkflow, type PackageExecutionContinuation } from "../../plan-store/workflows.ts";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";

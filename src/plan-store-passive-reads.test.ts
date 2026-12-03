@@ -23,7 +23,7 @@ import {
     resolveProjectRuntimeLayout,
     ProjectRuntimeEntryRefusedError,
 } from "@runwield/project-runtime/layout";
-import { inspectControllerView, writeControllerState } from "./plan-store/controllers.ts";
+import { inspectControllerView, writeControllerState } from "@runwield/plans/workflow-controller";
 import { loadTargetPlan } from "./shared/workflow/planning-worktree.ts";
 
 function document(id: string, extra = "", body = "# Plan\n\nRésumé 世界 🧭\n") {
@@ -402,7 +402,7 @@ for (const invalid of ["directory", "foreign-repository", "symlink", "document-s
                 const { preparePlanController } = await import("./plan-store/index.ts");
                 const { assertAuthorizedPlanPath } = await import("./ui/workspace/server/project-artifacts.ts");
                 const { symlink } = await import("node:fs/promises");
-                const { RegisteredPlanDocumentUnavailableError } = await import("./plan-store/index.ts");
+                const { RegisteredPlanDocumentUnavailableError } = await import("@runwield/plans/store-errors");
                 await enterProjectRuntime(root);
                 let path = join(root, "unattached");
                 if (invalid === "foreign-repository") path = foreign;

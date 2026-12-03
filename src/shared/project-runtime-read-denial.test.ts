@@ -128,7 +128,7 @@ test("passive reads do not wait for catalog and registry locks held by another p
     try {
         await enterProjectRuntime(root);
         const driver = `
-            const { withPlanCatalogLock } = await import(${JSON.stringify(storeUrl)});
+            const { withPlanCatalogLock } = await import(${JSON.stringify(import.meta.resolve("@runwield/plans/checkout-locks"))});
             const { withWorktreeRegistryLock } = await import(${JSON.stringify(registryUrl)});
             await withPlanCatalogLock(${JSON.stringify(root)}, () =>
                 withWorktreeRegistryLock(${JSON.stringify(root)}, async () => {

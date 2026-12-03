@@ -7,7 +7,7 @@ import { hostname } from "node:os";
 import { openNativeFileLock } from "./shared/native-file-lock.ts";
 import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withPlanCatalogLock, withPlanLock } from "./plan-store.ts";
+import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import { injectFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./plan-store/index.ts";
 import { listPlanResources } from "./shared/testing/plan-query-fixture.ts";

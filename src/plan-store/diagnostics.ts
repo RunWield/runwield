@@ -1,6 +1,6 @@
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { readManagedRetainedExecution } from "./managed.ts";
+import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
 import { readLocalHomeStore } from "./index.ts";
 import { listPlans } from "./queries.ts";
 import { readdir as fsReaddir, readFile as fsReadFile } from "node:fs/promises";

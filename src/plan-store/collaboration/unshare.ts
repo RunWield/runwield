@@ -27,7 +27,8 @@ import type {
 } from "@runwield/plans/sharing";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { getCwd } from "../../constants.ts";
-import { clearPlanCollaborationMetadata, withPlanCatalogLock, withPlanLock } from "../../plan-store.ts";
+import { clearPlanCollaborationMetadata } from "../../plan-store.ts";
+import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import {
     captureUnshareSecretRecords,
     deleteCompatibleSecretRecords,
@@ -39,7 +40,7 @@ import { prepareWorktreeRegistry } from "../worktree-identities.ts";
 import { admitManagedPlanCheckout, unshareManagedPlan, unshareManagedPlanById } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { listPlans, listPlanResources } from "../queries.ts";
-import { packageWorkflowLocks } from "../workflows.ts";
+import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
 
 export type UnsharedPlan = Awaited<ReturnType<typeof unshareCheckoutPlan>>;

@@ -1,11 +1,10 @@
 # Plan store
 
-`index.ts` is the supported Plan command/query interface. This module owns storage selection, identity checks,
-locking, revision comparisons, durable writes, recovery journals, import continuation, and retained inputs. UI, CLI,
-Session, Attached, workflow and tool code express an operation; they do not choose a persistence implementation.
-
-The lifecycle rules in `@runwield/plans` determine the changes for each event. The project-bound lifecycle applies that policy and persists its result. Git execution, the worktree registry, Session transport, UI presentation, and publication phase policy retain
-their existing owners. They are not moved here merely because they interact with a Plan.
+`index.ts` provides Plan commands and queries for the checkout host. It binds project access and coordinates
+Git, worktree and Session operations. Apps use the project-bound Plan store and lifecycle for reads, writes and
+decisions. Plans owns the review inputs, individual and Sequence commits, and the journal used to recover them.
+[Individual decisions](../../packages/plans/individual-review.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) ·
+[Recovery](../../packages/plans/transition-journal.ts)
 
 For project-scoped commands, call `openProjectPlanStore(projectId)` from `index.ts`. The returned
 [`ProjectPlanStore`](../../packages/plans/store.ts) reads Plans by ID and requires the observed revision for changes.
@@ -75,7 +74,7 @@ The checkout query signatures used to arrange and inspect historical fixtures li
 
 The full explicit export list is in `index.ts`. No public arbitrary metadata updater, package CAS, lock acquisition,
 controller writer, or raw filesystem writer is exported. Generic atomic file replacement belongs to
-`../shared/atomic-text-file.ts`; it is not a Plan API.
+the `@runwield/resources/fs` entry point.
 
 ## Context and bootstrap contracts
 

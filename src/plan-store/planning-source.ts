@@ -15,7 +15,9 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { readFile as fsReadFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { inspectPlanTextStrict, getStoredPlanPath, withPlanCatalogLock } from "../plan-store.ts";
+import { getStoredPlanPath } from "../plan-store.ts";
+import { inspectPlanTextStrict } from "@runwield/plans/checkout-plan-read";
+import { withPlanCatalogLock } from "@runwield/plans/checkout-locks";
 import { loadPlan } from "./queries.ts";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
@@ -25,7 +27,7 @@ import {
     inspectControllerDocumentWorktrees,
     listControllerDocumentWorktrees,
     writeControllerState,
-} from "./controllers.ts";
+} from "@runwield/plans/workflow-controller";
 import { enterProjectRuntime, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 
 import {

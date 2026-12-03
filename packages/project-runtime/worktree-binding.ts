@@ -185,7 +185,11 @@ interface GitWorktreeLocation {
 }
 
 export async function listGitWorktreeLocations(projectRoot: string): Promise<GitWorktreeLocation[]> {
-    const output = await git(projectRoot, ["worktree", "list", "--porcelain", "-z"]);
+    return parseGitWorktreeLocations(await git(projectRoot, ["worktree", "list", "--porcelain", "-z"]));
+}
+
+/** Decode Git's NUL-delimited checkout listing without splitting whitespace in paths. */
+export function parseGitWorktreeLocations(output: string): GitWorktreeLocation[] {
     const locations: GitWorktreeLocation[] = [];
     let current: GitWorktreeLocation | undefined;
     for (const field of output.split("\0")) {

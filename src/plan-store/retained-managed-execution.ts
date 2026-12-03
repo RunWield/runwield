@@ -280,7 +280,7 @@ export async function checkpointRetainedManagedExecution(
     const { recoverOperationEffect, runReceiptedOperation, operationDigest, commitOperationEffect } =
         await import("@runwield/plans/operation-receipts");
     const { pickControllerState, CONTROLLER_STATE_FIELDS } = await import("@runwield/plans/controller-state");
-    const { StaleControllerWriteError } = await import("./controllers.ts");
+    const { StaleControllerWriteError } = await import("@runwield/plans/store-errors");
     const directory = root(owner);
     await assertManagedRuntimePath(directory, owner.executionAccountHome);
     ensurePrivateDir(directory);

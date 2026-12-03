@@ -17,8 +17,9 @@ import { dirname, basename, isAbsolute, join, relative, resolve, sep } from "nod
 import { readPlanPackage } from "@runwield/plans/package-storage";
 import { projectPlanDocuments, type PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
 import { currentRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { withPlanCatalogLock, withPlanLock, writePlanMarkdownWithRevisionLocked } from "../plan-store.ts";
-import { atomicWriteTextFileIfAbsent } from "../shared/atomic-text-file.ts";
+import { writePlanMarkdownWithRevisionLocked } from "../plan-store.ts";
+import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
+import { atomicWriteTextFileIfAbsent } from "@runwield/resources/fs";
 
 export interface PlanFileCommand {
     path: string;

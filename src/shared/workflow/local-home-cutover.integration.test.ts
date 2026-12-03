@@ -8,7 +8,7 @@ import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { atomicWriteTextFile } from "../atomic-text-file.ts";
+import { atomicWriteTextFile } from "@runwield/resources/fs";
 import { packageFixture, read, tree } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import {

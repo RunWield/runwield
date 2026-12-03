@@ -12,7 +12,7 @@ import { preparePlanController } from "../../plan-store/index.ts";
 import { type OutcomeSession, recordWorkflowOutcome } from "./outcome-observations.ts";
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
 import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { StaleControllerWriteError } from "../../plan-store/index.ts";
+import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { runPlansDoctor } from "../../cmd/plans/doctor.ts";
 import { isRecordedProcessAlive, readProcessIdentity } from "../process-identity.ts";
 import { getLockHostname } from "@runwield/resources/locks";

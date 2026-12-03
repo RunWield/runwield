@@ -13,7 +13,7 @@ import {
 } from "./managed.ts";
 import { type PlanFrontMatter } from "@runwield/plans";
 import { updatePlanFrontMatter } from "../plan-store.ts";
-import { updatePackageWorkflowMetadata } from "./workflows.ts";
+import { updatePackageWorkflowMetadata } from "@runwield/plans/lifecycle-metadata";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 
 export interface PlanWritePrecondition {
@@ -72,7 +72,8 @@ export async function saveEpicIntegrationReview(
     return await updatePlanFrontMatter(cwd, name, { epicIntegrationReview: review }, {}, precondition);
 }
 
-import { loadPlan, withPlanLock } from "../plan-store.ts";
+import { loadPlan } from "../plan-store.ts";
+import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { appendPlanDeviation, type PlanDeviationProposal } from "@runwield/plans/format";
 /** Persist a confirmed requirement replacement against the exact Plan that was shown for confirmation. */

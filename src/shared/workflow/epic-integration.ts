@@ -58,7 +58,7 @@ import {
     unaccountedOpenItems,
 } from "./review-ledger.ts";
 import { readEpicIntegrationReview } from "../../plan-store/index.ts";
-import { StaleControllerWriteError } from "../../plan-store/index.ts";
+import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { SEMANTIC_REVIEW_CYCLES } from "./validation-types.ts";
 import { formatCodeReviewAnnotations, normalizeHumanReview } from "./validation-human-review.ts";
 import {

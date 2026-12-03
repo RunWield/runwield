@@ -23,7 +23,7 @@ import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from 
 import { dirname, join } from "node:path";
 import { getRunWieldRuntimeDir, PROJECT_INTERNAL_RUNTIME_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
-import { readControllerRecord } from "./plan-store/controllers.ts";
+import { readControllerRecord } from "@runwield/plans/workflow-controller";
 import { type PlanFrontMatter } from "@runwield/plans";
 import {
     ensurePlansDir,
@@ -33,10 +33,9 @@ import {
     updateArchivedPlanFrontMatter,
     updatePlanFrontMatter,
     updatePlanStatus,
-    withPlanCatalogLock,
-    withPlanLock,
     savePlan,
 } from "./plan-store.ts";
+import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import {
     canonicalPlanStatus,
     hashPlanBody,

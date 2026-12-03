@@ -1,3 +1,10 @@
+export class PlanLockTimeoutError extends Error {
+    constructor(lockPath: string) {
+        super(`Timed out waiting for the Plan lock at ${lockPath}.`);
+        this.name = "PlanLockTimeoutError";
+    }
+}
+
 export class StalePlanWriteError extends Error {
     declare expectedRevision: string;
     declare currentRevision: string;
@@ -59,5 +66,28 @@ export class ProjectStorePreconditionError extends Error {}
 export class PlanUnshareAlreadyDeletedError extends ProjectStorePreconditionError {
     constructor() {
         super("Shared Space was already deleted; confirm local cleanup.");
+    }
+}
+
+export interface PlanDocumentLocation {
+    planName: string;
+    path: string;
+    documentUnavailable?: string;
+}
+
+export class StaleControllerWriteError extends Error {
+    constructor() {
+        super("The workflow advanced while this operation was running. Reload its current state and continue.");
+        this.name = "StaleControllerWriteError";
+    }
+}
+
+export class RegisteredPlanDocumentUnavailableError extends Error {
+    readonly kind = "registered_plan_document_unavailable";
+    constructor(entry: PlanDocumentLocation) {
+        super(
+            `Registered Plan ${entry.planName} is unavailable at ${entry.path}: ${entry.documentUnavailable}. The primary copy will not be used.`,
+        );
+        this.name = "RegisteredPlanDocumentUnavailableError";
     }
 }

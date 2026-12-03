@@ -8,7 +8,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { getHomeDir } from "../../constants.ts";
 import { spawnForegroundProcess } from "@runwield/resources/process";
 import type { ImageGenerationSettings } from "../image-generation-settings.ts";
-import { mimeTypeForImagePath } from "../session/image-attachments.ts";
+import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
 import { resolveCodexExecutable } from "./codex-executable.ts";
 
 interface CodexImageRequest {

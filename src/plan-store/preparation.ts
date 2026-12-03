@@ -1,17 +1,12 @@
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection, type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
-import { selectManagedPlan } from "./managed.ts";
+import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
 import { selectLocalPlanWorkflow, withLocalPlanWorkflow } from "./access.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { healSettledTransitionRecords } from "../shared/workflow/transition-recovery.ts";
-import {
-    LegacyPackageContinuation,
-    releaseSettledPackageAttempt,
-    packageWorkflowLocks,
-    loadPackageWorkflowPlan,
-    withPackageWorkflow,
-} from "./workflows.ts";
+import { packageWorkflowLocks, loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
+import { LegacyPackageContinuation, releaseSettledPackageAttempt, withPackageWorkflow } from "./workflows.ts";
 /** Action-owned runtime preparation. Passive lookups must not call this module. */
 import { isProjectPlan, parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./index.ts";
@@ -24,7 +19,7 @@ import {
     prepareControllerView,
     readControllerRecord,
     writeControllerState,
-} from "./controllers.ts";
+} from "@runwield/plans/workflow-controller";
 import { verifyRecordedPublication } from "../shared/workflow/validation-merge-verification.ts";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
 import { findTargetBranchPlan } from "../shared/workflow/planning-worktree.ts";

@@ -8,7 +8,7 @@ import {
     withManagedProjectConnection,
 } from "@runwield/plans/managed-project-connection";
 import { captureManagedReviewInput, readManagedPlan } from "@runwield/plans/managed-plan-client";
-import { selectManagedPlan } from "./managed.ts";
+import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
 import { loadPlanFileStrict, loadPlan } from "../plan-store.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { capturePlanAccess } from "./handles.ts";

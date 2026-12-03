@@ -7,7 +7,7 @@ import { equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { packageFixture, create, read } from "../testing/plan-package-fixture.ts";
-import { loadPackageWorkflowPlan } from "../../plan-store/workflows.ts";
+import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "../../plan-store/workflows.ts";
 
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";

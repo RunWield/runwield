@@ -29,7 +29,8 @@ import fs from "node:fs/promises";
 import { join } from "node:path";
 import { create, read, packageFixture } from "../testing/plan-package-fixture.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
-import { capturePackageWorkflowInput, loadPackageWorkflowPlan } from "../../plan-store/workflows.ts";
+import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
+import { capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
 import { withPackageWorkflow } from "../../plan-store/workflows.ts";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";

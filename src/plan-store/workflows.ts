@@ -8,14 +8,8 @@ import {
     readActiveArtifactPackage,
 } from "@runwield/plans/artifact-files";
 import { EPIC_MANUAL_QA_FILE_NAME } from "@runwield/plans/format";
-import { planHistoryFiles } from "@runwield/plans/history-files";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
-import {
-    loadManagedWorkflowPlan,
-    reserveManagedExecution,
-    captureManagedExecution,
-    readManagedExecutionDocuments,
-} from "./managed.ts";
+import { reserveManagedExecution, captureManagedExecution, readManagedExecutionDocuments } from "./managed.ts";
 import {
     projectPlanFiles,
     type PackagePlanTarget,
@@ -32,27 +26,28 @@ import {
     withoutPackageProject,
     type PackageWorkflowSelection,
 } from "@runwield/plans/project-workflow-scope";
-import { journalPackageMetadataWrite } from "./transitions.ts";
-import { retainPlanReviewOperationResult, type SharedPlanReviewActionResult } from "@runwield/plans/operation-receipts";
+import {
+    loadPackageWorkflowPlan,
+    packageWorkflowLocks,
+    selectedPackage,
+    updatePackageWorkflowMetadata,
+} from "@runwield/plans/lifecycle-metadata";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { packageDocumentText, PlanPackageError, type PackageInputReference } from "@runwield/plans/file-snapshots";
+import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import {
     packageDocumentContent,
     packageWorkflowRevision,
-    commitPlanPackageBatch,
     savePlanPackageDocument,
     readPlanPackage,
     readPlanPackageInput,
-    readPlanPackagePublication,
     updatePlanPackageMetadata,
     withPlanPackageCatalogRead,
     type LoadedPlanPackage,
     type PackageDefinition,
-    type PackageWorkflowEvidence,
 } from "@runwield/plans/package-storage";
 import type { WorkflowControllerState } from "@runwield/plans/controller-state";
-import type { PlanFrontMatter, PlanId } from "@runwield/plans";
+import type { PlanId } from "@runwield/plans";
 
 export interface PlanExecutionHost {
     projectId: string;
@@ -131,18 +126,6 @@ export async function withPackageWorkflow<T>(
     return await continueImportedPackage(selection.identity, selected, run, canonical);
 }
 
-export async function selectedPackage(target: PackagePlanTarget): Promise<LoadedPlanPackage> {
-    const identity = currentPackageProject();
-    if (!identity) throw new Error("Package authority requires explicit admission.");
-    return await projectPlanFiles.forOwner(identity).select(target, currentPackageSelection());
-}
-
-export async function packageWorkflowLocks<T>(planNames: PackagePlanTarget[], run: () => Promise<T>): Promise<T> {
-    const identity = currentPackageProject();
-    if (!identity) return await run();
-    return await projectPlanFiles.forOwner(identity).withFamilyLocks(planNames, run, currentPackageSelection());
-}
-
 function hash(value: string): string {
     return createHash("sha256").update(value).digest("hex");
 }
@@ -216,173 +199,6 @@ export async function readPackageWorkflowGeneration(planName: PackagePlanTarget)
     return await projectPlanFiles
         .forOwner(currentPackageProject()!)
         .readWorkflowGeneration(planName, currentPackageSelection());
-}
-
-export async function loadPackageWorkflowPlan(
-    planName: PackagePlanTarget,
-): Promise<import("@runwield/plans/project-plan-catalog").PlanTextLoaded> {
-    if (managedPlanStoreActive())
-        return await loadManagedWorkflowPlan(typeof planName === "string" ? planName : planName.planId);
-    return await projectPlanFiles.forOwner(currentPackageProject()!).readWorkflow(planName, currentPackageSelection());
-}
-
-interface PackageWorkflowMetadataWrite {
-    text: string;
-    input: PackageWorkflowInput;
-    result?: SharedPlanReviewActionResult;
-}
-
-type PlanWorkflowMilestone = "approved" | { delivered: PackageInputReference };
-
-export async function updatePackageWorkflowMetadata(
-    planName: PackagePlanTarget,
-    updates: Partial<PlanFrontMatter>,
-    expectedRevision?: string,
-    workflowUpdate?: PackageWorkflowEvidence,
-    milestone?: PlanWorkflowMilestone,
-    reviewedContext?: PackageWorkflowMetadataWrite,
-) {
-    return await packageWorkflowLocks([planName], async () => {
-        await writePackageWorkflowMetadata(
-            planName,
-            updates,
-            expectedRevision,
-            workflowUpdate,
-            milestone,
-            reviewedContext,
-        );
-        return (await loadPackageWorkflowPlan(planName))!.attrs;
-    });
-}
-
-/** Commit only metadata and return its exact revision without reloading the Plan. */
-export async function commitPackageWorkflowMetadata(
-    planName: PackagePlanTarget,
-    updates: Partial<PlanFrontMatter>,
-    expectedRevision: string,
-    workflowUpdate?: PackageWorkflowEvidence,
-    milestone?: PlanWorkflowMilestone,
-): Promise<string> {
-    return await packageWorkflowLocks([planName], async () => {
-        const revision = await writePackageWorkflowMetadata(
-            planName,
-            updates,
-            expectedRevision,
-            workflowUpdate,
-            milestone,
-        );
-        if (!revision) throw new Error("Package workflow metadata did not commit.");
-        return revision;
-    });
-}
-
-async function writePackageWorkflowMetadata(
-    planName: PackagePlanTarget,
-    updates: Partial<PlanFrontMatter>,
-    expectedRevision?: string,
-    workflowUpdate?: PackageWorkflowEvidence,
-    milestone?: PlanWorkflowMilestone,
-    reviewedContext?: PackageWorkflowMetadataWrite,
-) {
-    const current = (await selectedPackage(planName))!;
-    const view = (await loadPackageWorkflowPlan(planName))!;
-    if (expectedRevision !== undefined && view.revision !== expectedRevision)
-        throw new Error("Package input changed before the metadata write.");
-    const identity = currentPackageProject()!;
-    const files = projectPlanFiles.forOwner(identity);
-    const metadataUpdate = await files.prepareWorkflowMetadataUpdate(
-        current,
-        view.attrs,
-        updates,
-        workflowUpdate,
-        Boolean(milestone),
-    );
-    const { definition, controller, workflow } = metadataUpdate;
-    const eventPackage = {
-        documents: current.documents,
-        metadata: { ...current.metadata, ...metadataUpdate, revision: current.metadata.revision + 1 },
-    };
-    let history = current.metadata.history;
-    const historyFiles = planHistoryFiles.forOwner(identity);
-    const ownReview = workflow.review?.inputs.find((input) => input.planId === current.metadata.planId);
-    const delivery = workflow.delivery;
-    if (milestone === "approved") {
-        if (!ownReview) throw new Error("Approval requires retained Plan documents.");
-        history = await historyFiles.capture(
-            eventPackage,
-            { milestone: "approved", at: controller.updatedAt || new Date().toISOString(), reason: "" },
-            ownReview,
-        );
-    } else if (milestone) {
-        history = await historyFiles.capture(
-            eventPackage,
-            {
-                milestone: "delivered",
-                at: controller.verifiedAt || new Date().toISOString(),
-                reason: "Confirmed publication",
-            },
-            milestone.delivered,
-        );
-    } else if (delivery && delivery.source.inputId !== current.metadata.workflow?.delivery?.source.inputId) {
-        const manifest = await readPlanPackagePublication(identity, delivery.source);
-        const member = manifest.members.find((member) => member.metadata.planId === current.metadata.planId);
-        if (!member) throw new Error("Delivery omits its Plan input.");
-        history = await historyFiles.capture(
-            eventPackage,
-            { milestone: "delivered", at: delivery.verifiedAt, reason: delivery.mode },
-            member.input,
-        );
-    } else if (
-        definition.status !== current.metadata.definition.status &&
-        ["user_verified", "closed_without_verification"].includes(definition.status)
-    ) {
-        history = await historyFiles.capture(eventPackage, {
-            milestone: "closed",
-            at:
-                definition.userVerifiedAt ||
-                definition.closedWithoutVerificationAt ||
-                definition.epicDoneEnoughAt ||
-                new Date().toISOString(),
-            reason:
-                definition.status === "user_verified"
-                    ? definition.userVerificationNote || definition.status
-                    : definition.closedWithoutVerificationReason ||
-                      definition.epicDoneEnoughSummary ||
-                      definition.status,
-        });
-    }
-    const update = { ...metadataUpdate, history };
-    const change = reviewedContext
-        ? await files.prepareReviewInvalidation(current, { kind: "review-commit" })
-        : undefined;
-    const reopened = change ? { ...current.metadata, ...change, revision: current.metadata.revision + 1 } : undefined;
-    const nextMetadata = { ...eventPackage.metadata, history };
-    await journalPackageMetadataWrite(current.metadata, nextMetadata, reopened);
-    if (reviewedContext) {
-        const previous = packageDocumentText(current.documents);
-        const inputs = await files.retainedReviewWrites(current, reviewedContext.input);
-        if (reviewedContext.result) retainPlanReviewOperationResult(reviewedContext.result);
-        await commitPlanPackageBatch(
-            identity,
-            [
-                {
-                    before: { metadata: current.metadata, documents: previous },
-                    metadata: nextMetadata,
-                    documents: { ...previous, "context.md": reviewedContext.text },
-                },
-            ],
-            { inputs, reopened },
-        );
-        return;
-    }
-    const metadata = await updatePlanPackageMetadata(
-        identity,
-        current.metadata.planId,
-        current.metadata.revision,
-        update,
-        expectedRevision,
-    );
-    return packageWorkflowRevision({ ...current, metadata });
 }
 
 export class PackageExecutionContinuation extends Error {
@@ -698,7 +514,7 @@ export async function withPlanImplementationCompletion<T>(
     input: PackageWorkflowInput | undefined,
     complete: () => Promise<T>,
 ): Promise<T> {
-    const { withOrderedTransitionResources } = await import("./transitions.ts");
+    const { withOrderedTransitionResources } = await import("@runwield/plans/checkout-locks");
     return await withPackageExecutionJournal(() =>
         withOrderedTransitionResources(
             cwd,

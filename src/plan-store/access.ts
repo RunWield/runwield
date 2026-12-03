@@ -12,7 +12,7 @@ import {
 } from "@runwield/plans/managed-project-connection";
 import { bindProjectPlanStore, PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
-import { selectManagedPlan, withManagedPlan } from "./managed.ts";
+import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
 import { withMissingImportedExecutionRecovery } from "./legacy.ts";
 
 /** Whether this request still needs an admitted Plan workflow, without exposing storage selection. */

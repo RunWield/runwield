@@ -31,8 +31,8 @@ import { addEntry, getWorktreeRegistryPath, pruneEntry, updateEntry } from "@run
 import { loadPlanActionEvidence } from "./plan-actions.ts";
 import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
 import { PLAN_RUNTIME_FIELDS } from "@runwield/plans/controller-state";
-import { controllerRecordPath, prepareControllerView, readControllerRecord } from "../../plan-store/controllers.ts";
-import { StaleControllerWriteError } from "../../plan-store/index.ts";
+import { controllerRecordPath, prepareControllerView, readControllerRecord } from "@runwield/plans/workflow-controller";
+import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { extractYaml } from "../front-matter.ts";
 import { runValidationOutcomeTransition } from "../../plan-store/transitions.ts";
 

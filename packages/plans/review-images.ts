@@ -1,8 +1,8 @@
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 /** Image loading shared by single and grouped review decisions. */
 import { isAbsolute, resolve } from "node:path";
-import { mimeTypeForImagePath } from "../session/image-attachments.ts";
-import type { ReviewAnnotationInput, ReviewImageDecision, ReviewImageInput } from "@runwield/plans/lifecycle";
+import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
+import type { ReviewAnnotationInput, ReviewImageDecision, ReviewImageInput } from "./lifecycle.ts";
 
 export interface LoadedReviewImage {
     base64: string;

@@ -1,7 +1,7 @@
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { withLocalPlanWorkflow } from "../../../plan-store/index.ts";
-import { selectedPackage } from "../../../plan-store/workflows.ts";
+import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { publicationCopiesForCheckout } from "../../../plan-store/index.ts";
 import { readPublishedDeliverySources } from "../../../plan-store/index.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";

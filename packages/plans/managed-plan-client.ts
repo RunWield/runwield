@@ -1,7 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative } from "node:path";
 import type { PlanId } from "@runwield/plan-storage-format";
 import { projects, type ProjectIdentity } from "@runwield/projects";
 import { personalGlobalRoot } from "@runwield/resources/personal";
+import type { WorkflowIdentity } from "./checkout-controller.ts";
+import type { ControllerRecord, ControllerWriteOptions, WorkflowControllerState } from "./controller-state.ts";
+import { currentManagedRetainedExecution, type RetainedManagedExecution } from "./managed-retained-execution.ts";
 import type { IndividualReviewSource } from "./live-review.ts";
 import type { PackageWorkflowInput, ProjectPlanDocument } from "./store.ts";
 import { PlanNotFoundError } from "./store-errors.ts";
@@ -77,6 +81,90 @@ export async function readManagedPlan(cwd: string, reference: string) {
               hasFrontMatter: plan.hasFrontMatter ?? false,
           }
         : null;
+}
+
+export async function readManagedRetainedExecution(
+    cwd: string,
+    reference: string,
+    attemptId?: string,
+): Promise<RetainedManagedExecution | undefined> {
+    const owner = await managedPlanClient(cwd);
+    if (!owner) return undefined;
+    const result = (await owner.execute({ kind: "read-retained-execution", reference, attemptId: attemptId || null }))
+        .result;
+    if (!("retainedExecution" in result)) throw new Error("Managed owner returned another retained execution result.");
+    return result.retainedExecution ?? undefined;
+}
+
+export async function writeManagedRetainedController(
+    cwd: string,
+    identity: WorkflowIdentity,
+    updates: WorkflowControllerState,
+    options: ControllerWriteOptions,
+): Promise<ControllerRecord> {
+    return await withManagedProjectConnection(async () => {
+        const selected = currentManagedRetainedExecution();
+        if (
+            !selected ||
+            selected.planName !== identity.planName ||
+            (identity.planId && selected.planId !== identity.planId)
+        )
+            throw new Error("Retained controller names another Plan.");
+        const current = await readManagedRetainedExecution(cwd, selected.planId, selected.attempt.id);
+        if (!current) throw new Error("Retained controller is unavailable.");
+        await mutateManagedPlan(cwd, {
+            kind: "checkpoint-retained-execution",
+            operationId: randomUUID(),
+            planId: selected.planId,
+            attemptId: selected.attempt.id,
+            expectedRevision: operationHash(JSON.stringify(current.controller)),
+            updates,
+            options,
+        });
+        const saved = await readManagedRetainedExecution(cwd, selected.planId, selected.attempt.id);
+        if (!saved) throw new Error("Retained controller disappeared after checkpoint.");
+        return saved.controller;
+    });
+}
+
+export async function readManagedRelatedController(cwd: string, member: WorkflowIdentity) {
+    const selected = currentManagedRetainedExecution();
+    if (!selected) throw new Error("Related controller has no original execution admission.");
+    const result = (
+        await (
+            await managedPlanClient(cwd, true)
+        ).execute({
+            kind: "read-retained-family-controller",
+            executionPlanId: selected.planId,
+            attemptId: selected.attempt.id,
+            member,
+        })
+    ).result;
+    if (!("familyController" in result)) throw new Error("Owner returned another family result.");
+    return result.familyController;
+}
+export async function writeManagedRelatedController(
+    cwd: string,
+    member: WorkflowIdentity,
+    updates: WorkflowControllerState,
+    options: ControllerWriteOptions,
+) {
+    return await withManagedProjectConnection(async () => {
+        const selected = currentManagedRetainedExecution();
+        if (!selected) throw new Error("Related controller has no original execution admission.");
+        await mutateManagedPlan(cwd, {
+            kind: "checkpoint-retained-family-controller",
+            operationId: randomUUID(),
+            executionPlanId: selected.planId,
+            attemptId: selected.attempt.id,
+            member,
+            updates,
+            options,
+        });
+        const saved = await readManagedRelatedController(cwd, member);
+        if (!saved) throw new Error("Retained family controller is unavailable after checkpoint.");
+        return saved;
+    });
 }
 
 /** Retain the reviewed input after the host resolves the selected Plan. */

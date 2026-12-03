@@ -11,7 +11,7 @@ import {
     withLocalPlanWorkflow,
 } from "../../plan-store/index.ts";
 import type { PlanReviewApproval, PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
-import { type LoadedReviewImage, loadReviewFeedbackImages } from "../../shared/workflow/review-feedback-images.ts";
+import { type LoadedReviewImage, loadReviewFeedbackImages } from "@runwield/plans/review-images";
 import type { ReviewAnnotationInput, ReviewImageInput } from "@runwield/plans/lifecycle";
 /**
  * @module ui/review/plan-review

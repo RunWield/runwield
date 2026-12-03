@@ -314,6 +314,11 @@ valid on every host. Unrelated sibling edits also leave it valid. Reply-only rev
 acceptance. A refused stale review preserves editor bytes and permits a fresh review after restart without manual
 journal repair. The managed owner verifies the reviewed input against the admitted Project.
 
+If a retained checkout stops halfway through writing a Sequence decision, reopening it restores the whole family
+to its verified state before the decision. If a concurrent edit or an incomplete older record prevents that repair,
+RunWield preserves the files and reports the conflict. Once the whole decision is accepted, retrying a lost reply
+returns the original decision and first-child handoff and preserves any subsequent edits.
+
 **Requirement: Reply or revise in Plan review.** Planner or Architect replies in chat to explain, clarify, or ask back.
 It revises the Plan and calls `plan_written` when the answer changes scope, behavior, a decision, or verification; when
 in doubt, it revises. A reply-only turn writes nothing to the Plan file. RunWield keeps the same review and conversation

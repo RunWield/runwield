@@ -1,6 +1,6 @@
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
-import { parsePlanQuestions, resolvePlanQuestions, formatPlanQuestionAnswers } from "./plan-questions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
+import { parsePlanQuestions, resolvePlanQuestions, formatPlanQuestionAnswers } from "./questions.ts";
 
 const choice = {
     id: "scope",

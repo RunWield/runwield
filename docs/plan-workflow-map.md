@@ -37,7 +37,7 @@ the producer's turn to return before claiming its accepted event. That timing di
 | Interrupted non-publication mutation                                                                    | State-transition journal                                                | Which owned effects can be proved, completed, or rolled back. Publication uses its registry record instead.                        |
 
 Sources: [Plan location](../src/plan-store/location.ts),
-[controller storage](../src/plan-store/controllers.ts),
+[controller storage](../packages/plans/workflow-controller.ts),
 [event storage](../packages/workflow/events.ts),
 [task completion receipts](../packages/workflow/completion-outbox.ts),
 [mutation boundary](../src/plan-store/transitions.ts).

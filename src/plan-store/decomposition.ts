@@ -5,12 +5,8 @@ import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import { loadPlan, findPlansByParent } from "./queries.ts";
 import { saveChildFeaturePlans } from "./children.ts";
 import { rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
-import {
-    resolveChildPlanNames,
-    withPlanCatalogLock,
-    writePlanMarkdownWithRevision,
-    type PlanWriteOptions,
-} from "../plan-store.ts";
+import { resolveChildPlanNames, writePlanMarkdownWithRevision, type PlanWriteOptions } from "../plan-store.ts";
+import { withPlanCatalogLock } from "@runwield/plans/checkout-locks";
 import { isPlannedChangeClassification, isEpicPlan } from "@runwield/plans/format";
 import { recordPlanEvent } from "./events.ts";
 import { authorPackageChildren } from "./children.ts";

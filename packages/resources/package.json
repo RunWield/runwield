@@ -7,6 +7,7 @@
         "./cli-name": "./cli-name.ts",
         "./fs": "./fs.ts",
         "./home": "./home.ts",
+        "./image-formats": "./image-formats.ts",
         "./locks": "./locks.ts",
         "./owner-database": "./owner-database/index.ts",
         "./personal": "./personal.ts",

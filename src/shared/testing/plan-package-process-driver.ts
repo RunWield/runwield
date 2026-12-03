@@ -44,6 +44,13 @@ const observedRename = (from: fs.PathLike, to: fs.PathLike) => {
         JSON.parse(fs.readFileSync(from, "utf8")).phase === "committed"
     )
         exit("import-all-moved");
+    const operationId = request.sequenceDecision?.operationId ?? request.operationId;
+    if (
+        request.boundary === "sequence-receipt-failure" &&
+        String(to) === join(internal, "operations", `${operationId}.json`) &&
+        JSON.parse(fs.readFileSync(from, "utf8")).outcome.status === "completed"
+    )
+        throw Object.assign(new Error("Sequence receipt replace failed"), { code: "EIO" });
     originalRename(from, to);
     const path = String(to);
     if (path.includes("/plans/") && path.endsWith("/context.md")) exit("reviewed-context");
@@ -91,7 +98,7 @@ Object.defineProperty(promises, "rename", {
             ? JSON.parse(fs.readFileSync(args[0], "utf8"))
             : undefined;
         const sequenceAccepted =
-            journal?.operation === "sequence_review_approved" &&
+            (journal?.operation === "sequence_review_approved" || journal?.operation === "sequence_review_feedback") &&
             journal.completedEffects?.some(
                 (effect: { effect: string }) => effect.effect === "sequence_review_accepted",
             );
@@ -132,6 +139,7 @@ Object.defineProperty(promises, "rename", {
             if (journal.packageWrites?.length) exit("lifecycle-intent");
             if (sequenceAccepted) {
                 if (journal.state === "committed") exit("sequence-committed");
+                if (journal.state === "verifying") exit("sequence-verifying");
                 exit("sequence-accepted");
             }
             if (
@@ -142,6 +150,20 @@ Object.defineProperty(promises, "rename", {
             )
                 exit("implementation-committed");
         }
+    },
+});
+const originalRemove = promises.rm;
+Object.defineProperty(promises, "rm", {
+    value: async (...args: Parameters<typeof promises.rm>) => {
+        const path = String(args[0]);
+        if (
+            request.boundary === "sequence-cleanup-failure" &&
+            path.startsWith(join(internal, "transitions") + sep) &&
+            path.endsWith(".json") &&
+            JSON.parse(fs.readFileSync(path, "utf8")).state === "committed"
+        )
+            throw Object.assign(new Error("Sequence journal removal failed"), { code: "EIO" });
+        return await originalRemove(...args);
     },
 });
 let pausedImport = false;
@@ -386,16 +408,36 @@ try {
             case "recover-lifecycle":
             case "execution": {
                 if (!current || current.kind !== "loaded") throw new Error("Missing package");
-                if (request.command === "sequence" && request.operationId) {
+                if (request.command === "sequence" && request.localSequenceReview) {
+                    const { version, decision, sessionId } = request.localSequenceReview;
+                    const { restorePlanReviewVersion } = await import("../../plan-store/lifecycle-review.ts");
+                    const { applySequencePlanReviewForWorkflow } =
+                        await import("../../plan-store/project-lifecycle.ts");
+                    const displayed = restorePlanReviewVersion(version, sessionId);
+                    if (!displayed) throw new Error("Missing retained local Sequence review.");
+                    result = await applySequencePlanReviewForWorkflow(
+                        request.identity.checkoutRoot,
+                        displayed,
+                        decision,
+                    );
+                    break;
+                }
+                if (request.command === "sequence" && (request.operationId || request.sequenceDecision)) {
                     const { PreparedProjectStore } = await import("../../plan-store/index.ts");
                     const service = new PreparedProjectStore(request.identity.checkoutRoot);
+                    if (request.sequenceDecision) {
+                        result = await service.execute(request.sequenceDecision, {
+                            retainReviewAnswer: request.retainSequenceReviewAnswer,
+                        });
+                        break;
+                    }
                     const { result: snapshot } = await service.execute({ kind: "sequence-snapshot", planId });
                     if (!("sequenceDocuments" in snapshot)) throw new Error("Missing Sequence snapshot.");
                     const documents = snapshot.sequenceDocuments;
                     result = await service.execute({
                         kind: "sequence-decision",
                         planId,
-                        operationId: request.operationId,
+                        operationId: request.operationId!,
                         expectedRevision: documents[0].revision,
                         documents,
                         decision: {
@@ -408,7 +450,8 @@ try {
                 }
                 const { plans } = await import("@runwield/plans");
                 const { openHostProjectWorkflows } = await import("@runwield/workflow/project-host");
-                const { withPackageWorkflow, loadPackageWorkflowPlan } = await import("../../plan-store/workflows.ts");
+                const { withPackageWorkflow } = await import("../../plan-store/workflows.ts");
+                const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
                 const { recordPlanEvent } = await import("./plan-state-fixture.ts");
                 const { preparePlanWorkflow } = await import("../../plan-store/index.ts");
                 const savedPlanId = plans.identity.parse(current.metadata.planId);
@@ -562,7 +605,7 @@ try {
             }
             case "workflow-admission": {
                 const { withLocalPlanWorkflow } = await import("../../plan-store/index.ts");
-                const { loadPackageWorkflowPlan } = await import("../../plan-store/workflows.ts");
+                const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
                 const name = request.name!;
                 result = await withLocalPlanWorkflow(request.identity.checkoutRoot, name, () =>
                     loadPackageWorkflowPlan(name),
