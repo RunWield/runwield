@@ -30,7 +30,7 @@ import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/
 import { buildVerifiedResult } from "./validation-publication.ts";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { PlanLockTimeoutError } from "../../plan-store/index.ts";
+import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { classifyValidationOperationalError, type GitPublicationErrorKind } from "./validation-operational-errors.ts";

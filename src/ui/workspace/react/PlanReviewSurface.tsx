@@ -2,7 +2,7 @@
 import { ArtifactReadSurface } from "./ArtifactReadSurface.tsx";
 import { RunWieldPanelIcon } from "../../design-system/components/react/RunWieldPrimitives.tsx";
 import { PlanQuestionBlocks } from "./PlanQuestionBlocks.tsx";
-import { parsePlanQuestions } from "../../../shared/plan-questions.ts";
+import { parsePlanQuestions } from "@runwield/plans/questions";
 import { useReviewAnnotations } from "./use-review-annotations.ts";
 import { useReviewRevision } from "./use-review-revision.ts";
 import { updateReviewInteractionUrl } from "../browser/review-navigation.ts";

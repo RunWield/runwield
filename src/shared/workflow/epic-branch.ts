@@ -23,7 +23,7 @@ import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchRef, resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { resolveExistingTargetSnapshot } from "./planning-target.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
-import { listPlanExecutionDocuments } from "../../plan-store/index.ts";
+import { listPlanExecutionDocuments } from "@runwield/plans/checkout-execution";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
 /** Prefix for the branch RunWield names for an Epic when the author did not choose one. */

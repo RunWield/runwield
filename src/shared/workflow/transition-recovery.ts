@@ -282,12 +282,11 @@ export async function listGitWorktreePaths(projectRoot: string) {
  *
  * Gathers its own evidence so callers need nothing but a project root. Safe to call
  * before any lifecycle work: it only ever removes records whose effects are accounted
- * for, and it never touches a worktree, a branch, or a Plan.
+ * for. A verified interrupted Sequence can roll back pre-acceptance writes or settle its
+ * saved receipt after acceptance.
  *
  * @param projectRoot Project whose journals should be reconciled.
- * @param options `planName` limits the result to one Plan's records; healing is
- * repository-wide either way, because a record on another Plan can still name a shared
- * resource.
+ * @param options `planName` limits healing to the named Plan and verified Sequences that include it.
  */
 export async function healSettledTransitionRecords(
     projectRoot: string,
@@ -297,9 +296,10 @@ export async function healSettledTransitionRecords(
     // A scoped heal starts from the journals, not from repository evidence: when
     // the named Plan has no record, nothing below could close or report one, so
     // the registry read and the Git worktree probe are skipped entirely.
-    if (options.planName !== undefined) {
-        const records = await listTransitionRecoveryRecords(projectRoot);
-        if (!records.some((record) => record.planName === options.planName)) {
+    const { planName } = options;
+    if (planName !== undefined) {
+        const records = await listTransitionRecoveryRecords(projectRoot, { planName });
+        if (!records.length) {
             return { closed: [], remaining: [] };
         }
     }
@@ -314,11 +314,8 @@ export async function healSettledTransitionRecords(
         proveEffect,
         planName: options.planName,
     });
-    const relevant = options.planName
-        ? reconciliations.filter((entry) => entry.planName === options.planName)
-        : reconciliations;
     return {
-        closed: relevant.filter((entry) => entry.resolved),
-        remaining: relevant.filter((entry) => !entry.resolved),
+        closed: reconciliations.filter((entry) => entry.resolved),
+        remaining: reconciliations.filter((entry) => !entry.resolved),
     };
 }

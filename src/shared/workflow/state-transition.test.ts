@@ -19,15 +19,15 @@ import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { updatePlanFrontMatter } from "../../plan-store.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { savePlan } from "../../plan-store.ts";
+import { getTransitionJournalPath } from "@runwield/plans/transition-journal";
 import {
     closeTransitionRecordByAttestation,
-    getTransitionJournalPath,
     runArchiveTransition,
     runPlanFrontMatterTransition,
     runRecoveryTransition,
     runValidationOutcomeTransition,
-    withOrderedTransitionResources,
 } from "../../plan-store/transitions.ts";
+import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import {
     listTransitionRecoveryRecords,
     reconcileTransitionRecoveryRecords,
@@ -594,53 +594,78 @@ test("a rejected precondition leaves no journal and the Plan stays usable", asyn
     });
 });
 
-test("Plan Recovery supersedes an unresolved journal and clears it", async () => {
-    const cwd = await makeProject();
-    return await withRetainedPlanFixture(cwd, async () => {
-        try {
-            await savePlan(cwd, "demo", "# Demo\n", {
-                planId: "p-1",
-                classification: "PLANNED_CHANGE",
-                status: "in_progress",
-                summary: "s",
-                affectedPaths: [],
-            });
-            const journalPath = getTransitionJournalPath(cwd, "stranded-transition");
-            await fsMkdir(dirname(journalPath), { recursive: true });
-            await fsWriteFile(
-                journalPath,
-                JSON.stringify({
-                    version: 1,
-                    transitionId: "stranded-transition",
-                    operation: "implementation_checkpoint",
+for (const interruptCleanup of [false, true]) {
+    test(`Plan Recovery clears a superseded journal ${interruptCleanup ? "after interrupted cleanup" : "on first attempt"}`, async () => {
+        const cwd = await makeProject();
+        return await withRetainedPlanFixture(cwd, async () => {
+            try {
+                await savePlan(cwd, "demo", "# Demo\n", {
+                    planId: "p-1",
+                    classification: "PLANNED_CHANGE",
+                    status: "in_progress",
+                    summary: "s",
+                    affectedPaths: [],
+                });
+                const journalPath = getTransitionJournalPath(cwd, "stranded-transition");
+                await fsMkdir(dirname(journalPath), { recursive: true });
+                await fsWriteFile(
+                    journalPath,
+                    JSON.stringify({
+                        version: 1,
+                        transitionId: "stranded-transition",
+                        operation: "implementation_checkpoint",
+                        planName: "demo",
+                        resources: [{ kind: "plan", id: "demo" }],
+                        state: "needs_recovery",
+                        completedEffects: [{ effect: "implementation_checkpoint_settled", completedAt: "now" }],
+                    }),
+                );
+                // Ordinary work stays blocked while the repository is uncertain.
+                const blocked = await runPlanFrontMatterTransition({
+                    projectRoot: cwd,
                     planName: "demo",
-                    resources: [{ kind: "plan", id: "demo" }],
-                    state: "needs_recovery",
-                    completedEffects: [{ effect: "implementation_checkpoint_settled", completedAt: "now" }],
-                }),
-            );
-            // Ordinary work stays blocked while the repository is uncertain.
-            const blocked = await runPlanFrontMatterTransition({
-                projectRoot: cwd,
-                planName: "demo",
-                operation: "demo_refresh",
-                updates: { status: "ready_for_work" },
-            });
-            assertEquals(blocked.status, "blocked");
+                    operation: "demo_refresh",
+                    updates: { status: "ready_for_work" },
+                });
+                assertEquals(blocked.status, "blocked");
 
-            const recovery = await runRecoveryTransition({
-                projectRoot: cwd,
-                planName: "demo",
-                action: "reset",
-                recover: () => Promise.resolve({ ok: true }),
-            });
-            assertEquals(recovery.status, "committed", "recovery must not be blocked by the record it resolves");
-            assertEquals((await listTransitionRecoveryRecords(cwd)).length, 0, "recovery retires what it superseded");
-        } finally {
-            await fsRm(cwd, { recursive: true }).catch(() => {});
-        }
+                const originalJournal = await fsReadFile(journalPath, "utf8");
+                const recovery = await runRecoveryTransition({
+                    projectRoot: cwd,
+                    planName: "demo",
+                    action: "reset",
+                    recover: async () => {
+                        // A directory temporarily blocks unlinking the old journal after the recovery commits.
+                        if (interruptCleanup) {
+                            await fsRm(journalPath);
+                            await fsMkdir(journalPath);
+                        }
+                        return { ok: true };
+                    },
+                });
+                assertEquals(recovery.status, "committed");
+                if (interruptCleanup) {
+                    await fsRm(journalPath, { recursive: true });
+                    await fsWriteFile(journalPath, originalJournal);
+                    assertEquals((await listTransitionRecoveryRecords(cwd)).length, 2);
+                    const results = await reconcileTransitionRecoveryRecords(cwd, { apply: true, planName: "demo" });
+                    assertEquals(results.length, 2);
+                    assertEquals(
+                        results.every((result) => result.resolved),
+                        true,
+                    );
+                }
+                assertEquals(
+                    (await listTransitionRecoveryRecords(cwd)).length,
+                    0,
+                    "recovery retires what it superseded",
+                );
+            } finally {
+                await fsRm(cwd, { recursive: true }).catch(() => {});
+            }
+        });
     });
-});
+}
 
 test("reconciliation closes settled journals but keeps ones with durable effects", async () => {
     const cwd = await makeProject();

@@ -4,7 +4,7 @@ import { StalePlanWriteError } from "@runwield/plans/store";
 import { renameManagedPlan } from "./managed.ts";
 import { loadPlan } from "../plan-store.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
-import { packageWorkflowLocks, selectedPackage } from "./workflows.ts";
+import { packageWorkflowLocks, selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { renamePlanPackage } from "@runwield/plans/package-storage";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 

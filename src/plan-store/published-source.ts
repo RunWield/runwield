@@ -15,7 +15,11 @@ import {
     readPlanPackagePublication,
     type PackageDeliveryReceipt,
 } from "@runwield/plans/package-storage";
-import { loadPackageWorkflowPlan, selectedPackage, updatePackageWorkflowMetadata } from "./workflows.ts";
+import {
+    loadPackageWorkflowPlan,
+    selectedPackage,
+    updatePackageWorkflowMetadata,
+} from "@runwield/plans/lifecycle-metadata";
 import { isCommitPublishedToTarget } from "../shared/isolated-publication.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { effectiveDeliveryBranch, type PublicationAttempt } from "@runwield/workflow/publication";
@@ -29,7 +33,11 @@ import {
 } from "@runwield/plans/format";
 import { loadPlan } from "./queries.ts";
 import { savePlan } from "../plan-store.ts";
-import { findRecordingControllerByName, inspectControllerView, writeControllerState } from "./controllers.ts";
+import {
+    findRecordingControllerByName,
+    inspectControllerView,
+    writeControllerState,
+} from "@runwield/plans/workflow-controller";
 import { attachEpicChildren, buildActiveWorkRecordSource } from "../shared/work-records/generation.ts";
 import { isTerminalWorkRecordParent } from "../shared/work-records/auto-generation.ts";
 

@@ -6,7 +6,7 @@ import {
     requireWorktreePlanId,
 } from "@runwield/project-runtime/retained-worktrees";
 import { lstat as fsLstat } from "node:fs/promises";
-import { listPlanExecutionDocuments } from "../../plan-store/index.ts";
+import { listPlanExecutionDocuments } from "@runwield/plans/checkout-execution";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { loadTargetPlan } from "./planning-worktree.ts";
 

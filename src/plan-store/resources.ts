@@ -11,12 +11,15 @@ import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import type { readPlanDocuments } from "./documents.ts";
 import type { PlanId } from "@runwield/plans";
 /** Authorization of Plan resources belongs to the owner that selected their source. */
-import { selectedPackage, loadPackageWorkflowPlan } from "./workflows.ts";
+import { selectedPackage, loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { realpath as fsRealpath } from "node:fs/promises";
 import { isAbsolute, relative, join, dirname } from "node:path";
 import { loadTargetPlan } from "../shared/workflow/planning-worktree.ts";
 import { inspectProjectRuntimeReadAccess, ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
-import { assertControllerDocumentAvailable, listControllerDocumentWorktrees } from "./controllers.ts";
+import {
+    assertControllerDocumentAvailable,
+    listControllerDocumentWorktrees,
+} from "@runwield/plans/workflow-controller";
 interface PlanResourceReference {
     path: string;
     planName: string;

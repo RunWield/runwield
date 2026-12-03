@@ -1,61 +1,66 @@
-import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
+import { isRetainedSequenceJournal, reconcileRetainedSequenceJournal } from "@runwield/plans/sequence-review";
+import { restoreOwnPlanWrite } from "@runwield/plans/checkout-rollback";
 import {
-    currentPackageSelection,
-    currentPackageProject,
-    packageExecutionJournalOwner,
-} from "@runwield/plans/project-workflow-scope";
-import { plans } from "@runwield/plans";
-import type { PackageWorkflowInput } from "@runwield/plans/store";
-import { planOperationReceiptDirectory, settleSequenceOperationResult } from "@runwield/plans/operation-receipts";
+    transitionResourceKey,
+    withOrderedTransitionResources,
+    type TransitionResource,
+} from "@runwield/plans/checkout-locks";
+import {} from "@runwield/plans/checkout-markdown";
+import {
+    activeTransitionIds,
+    withActiveTransition,
+    planFileActions,
+    unresolvedTransitionMessage,
+    unresolvedTransitionActions,
+    planAction,
+    planEffectsAreSettled,
+    compensateSequenceMetadata,
+    enteredTransitionJournalDir,
+    enteredTransitionJournalPath,
+    getTransitionJournalPath,
+    interruptedSequenceApprovals,
+    listTransitionRecoveryRecords as readTransitionRecoveryRecords,
+    metadataOnlyJournalVerdict,
+    reconcilePackageJournal,
+    runSequenceReviewTransition as runPackageSequenceReviewTransition,
+    removeJournal,
+    retireCommittedTransition,
+    settleAcceptedSequenceReceipt,
+    withPackageTransitionJournal,
+    writeJournal,
+    type TransitionJournalEffect,
+    type TransitionJournalRecord,
+} from "@runwield/plans/transition-journal";
+import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
+import { currentPackageSelection, currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { loadPlan, loadPlanStrict, inspectPlanStrict } from "./queries.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
-import { packageWorkflowLocks, selectedPackage } from "./workflows.ts";
-import { createHash } from "node:crypto";
-import {
-    planPackageJournalDirectory,
-    type PlanPackageMetadata,
-    type PackageAttemptReference,
-    readPlanPackageInput,
-    updatePlanPackageMetadata,
-} from "@runwield/plans/package-storage";
-import { mkdir as fsMkdir, readdir as fsReaddir, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
+import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
+import { type PlanPackageMetadata } from "@runwield/plans/package-storage";
+import { mkdir as fsMkdir, readFile as fsReadFile } from "node:fs/promises";
 /**
  * @module shared/workflow/state-transition
  * Transaction boundary helpers for Plan Lifecycle mutations.
  */
 
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { CLI_BIN } from "../constants.ts";
 import {
     pickControllerState,
     type WorkflowControllerState,
     WORKTREE_CONTEXT_FIELDS,
 } from "@runwield/plans/controller-state";
-import {
-    enterProjectRuntime,
-    inspectProjectRuntimeReadAccess,
-    resolveProjectRuntimeLayout,
-} from "@runwield/project-runtime/layout";
-import {
-    controllerStatesEqual,
-    restoreOwnControllerWrite,
-    withControllerWriteTracking,
-    writeControllerState,
-} from "./controllers.ts";
+import { withControllerWriteTracking, writeControllerState } from "@runwield/plans/workflow-controller";
 import { getKnownFrontMatterRevision } from "@runwield/plans/store-format";
-import { parsePlanFrontMatter, splitPlanMarkdownBody } from "@runwield/plans/format";
+import { parsePlanFrontMatter } from "@runwield/plans/format";
 import {
     getPlanDocumentRoot,
-    getRecordedPlanWriteFrontMatterRevision,
-    getRecordedPlanWriteRevision,
     loadArchivedPlan,
     updatePlanFrontMatter,
-    withPlanCatalogLock,
-    withPlanLock,
     writePlanMarkdownWithRevision,
 } from "../plan-store.ts";
-import { atomicWriteTextFile } from "../shared/atomic-text-file.ts";
+import { withPlanLock } from "@runwield/plans/checkout-locks";
+import { atomicWriteTextFile } from "@runwield/resources/fs";
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { recordWorkflowOutcome } from "../shared/workflow/outcome-observations.ts";
@@ -93,13 +98,6 @@ export interface TransitionResult {
     cause?: unknown;
 }
 
-export interface TransitionResource {
-    kind: "catalog" | "plan" | "attempt" | "target_ref";
-    id?: string;
-    /** The directory that owns this lock, when documents span worktrees. */
-    root?: string;
-}
-
 /**
  * A resource as it appears when read back from a journal file, where nothing is
  * yet proven to match {@link TransitionResource}.
@@ -111,7 +109,16 @@ interface JournaledResource {
 
 /** Canonical Plan snapshot handed to transition callbacks. */
 type PlanSnapshot = Awaited<ReturnType<typeof loadPlan>>;
-type RecoveryRecord = Awaited<ReturnType<typeof listTransitionRecoveryRecords>>[number];
+/** Return unresolved transition journal records for diagnostics. */
+export async function listTransitionRecoveryRecords(
+    projectRoot: string,
+    options: { diagnostic?: boolean; planName?: string } = {},
+) {
+    const records = await readTransitionRecoveryRecords(projectRoot, options);
+    const { planName } = options;
+    if (planName === undefined) return records;
+    return records.filter((record) => transitionJournalNamesPlan(record, planName));
+}
 
 /** Record a durably-completed external effect in the transition journal. */
 type MarkEffect = (effect: string, proof?: Record<string, unknown>) => Promise<void>;
@@ -161,59 +168,8 @@ export function recoveryPlanSnapshot(planName: string): PlanSnapshot {
     return source.snapshot;
 }
 
-const activeSemanticTransitions = new AsyncLocalStorage<Set<string>>();
-interface PackageTransitionSource {
-    projectId: string;
-    repositoryId: string;
-    personalOwner: { kind: string; identity: string };
-    planId: string;
-    expectedRevision: number;
-    input?: PackageWorkflowInput;
-    attempt?: PackageAttemptReference;
-}
-interface PackageMetadataWrite {
-    planId: string;
-    beforeRevision: number;
-    beforeMetadata: PlanPackageMetadata;
-    afterRevision: number;
-    metadataHash: string;
-    reopenedHash?: string;
-}
-interface PackageJournalScope {
-    projectRoot: string;
-    transitionId: string;
-}
-const packageJournal = new AsyncLocalStorage<PackageJournalScope>();
-/** The active transition records intent before the package owner atomically replaces metadata. */
-export async function journalPackageMetadataWrite(
-    before: PlanPackageMetadata,
-    after: PlanPackageMetadata,
-    reopened?: PlanPackageMetadata,
-): Promise<void> {
-    const scope = packageJournal.getStore();
-    if (!scope || !currentPackageSelection()) return;
-    const path = await enteredTransitionJournalPath(scope.projectRoot, scope.transitionId);
-    const record = JSON.parse(await fsReadFile(path, "utf8"));
-    const write: PackageMetadataWrite = {
-        planId: before.planId,
-        beforeRevision: before.revision,
-        beforeMetadata: before,
-        afterRevision: after.revision,
-        metadataHash: createHash("sha256").update(JSON.stringify(after)).digest("hex"),
-        reopenedHash: reopened && createHash("sha256").update(JSON.stringify(reopened)).digest("hex"),
-    };
-    await writeJournal(scope.projectRoot, scope.transitionId, {
-        ...record,
-        packageWrites: [...(record.packageWrites || []), write],
-    });
-}
-
 function compactError(value: unknown): string {
     return value instanceof Error ? value.message : String(value);
-}
-
-function transitionResourceKey(resource: TransitionResource): string {
-    return `${resource.kind}:${resource.id || ""}`;
 }
 
 /**
@@ -234,213 +190,9 @@ function ownershipResourceKeys(resources: TransitionResource[]): Set<string> {
     return new Set(resources.map(transitionResourceKey).filter(isOwnershipResourceKey));
 }
 
-/**
- * Acquire transition resources in deterministic order. Non-Plan resources are
- * represented by lock files in the Plan lock namespace until they get dedicated
- * lock stores; this prevents same-attempt/target-ref races without introducing
- * one global lifecycle lock.
- */
-export async function withOrderedTransitionResources<T>(
-    projectRoot: string,
-    resources: TransitionResource[],
-    fn: () => Promise<T>,
-): Promise<T> {
-    if (currentPackageProject()) {
-        const names = resources.filter((resource) => resource.kind === "plan").map((resource) => resource.id!);
-        const repositoryResources = resources.filter(
-            (resource) => resource.kind !== "catalog" && resource.kind !== "plan",
-        );
-        return await packageWorkflowLocks(names, () =>
-            withRepositoryTransitionResources(projectRoot, repositoryResources, fn),
-        );
-    }
-    return await withRepositoryTransitionResources(projectRoot, resources, fn);
-}
-async function withRepositoryTransitionResources<T>(
-    projectRoot: string,
-    resources: TransitionResource[],
-    fn: () => Promise<T>,
-): Promise<T> {
-    const lockKey = (resource: TransitionResource) =>
-        `${transitionResourceKey(resource)}:${resolve(resource.root || projectRoot)}`;
-    const ordered = [...new Map(resources.map((resource) => [lockKey(resource), resource])).values()].sort((a, b) =>
-        lockKey(a).localeCompare(lockKey(b)),
-    );
-    const acquireAt = async (index: number): Promise<T> => {
-        if (index >= ordered.length) return await fn();
-        const resource = ordered[index];
-        const root = resource.root || projectRoot;
-        if (resource.kind === "catalog") return await withPlanCatalogLock(root, () => acquireAt(index + 1));
-        const lockName =
-            resource.kind === "plan" ? resource.id || "unknown" : `__${resource.kind}:${resource.id || "unknown"}`;
-        return await withPlanLock(root, lockName, () => acquireAt(index + 1));
-    };
-    return await withControllerWriteTracking(() => acquireAt(0));
-}
-
-async function reconcileInterruptedReview(projectRoot: string, planName: string, operation: string) {
-    if (currentPackageSelection() && (operation === "plan_review_approved" || operation === "plan_review_feedback"))
-        await reconcileTransitionRecoveryRecords(projectRoot, {
-            apply: true,
-            planName,
-            operations: ["plan_review_approved", "plan_review_feedback"],
-        });
-}
-
 function withTrackedPlanLock<T>(projectRoot: string, planName: string, run: () => Promise<T>): Promise<T> {
     return withControllerWriteTracking(() => withPlanLock(projectRoot, planName, run));
 }
-
-export function getTransitionJournalDir(projectRoot: string): string {
-    const store = inspectLocalHomeStore(projectRoot);
-    const identity = currentPackageProject() || (store.kind === "local" ? store.identity : undefined);
-    if (identity)
-        return packageExecutionJournalOwner()
-            ? resolveProjectRuntimeLayout(packageExecutionJournalOwner()!).selected.transitionJournalsDir
-            : planPackageJournalDirectory(identity);
-    return resolveProjectRuntimeLayout(projectRoot).selected.transitionJournalsDir;
-}
-
-export function getTransitionJournalPath(projectRoot: string, transitionId: string): string {
-    return join(getTransitionJournalDir(projectRoot), `${transitionId}.json`);
-}
-
-async function enteredTransitionJournalDir(projectRoot: string): Promise<string> {
-    if (currentPackageProject()) return getTransitionJournalDir(projectRoot);
-    await enterProjectRuntime(projectRoot);
-    return getTransitionJournalDir(projectRoot);
-}
-
-async function enteredTransitionJournalPath(projectRoot: string, transitionId: string): Promise<string> {
-    return join(await enteredTransitionJournalDir(projectRoot), `${transitionId}.json`);
-}
-
-async function writeJournal(projectRoot: string, transitionId: string, record: Record<string, unknown>) {
-    const path = await enteredTransitionJournalPath(projectRoot, transitionId);
-    await fsMkdir(dirname(path), { recursive: true });
-    if (currentPackageProject()) {
-        const identity = currentPackageProject()!;
-        const previous = await fsReadFile(path, "utf8")
-            .then((text) => JSON.parse(text))
-            .catch((error) => {
-                if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-                throw error;
-            });
-        const current = previous?.packageSource?.planId
-            ? await selectedPackage({ planId: previous.packageSource.planId })
-            : record.planName
-              ? await selectedPackage(String(record.planName))
-              : null;
-        record = {
-            ...record,
-            packageSource: previous?.packageSource || {
-                expectedRevision: current?.metadata.revision,
-                input: current?.metadata.workflow?.readiness,
-                attempt: current?.metadata.workflow?.attempt,
-                projectId: identity.projectId,
-                repositoryId: identity.repositoryId,
-                personalOwner: identity.personalOwner,
-                planId: current?.metadata.planId,
-            },
-            ...(previous?.packageWrites && !record.packageWrites ? { packageWrites: previous.packageWrites } : {}),
-        };
-    }
-    await atomicWriteTextFile(path, `${JSON.stringify(record, null, 2)}\n`);
-}
-
-async function removeJournal(projectRoot: string, transitionId: string) {
-    await fsRm(await enteredTransitionJournalPath(projectRoot, transitionId)).catch((error) => {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    });
-}
-
-/**
- * Undo this transaction's own Plan write, but only when it can prove the write
- * was its own.
- *
- * The Plan lock keeps other RunWield writers out, but it cannot stop an editor,
- * a shell command, or a `git checkout` from touching the same file. So a changed
- * revision alone is not evidence of authorship, and blindly restoring would
- * silently destroy an outside edit.
- *
- * `getRecordedPlanWriteRevision` closes that gap: every RunWield Plan write goes
- * through one revision-checked writer that records what it wrote. If the file
- * still holds exactly those bytes, this transaction is the last writer and the
- * restore is safe. If it holds anything else, someone outside the lock wrote
- * last and we fail closed with a journal.
- *
- * The body is handled separately because RunWield does not own it. When the file
- * holds RunWield's Front Matter but a body someone else edited, the safe undo is
- * a Front-Matter-only revert: put back the metadata this transaction changed and
- * leave the user's prose exactly as they wrote it. That case is expected, not
- * exceptional — bodies are edited outside RunWield by design.
- *
- * @returns the restored revision, or null when restoring is not provably safe.
- */
-async function restoreOwnPlanWrite({
-    projectRoot,
-    planName,
-    beforePlan,
-    currentRevision,
-}: {
-    projectRoot: string;
-    planName: string;
-    beforePlan: LockedPlan;
-    currentRevision?: string;
-}): Promise<string | null> {
-    if (!currentRevision) return null;
-    if (currentPackageProject()) return null;
-    if (
-        !(await restoreOwnControllerWrite(projectRoot, { planName, planId: beforePlan.attrs.planId }, beforePlan.attrs))
-    )
-        return null;
-    if (currentRevision === beforePlan.revision) return currentRevision;
-    const ownsWholeFile = currentRevision === getRecordedPlanWriteRevision(beforePlan.path);
-    const current = ownsWholeFile ? null : await loadPlan(projectRoot, planName).catch(() => null);
-    // A controller-only write leaves no authored document revision. After undoing
-    // that write, a user's body-only edit needs no compensating document write.
-    if (current && planEffectsAreSettled(beforePlan, current)) return current.revision;
-    let restoredMarkdown = beforePlan.markdown;
-    if (!ownsWholeFile) {
-        // Not our bytes as a whole. The only remaining provably-safe undo is the
-        // Front Matter, and only if RunWield is still its author.
-        if (
-            !current ||
-            current.revision !== currentRevision ||
-            !current.frontMatterRevision ||
-            current.frontMatterRevision !== getRecordedPlanWriteFrontMatterRevision(beforePlan.path)
-        )
-            return null;
-        try {
-            restoredMarkdown = `${splitPlanMarkdownBody(beforePlan.markdown).frontMatterBlock}${
-                splitPlanMarkdownBody(current.markdown).body
-            }`;
-        } catch {
-            return null;
-        }
-    }
-    try {
-        // Compare-and-set against the bytes we just proved carry our metadata, so a
-        // writer that slips in between the check and the write loses the race
-        // instead of being overwritten.
-        await writePlanMarkdownWithRevision(beforePlan.path, restoredMarkdown, currentRevision);
-    } catch {
-        return null;
-    }
-    const restored = await loadPlan(projectRoot, planName).catch(() => null);
-    if (!restored?.revision) return null;
-    if (ownsWholeFile) return restored.revision === beforePlan.revision ? restored.revision : null;
-    // A Front-Matter-only revert cannot reproduce the original whole-file revision,
-    // so the proof is that the metadata matches and the user's body survived.
-    return restored.frontMatterRevision &&
-        restored.frontMatterRevision === beforePlan.frontMatterRevision &&
-        restored.body === current?.body
-        ? restored.revision
-        : null;
-}
-
-/** A Plan snapshot read under the transition's own lock. */
-type LockedPlan = NonNullable<PlanSnapshot>;
 
 /**
  * Decide whether an expected Plan revision is still a usable precondition.
@@ -473,29 +225,6 @@ function classifyPlanPrecondition(
         expectedFrontMatterRevision === beforePlan.frontMatterRevision,
     );
     return { stale: !bodyOnlyDrift, bodyOnlyDrift };
-}
-
-/**
- * Decide whether the Plan file holds nothing this transaction left behind.
- *
- * Byte-identical is the easy proof. The other accepted proof is that the Front
- * Matter — the only part a lifecycle transition writes — is unchanged while the
- * body differs from bytes RunWield authored: that difference belongs to the user,
- * who owns the body, so there is nothing here for RunWield to undo. Body drift
- * that RunWield itself wrote is still outstanding work.
- */
-function planEffectsAreSettled(beforePlan: PlanSnapshot, current: PlanSnapshot): boolean {
-    if (!beforePlan) return true;
-    if (!current) return false;
-    if (!controllerStatesEqual(beforePlan.attrs, current.attrs)) return false;
-    if (current.revision === beforePlan.revision) return true;
-    if (
-        !current.frontMatterRevision ||
-        !beforePlan.frontMatterRevision ||
-        current.frontMatterRevision !== beforePlan.frontMatterRevision
-    )
-        return false;
-    return current.revision !== getRecordedPlanWriteRevision(beforePlan.path);
 }
 
 /** One compensating action's outcome, as recorded during failure handling. */
@@ -555,122 +284,6 @@ function classifyTransitionFailure({
     // the caller can undo a Plan write it can prove it made and ask again.
     if (!planSettled) return { provablyClean: false, reason: "plan_bytes_changed" };
     return { provablyClean: true };
-}
-
-/**
- * Actions for a Plan file RunWield cannot parse. The user owns the body and may
- * have edited the file by hand, so the fix is theirs to make — which means the
- * message has to name the file and the exact command that re-checks it.
- */
-function planFileActions(planName: string, path: string): TransitionRecoveryAction[] {
-    return [
-        {
-            label: `Repair the Front Matter in ${planName}`,
-            description: `Open ${path} and fix the YAML between the leading --- markers. RunWield owns that block; your body text below it is untouched and does not need to be valid YAML.`,
-        },
-        {
-            label: "Re-check the Plan file",
-            description: "Confirms RunWield can read the Plan again and reports anything else it finds.",
-            command: `${CLI_BIN} plans doctor`,
-        },
-        {
-            label: "Compare against the last committed version",
-            description: "Shows what changed in the Front Matter if the file was working before.",
-            command: `git diff -- ${path}`,
-        },
-    ];
-}
-
-/**
- * Explain a block caused by an unresolved journal in the user's terms.
- *
- * The record is RunWield's own bookkeeping, so a bare internal id and an
- * operation label is not an explanation — it reads as RunWield failing at its own
- * paperwork and handing the bill to the user. Say what is being protected, and
- * point at the command that resolves it.
- */
-/**
- * Plain-language names for what RunWield was doing. The internal operation id is
- * meaningful to this module and to nobody else: a user in an unrelated project
- * reading "direct_delivery_publication" learns only that something inside RunWield
- * has a name.
- */
-const OPERATION_DESCRIPTIONS: Record<string, string> = {
-    direct_delivery_publication: "merging this Plan's finished work into the target branch",
-    implementation_checkpoint: "saving a checkpoint of the implementation work",
-    execution_preparation: "setting up the execution worktree",
-    epic_decomposition_finalize: "writing this Epic's child Plans",
-    plan_review_write: "saving the Plan review decision",
-    review_reopened: "reopening this Plan for review",
-    validation_merge_repair_worktree: "saving the merge repair worktree for publication retry",
-};
-
-function describeOperation(operation: unknown): string {
-    if (typeof operation !== "string") return "an operation on this Plan";
-    return OPERATION_DESCRIPTIONS[operation] || "an operation on this Plan";
-}
-
-function unresolvedTransitionMessage(record: Record<string, unknown>, _operation: string, planName: string): string {
-    const completed = Array.isArray(record.completedEffects) ? record.completedEffects : [];
-    const cause = typeof record.error === "string" && record.error.trim() ? record.error.trim() : "";
-
-    const lines = [
-        `RunWield stopped part-way through ${describeOperation(record.operation)} for ${planName}, ` +
-            `and cannot tell by itself whether that finished.`,
-    ];
-    if (completed.length === 0) {
-        lines.push("Nothing was changed: no work was merged and no files were moved.");
-    } else {
-        lines.push(
-            `Some of it did complete, so the repository may already be partly updated. ` +
-                `Do not repeat the step by hand until this is settled.`,
-        );
-    }
-    // The reason lives in the record and is usually the whole answer — an overlapping
-    // uncommitted file, a moved branch. Printing RunWield's caution while withholding
-    // the cause leaves the user with a problem statement and no problem.
-    if (cause) lines.push(`Why it stopped: ${cause}`);
-    lines.push(
-        `Until this is settled, RunWield will not make further changes to ${planName}, ` +
-            `because a second change on top of an uncertain one is how work gets lost.`,
-    );
-    return lines.join("\n");
-}
-
-function unresolvedTransitionActions(planName: string): TransitionRecoveryAction[] {
-    return [
-        {
-            label: "Let RunWield close what it can prove",
-            description:
-                "Checks the repository and clears the record if the interrupted work is provably finished or provably never happened.",
-            command: `${CLI_BIN} plans doctor --repair`,
-        },
-        {
-            label: "See exactly what is unresolved",
-            description: "Reports the record, the effects it names, and what evidence is still missing.",
-            command: `${CLI_BIN} plans doctor`,
-        },
-        {
-            label: "Resolve it through Plan Recovery",
-            description:
-                "Recovery supersedes the record: pick continue, retry, merge, or abandon and RunWield clears it on success.",
-            command: `${CLI_BIN} load-plan ${planName}`,
-        },
-    ];
-}
-
-function planAction(planName: string) {
-    return [
-        {
-            label: "Reload the Plan and retry",
-            description: `Re-read docs/plans/${planName}.md, then repeat the action so RunWield uses current Plan metadata.`,
-        },
-        {
-            label: "Inspect with load-plan",
-            description: "Open the Plan recovery flow for details and safe next actions.",
-            command: `wld load-plan ${planName}`,
-        },
-    ];
 }
 
 /**
@@ -758,14 +371,10 @@ async function runSemanticTransition<T>({
         rollbackActions.push({ label, run });
     };
     const actions = recoveryActions || planAction(planName);
-    const parentActiveTransitions = activeSemanticTransitions.getStore();
-    const activeTransitionIds = new Set(parentActiveTransitions || []);
-    activeTransitionIds.add(transitionId);
-    return await activeSemanticTransitions.run(
-        activeTransitionIds,
+    return await withActiveTransition(
+        transitionId,
         async () =>
             await withOrderedTransitionResources(projectRoot, resources, async () => {
-                await reconcileInterruptedReview(projectRoot, planName, operation);
                 const strictBefore = await loadPlanStrict(projectRoot, planName);
                 // A Plan file RunWield cannot read is a blocked precondition, not a
                 // partial transition: nothing has been applied yet, so there is
@@ -805,10 +414,10 @@ async function runSemanticTransition<T>({
                         : null;
                 const existingRecoveryRecords = await listTransitionRecoveryRecords(projectRoot);
                 const resourceKeys = ownershipResourceKeys(resources);
-                const conflictsWithThisTransition = (record: Record<string, unknown>) => {
+                const conflictsWithThisTransition = (record: TransitionJournalRecord) => {
                     if (
                         record.transitionId === transitionId ||
-                        activeTransitionIds.has(String(record.transitionId || ""))
+                        activeTransitionIds().has(String(record.transitionId || ""))
                     )
                         return false;
                     if (record.planName === planName) return true;
@@ -821,7 +430,7 @@ async function runSemanticTransition<T>({
                         return isOwnershipResourceKey(key) && resourceKeys.has(key);
                     });
                 };
-                const canSupersede = (record: RecoveryRecord) =>
+                const canSupersede = (record: TransitionJournalRecord) =>
                     !managedRecreatePending(record) &&
                     (supersedesUnresolved ||
                         (record.planName === planName &&
@@ -895,18 +504,16 @@ async function runSemanticTransition<T>({
                               }
                             : { missing: true },
                         ...(attemptBeforeFacts.length > 0 ? { worktreeRegistry: attemptBeforeFacts } : {}),
-                        ...(managedRecreatePending({ operation, intendedPostconditions: postconditions })
-                            ? {
-                                  supersededTransitionIds: supersededRecords
-                                      .map((record) => String(record.transitionId || ""))
-                                      .filter((id) => /^[a-f0-9-]{36}$/.test(id)),
-                              }
-                            : {}),
+                        ...(supersededRecords.length > 0 && {
+                            supersededTransitionIds: supersededRecords
+                                .map((record) => record.transitionId)
+                                .filter((id): id is string => Boolean(id)),
+                        }),
                     },
                 });
                 try {
                     await writeState("applying");
-                    const value = await packageJournal.run({ projectRoot, transitionId }, () =>
+                    const value = await withPackageTransitionJournal(projectRoot, transitionId, () =>
                         apply({
                             transitionId,
                             beforePlan,
@@ -950,15 +557,14 @@ async function runSemanticTransition<T>({
                         attemptId: worktreeId,
                         outcome: "succeeded",
                     }).catch(() => {});
-                    if (operation.startsWith("sequence_review_")) settleAcceptedSequenceReceipt(completedEffects);
-                    await removeJournal(projectRoot, transitionId);
-                    // The recovery just settled the uncertainty these records
-                    // described, so retiring them here is what actually returns
-                    // the Plan to normal operation.
-                    for (const superseded of supersededRecords) {
-                        const supersededId = String(superseded.transitionId || "");
-                        if (supersededId) await removeJournal(projectRoot, supersededId);
-                    }
+                    await retireCommittedTransition(
+                        projectRoot,
+                        transitionId,
+                        operation.startsWith("sequence_review_")
+                            ? (completedEffects as TransitionJournalEffect[])
+                            : undefined,
+                        supersededRecords.map((record) => String(record.transitionId || "")).filter(Boolean),
+                    );
 
                     return { status: "committed", transitionId, operation, value };
                 } catch (error) {
@@ -986,39 +592,7 @@ async function runSemanticTransition<T>({
                     let packageMetadataCompensated = false;
                     if (currentPackageSelection() && operation.startsWith("sequence_review_")) {
                         try {
-                            const record = JSON.parse(
-                                await fsReadFile(await enteredTransitionJournalPath(projectRoot, transitionId), "utf8"),
-                            );
-                            const writes = record.packageWrites as PackageMetadataWrite[] | undefined;
-                            for (const id of new Set((writes || []).map((write) => write.planId))) {
-                                const owned = writes!.filter((write) => write.planId === id);
-                                const before = owned[0].beforeMetadata;
-                                const current = await selectedPackage(before.name);
-                                if (
-                                    !owned.some(
-                                        (write) =>
-                                            current.metadata.revision === write.afterRevision &&
-                                            createHash("sha256")
-                                                .update(JSON.stringify(current.metadata))
-                                                .digest("hex") === write.metadataHash,
-                                    )
-                                )
-                                    throw new Error(`New metadata in ${before.name}; preserve it for recovery.`);
-                                await updatePlanPackageMetadata(
-                                    currentPackageSelection()!.identity,
-                                    id,
-                                    current.metadata.revision,
-                                    {
-                                        history: before.history,
-                                        definition: before.definition,
-                                        controller: before.controller,
-                                        references: before.references,
-                                        workflow: before.workflow,
-                                        parentPlanId: before.parentPlanId,
-                                        dependencyPlanIds: before.dependencyPlanIds,
-                                    },
-                                );
-                            }
+                            await compensateSequenceMetadata(projectRoot, transitionId);
                             packageMetadataCompensated = true;
                             rollbackResults.push({ label: "Restore owned Sequence metadata", status: "rolled_back" });
                         } catch (rollbackError) {
@@ -1161,7 +735,6 @@ async function runPlanTransition<T>({
 }): Promise<TransitionResult> {
     const transitionId = crypto.randomUUID();
     return await withTrackedPlanLock(projectRoot, planName, async () => {
-        await reconcileInterruptedReview(projectRoot, planName, operation);
         const strictBefore = await loadPlanStrict(projectRoot, planName);
         // Unreadable Plan bytes are a blocked precondition, not partial work. See
         // the matching branch in runSemanticTransition: journaling this would
@@ -1195,10 +768,9 @@ async function runPlanTransition<T>({
                       frontMatterRevision: strictBefore.frontMatterRevision,
                   }
                 : null;
-        const activeTransitionIds = activeSemanticTransitions.getStore() || new Set();
         const existingRecoveryRecords = await listTransitionRecoveryRecords(projectRoot);
         const conflictingRecoveryRecord = existingRecoveryRecords.find((record) => {
-            if (record.transitionId === transitionId || activeTransitionIds.has(String(record.transitionId || ""))) {
+            if (record.transitionId === transitionId || activeTransitionIds().has(String(record.transitionId || ""))) {
                 return false;
             }
             if (record.planName === planName) return true;
@@ -1264,7 +836,7 @@ async function runPlanTransition<T>({
                     : { missing: true },
                 updatedAt: new Date().toISOString(),
             });
-            const value = await packageJournal.run({ projectRoot, transitionId }, () =>
+            const value = await withPackageTransitionJournal(projectRoot, transitionId, () =>
                 apply({ transitionId, beforePlan }),
             );
             await writeJournal(projectRoot, transitionId, {
@@ -1286,7 +858,7 @@ async function runPlanTransition<T>({
                 attemptId: worktreeId,
                 outcome: "succeeded",
             }).catch(() => {});
-            await removeJournal(projectRoot, transitionId);
+            await retireCommittedTransition(projectRoot, transitionId);
 
             return { status: "committed", transitionId, operation, value };
         } catch (error) {
@@ -1402,61 +974,6 @@ export async function runPlanLifecycleEventTransition<T>(
     });
 }
 
-/**
- * Semantic boundary for applying a Plan review approval/feedback decision.
- *
- * Reapproval preserves the execution attempt while replacing review evidence.
- * Pass `worktreeId` to lock the same attempt during the Plan decision; review
- * never retires the registry entry.
- */
-export async function runPlanReviewDecisionTransition<T>(
-    opts: TransitionOptionsBase & {
-        approved: boolean;
-        decide: (ctx: RollbackTransitionContext) => Promise<T>;
-    },
-): Promise<TransitionResult> {
-    const operation = opts.approved ? "plan_review_approved" : "plan_review_feedback";
-    if (!opts.worktreeId) {
-        return await runPlanTransition({
-            projectRoot: opts.projectRoot,
-            planName: opts.planName,
-            operation,
-            expectedRevision: opts.expectedRevision,
-            // No attempt to detach, so this is a single-resource Plan write with no
-            // external effects. The capabilities are still passed, but they refuse
-            // rather than no-op: an effect marked here would be journalled nowhere,
-            // and a rollback registered here would never run.
-            apply: (ctx) =>
-                opts.decide({
-                    ...ctx,
-                    markEffect: () => {
-                        throw new Error(
-                            `${operation} marked an external effect without an attempt resource; pass worktreeId.`,
-                        );
-                    },
-                    registerRollback: () => {
-                        throw new Error(
-                            `${operation} registered a rollback without an attempt resource; pass worktreeId.`,
-                        );
-                    },
-                }),
-        });
-    }
-    return await runSemanticTransition({
-        projectRoot: opts.projectRoot,
-        planName: opts.planName,
-        worktreeId: opts.worktreeId,
-        operation,
-        resources: [
-            { kind: "plan", id: opts.planName },
-            { kind: "attempt", id: opts.worktreeId },
-        ],
-        expectedRevision: opts.expectedRevision,
-        expectedEffects: [],
-        apply: opts.decide,
-    });
-}
-
 /** One review decision owns the complete Sequence, including every child lock. */
 interface SequenceReviewTransitionOptions<T> extends TransitionOptionsBase {
     approved: boolean;
@@ -1467,6 +984,15 @@ interface SequenceReviewTransitionOptions<T> extends TransitionOptionsBase {
 export async function runSequenceReviewTransition<T>(
     opts: SequenceReviewTransitionOptions<T>,
 ): Promise<TransitionResult> {
+    if (currentPackageSelection()) {
+        const result = await runPackageSequenceReviewTransition({
+            ...opts,
+            decide: (context) => opts.decide({ ...context, markEffect: context.markEffect as MarkEffect }),
+        });
+        if (result.status === "committed")
+            await recordReviewTransitionOutcome(opts.projectRoot, opts.planName, result, opts.worktreeId);
+        return result;
+    }
     return await runSemanticTransition({
         projectRoot: opts.projectRoot,
         planName: opts.planName,
@@ -1477,6 +1003,27 @@ export async function runSequenceReviewTransition<T>(
         apply: opts.decide,
     });
 }
+
+export async function recordReviewTransitionOutcome(
+    projectRoot: string,
+    planName: string,
+    commit: { transitionId: string; operation: string; planId?: string },
+    attemptId?: string,
+) {
+    await recordWorkflowOutcome(projectRoot, {
+        category: "recovery",
+        event: "workflow_transition_committed",
+        operation: commit.operation,
+        planId: commit.planId,
+        operationId: commit.transitionId,
+        transitionId: commit.transitionId,
+        planName,
+        attemptId,
+        outcome: "succeeded",
+    }).catch(() => {});
+}
+
+export const recordSequenceReviewTransitionOutcome = recordReviewTransitionOutcome;
 
 /**
  * Semantic boundary for reopening review while retaining its execution attempt.
@@ -1581,32 +1128,18 @@ export async function writePlanDocumentAndController(opts: PlanDocumentUpdate) {
     }
 }
 
-type SequenceHistoryPlan = Pick<PlanPackageMetadata, "planId" | "name" | "parentPlanId">;
-
-async function interruptedSequenceApprovals(cwd: string, plan: SequenceHistoryPlan) {
-    const records = await listTransitionRecoveryRecords(cwd);
-    return records.filter((record) => {
-        if (record.operation !== "sequence_review_approved") return false;
-        const writes = record.packageWrites as PackageMetadataWrite[] | undefined;
-        const hasWrites = Array.isArray(writes) && writes.length > 0;
-        if (hasWrites && writes.some((write) => write.planId === plan.planId)) return true;
-        if (!hasWrites && record.state !== "prepared" && record.state !== "applying") return false;
-        const source = record.packageSource as PackageTransitionSource | undefined;
-        const resources = record.resources as TransitionResource[] | undefined;
-        return (
-            (source?.planId === plan.planId || source?.planId === plan.parentPlanId) &&
-            Array.isArray(resources) &&
-            resources.some((resource) => resource.kind === "plan" && resource.id === plan.name)
-        );
-    });
-}
-
-export async function hasInterruptedSequenceHistory(cwd: string, plan: SequenceHistoryPlan): Promise<boolean> {
+export async function hasInterruptedSequenceHistory(
+    cwd: string,
+    plan: Pick<PlanPackageMetadata, "planId" | "name" | "parentPlanId">,
+): Promise<boolean> {
     return (await interruptedSequenceApprovals(cwd, plan)).length > 0;
 }
 
 /** A crashed Sequence review can leave individual member writes ahead of the family decision. */
-export async function settleSequenceHistory(cwd: string, plan: SequenceHistoryPlan): Promise<void> {
+export async function settleSequenceHistory(
+    cwd: string,
+    plan: Pick<PlanPackageMetadata, "planId" | "name" | "parentPlanId">,
+): Promise<void> {
     const names = new Set((await interruptedSequenceApprovals(cwd, plan)).map((record) => String(record.planName)));
     for (const name of names) {
         await withLocalPlanWorkflow(cwd, name, () =>
@@ -1621,34 +1154,6 @@ export async function settleSequenceHistory(cwd: string, plan: SequenceHistoryPl
             }),
         );
     }
-}
-
-/** Return unresolved transition journal records for diagnostics. */
-export async function listTransitionRecoveryRecords(projectRoot: string, options: { diagnostic?: boolean } = {}) {
-    /** @type {Array<Record<string, unknown>>} */
-    const records = [];
-    let dir = getTransitionJournalDir(projectRoot);
-    if (!options.diagnostic && !currentPackageProject()) {
-        const access = await inspectProjectRuntimeReadAccess(projectRoot);
-        // Adopt legacy journals when needed; reading an adopted store never admits identity or writes.
-        dir =
-            access.kind === "ready" || access.kind === "fresh"
-                ? access.layout.selected.transitionJournalsDir
-                : await enteredTransitionJournalDir(projectRoot);
-    }
-    try {
-        for await (const entry of await fsReaddir(dir, { withFileTypes: true })) {
-            if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-            try {
-                records.push(JSON.parse(await fsReadFile(join(dir, entry.name), "utf8")));
-            } catch (error) {
-                records.push({ state: "needs_recovery", path: join(dir, entry.name), error: compactError(error) });
-            }
-        }
-    } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    }
-    return records;
 }
 
 /**
@@ -1710,39 +1215,6 @@ export interface JournaledEffect {
     completedAt?: string;
 }
 
-function settleAcceptedSequenceReceipt(effects: JournaledEffect[]): void {
-    const accepted = effects.find((effect) => effect.effect === "sequence_review_accepted")?.proof;
-    const operationId = accepted?.toolCallId;
-    const owner = currentPackageProject();
-    if (!owner || typeof operationId !== "string") return;
-
-    const prepared = effects.findLast((effect) => effect.effect === "sequence_review_prepared")?.proof?.plans;
-    const members = accepted?.planIds;
-    const parent = Array.isArray(prepared) ? prepared[0] : undefined;
-    const child = Array.isArray(prepared) ? prepared[1] : undefined;
-    const childId = Array.isArray(members) && typeof members[1] === "string" && plans.identity.parse(members[1]);
-    const legacy =
-        parent &&
-        child &&
-        Array.isArray(members) &&
-        Array.isArray(prepared) &&
-        prepared.length === members.length &&
-        typeof members[0] === "string" &&
-        childId &&
-        typeof child.planName === "string" &&
-        typeof parent.afterRevision === "string" &&
-        typeof child.afterRevision === "string" &&
-        /^[0-9a-f]{64}$/.test(child.afterRevision)
-            ? {
-                  parentPlanId: members[0],
-                  parentRevision: parent.afterRevision,
-                  childPlanName: child.planName,
-                  child: { planId: childId, revision: child.afterRevision },
-              }
-            : undefined;
-    settleSequenceOperationResult(planOperationReceiptDirectory(owner), operationId, legacy);
-}
-
 /**
  * A verdict on one journaled effect, from current repository facts.
  *
@@ -1760,7 +1232,7 @@ export interface EffectVerdict {
 /** Proves journaled effects from repository facts. Supplied by the reconciliation caller. */
 export type EffectProver = (
     effect: JournaledEffect,
-    record: Record<string, unknown>,
+    record: TransitionJournalRecord,
 ) => Promise<EffectVerdict> | EffectVerdict;
 
 /** A journal record paired with whether it can be retired without a human. */
@@ -1780,6 +1252,16 @@ export interface TransitionReconciliation {
     recoveryActions?: TransitionRecoveryAction[];
     /** Journal file path, so a report can name the artifact it is talking about. */
     path?: string;
+}
+
+/** A verified Sequence interruption owns the named child resources as well as its parent. */
+function transitionJournalNamesPlan(record: TransitionJournalRecord, planName: string): boolean {
+    return (
+        record.planName === planName ||
+        (isRetainedSequenceJournal(record) &&
+            Array.isArray(record.resources) &&
+            record.resources.some((resource) => resource?.kind === "plan" && resource.id === planName))
+    );
 }
 
 /**
@@ -1822,12 +1304,9 @@ export async function reconcileTransitionRecoveryRecords(
         operations?: readonly string[];
     } = {},
 ): Promise<TransitionReconciliation[]> {
-    let records = await listTransitionRecoveryRecords(projectRoot, { diagnostic });
-    const active = activeSemanticTransitions.getStore();
+    let records = await listTransitionRecoveryRecords(projectRoot, { diagnostic, planName });
+    const active = activeTransitionIds();
     if (active) records = records.filter((record) => !active.has(String(record.transitionId || "")));
-    if (planName !== undefined) {
-        records = records.filter((record) => record.planName === planName);
-    }
     if (operations)
         records = records.filter(
             (record) => typeof record.operation === "string" && operations.includes(record.operation),
@@ -1861,156 +1340,16 @@ export async function reconcileTransitionRecoveryRecords(
             });
             continue;
         }
-        if (currentPackageSelection() && record.packageSource) {
-            const selection = currentPackageSelection()!;
-            const source = record.packageSource as PackageTransitionSource;
-            if (
-                source.projectId !== selection.identity.projectId ||
-                source.personalOwner?.identity !== selection.identity.personalOwner.identity ||
-                source.personalOwner?.kind !== selection.identity.personalOwner.kind ||
-                !Number.isSafeInteger(source.expectedRevision) ||
-                source.expectedRevision < 1 ||
-                (Boolean(packageExecutionJournalOwner()) && source.repositoryId !== selection.identity.repositoryId) ||
-                source.planId !== selection.planId
-            ) {
-                reconciliations.push({
-                    ...base,
-                    resolvable: false,
-                    reason: "package journal belongs to another source owner",
-                });
-                continue;
-            }
-            try {
-                if (source.input) {
-                    for (const input of source.input.inputs) await readPlanPackageInput(selection.identity, input);
-                }
-                if (
-                    source.attempt &&
-                    planName &&
-                    JSON.stringify((await selectedPackage(planName)).metadata.workflow?.attempt) !==
-                        JSON.stringify(source.attempt)
-                )
-                    throw new Error("Recorded package attempt binding changed.");
-            } catch (error) {
-                reconciliations.push({
-                    ...base,
-                    resolvable: false,
-                    reason: error instanceof Error ? error.message : String(error),
-                });
-                continue;
-            }
-            const writes = record.packageWrites as PackageMetadataWrite[] | undefined;
-            if (
-                !writes?.length &&
-                planName &&
-                (operation?.startsWith("plan_review_") ||
-                    operation?.startsWith("sequence_review_") ||
-                    ([
-                        "plan_event:review_approved",
-                        "plan_event:manual_closed_without_verification",
-                        "plan_event:manual_user_verified",
-                        "plan_event:epic_done_enough",
-                        "plan_event:epic_publication_confirmed",
-                    ].includes(operation || "") &&
-                        !record.completedEffects?.length))
-            ) {
-                const current = await selectedPackage(planName);
-                reconciliations.push({
-                    ...base,
-                    resolvable: current.metadata.revision === source.expectedRevision,
-                    reason: "the decision recorded no metadata write; current editor documents are preserved",
-                });
-                continue;
-            }
-            if (
-                operation?.startsWith("sequence_review_") &&
-                state === "committed" &&
-                Array.isArray(record.completedEffects)
-            ) {
-                if (apply) settleAcceptedSequenceReceipt(record.completedEffects);
-                reconciliations.push({ ...base, resolvable: true, reason: "Sequence decision committed" });
-                continue;
-            }
-            if (operation?.startsWith("sequence_review_") && writes?.length && state !== "committed") {
-                const accepted =
-                    Array.isArray(record.completedEffects) &&
-                    record.completedEffects.some(
-                        (effect: JournaledEffect) => effect.effect === "sequence_review_accepted",
-                    );
-                let settled = true;
-                for (const planId of new Set(writes.map((write) => write.planId))) {
-                    const owned = writes.filter((write) => write.planId === planId);
-                    const before = owned[0].beforeMetadata;
-                    const current = await selectedPackage(before.name);
-                    const { revision: _beforeRevision, ...original } = before;
-                    const { revision: _currentRevision, ...present } = current.metadata;
-                    // A prior recovery may have committed compensation and lost its acknowledgement.
-                    if (JSON.stringify(original) === JSON.stringify(present)) continue;
-                    const matching = owned.some(
-                        (write) =>
-                            current.metadata.revision === write.afterRevision &&
-                            createHash("sha256").update(JSON.stringify(current.metadata)).digest("hex") ===
-                                write.metadataHash,
-                    );
-                    if (!matching) {
-                        settled = false;
-                        continue;
-                    }
-                    if (!accepted && apply) {
-                        await updatePlanPackageMetadata(selection.identity, before.planId, current.metadata.revision, {
-                            history: before.history,
-                            definition: before.definition,
-                            controller: before.controller,
-                            references: before.references,
-                            workflow: before.workflow,
-                            parentPlanId: before.parentPlanId,
-                            dependencyPlanIds: before.dependencyPlanIds,
-                        });
-                    }
-                }
-                if (settled && accepted && apply) settleAcceptedSequenceReceipt(record.completedEffects);
-                reconciliations.push({
-                    ...base,
-                    resolvable: settled,
-                    reason: accepted
-                        ? "complete package Sequence decision retained"
-                        : "interrupted package Sequence metadata compensated without restoring editor bytes",
-                });
-                continue;
-            }
-            if (
-                writes?.length &&
-                planName &&
-                (!Array.isArray(record.completedEffects) || record.completedEffects.length === 0)
-            ) {
-                const current = await selectedPackage(planName);
-                const last = writes.at(-1)!;
-                const currentHash = createHash("sha256").update(JSON.stringify(current.metadata)).digest("hex");
-                const applied = current.metadata.revision === last.afterRevision && currentHash === last.metadataHash;
-                const reopened = current.metadata.revision === last.afterRevision && currentHash === last.reopenedHash;
-                if (reopened) {
-                    reconciliations.push({
-                        ...base,
-                        resolvable: true,
-                        reason: "changed review inputs reopened the Plan; current editor documents are preserved",
-                    });
-                    continue;
-                }
-                const unchanged = current.metadata.revision === writes[0].beforeRevision;
-                const superseded = current.metadata.revision > last.afterRevision;
-                reconciliations.push({
-                    ...base,
-                    resolvable: applied || unchanged || superseded,
-                    reason: applied
-                        ? "recorded package metadata write committed; editor bytes remain current"
-                        : unchanged
-                          ? "package metadata intent did not land"
-                          : superseded
-                            ? "newer package metadata supersedes this metadata-only intent without replay"
-                            : "package metadata cannot be matched to its recorded intent",
-                });
-                continue;
-            }
+        const retainedSequence = await reconcileRetainedSequenceJournal(projectRoot, record, apply);
+        if (retainedSequence) {
+            const { resolvable, resolved, reason } = retainedSequence;
+            reconciliations.push({ ...base, resolvable, resolved, reason });
+            continue;
+        }
+        const packageVerdict = await reconcilePackageJournal(record, apply);
+        if (packageVerdict) {
+            reconciliations.push({ ...base, ...packageVerdict });
+            continue;
         }
         if (state === "committed") {
             if (apply && operation?.startsWith("sequence_review_"))
@@ -2060,65 +1399,41 @@ export async function reconcileTransitionRecoveryRecords(
             reconciliations.push({ ...base, resolvable: false, reason: "no Plan recorded; cannot prove Plan state" });
             continue;
         }
-        const beforeFacts = (record.beforeFacts || record.before || {}) as {
-            plan?: { revision?: unknown; missing?: unknown; controllerState?: WorkflowControllerState };
-            revision?: unknown;
-            missing?: unknown;
-            controllerState?: WorkflowControllerState;
-        };
-        const journaledPlan = beforeFacts.plan || beforeFacts;
-        const journaledRevision = typeof journaledPlan.revision === "string" ? journaledPlan.revision : undefined;
         const current = diagnostic
             ? await inspectPlanStrict(projectRoot, planName).then((result) =>
                   result.kind === "loaded" ? result : null,
               )
             : await loadPlan(projectRoot, planName).catch(() => null);
-        if (journaledRevision === undefined && journaledPlan.missing !== true) {
-            // No before-revision to compare, and no effect was ever marked. Completed
-            // effects are the only ledger of durable change, so nothing here is known to
-            // have happened — and anything that did happen without being marked is
-            // visible to a different check that never deletes: an untracked worktree or
-            // branch, a registry row without a Plan, drifted Plan status. Keeping the
-            // record instead would block the Plan forever with nothing able to clear it,
-            // which is how a cancelled execution start stranded a user.
-            reconciliations.push({
-                ...base,
-                resolvable: true,
-                reason:
-                    "no durable effect was recorded, so nothing is known to be outstanding; " +
-                    "any leftover worktree, branch, or registry row is reported separately",
-            });
-            continue;
-        }
-        // Body drift is not drift: the user owns the body and may rewrite it at any
-        // time, so a record whose Front Matter still matches describes no
-        // outstanding RunWield work even though the file bytes differ.
-        const unchanged =
-            journaledPlan.missing === true
-                ? !current
-                : Boolean(
-                      current &&
-                      "attrs" in current &&
-                      "revision" in current &&
-                      (!journaledPlan.controllerState ||
-                          controllerStatesEqual(journaledPlan.controllerState, current.attrs)) &&
-                      (current.revision === journaledRevision ||
-                          (current.frontMatterRevision !== undefined &&
-                              current.frontMatterRevision === getKnownFrontMatterRevision(journaledRevision))),
-                  );
-        reconciliations.push(
-            unchanged
-                ? { ...base, resolvable: true, reason: "no durable effect recorded and the Plan metadata is unchanged" }
-                : {
-                      ...base,
-                      resolvable: false,
-                      reason: "the Plan metadata changed after this transition was journaled",
-                  },
-        );
+        reconciliations.push({ ...base, ...metadataOnlyJournalVerdict(record, current) });
     }
     if (apply) {
         for (const reconciliation of reconciliations) {
-            if (!reconciliation.resolvable) continue;
+            if (!reconciliation.resolvable || reconciliation.resolved) continue;
+            // A committed recovery may have lost the unlink of one of its older journals.
+            const committed = records.find(
+                (record) => record.transitionId === reconciliation.transitionId && record.state === "committed",
+            );
+            const superseded = committed?.beforeFacts?.supersededTransitionIds ?? [];
+            if (
+                !Array.isArray(superseded) ||
+                superseded.some(
+                    (id) =>
+                        typeof id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(id) || id === reconciliation.transitionId,
+                )
+            ) {
+                reconciliation.resolvable = false;
+                reconciliation.reason = "The recovery record does not identify its earlier journals.";
+                continue;
+            }
+            for (const id of superseded) {
+                await removeJournal(projectRoot, id);
+                const prior = reconciliations.find((item) => item.transitionId === id);
+                if (prior) {
+                    prior.resolvable = true;
+                    prior.resolved = true;
+                    prior.reason = "Superseded by the committed recovery";
+                }
+            }
             await removeJournal(projectRoot, reconciliation.transitionId);
             reconciliation.resolved = true;
         }
@@ -2344,8 +1659,7 @@ export async function replayManagedRecreateTransition<T>(
                     state: "committed",
                     committedAt: new Date().toISOString(),
                 });
-                for (const id of superseded) await removeJournal(projectRoot, id);
-                await removeJournal(projectRoot, transitionId);
+                await retireCommittedTransition(projectRoot, transitionId, undefined, superseded);
             }
             return value;
         },

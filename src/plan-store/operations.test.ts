@@ -644,7 +644,7 @@ test("another review can reconcile the journal only after its live owner release
     const f = await packageFixture();
     try {
         const plan = await create(f.identity);
-        const { runPlanReviewDecisionTransition } = await import("./transitions.ts");
+        const { runPackagePlanReviewDecisionTransition } = await import("@runwield/plans/transition-journal");
         const contender = startDriver(
             {
                 identity: f.identity,
@@ -659,7 +659,7 @@ test("another review can reconcile the journal only after its live owner release
                 f.root,
                 { identity: f.identity, planId: plan.metadata.planId, expectedRevision: plan.metadata.revision },
                 () =>
-                    runPlanReviewDecisionTransition({
+                    runPackagePlanReviewDecisionTransition({
                         projectRoot: f.root,
                         planName: plan.metadata.name,
                         approved: true,

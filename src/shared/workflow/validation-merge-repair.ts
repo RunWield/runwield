@@ -7,7 +7,7 @@ import type { MergeRepairError } from "@runwield/project-runtime/retained-worktr
  */
 
 import { AGENTS } from "../session/agent-registry.ts";
-import { PlanLockTimeoutError } from "../../plan-store/index.ts";
+import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { requestHostRepair } from "./validation-host-state.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";

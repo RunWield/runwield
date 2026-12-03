@@ -242,7 +242,7 @@ retainedReadTest(
         const { mkdir } = await import("node:fs/promises");
         const { join } = await import("node:path");
         const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
-        const { RegisteredPlanDocumentUnavailableError } = await import("../../plan-store/index.ts");
+        const { RegisteredPlanDocumentUnavailableError } = await import("@runwield/plans/store-errors");
         const path = join(projectRoot, "unowned-directory");
         await mkdir(path);
         await addEntry(projectRoot, {

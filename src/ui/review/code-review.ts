@@ -11,7 +11,7 @@ import type {
     ReviewConversation,
     ReviewDecisionValue,
 } from "@runwield/session-runtime/interactions";
-import { mimeTypeForImagePath } from "../../shared/session/image-attachments.ts";
+import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
 import type { GuidedReviewPolicy } from "../../shared/workflow/guided-review.ts";
 import type { BrowserPort } from "../../shared/browser-port.ts";
 

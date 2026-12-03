@@ -1,5 +1,5 @@
 import { lstatSync, renameSync } from "node:fs";
-import type { ContainedFileSnapshot } from "@runwield/resources/fs";
+import type { ContainedFileSnapshot } from "./contained-path.ts";
 import fs, { open as fsOpen, mkdir as fsMkdir, rm as fsRm, link as fsLink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { recoverWindowsRename } from "./native-file-replace-windows.ts";

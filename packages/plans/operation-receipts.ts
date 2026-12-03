@@ -853,6 +853,90 @@ function retainedSequenceOperationResult(directory: string, operationId: string)
     return JSON.parse(readFileSync(path, "utf8"));
 }
 
+function legacySequenceOutcome(retained: SequenceOperationResult, proof: LegacySequenceApprovalProof | undefined) {
+    const outcome = retained.result.workflowOutcome;
+    if (
+        proof &&
+        retained.planId === proof.parentPlanId &&
+        retained.result.revision === proof.parentRevision &&
+        retained.result.approvalAction === "run" &&
+        outcome?.outcome === "approved_execute" &&
+        outcome.planName === proof.childPlanName &&
+        outcome.triageMeta?.planId === proof.child.planId
+    )
+        return outcome;
+}
+
+/** Verify the staged checkout result against the operation and exact journaled revision. */
+export function verifyRetainedSequenceOperationResult(
+    directory: string,
+    intent: BatchOperationIntent,
+    revision: string,
+    apply: boolean,
+    expectedResultDigest?: string,
+    legacy?: LegacySequenceApprovalProof,
+): SequenceReviewResult {
+    const { operationId, planId, digest } = intent;
+    const receipt = readRegisteredOperationReceipt(directory, operationId, planId, digest);
+    if (!receipt || (receipt.outcome.status !== "pending" && receipt.outcome.status !== "completed"))
+        throw new Error("Retained Sequence operation identity is unavailable.");
+    if (
+        receipt.outcome.status === "completed" &&
+        (receipt.outcome.revision !== revision || (receipt.outcome.planId && receipt.outcome.planId !== planId))
+    )
+        throw new Error("Completed Sequence operation result changed.");
+
+    const path = operationReceiptResultPath(directory, operationId, "sequence-review-results");
+    const text = readFileSync(path, "utf8");
+    const retained: SequenceOperationResult = JSON.parse(text);
+    const storedDigest = operationHash(text);
+    if (
+        retained.operationId !== operationId ||
+        retained.planId !== planId ||
+        retained.digest !== digest ||
+        retained.result.revision !== revision ||
+        (expectedResultDigest !== undefined && storedDigest !== expectedResultDigest)
+    )
+        throw new Error("Retained Sequence operation result changed.");
+
+    const legacyOutcome = legacySequenceOutcome(retained, legacy);
+    const rewroteLegacyResult =
+        legacy &&
+        legacyOutcome?.approval?.planId === legacy.child.planId &&
+        legacyOutcome.approval.revision === legacy.child.revision &&
+        operationHash(
+            `${JSON.stringify(
+                {
+                    ...retained,
+                    result: { ...retained.result, workflowOutcome: { ...legacyOutcome, approval: undefined } },
+                },
+                null,
+                2,
+            )}\n`,
+        ) === receipt.reviewResultDigest;
+    if (receipt.reviewAnswerDigest && receipt.reviewResultDigest !== storedDigest && !rewroteLegacyResult)
+        throw new Error("Retained Sequence operation result changed.");
+
+    if (apply) {
+        let resultDigest = storedDigest;
+        if (legacy && legacyOutcome && !legacyOutcome.approval) {
+            legacyOutcome.approval = legacy.child;
+            const enriched = `${JSON.stringify(retained, null, 2)}\n`;
+            writeTextAtomically(path, enriched);
+            resultDigest = operationHash(enriched);
+        }
+        const digestChanged = Boolean(receipt.reviewAnswerDigest && resultDigest !== receipt.reviewResultDigest);
+        if (receipt.outcome.status === "pending" || digestChanged)
+            completeOperationReceipt(
+                directory,
+                digestChanged ? { ...receipt, reviewResultDigest: resultDigest } : receipt,
+                revision,
+            );
+    }
+    const { planAttrs: _legacyAttrs, ...result } = retained.result;
+    return result;
+}
+
 export function readSequenceOperationResult(
     directory: string,
     operationId: string,
@@ -899,28 +983,11 @@ export function settleSequenceOperationResult(
     legacy?: LegacySequenceApprovalProof,
 ): void {
     if (!hasSequenceOperationReceipt(directory, operationId)) return;
-    const { result, ...retained } = retainedSequenceOperationResult(directory, operationId);
-    const { workflowOutcome } = result;
-    if (
-        legacy &&
-        legacy.parentPlanId === retained.planId &&
-        legacy.parentRevision === result.revision &&
-        result.approvalAction === "run" &&
-        workflowOutcome?.outcome === "approved_execute" &&
-        !workflowOutcome.approval &&
-        workflowOutcome.planName === legacy.childPlanName &&
-        workflowOutcome.triageMeta?.planId === legacy.child.planId
-    ) {
-        const receipt = inspectOperationReceipt(directory, operationId, retained.planId, retained.digest);
-        if (receipt.status === "pending" || (receipt.status === "completed" && receipt.revision === result.revision)) {
-            workflowOutcome.approval = legacy.child;
-            writeJsonAtomically(operationReceiptResultPath(directory, operationId, "sequence-review-results"), {
-                ...retained,
-                result,
-            } satisfies SequenceOperationResult);
-        }
-    }
-    completeSequenceOperationReceipt(directory, operationId, retained, result.revision);
+    const retained = retainedSequenceOperationResult(directory, operationId);
+    if (retained.operationId !== operationId) throw new Error("Sequence operation result changed ownership.");
+    const revision = retained.result.revision;
+    if (!revision) throw new Error("Sequence operation result has no revision.");
+    verifyRetainedSequenceOperationResult(directory, retained, revision, true, undefined, legacy);
 }
 
 /** A missing or invalid operation has no Sequence result to recover. */
@@ -928,22 +995,4 @@ function hasSequenceOperationReceipt(directory: string, operationId: string): bo
     if (!/^[a-f0-9-]{36}$/.test(operationId)) return false;
     const receipt = readReceipt(directory, operationId);
     return Boolean(receipt && !receipt.registrationPending);
-}
-
-/** Complete the canonical receipt after the Sequence owner verifies its retained result. */
-function completeSequenceOperationReceipt(
-    directory: string,
-    operationId: string,
-    retained: BatchOperationIntent,
-    revision?: string,
-): void {
-    const receipt = readReceipt(directory, operationId);
-    if (!receipt || receipt.registrationPending) return;
-    if (
-        retained.operationId !== operationId ||
-        retained.digest !== receipt.digest ||
-        retained.planId !== receipt.planId
-    )
-        throw new Error("Sequence operation result changed ownership.");
-    completeOperationReceipt(directory, receipt, revision);
 }

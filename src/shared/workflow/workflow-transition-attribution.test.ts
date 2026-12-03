@@ -13,7 +13,6 @@ import {
     runArchiveTransition,
     runEpicDecompositionFinalizeTransition,
     runPlanLifecycleEventTransition,
-    runPlanReviewDecisionTransition,
     runRecoveryTransition,
     runReviewReopenTransition,
     runSequenceReviewTransition,
@@ -21,6 +20,8 @@ import {
 } from "../../plan-store/transitions.ts";
 import { runExecutionPreparationTransition, runImplementationCheckpointTransition } from "../../plan-store/index.ts";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
+import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+import { applySharedPlanReviewDecision } from "../../plan-store/review.ts";
 
 const options = { planName: "demo", worktreeId: "attempt-demo" };
 const transitions = [
@@ -31,13 +32,22 @@ const transitions = [
     },
     {
         name: "Plan review decision",
-        run: (projectRoot: string) =>
-            runPlanReviewDecisionTransition({
-                ...options,
-                projectRoot,
-                approved: true,
-                decide: () => Promise.resolve(),
-            }),
+        run: async (projectRoot: string) => {
+            const { plan } = await resolveWorkflowPlanLocation(projectRoot, options.planName, { readOnly: true });
+            assert(plan);
+            const result = await applySharedPlanReviewDecision({
+                cwd: projectRoot,
+                planName: options.planName,
+                planPath: plan.path,
+                planRevision: plan.revision,
+                planWithFrontMatter: plan.markdown,
+                originalAttrs: plan.attrs,
+                trustedClassification: "PLANNED_CHANGE",
+                decision: { approved: true, approvalAction: "later" },
+            });
+            assertEquals(result.approved, true);
+            return { status: "committed" };
+        },
     },
     {
         name: "Plan lifecycle event",

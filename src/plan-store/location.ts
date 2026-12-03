@@ -11,12 +11,8 @@ import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { readManagedPlan } from "@runwield/plans/managed-plan-client";
 import { readManagedExecution } from "./managed.ts";
 import { lookupLocalPlanWorkflow } from "./access.ts";
-import {
-    withPackageWorkflow,
-    loadPackageWorkflowPlan,
-    readPackageWorkflowGeneration,
-    readSettledWorkflowCatalog,
-} from "./workflows.ts";
+import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
+import { withPackageWorkflow, readPackageWorkflowGeneration, readSettledWorkflowCatalog } from "./workflows.ts";
 import { effectiveDeliveryBranch, isPublicationCleanupPending } from "@runwield/workflow/publication";
 import { readLegacyEpicBranch } from "../shared/workflow/epic-branch.ts";
 /** Locate the editable document independently from the shared controller files. */
@@ -29,7 +25,7 @@ import {
     assertControllerDocumentAvailable,
     inspectControllerDocumentWorktrees,
     listControllerDocumentWorktrees,
-} from "./controllers.ts";
+} from "@runwield/plans/workflow-controller";
 import { findTargetBranchPlan } from "../shared/workflow/planning-worktree.ts";
 import {
     executionWorktreePathExists,

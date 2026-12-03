@@ -1,3 +1,4 @@
+import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { PlanListEntry } from "@runwield/plans/project-plan-catalog";
@@ -114,7 +115,6 @@ export async function resolvePlan(
     reference: string,
 ): ReturnType<typeof import("../plan-store.ts").resolvePlan> {
     if (!managedPlanStoreActive()) return await (await import("../plan-store.ts")).resolvePlan(cwd, reference);
-    const { selectManagedPlan } = await import("./managed.ts");
     const selected = await selectManagedPlan(cwd, reference);
     const plan = await readManagedPlan(cwd, selected.planId);
     if (!plan) throw new Error(`Plan not found: ${reference}`);
@@ -125,7 +125,6 @@ export async function findPlansByParent(
     parentPlan: string,
 ): ReturnType<typeof import("../plan-store.ts").findPlansByParent> {
     if (!managedPlanStoreActive()) return await (await import("../plan-store.ts")).findPlansByParent(cwd, parentPlan);
-    const { selectManagedPlan } = await import("./managed.ts");
     const selected = await selectManagedPlan(cwd, parentPlan);
     return (await listPlans(cwd)).filter(
         (plan) => plan.attrs.parentPlan === selected.planName || plan.attrs.parentPlan === selected.planId,
@@ -188,6 +187,6 @@ export async function ensurePlanIdentity(
 ) {
     if (!managedPlanStoreActive())
         return await (await import("../plan-store.ts")).ensurePlanIdentity(cwd, name, options);
-    const selected = await (await import("./managed.ts")).selectManagedPlan(cwd, name);
+    const selected = await selectManagedPlan(cwd, name);
     return await findPlanEvidenceById(cwd, selected.planId);
 }

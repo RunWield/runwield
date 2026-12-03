@@ -30,8 +30,8 @@ import { appendManagedEpicQa, readManagedDocument, saveManagedEpicArtifact } fro
 import { appendGeneratedManualQaSection } from "./workflows.ts";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { findPlanById, loadPlan } from "./queries.ts";
-import { withPlanLock } from "../plan-store.ts";
-import { withOrderedTransitionResources } from "./transitions.ts";
+import { withPlanLock } from "@runwield/plans/checkout-locks";
+import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import type { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
 
 function requireArtifactName(name: string): EpicArtifactName {

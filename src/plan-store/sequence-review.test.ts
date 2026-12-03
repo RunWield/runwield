@@ -1,5 +1,5 @@
 import { planFixtureJournalPath } from "../shared/testing/plan-state-fixture.ts";
-import { seedPlanState, seedPlan } from "../shared/testing/plan-state-fixture.ts";
+import { seedPlanState, seedPlan, seedPlanController } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 
 import {
@@ -8,12 +8,19 @@ import {
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
     renamePlan,
+    runPlansDoctor,
 } from "./index.ts";
 import { readdirSync as fsReaddirSync, readFileSync as fsReadFileSync } from "node:fs";
 import { test } from "node:test";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import fs from "node:fs/promises";
 import { dirname } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import type {
+    RetainedSequenceFaultObservation,
+    RetainedSequenceFaultRequest,
+} from "../shared/testing/retained-sequence-process-driver.ts";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../testing/assertions.ts";
@@ -24,6 +31,14 @@ import { defineCommittedGitFixture } from "../shared/git-test-fixture.ts";
 import { resolveSiblingChildPlanDependencies } from "./index.ts";
 import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 
+import {
+    applyProjectPlanReviewEvent,
+    getPlanReviewOperationReference,
+    recoverPlanReviewResult,
+    serializePlanReviewVersion,
+} from "./lifecycle-review.ts";
+import { projects } from "@runwield/projects";
+import { getHomeDir } from "../constants.ts";
 import { applySequenceReviewDecision, prepareSequenceReview } from "./sequence-review.ts";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { PlanWrittenEventPayload } from "@runwield/workflow/events";
@@ -436,6 +451,43 @@ test("An interrupted Sequence write blocks child actions until the complete grou
     });
 });
 
+test("doctor reports a malformed Sequence proof alongside a committed journal", async () => {
+    const cwd = await fixture.checkout();
+    try {
+        await withRetainedPlanFixture(cwd, async () => {
+            await setup(cwd);
+            const journal = planFixtureJournalPath(cwd, "damaged-proof");
+            await fsMkdir(dirname(journal), { recursive: true });
+            await fsWriteFile(
+                journal,
+                JSON.stringify({
+                    transitionId: "damaged-proof",
+                    planName: "sequence",
+                    operation: "sequence_review_approved",
+                    state: "applying",
+                    completedEffects: [{ effect: "sequence_review_prepared", proof: "damaged" }],
+                }),
+            );
+            await fsWriteFile(
+                planFixtureJournalPath(cwd, "already-committed"),
+                JSON.stringify({
+                    transitionId: "already-committed",
+                    planName: "sequence/index",
+                    operation: "plan_event_recorded",
+                    state: "committed",
+                }),
+            );
+            const findings = (await runPlansDoctor(cwd, false)).issues.filter(
+                (issue) => issue.kind === "unresolved_transition",
+            );
+            assertEquals(findings.find((issue) => issue.planName === "sequence")?.repairable, false);
+            assertEquals(findings.find((issue) => issue.planName === "sequence/index")?.repairable, true);
+        });
+    } finally {
+        await fsRm(cwd, { recursive: true });
+    }
+});
+
 test("Sequence continuation uses sibling IDs and stops at a held child", async () => {
     const { cwd, hostedSession } = await setup();
     try {
@@ -497,96 +549,299 @@ interface SequenceJournalState {
     completedEffects: Array<{ effect: string }>;
 }
 
-for (const failurePoint of ["acceptance", "commit"] as const) {
-    test(`Sequence ${failurePoint} persistence failure cannot dispatch a child and permits retry`, async () => {
+for (const [failurePoint, retained] of [
+    ["acceptance", false],
+    ["commit", false],
+    ["acceptance", true],
+] as const) {
+    test(`Sequence ${retained ? "retained checkout " : ""}${failurePoint} persistence failure cannot dispatch a child and permits retry`, async () => {
         await withProcessGlobalTestLock(async () => {
-            const { cwd, hostedSession } = await setup();
-            const originalRename = fs.rename;
-            const abort = new AbortController();
-            const waiting = workflowEvents(hostedSession)
-                .wait({
-                    kinds: ["plan_written"],
-                    owningSession: null,
-                    signal: abort.signal,
-                })
-                .catch((error) => {
-                    if (!abort.signal.aborted) throw error;
-                    return null;
-                });
-            try {
-                const documents = await prepareSequenceReview(cwd, "sequence");
-                const journalDir = dirname(planFixtureJournalPath(cwd, "unused"));
-                let failed = false;
-                // Fail the filesystem replacement, keeping real Plan writes, locks and journals.
-                fs.rename = async (from, to) => {
-                    if (!failed && dirname(String(to)) === journalDir) {
-                        const record: SequenceJournalState = JSON.parse(await fs.readFile(from, "utf8"));
-                        const atFailure =
-                            failurePoint === "commit"
-                                ? record.state === "committed"
-                                : record.state === "applying" &&
-                                  record.completedEffects.some(
-                                      (effect) => effect.effect === "sequence_review_accepted",
-                                  );
-                        if (atFailure) {
-                            failed = true;
-                            throw Object.assign(new Error(`injected ${failurePoint} persistence failure`), {
-                                code: "EACCES",
-                            });
+            const root = await fixture.checkout();
+            const run = async () => {
+                const { cwd, hostedSession } = await setup(root);
+                const originalRename = fs.rename;
+                const abort = new AbortController();
+                const waiting = workflowEvents(hostedSession)
+                    .wait({
+                        kinds: ["plan_written"],
+                        owningSession: null,
+                        signal: abort.signal,
+                    })
+                    .catch((error) => {
+                        if (!abort.signal.aborted) throw error;
+                        return null;
+                    });
+                try {
+                    const documents = await prepareSequenceReview(cwd, "sequence");
+                    const journalDir = dirname(planFixtureJournalPath(cwd, "unused"));
+                    let failed = false;
+                    // Fail the filesystem replacement, keeping real Plan writes, locks and journals.
+                    fs.rename = async (from, to) => {
+                        if (!failed && dirname(String(to)) === journalDir) {
+                            const record: SequenceJournalState = JSON.parse(await fs.readFile(from, "utf8"));
+                            const atFailure =
+                                failurePoint === "commit"
+                                    ? record.state === "committed"
+                                    : record.state === "applying" &&
+                                      record.completedEffects.some(
+                                          (effect) => effect.effect === "sequence_review_accepted",
+                                      );
+                            if (atFailure) {
+                                failed = true;
+                                throw Object.assign(new Error(`injected ${failurePoint} persistence failure`), {
+                                    code: "EACCES",
+                                });
+                            }
                         }
+                        return await originalRename(from, to);
+                    };
+                    const result = await applySequenceReviewDecision({
+                        cwd,
+                        documents,
+                        hostedSession,
+                        toolCallId: "retry-approval",
+                        decision: {
+                            approved: true,
+                            approvalAction: "run",
+                            documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
+                        },
+                    });
+                    assertEquals(failed, true);
+                    assertEquals(result.approved, false);
+                    assertStringIncludes(result.feedback || "", `injected ${failurePoint}`);
+                    abort.abort();
+                    assertEquals(await waiting, null, "a failed decision must not wake the execution consumer");
+                    assertEquals(workflowEvents(hostedSession).pending(), []);
+                    const reopened = new HostedSession({
+                        id: "reopened",
+                        cwd,
+                        sessionManager: hostedSession.getRootSessionManager(),
+                    });
+                    assertEquals(
+                        workflowEvents(reopened).pending(),
+                        [],
+                        "no failed approval may replay from the Session",
+                    );
+                    for (const doc of documents) {
+                        const restored = await loadPlan(cwd, doc.planName);
+                        assertEquals(restored?.markdown, doc.plan);
+                        assertEquals(restored?.attrs, doc.frontmatter);
                     }
-                    return await originalRename(from, to);
-                };
-                const result = await applySequenceReviewDecision({
-                    cwd,
-                    documents,
-                    hostedSession,
-                    toolCallId: "retry-approval",
-                    decision: {
-                        approved: true,
-                        approvalAction: "run",
-                        documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
-                    },
-                });
-                assertEquals(failed, true);
-                assertEquals(result.approved, false);
-                assertStringIncludes(result.feedback || "", `injected ${failurePoint}`);
-                abort.abort();
-                assertEquals(await waiting, null, "a failed decision must not wake the execution consumer");
-                assertEquals(workflowEvents(hostedSession).pending(), []);
-                const reopened = new HostedSession({
-                    id: "reopened",
-                    cwd,
-                    sessionManager: hostedSession.getRootSessionManager(),
-                });
-                assertEquals(workflowEvents(reopened).pending(), [], "no failed approval may replay from the Session");
-                for (const doc of documents) {
-                    const restored = await loadPlan(cwd, doc.planName);
-                    assertEquals(restored?.markdown, doc.plan);
-                    assertEquals(restored?.attrs, doc.frontmatter);
+                    fs.rename = originalRename;
+                    const retry = await applySequenceReviewDecision({
+                        cwd,
+                        documents: await prepareSequenceReview(cwd, "sequence"),
+                        hostedSession,
+                        toolCallId: "retry-approval",
+                        decision: {
+                            approved: true,
+                            approvalAction: "run",
+                            documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
+                        },
+                    });
+                    assertEquals(retry.approved, true, retry.feedback);
+                    for (const doc of documents) {
+                        assertEquals((await loadPlan(cwd, doc.planName))?.attrs.status, "ready_for_work", doc.planName);
+                    }
+                    assertEquals(workflowEvents(hostedSession).pending().length, 1);
+                    assertEquals(retry.workflowOutcome?.planName, "sequence/index");
+                } finally {
+                    fs.rename = originalRename;
+                    abort.abort();
+                    await waiting;
                 }
-                fs.rename = originalRename;
-                const retry = await applySequenceReviewDecision({
-                    cwd,
-                    documents: await prepareSequenceReview(cwd, "sequence"),
-                    hostedSession,
-                    toolCallId: "retry-approval",
-                    decision: {
-                        approved: true,
-                        approvalAction: "run",
-                        documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
-                    },
-                });
-                assertEquals(retry.approved, true, retry.feedback);
-                assertEquals(workflowEvents(hostedSession).pending().length, 1);
-                assertEquals(retry.workflowOutcome?.planName, "sequence/index");
+            };
+            try {
+                if (retained) await withRetainedPlanFixture(root, run);
+                else await run();
             } finally {
-                fs.rename = originalRename;
-                abort.abort();
-                await waiting;
-                await fsRm(cwd, { recursive: true });
+                await fsRm(root, { recursive: true });
             }
         });
+    });
+}
+
+function driveRetainedSequenceFault(request: RetainedSequenceFaultRequest) {
+    const driver = new URL("../shared/testing/retained-sequence-process-driver.ts", import.meta.url);
+    return spawnSync(process.execPath, [fileURLToPath(driver), JSON.stringify(request)], {
+        encoding: "utf8",
+        timeout: 30_000,
+    });
+}
+
+for (const boundary of ["first-write", "accepted"] as const) {
+    test(`Retained Sequence restart settles the complete ${boundary} checkpoint`, async () => {
+        const cwd = await fixture.checkout();
+        try {
+            await withRetainedPlanFixture(cwd, async () => {
+                await setup(cwd);
+                const documents = await prepareSequenceReview(cwd, "sequence");
+                const before = await Promise.all(documents.map(({ planPath }) => fsReadFile(planPath, "utf8")));
+                const child = driveRetainedSequenceFault({ cwd, boundary });
+                assertEquals(child.status, 86, child.stderr);
+                const partial = await Promise.all(documents.map(({ planPath }) => fsReadFile(planPath, "utf8")));
+                assertEquals(partial[0] === before[0], false);
+                if (boundary === "first-write") {
+                    assertEquals(partial.slice(1), before.slice(1));
+                } else {
+                    await fsWriteFile(documents[1].planPath, before[1]);
+                    partial[1] = before[1];
+                }
+                const diagnostic = (await runPlansDoctor(cwd, false)).issues.find(
+                    (issue) => issue.kind === "unresolved_transition" && issue.planName === "sequence",
+                );
+                assertEquals(diagnostic?.repairable, true, diagnostic?.message);
+                assertEquals(await Promise.all(documents.map(({ planPath }) => fsReadFile(planPath, "utf8"))), partial);
+                const { healSettledTransitionRecords } = await import("../shared/workflow/transition-recovery.ts");
+                const unrelated = await healSettledTransitionRecords(cwd, { planName: "unrelated" });
+                assertEquals(unrelated, { closed: [], remaining: [] });
+                assertEquals(await Promise.all(documents.map(({ planPath }) => fsReadFile(planPath, "utf8"))), partial);
+                const recovered = await healSettledTransitionRecords(cwd, { planName: documents[1].planName });
+                assertEquals(recovered.closed.length, 1, JSON.stringify(recovered));
+                assertEquals(recovered.remaining, []);
+                for (const [index, doc] of documents.entries()) {
+                    if (boundary === "first-write") {
+                        assertEquals(await fsReadFile(doc.planPath, "utf8"), before[index]);
+                    } else {
+                        assertEquals(await fsReadFile(doc.planPath, "utf8"), partial[index]);
+                    }
+                }
+            });
+        } finally {
+            await fsRm(cwd, { recursive: true });
+        }
+    });
+}
+
+for (const boundary of ["receipted-accepted", "receipted-committed"] as const) {
+    test(`Retained Sequence retries the original ${boundary} decision without touching a later editor revert`, async () => {
+        const cwd = await fixture.checkout();
+        try {
+            await projects.launch.withContext(
+                {
+                    executionAccountHome: getHomeDir(),
+                    personalOwner: { kind: "managed-remote", identity: "retained-restart-owner" },
+                },
+                () =>
+                    withRetainedPlanFixture(cwd, async () => {
+                        await setup(cwd);
+                        const documents = await prepareSequenceReview(cwd, "sequence");
+                        const [parent, first] = documents;
+                        const displayedVersion = await prepareSequenceReviewVersion(
+                            cwd,
+                            "sequence",
+                            documents,
+                            "retained-restart-test",
+                        );
+                        const reference = getPlanReviewOperationReference(displayedVersion);
+                        const serialized = serializePlanReviewVersion(displayedVersion);
+                        assertExists(reference);
+                        assertExists(serialized);
+                        const before = await fsReadFile(first.planPath, "utf8");
+                        const child = driveRetainedSequenceFault({ cwd, boundary, serialized });
+                        assertEquals(child.status, 86, child.stderr);
+                        const committedParent = await loadPlan(cwd, parent.planName);
+                        const committedChild = await loadPlan(cwd, first.planName);
+                        assertExists(committedParent);
+                        assertExists(committedChild);
+                        assertEquals(committedChild.attrs.status, "ready_for_work");
+                        await fsWriteFile(first.planPath, before);
+                        const edits = documents.map(({ planId, plan }) => ({
+                            planId,
+                            plan,
+                            ...(planId === first.planId && { feedback: "Retained child feedback." }),
+                        }));
+                        const answer = { approvalAction: "run" as const, documents: edits, approved: true };
+                        const recovered = await recoverPlanReviewResult(cwd, reference, answer, {
+                            original: displayedVersion,
+                        });
+                        assertEquals(recovered?.revision, committedParent.revision);
+                        assertEquals(recovered?.approved, true);
+                        assertStringIncludes(recovered?.feedback || "", "Retained child feedback.");
+                        const replay = await applyProjectPlanReviewEvent(
+                            serialized.owner.projectId,
+                            cwd,
+                            reference.planId,
+                            {
+                                event: "review_approved",
+                                approvalAction: "run",
+                                documents: edits,
+                                displayedVersion,
+                            },
+                        );
+                        assertEquals(replay.revision, committedParent.revision);
+                        assertEquals(replay.sequence?.approval, {
+                            planId: first.planId,
+                            revision: committedChild.revision,
+                        });
+                        assertEquals(await fsReadFile(first.planPath, "utf8"), before);
+                    }),
+            );
+        } finally {
+            await fsRm(cwd, { recursive: true });
+        }
+    });
+}
+
+test("Retained Sequence preserves a concurrent edit and leaves the entire group for evidence-based recovery", async () => {
+    await withProcessGlobalTestLock(async () => {
+        const cwd = await fixture.checkout();
+        try {
+            await withRetainedPlanFixture(cwd, async () => {
+                await setup(cwd);
+                const documents = await prepareSequenceReview(cwd, "sequence");
+                const child = driveRetainedSequenceFault({ cwd, boundary: "editor-race" });
+                assertEquals(child.status, 0, child.stderr);
+                const observed: RetainedSequenceFaultObservation = JSON.parse(child.stdout.trim());
+                assertEquals(observed.approved, false);
+                assertEquals(observed.recoveryRequired, true);
+                assertEquals(observed.pending, 0);
+                const paths = documents.map(({ planPath }) => planPath);
+                const raced = await Promise.all(paths.map((path) => fsReadFile(path, "utf8")));
+                assertStringIncludes(raced[0], "Concurrent editor text.");
+                for (const member of documents.slice(1)) {
+                    assertEquals(
+                        (await loadPlan(cwd, member.planName))?.attrs.status,
+                        "ready_for_work",
+                        member.planName,
+                    );
+                }
+                const { healSettledTransitionRecords } = await import("../shared/workflow/transition-recovery.ts");
+                const recovered = await healSettledTransitionRecords(cwd, { planName: documents[1].planName });
+                assertEquals(recovered.closed, []);
+                assertEquals(recovered.remaining.length, 1);
+                assertEquals(await Promise.all(paths.map((path) => fsReadFile(path, "utf8"))), raced);
+            });
+        } finally {
+            await fsRm(cwd, { recursive: true });
+        }
+    });
+});
+
+for (const controllerMember of ["parent", "first-child"] as const) {
+    test(`Retained Sequence rejects a concurrent workflow change to its ${controllerMember} before acceptance`, async () => {
+        const cwd = await fixture.checkout();
+        try {
+            await withRetainedPlanFixture(cwd, async () => {
+                await setup(cwd);
+                const documents = await prepareSequenceReview(cwd, "sequence");
+                const changed = documents[controllerMember === "parent" ? 0 : 1];
+                await seedPlanController(
+                    cwd,
+                    { planId: changed.planId, planName: changed.planName },
+                    { validationPhase: "mechanical" },
+                );
+                const child = driveRetainedSequenceFault({ cwd, boundary: "controller-race", controllerMember });
+                assertEquals(child.status, 0, child.stderr);
+                const observed: RetainedSequenceFaultObservation = JSON.parse(child.stdout.trim());
+                assertEquals(observed.approved, false);
+                assertEquals(observed.pending, 0);
+                assertEquals((await loadPlan(cwd, changed.planName))?.attrs.status, "draft");
+                assertEquals((await loadPlan(cwd, changed.planName))?.attrs.validationPhase, "delivery");
+            });
+        } finally {
+            await fsRm(cwd, { recursive: true });
+        }
     });
 }
 
@@ -731,6 +986,7 @@ for (const editKind of ["none", "formatting", "meaningful"] as const) {
                 },
             });
             assertEquals(result.workflowOutcome?.outcome, "conversation");
+            assertEquals(result.revision, (await loadPlan(cwd, documents[0].planName))?.revision);
             for (const [index, doc] of documents.entries()) {
                 const saved = await loadPlan(cwd, doc.planName);
                 assertEquals(

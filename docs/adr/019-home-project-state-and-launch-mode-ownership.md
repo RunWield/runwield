@@ -137,7 +137,7 @@ Named operations express authoring, review decisions, lifecycle events, imports,
 reservation. The caller supplies intent and observed revisions. It does not receive a raw metadata mutator or coordinate
 select/lock/read/write steps. Target resolution supplies a Git branch to the owner; binding that target and reserving an
 attempt are one locked operation. Frozen document assembly is also an owner query. Generic atomic filesystem helpers
-belong to `src/shared/atomic-text-file.ts`, not the public Plan API.
+belong to the `@runwield/resources/fs` entry point.
 
 A facade that merely reexports package CRUD or wraps callers in a selected scope was rejected: it leaves invariant
 ordering distributed across callers. Putting all workflow behavior in the lifecycle state machine was also rejected:

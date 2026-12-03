@@ -1,3 +1,15 @@
+import {
+    inspectPlanTextStrict,
+    planControllerLocation,
+    withControllerMetadata,
+} from "@runwield/plans/checkout-plan-read";
+import {
+    withCheckoutCatalogLock,
+    withCheckoutPlanLock,
+    withPlanCatalogLock,
+    withPlanLock,
+} from "@runwield/plans/checkout-locks";
+import { readCheckoutMarkdown, writeObservedCheckoutMarkdown } from "@runwield/plans/checkout-markdown";
 import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type {
     ArchivedPlanDocument,
@@ -30,14 +42,9 @@ import { type PlanFrontMatter, type PlanFrontMatterInput, type PlanFrontMatterWi
 
 import type { MoveEpicArtifactResult } from "@runwield/plans/artifact-files";
 
-import {
-    isRetainedOriginalDocument,
-    TargetBranchSnapshotUnavailableError,
-    withRetainedCheckoutSource,
-    type PendingControllerRepair,
-} from "@runwield/plans/retained-checkout";
+import { TargetBranchSnapshotUnavailableError, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { withWorktreeRegistryMutation } from "@runwield/project-runtime/retained-registry";
-import type { ControllerDocumentWorktree } from "./plan-store/controllers.ts";
+import type { ControllerDocumentWorktree } from "@runwield/plans/workflow-controller";
 import { assertContainedProjectPath } from "./plan-store/resources.ts";
 
 import type { FrontMatterValue } from "./shared/front-matter.ts";
@@ -129,8 +136,6 @@ interface PlanFileIssue {
     error?: Error;
     path?: string;
 }
-
-type WrittenPlanRevisions = Pick<LoadedPlan, "revision" | "frontMatterRevision">;
 
 export interface PlanWriteOptions extends ChildPlanWriteOptions {
     collaborationLockBypass?: symbol;
@@ -246,14 +251,13 @@ import {
     normalizeNonNegativeInteger,
     normalizeOptionalBoolean,
     normalizeStringList,
-    observePlanRevisions,
     stripSequencePrefix,
 } from "@runwield/plans/store-format";
 
 import { saveLocalPlan, saveLocalPulledPlan } from "@runwield/plans/project-plan-authoring";
 import { requiresPlanWorkflow } from "./plan-store/index.ts";
 
-import { atomicWriteTextFile, atomicWriteTextFileIfAbsent, syncDirectory } from "./shared/atomic-text-file.ts";
+import { atomicWriteTextFileIfAbsent, syncDirectory } from "@runwield/resources/fs";
 
 import { readLocalHomeStore, missingHomePlan, withLocalPlanWorkflow } from "./plan-store/access.ts";
 
@@ -269,22 +273,17 @@ import {
     loadPackageWorkflowPlan,
     packageWorkflowLocks,
     updatePackageWorkflowMetadata,
-} from "./plan-store/workflows.ts";
+} from "@runwield/plans/lifecycle-metadata";
 
 import fs from "node:fs/promises";
 
-import { openNativeFileLock } from "./shared/native-file-lock.ts";
-
 import {
-    lstat as fsLstat,
     mkdir as fsMkdir,
     readdir as fsReaddir,
     readFile as fsReadFile,
     rm as fsRm,
     stat as fsStat,
 } from "node:fs/promises";
-
-import { pid, platform } from "node:process";
 
 /**
  * @module plan-store
@@ -299,16 +298,7 @@ import { pid, platform } from "node:process";
 
 import { extractYaml, test as hasFrontMatter } from "./shared/front-matter.ts";
 
-import {
-    readLockFileSnapshot,
-    removeLockFileIfSnapshotMatches,
-    getLockHostname,
-    isLockHolderGone,
-} from "@runwield/resources/locks";
-
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-
-import { AsyncLocalStorage } from "node:async_hooks";
 
 import { CLI_BIN } from "./constants.ts";
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
@@ -333,25 +323,22 @@ import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-sea
 import { effectivePlanLifecycleAttrs, pickControllerState, stripRuntimeFields } from "@runwield/plans/controller-state";
 
 import {
-    enterProjectRuntime,
     checkedProjectRuntimeLayout,
     inspectProjectRuntimeReadAccess,
     ProjectRuntimeReadPendingError,
     WORKFLOW_DETAILS_PENDING,
     ProjectRuntimeEntryRefusedError,
     withProjectRuntimeReadScope,
-    type ProjectRuntimeLayout,
 } from "@runwield/project-runtime/layout";
 
 import {
     assertControllerDocumentAvailable,
     bindControllerPlanIdentity,
     finishControllerPlanIdentity,
-    inspectControllerView,
     listControllerDocumentWorktrees,
     prepareControllerView,
     writeControllerState,
-} from "./plan-store/controllers.ts";
+} from "@runwield/plans/workflow-controller";
 
 import { assertSharedPlanWriteAllowed, COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 
@@ -414,15 +401,6 @@ function pickKnownPlanFrontMatter(attrs: PlanFrontMatterInput): PlanFrontMatterI
     return picked;
 }
 
-/** @param {string} filePath */
-function planControllerLocation(filePath: string) {
-    const path = resolve(filePath).replaceAll("\\", "/");
-    const marker = `/${PLANS_DIR_NAME}/`;
-    const split = path.lastIndexOf(marker);
-    if (split < 0) return null;
-    return { cwd: path.slice(0, split), planName: path.slice(split + marker.length).replace(/\.md$/, "") };
-}
-
 /** Directory that owns the selected document and its lock. @param {string} filePath */
 export function getPlanDocumentRoot(filePath: string) {
     const owner = currentPackageProject();
@@ -438,45 +416,6 @@ export function getPlanDocumentRoot(filePath: string) {
     const location = planControllerLocation(filePath);
     if (!location) throw new Error(`Not a stored Plan path: ${filePath}`);
     return location.cwd;
-}
-
-/** @returns {PlanReadAvailability} */
-function pendingPlanReadAvailability(): PlanReadAvailability {
-    return { kind: "pending", message: WORKFLOW_DETAILS_PENDING };
-}
-
-/** @param {PlanFrontMatter} attrs @param {PendingControllerRepair[]} [pendingControllerRepairs] */
-function pendingControllerMetadata(attrs: PlanFrontMatter, pendingControllerRepairs: PendingControllerRepair[] = []) {
-    return {
-        attrs: effectivePlanLifecycleAttrs(attrs, {}),
-        controllerRevision: 0,
-        readAvailability: pendingPlanReadAvailability(),
-        pendingControllerRepairs,
-    };
-}
-
-/** @param {string} filePath @param {PlanFrontMatter} attrs */
-async function withControllerMetadata(filePath: string, attrs: PlanFrontMatter) {
-    const location = planControllerLocation(filePath);
-    if (!location) return pendingControllerMetadata(attrs);
-    try {
-        const view = await inspectControllerView(
-            location.cwd,
-            { planId: attrs.planId, planName: location.planName },
-            attrs,
-        );
-        const readAvailability: PlanReadAvailability =
-            attrs.planId && !view.pendingRepairs.length ? { kind: "ready" } : pendingPlanReadAvailability();
-        return {
-            attrs: effectivePlanLifecycleAttrs(attrs, view.state, view.publicationConfirmed),
-            controllerRevision: view.revision,
-            readAvailability,
-            pendingControllerRepairs: view.pendingRepairs,
-        };
-    } catch (error) {
-        if (error instanceof ProjectRuntimeReadPendingError) return pendingControllerMetadata(attrs);
-        throw error;
-    }
 }
 
 /** Explicit write preparation must not use a pending read projection for guards.
@@ -531,174 +470,6 @@ export class PlanFileIssueError extends Error {
     }
 }
 
-/** @param {string} value */
-function lockSafeSegment(value: string) {
-    return (
-        String(value || "plan")
-            .replace(/[^a-zA-Z0-9._-]+/g, "-")
-            .replace(/^-+|-+$/g, "") || "plan"
-    );
-}
-
-const PLAN_LOCK_WAIT_TIMEOUT_MS = 5 * 60_000;
-
-const PLAN_LOCK_HEARTBEAT_MS = 10_000;
-
-const PLAN_LOCK_ABANDONED_MS = 3 * PLAN_LOCK_HEARTBEAT_MS;
-
-export class PlanLockTimeoutError extends Error {
-    constructor(lockPath: string) {
-        super(`Timed out waiting for the Plan lock at ${lockPath}.`);
-        this.name = "PlanLockTimeoutError";
-    }
-}
-
-/** @param {string} lockPath */
-async function acquireSimpleLock(lockPath: string) {
-    await fsMkdir(dirname(lockPath), { recursive: true });
-    const deadline = Date.now() + PLAN_LOCK_WAIT_TIMEOUT_MS;
-    const token = crypto.randomUUID();
-    while (true) {
-        try {
-            const file = openNativeFileLock(lockPath, "exclusive");
-            try {
-                file.lockSync(true);
-                const writeHeartbeat = () => {
-                    // Hostname scopes the pid to this machine; stale recovery still
-                    // requires the real OS lock and matching ownership evidence.
-                    file.replaceTextSync(
-                        JSON.stringify({
-                            token,
-                            pid,
-                            hostname: getLockHostname(),
-                            updatedAtMs: Date.now(),
-                        }),
-                    );
-                };
-                await writeHeartbeat();
-                let heartbeatWrite = Promise.resolve();
-                const heartbeat = setInterval(() => {
-                    heartbeatWrite = heartbeatWrite.then(writeHeartbeat).catch(() => {});
-                }, PLAN_LOCK_HEARTBEAT_MS);
-                return async () => {
-                    clearInterval(heartbeat);
-                    // A heartbeat already in flight can leave truncated bytes if
-                    // release closes its descriptor between truncate and write.
-                    await heartbeatWrite;
-                    file.close();
-                    const snapshot = await readLockFileSnapshot(lockPath);
-                    if (snapshot?.token !== token) return;
-                    await removeLockFileIfSnapshotMatches(lockPath, snapshot);
-                };
-            } catch (setupError) {
-                file.close();
-                throw setupError;
-            }
-        } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-            let snapshot;
-            try {
-                snapshot = await readLockFileSnapshot(lockPath);
-            } catch (readError) {
-                if (!(
-                    platform === "win32" &&
-                    readError instanceof Error &&
-                    "code" in readError &&
-                    readError.code === "EBUSY"
-                )) {
-                    throw readError;
-                }
-                if (Date.now() > deadline) throw new PlanLockTimeoutError(lockPath);
-                await new Promise((resolve) => setTimeout(resolve, 50));
-                continue;
-            }
-            if (!snapshot) continue;
-            // Deliberately no same-process shortcut here. Re-entrancy is handled by
-            // the AsyncLocalStorage guard in withProcessAwarePlanLock, which knows
-            // whether *this* call chain already holds the lock. Treating any lock
-            // written by this pid as already-held would let two concurrent tasks in
-            // one process both proceed, which is the mutual exclusion this lock
-            // exists to provide.
-            //
-            // A dead holder is reclaimed at once. Age alone cannot tell a crash from
-            // legitimate work, so waiting it out made a killed process block every
-            // operation on this Plan for the whole stale window — RunWield's own
-            // bookkeeping locking the user out of their Plan.
-            // A long-lived Workspace process can abandon a file without exiting.
-            // Age only permits an ownership check: removal must still acquire the
-            // OS lock and match the snapshot, so a paused live holder stays safe.
-            // Windows removal cannot retain that OS lock across unlink.
-            const abandoned =
-                platform !== "win32" &&
-                Date.now() - Math.max(snapshot.mtime, snapshot.updatedAt || 0) > PLAN_LOCK_ABANDONED_MS;
-            const stale = abandoned || (await isLockHolderGone(snapshot.text));
-            if (stale && (await removeLockFileIfSnapshotMatches(lockPath, snapshot))) {
-                continue;
-            }
-            if (Date.now() > deadline) {
-                throw new PlanLockTimeoutError(lockPath);
-            }
-            await new Promise((resolve) => setTimeout(resolve, 50));
-        }
-    }
-}
-
-/** @type {AsyncLocalStorage<Set<string>>} */
-const ACTIVE_PROCESS_PLAN_LOCKS: AsyncLocalStorage<Set<string>> = new AsyncLocalStorage();
-
-/**
- * @template T
- * @param {string} key
- * @param {string} lockPath
- * @param {() => Promise<T>} fn
- * @returns {Promise<T>}
- */
-async function withProcessAwarePlanLock<T>(key: string, lockPath: string, fn: () => Promise<T>): Promise<T> {
-    const activeLocks = ACTIVE_PROCESS_PLAN_LOCKS.getStore();
-    if (activeLocks?.has(key)) return await fn();
-    const release = await acquireSimpleLock(lockPath);
-    const nestedLocks = new Set(activeLocks || []);
-    nestedLocks.add(key);
-    try {
-        return await ACTIVE_PROCESS_PLAN_LOCKS.run(nestedLocks, fn);
-    } finally {
-        await release();
-    }
-}
-
-/**
- * @template T
- * @param {string} cwd
- * @param {string} planName
- * @param {() => Promise<T>} fn
- * @returns {Promise<T>}
- */
-export async function withPlanLock<T>(cwd: string, planName: string, fn: () => Promise<T>): Promise<T> {
-    if (currentPackageProject() && !planName.startsWith("__")) return await packageWorkflowLocks([planName], fn);
-    return await withCheckoutPlanLock(await enterProjectRuntime(cwd), planName, fn);
-}
-
-function withCheckoutPlanLock<T>(layout: ProjectRuntimeLayout, planName: string, fn: () => Promise<T>) {
-    const path = join(layout.selected.planLocksDir, `${lockSafeSegment(planName)}.lock`);
-    return withProcessAwarePlanLock(resolve(path), path, fn);
-}
-
-/**
- * @template T
- * @param {string} cwd
- * @param {() => Promise<T>} fn
- * @returns {Promise<T>}
- */
-export async function withPlanCatalogLock<T>(cwd: string, fn: () => Promise<T>): Promise<T> {
-    if (currentPackageProject()) return await packageWorkflowLocks([], fn);
-    return await withCheckoutCatalogLock(await enterProjectRuntime(cwd), fn);
-}
-
-function withCheckoutCatalogLock<T>(layout: ProjectRuntimeLayout, fn: () => Promise<T>) {
-    const { planCatalogLockPath } = layout.selected;
-    return withProcessAwarePlanLock(resolve(planCatalogLockPath), planCatalogLockPath, fn);
-}
-
 /** Read one Plan document without controller imports or writes.
  * @param {string} filePath
  */
@@ -707,27 +478,6 @@ export async function inspectPlanFileStrict(filePath: string) {
     return result.kind === "loaded"
         ? { ...result, pendingControllerRepairs: result.pendingControllerRepairs || [] }
         : result;
-}
-
-/**
- * Join strict document bytes with checked local controller evidence, without writes.
- * @param {string} markdown
- * @param {string} filePath
- * @param {string} [controllerPath] - Local document location for a Git snapshot.
- * @returns {Promise<PlanTextLoaded | PlanTextMalformed>}
- */
-export async function inspectPlanTextStrict(
-    markdown: string,
-    filePath: string,
-    controllerPath: string = filePath,
-): Promise<PlanTextLoaded | PlanTextMalformed> {
-    const parsed = await parsePlanTextStrict(markdown, filePath);
-    if (parsed.kind !== "loaded") return parsed;
-    const body =
-        parsed.hasFrontMatter && isRetainedOriginalDocument(filePath, parsed.attrs.planId)
-            ? splitPlanMarkdownBody(markdown).body
-            : parsed.body;
-    return { ...parsed, body, ...(await withControllerMetadata(controllerPath, parsed.attrs)) };
 }
 
 /**
@@ -751,20 +501,10 @@ export async function loadPlanFileStrict(
         const selected = catalog.packages.find((plan) => resolve(join(plan.path, "context.md")) === resolve(filePath));
         if (selected) return await loadPackageWorkflowPlan({ planId: selected.metadata.planId });
     }
-    let stat;
+    const read = await readCheckoutMarkdown(filePath);
+    if (read.kind !== "read") return read;
+    const { markdown } = read;
     try {
-        stat = await fsLstat(filePath);
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-            return { kind: "not_found", path: filePath };
-        }
-        return { kind: "unreadable", path: filePath, error: error instanceof Error ? error : new Error(String(error)) };
-    }
-    if (!stat.isFile()) {
-        return { kind: "not_file", path: filePath, message: `Plan path is not a regular file: ${filePath}` };
-    }
-    try {
-        const markdown = await fsReadFile(filePath, "utf8");
         return documentOnly
             ? await parsePlanTextStrict(markdown, filePath)
             : await inspectPlanTextStrict(markdown, filePath);
@@ -834,17 +574,8 @@ async function inspectPlanStrictInProject(cwd: string, planName: string) {
     const project = currentPackageProject();
     if (project) return await projectPlanFiles.forOwner(project).readActiveWorkflowByName(planName);
     const { name, filePath } = getStoredPlanLocation(cwd, planName);
-    if (isEpicArtifactPlanName(name)) return { kind: "not_found", path: filePath };
+    if (isEpicArtifactPlanName(name)) return { kind: "not_found" as const, path: filePath };
     return await inspectPlanFileStrict(filePath);
-}
-
-/** @param {string} filePath */
-function workspaceSearchRootForPlanPath(filePath: string) {
-    const normalizedPath = resolve(filePath).replaceAll("\\", "/");
-    const marker = `/${PLANS_DIR_NAME}/`;
-    const markerIndex = normalizedPath.lastIndexOf(marker);
-    if (markerIndex < 0) return null;
-    return projects.checkout.primaryRoot(normalizedPath.slice(0, markerIndex));
 }
 
 /**
@@ -868,84 +599,11 @@ async function replacePlanMarkdownWithRevision(
     expectedRevision: string | undefined,
     editTarget?: ContainedFileSnapshot,
 ): Promise<string> {
-    if (expectedRevision !== undefined) {
-        const current = await loadPlanFileStrict(filePath, Boolean(editTarget));
-        if (current.kind !== "loaded") {
-            if (current.kind === "malformed") throw current.error;
-            throw new Error(
-                current.kind === "not_found"
-                    ? `Plan not found: ${filePath}`
-                    : planIssueMessage(current) || `Plan is not writable: ${filePath}`,
-            );
-        }
-        if (current.revision !== expectedRevision) {
-            throw new StalePlanWriteError(expectedRevision, current.revision);
-        }
-    }
-    if (!editTarget) nextMarkdown = planDocumentMarkdown(nextMarkdown);
-    await atomicWriteTextFile(filePath, nextMarkdown, editTarget);
-    const { revision, frontMatterRevision } = await observePlanRevisions(nextMarkdown);
-    recordPlanWriteRevision(filePath, revision, frontMatterRevision);
-    const searchRoot = workspaceSearchRootForPlanPath(filePath);
-    if (searchRoot) await requestWorkspaceSearchRefresh(searchRoot);
-    return revision;
-}
-
-/**
- * Revisions this process wrote, keyed by Plan path.
- *
- * Every RunWield-owned Plan write funnels through
- * `replacePlanMarkdownWithRevision`, so this is a complete record of what RunWield
- * itself put on disk. It lets a failed transaction tell its own partial write
- * apart from an unmanaged external edit: if the file still holds exactly the
- * bytes RunWield last wrote, restoring the pre-transaction bytes cannot destroy
- * anyone else's work. Anything else stays fail-closed.
- *
- * Deliberately in-process and non-durable. After a crash the map is empty, so no
- * restore is attempted and recovery goes through the journal instead.
- *
- * The Front Matter revision is recorded alongside the whole-file one because the
- * two answer different questions. Whole-file authorship proves nothing was
- * touched at all; Front Matter authorship proves RunWield still owns the half it
- * is allowed to rewrite, which is what lets a failed transition undo its own
- * metadata on top of a body the user edited meanwhile.
- *
- * @type {Map<string, { revision: string, frontMatterRevision?: string }>}
- */
-const planWriteRevisions = new Map<string, WrittenPlanRevisions>();
-
-/** Bound the map so a long-lived Workspace server cannot grow it without limit. */
-const PLAN_WRITE_REVISION_LIMIT = 512;
-
-/** @param {string} filePath @param {string} revision @param {string} [frontMatterRevision] */
-function recordPlanWriteRevision(filePath: string, revision: string, frontMatterRevision?: string) {
-    planWriteRevisions.delete(filePath);
-    planWriteRevisions.set(filePath, { revision, frontMatterRevision });
-    while (planWriteRevisions.size > PLAN_WRITE_REVISION_LIMIT) {
-        const oldest = planWriteRevisions.keys().next();
-        if (oldest.done) break;
-        planWriteRevisions.delete(oldest.value);
-    }
-}
-
-/**
- * The revision RunWield last wrote to this Plan path in this process, if any.
- *
- * @param {string} filePath
- * @returns {string | undefined}
- */
-export function getRecordedPlanWriteRevision(filePath: string): string | undefined {
-    return planWriteRevisions.get(filePath)?.revision;
-}
-
-/**
- * The Front Matter revision RunWield last wrote to this Plan path, if any.
- *
- * @param {string} filePath
- * @returns {string | undefined}
- */
-export function getRecordedPlanWriteFrontMatterRevision(filePath: string): string | undefined {
-    return planWriteRevisions.get(filePath)?.frontMatterRevision;
+    const precondition =
+        expectedRevision === undefined
+            ? undefined
+            : { expectedRevision, current: await loadPlanFileStrict(filePath, Boolean(editTarget)) };
+    return await writeObservedCheckoutMarkdown(filePath, nextMarkdown, precondition, editTarget);
 }
 
 /**
@@ -2463,7 +2121,7 @@ async function listArchivedPlansInProject(cwd: string): Promise<ArchivedPlanEntr
     } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-    /** @type {import("./plan-store/controllers.ts").ControllerDocumentWorktree[]} */
+    /** @type {import("@runwield/plans/workflow-controller").ControllerDocumentWorktree[]} */
     let attempts: ControllerDocumentWorktree[];
     try {
         attempts = await listControllerDocumentWorktrees(cwd);

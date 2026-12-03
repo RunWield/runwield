@@ -3,7 +3,8 @@ import { managedPlanStoreActive } from "@runwield/plans/managed-project-connecti
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
 import { readManagedPlan } from "@runwield/plans/managed-plan-client";
-import { selectManagedPlan, withManagedPlan, readManagedRetainedExecution } from "./managed.ts";
+import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
+import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
 import { importPlans } from "./imports.ts";
 import { retainPlanAccess, withPlanAccess, type PlanAccess } from "./handles.ts";
 import { readPlanPackage, readPlanImportEvidence, listPlanPackages } from "@runwield/plans/package-storage";
@@ -11,7 +12,7 @@ import { importLocalPlanReference } from "./access.ts";
 import { selectLocalPlanWorkflow } from "./access.ts";
 import { LegacyPackageContinuation } from "./workflows.ts";
 import { executionWorktreePathExists } from "../shared/workflow/execution-worktree-rescue.ts";
-import { listControllerDocumentWorktrees } from "./controllers.ts";
+import { listControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
 import { preparePlanWorkflow } from "./index.ts";
 import { realpath as fsRealpath } from "node:fs/promises";
 import { updatePlanFrontMatter } from "../plan-store.ts";

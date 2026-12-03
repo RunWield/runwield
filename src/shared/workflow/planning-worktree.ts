@@ -43,11 +43,6 @@ type PlanningWorktree = Pick<
     | "updatedAt"
 >;
 
-interface PlanningAttemptBefore {
-    id: string;
-    entry: WorktreeRegistryEntry | null;
-}
-
 interface PlanningPreparationEffect {
     effect: string;
 }
@@ -117,9 +112,7 @@ async function preparePlanningWorktreeForPlanEntered(
             (record) =>
                 record.operation === "execution_preparation" &&
                 record.planName === planName &&
-                record.beforeFacts?.worktreeRegistry?.some(
-                    ({ id, entry }: PlanningAttemptBefore) => id === existing?.id && entry === null,
-                ) &&
+                record.beforeFacts?.worktreeRegistry?.some(({ id, entry }) => id === existing?.id && entry === null) &&
                 !(record.completedEffects || []).some(
                     ({ effect }: PlanningPreparationEffect) => effect === "execution_prepared",
                 ),

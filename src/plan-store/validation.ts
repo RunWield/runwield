@@ -1,12 +1,14 @@
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
-import { loadPlan, updatePlanFrontMatter, withPlanLock } from "../plan-store.ts";
+import { loadPlan, updatePlanFrontMatter } from "../plan-store.ts";
+import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { makeValidationCheckpoint } from "../shared/workflow/validation-checkpoint.ts";
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { withOrderedTransitionResources, type TransitionResource } from "./transitions.ts";
-import { recoverGeneratedManualQaArtifact, packageWorkflowLocks } from "./workflows.ts";
+import { withOrderedTransitionResources, type TransitionResource } from "@runwield/plans/checkout-locks";
+import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
+import { recoverGeneratedManualQaArtifact } from "./workflows.ts";
 
 type PublicationExecution = Awaited<ReturnType<typeof readLegacyActiveCheckoutWorktree>>;
 /** Publication Git effects run while the owner holds both the primary and recorded execution documents. */

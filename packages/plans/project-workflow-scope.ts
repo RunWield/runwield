@@ -1,4 +1,6 @@
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
+import { projectPlanFiles, type PackagePlanTarget } from "./project-plan-files.ts";
+import type { LoadedPlanPackage } from "./package-storage.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readPlanPackage, withPlanPackageCatalogRead } from "./package-storage.ts";
 import type { DeliveryCopy } from "./publication-copies.ts";
@@ -111,4 +113,16 @@ export async function preparePackageWorkflow(cwd: string, selection: PackageWork
         );
     };
     return { selected, runSelected };
+}
+
+export async function selectedPackage(target: PackagePlanTarget): Promise<LoadedPlanPackage> {
+    const identity = currentPackageProject();
+    if (!identity) throw new Error("Package authority requires explicit admission.");
+    return await projectPlanFiles.forOwner(identity).select(target, currentPackageSelection());
+}
+
+export async function packageWorkflowLocks<T>(planNames: PackagePlanTarget[], run: () => Promise<T>): Promise<T> {
+    const identity = currentPackageProject();
+    if (!identity) return await run();
+    return await projectPlanFiles.forOwner(identity).withFamilyLocks(planNames, run, currentPackageSelection());
 }

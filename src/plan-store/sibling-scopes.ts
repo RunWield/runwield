@@ -16,7 +16,8 @@ import { realpath as fsRealpath, rm as fsRm, writeFile as fsWriteFile } from "no
  * session can reshape it again. A started or finished sibling stays as it is.
  */
 
-import { updatePlanFrontMatter, withPlanCatalogLock, withPlanLock } from "../plan-store.ts";
+import { updatePlanFrontMatter } from "../plan-store.ts";
+import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import {
     injectFrontMatter,
     parsePlanFrontMatter,
@@ -28,7 +29,10 @@ import { savePlan } from "../plan-store.ts";
 import { join } from "node:path";
 import type { PlanFrontMatter } from "@runwield/plans";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
-import { assertControllerDocumentAvailable, listControllerDocumentWorktrees } from "./controllers.ts";
+import {
+    assertControllerDocumentAvailable,
+    listControllerDocumentWorktrees,
+} from "@runwield/plans/workflow-controller";
 
 /** Sibling statuses Planner may still reshape. */
 const RESHAPEABLE_STATUSES = new Set(["draft", "approved", "ready_for_work"]);

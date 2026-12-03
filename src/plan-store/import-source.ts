@@ -13,7 +13,7 @@ import { plans } from "@runwield/plans";
 import { getPlanDocumentRoot } from "../plan-store.ts";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { resolveWorkflowPlanLocation, WorkflowPlanDocumentUnavailable } from "./location.ts";
-import { controllerRecordPath, inspectControllerView, readControllerRecord } from "./controllers.ts";
+import { controllerRecordPath, inspectControllerView, readControllerRecord } from "@runwield/plans/workflow-controller";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/retained-registry";
 import { inspectCheckoutWorktreeRegistry } from "@runwield/project-runtime/retained-worktrees";
 import {

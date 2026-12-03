@@ -1,4 +1,4 @@
-import { parsePlanQuestions, formatPlanQuestionAnswers } from "../../../shared/plan-questions.ts";
+import { parsePlanQuestions, formatPlanQuestionAnswers } from "@runwield/plans/questions";
 import type { PlanQuestionAnswer } from "@runwield/plans/lifecycle";
 import type { Annotation, Block, CodeAnnotation, ImageAttachment } from "@plannotator/ui/types.ts";
 import { exportAnnotations, exportCodeFileAnnotations } from "@plannotator/ui/utils/parser.ts";

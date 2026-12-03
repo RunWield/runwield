@@ -1,7 +1,7 @@
 import { managedReviewSourceStillMatches } from "@runwield/plans/managed-plan-client";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SequenceChildInput, SequenceReviewDecision, SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 import type {
@@ -44,23 +44,27 @@ import {
     type SequenceReviewResult,
 } from "@runwield/plans/operation-receipts";
 import { withPlanPackageCatalogDiscovery, withPlanPackageCatalogRead } from "@runwield/plans/package-storage";
+import { recoverAcceptedSequenceReview } from "@runwield/plans/transition-journal";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { assertPackageWorkflowInput } from "./workflows.ts";
-import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { loadPlanActionEvidence, type PlanActionResult } from "../shared/workflow/plan-actions.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { renderPlanReviewMarkdown } from "./resources.ts";
-import { applyManagedSequenceReview, hasManagedReviewAnswer, readManagedSequenceHandoff } from "./managed.ts";
 import {
-    applyPlanReviewForExecution,
-    applySharedPlanReviewDecision,
-    resumeRetainedReviewWrite,
-    StaleRetainedReviewWriteError,
-} from "./review.ts";
-import { withOrderedTransitionResources } from "./transitions.ts";
+    recoverRetainedSequenceReviewReceipt,
+    retainedPlanReviewReceiptDirectory,
+} from "@runwield/plans/sequence-review";
+import { StaleRetainedReviewWriteError } from "@runwield/plans/individual-review";
+import {
+    applyManagedSequenceReview,
+    hasManagedReviewAnswer,
+    readManagedSequenceHandoff,
+} from "@runwield/plans/managed-plan-review";
+import { applyPlanReviewForExecution, applySharedPlanReviewDecision } from "./review.ts";
+import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { preparePlanReviewDocument } from "./review-snapshots.ts";
 import {
     applySequenceReviewDecision,
@@ -535,7 +539,7 @@ export async function recoverPlanReviewResult(
 ): Promise<ProjectPlanReviewEventResult | undefined> {
     const committed =
         (await recoverPlanReviewOperation(cwd, reference, decision)) ??
-        (live && (await resumeLiveRetainedReview(cwd, reference, decision, live)));
+        (live && (await resumeLiveReview(cwd, reference, decision, live)));
     return committed && presentPlanReviewResult(committed);
 }
 
@@ -573,7 +577,7 @@ interface LivePlanReviewReplay {
 }
 
 /** Complete only a write already admitted by an exact, authenticated live answer. */
-async function resumeLiveRetainedReview(
+async function resumeLiveReview(
     cwd: string,
     reference: PlanReviewOperationReference,
     decision: ReviewDecision,
@@ -582,7 +586,7 @@ async function resumeLiveRetainedReview(
     const owner = reviewOwner(cwd);
     const retained = owner && checkedVersion(owner.projectId, cwd, reference.planId, original);
     const version = retained?.version;
-    if (!version?.retainedCheckout || version.source.kind !== "individual") return undefined;
+    if (!version) return undefined;
     const originalRevision = planReviewDocumentRevision(original);
     const refreshed = documentRevision !== undefined && documentRevision !== originalRevision;
     const expected = refreshed ? reviewOperationForDocument(version, documentRevision) : version;
@@ -594,7 +598,28 @@ async function resumeLiveRetainedReview(
     const digest = reviewDecisionDigest(reference, decision);
     const receipt = inspectOperationReceipt(location.directory, replay.operationId, replay.planId, digest);
     if (receipt.status === "completed") return readCommittedReview(location.directory, reference);
-    if (receipt.status !== "unstarted" || !hasRetainedReviewCommit(location.directory, replay.operationId))
+    if (version.source.kind === "sequence") {
+        if (receipt.status !== "pending") return undefined;
+        return await inReviewCheckout(replay, async () => {
+            const recover = async () => {
+                const intent = { ...reference, digest };
+                const result = replay.retainedCheckout
+                    ? await recoverRetainedSequenceReviewReceipt(replay.cwd, intent)
+                    : location.localOwner
+                      ? await recoverAcceptedSequenceReview(location.owner, intent)
+                      : undefined;
+                return result && projectSequenceResult(result, reference.planId);
+            };
+            return location.localOwner
+                ? await withPlanPackageCatalogDiscovery(location.owner, recover)
+                : await recover();
+        });
+    }
+    if (
+        !replay.retainedCheckout ||
+        receipt.status !== "unstarted" ||
+        !hasRetainedReviewCommit(location.directory, replay.operationId)
+    )
         return undefined;
     return await applyReceiptedReview(replay, decision, digest, undefined, { refreshed });
 }
@@ -607,10 +632,10 @@ export async function recoverRefreshedSequenceReview(
 ): Promise<InternalProjectPlanReviewEventResult | undefined> {
     const originalReference = getPlanReviewOperationReference(original);
     if (!originalReference) return undefined;
-    return await recoverPlanReviewOperation(
-        cwd,
-        reviewOperationForDocument(originalReference, documentRevision),
-        decision,
+    const reference = reviewOperationForDocument(originalReference, documentRevision);
+    return (
+        (await recoverPlanReviewOperation(cwd, reference, decision)) ??
+        (await resumeLiveReview(cwd, reference, decision, { original, documentRevision }))
     );
 }
 
@@ -655,6 +680,7 @@ async function applyRetainedReview(
     version: SerializedPlanReviewVersion,
     decision: SharedPlanReviewDecision & SequenceReviewDecision,
     disposition?: "prepare_execution",
+    retainedReplay?: { required: boolean; refreshed: boolean },
 ) {
     const { source, cwd } = version;
     const result = await inReviewCheckout<InternalProjectPlanReviewEventResult>(version, async () => {
@@ -669,6 +695,7 @@ async function applyRetainedReview(
             ...source.review,
             decision,
             operationId: version.operationId,
+            retainedReplay,
         });
     });
     return {
@@ -683,9 +710,7 @@ function reviewReceiptLocation(version: SerializedPlanReviewVersion) {
     if (!owner || managedPlanStoreActive()) return undefined;
     const localOwner = owner.personalOwner.kind === "execution-account";
     if (!localOwner && !version.retainedCheckout) return undefined;
-    const directory = localOwner
-        ? planOperationReceiptDirectory(owner)
-        : join(resolveProjectRuntimeLayout(version.cwd).selected.transitionJournalsDir, "plan-review-operations");
+    const directory = retainedPlanReviewReceiptDirectory(version.cwd, owner);
     return { owner, localOwner, directory };
 }
 
@@ -714,16 +739,20 @@ async function applyReceiptedReview(
                 operationId,
                 digest,
                 planId,
-                async () => {
-                    const resumed =
+                async (recovering) => {
+                    if (recovering && localOwner && !version.retainedCheckout && version.source.kind === "sequence") {
+                        const result = await recoverAcceptedSequenceReview(owner);
+                        if (result) return { revision: result.revision };
+                    }
+                    const retainedReplay =
                         version.retainedCheckout && version.source.kind === "individual"
-                            ? await resumeRetainedReviewWrite(version.cwd, version.source.review, replay?.refreshed)
+                            ? { required: Boolean(replay), refreshed: replay?.refreshed ?? false }
                             : undefined;
-                    if (replay && !resumed) {
+                    if (replay && !retainedReplay) {
                         rejected = staleReview();
                         throw stopped;
                     }
-                    const result = resumed ?? (await applyRetainedReview(version, decision, disposition));
+                    const result = await applyRetainedReview(version, decision, disposition, retainedReplay);
                     if (!result.revision || result.cancellationReason || result.recoveryRequired) {
                         rejected = result;
                         throw stopped;

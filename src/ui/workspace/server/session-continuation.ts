@@ -79,7 +79,7 @@ import {
     normalizeBrowserNotificationPolicy,
     type NotificationSettingsRecord,
 } from "../../../shared/session/notification-content.ts";
-import { loadReviewFeedbackImages } from "../../../shared/workflow/review-feedback-images.ts";
+import { loadReviewFeedbackImages } from "@runwield/plans/review-images";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,

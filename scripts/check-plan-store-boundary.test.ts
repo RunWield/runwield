@@ -241,6 +241,16 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
         "publication-files",
         "project-plan-files",
         "package-storage",
+        "checkout-markdown",
+        "checkout-locks",
+        "checkout-rollback",
+        "checkout-plan-read",
+        "workflow-controller",
+        "transition-journal",
+        "lifecycle-metadata",
+        "individual-review",
+        "managed-plan-review",
+        "sequence-review",
         "operation-receipts",
         "collaboration-operation-receipts",
     ]) {
@@ -249,6 +259,19 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
         equal(inspectPlanStoreImports("src/tools/example.ts", source).length, 1, entry);
         equal(inspectPlanStoreImports("packages/plans/index.ts", source).length, 1, entry);
     }
+});
+
+test("checkout execution exposes only its two controller queries", () => {
+    const facade = "packages/plans/checkout-execution.ts";
+    const driver = 'from "./workflow-controller.ts";';
+    equal(
+        inspectPlanStoreImports(
+            facade,
+            `export { readControllerWorktree as readPlanExecution, listControllerDocumentWorktrees as listPlanExecutionDocuments } ${driver}`,
+        ).length,
+        0,
+    );
+    equal(inspectPlanStoreImports(facade, `export { writeControllerState } ${driver}`).length, 1);
 });
 
 test("the application facade keeps child receipts private and exposes the child authoring result type", () => {

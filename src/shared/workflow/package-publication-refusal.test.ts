@@ -327,7 +327,7 @@ test("stale receipt cannot complete or promote an active attempt; fresh proof se
         equal((await read(f.identity)).metadata.definition.status, "draft");
         ok((await read(f.identity)).metadata.workflow?.delivery?.source);
         const { startActiveExecutionWorkflow, createExecutionStartPorts } = await import("./execution-start.ts");
-        const { loadPackageWorkflowPlan } = await import("../../plan-store/workflows.ts");
+        const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
         let nextPath = "";
         try {
             await f.scope(async () => {

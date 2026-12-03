@@ -7,7 +7,7 @@ import { samePackagePublicationReference } from "@runwield/plans/publication-cop
 import { projects } from "@runwield/projects";
 import { mutateManagedPlan, readManagedActivePlanById, readManagedPlan } from "@runwield/plans/managed-plan-client";
 import { managedCommittedLifecycleResult, readManagedExecution, mutateManagedExecutionCheckpoint } from "./managed.ts";
-import { packageWorkflowLocks } from "./workflows.ts";
+import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { StalePlanWriteError } from "@runwield/plans/store";
@@ -21,7 +21,11 @@ import {
 } from "@runwield/plans/lifecycle";
 import { selectPlanAccess, withPlanAccess, type PlanAccess } from "./handles.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
-import { selectedPackage, commitPackageWorkflowMetadata, updatePackageWorkflowMetadata } from "./workflows.ts";
+import {
+    selectedPackage,
+    commitPackageWorkflowMetadata,
+    updatePackageWorkflowMetadata,
+} from "@runwield/plans/lifecycle-metadata";
 import { preparePlanWorkflow } from "./preparation.ts";
 import { loadPlan as queryPlan } from "./queries.ts";
 import { getPlanDocumentRoot, updatePlanFrontMatter, updateRetainedPlanFrontMatter, loadPlan } from "../plan-store.ts";
@@ -34,7 +38,8 @@ import {
     normalizeExecutionMode,
 } from "@runwield/plans/format";
 import { SHARED_PLAN_LOCK_REPAIR, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
-import { runPlanLifecycleEventTransition, type TransitionResource, type TransitionResult } from "./transitions.ts";
+import { runPlanLifecycleEventTransition, type TransitionResult } from "./transitions.ts";
+import { type TransitionResource } from "@runwield/plans/checkout-locks";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { findCompletionSiblings, prepareCompletionSiblings } from "./index.ts";
@@ -587,7 +592,6 @@ async function recordPlanEventCommit(
             if (parentPlanName) await preparePlanWorkflow(cwd, parentPlanName);
             const siblings = parentPlanName ? await prepareCompletionSiblings(cwd, parentPlanName) : [];
             const siblingPaths = new Map(siblings.map((child) => [child.name, child.path]));
-            /** @type {import('./transitions.ts').TransitionResource[]} */
             const resources: TransitionResource[] = [
                 { kind: "catalog", root: location.registryRoot },
                 { kind: "plan", id: planName },

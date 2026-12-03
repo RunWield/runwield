@@ -1,3 +1,8 @@
+import {
+    extensionForMimeType,
+    mimeTypeForImagePath,
+    supportedImageExtensions,
+} from "@runwield/resources/image-formats";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import { mkdirSync, openSync, writeSync, fsyncSync, closeSync, statSync, fstatSync, readSync } from "node:fs";
@@ -6,7 +11,7 @@ import { mkdirSync, openSync, writeSync, fsyncSync, closeSync, statSync, fstatSy
  * Helpers for session-scoped image attachments and vision fallback routing.
  */
 
-import { basename, extname, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { discoverProviderModel } from "@runwield/pi-ai/models";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
@@ -64,37 +69,9 @@ export interface VisionFallbackModel {
 export const IMAGE_FALLBACK_BLOCK_MESSAGE =
     "Cannot attach image: current model does not support vision and no visionFallback.model is configured.\nSee https://docs.runwield.dev/settings/#visionfallback to configure an image fallback model.";
 
-const MIME_TO_EXT = new Map([
-    ["image/png", ".png"],
-    ["image/jpeg", ".jpg"],
-    ["image/jpg", ".jpg"],
-    ["image/gif", ".gif"],
-    ["image/webp", ".webp"],
-]);
-
-const EXT_TO_MIME = new Map([
-    [".png", "image/png"],
-    [".jpg", "image/jpeg"],
-    [".jpeg", "image/jpeg"],
-    [".gif", "image/gif"],
-    [".webp", "image/webp"],
-]);
-
 export function modelSupportsImageInput(model: ImageInputModel | null | undefined): boolean {
     const input = (model || {}).input;
     return Array.isArray(input) && input.includes("image");
-}
-
-export function extensionForMimeType(mimeType: string): string {
-    const ext = MIME_TO_EXT.get(String(mimeType || "").toLowerCase());
-    if (!ext) throw new Error(`Unsupported image MIME type: ${mimeType}`);
-    return ext;
-}
-
-export function mimeTypeForImagePath(filePath: string): string {
-    const mimeType = EXT_TO_MIME.get(extname(filePath).toLowerCase());
-    if (!mimeType) throw new Error(`Unsupported image file type: ${filePath}`);
-    return mimeType;
 }
 
 export function getSessionImageDir(sessionManager: SessionManager | undefined, cwd: string): string {
@@ -158,7 +135,7 @@ export function readSessionImageAttachment(imageRef: string, directory: string):
 }
 
 function resolveAttachmentPath(ref: string, uuid: string, directory: string): ResolvedImageReference {
-    for (const ext of EXT_TO_MIME.keys()) {
+    for (const ext of supportedImageExtensions()) {
         const candidate = join(directory, `${uuid}${ext}`);
         try {
             if (statSync(candidate).isFile()) {

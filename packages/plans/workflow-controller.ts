@@ -1,6 +1,11 @@
-import type { ControllerWriteOptions } from "@runwield/plans/controller-state";
-import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
-import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
+import {
+    StaleControllerWriteError,
+    RegisteredPlanDocumentUnavailableError,
+    type PlanDocumentLocation,
+} from "./store-errors.ts";
+import { currentManagedRetainedExecution } from "./managed-retained-execution.ts";
+import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
+import { projectPlanFiles } from "./project-plan-files.ts";
 import {
     inspectWorktreeRegistryAtPath,
     type WorktreeRegistryEntry,
@@ -10,24 +15,18 @@ import {
     projectCheckoutControllerView,
     readControllerRecordAtPath,
     type WorkflowIdentity,
-} from "@runwield/plans/retained-checkout";
-import { managedPersonalStoreActive, managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
+} from "./checkout-controller.ts";
+import { managedPersonalStoreActive, managedRetainedExecutionActive } from "./managed-project-connection.ts";
 import {
     readManagedRetainedExecution,
     writeManagedRetainedController,
     readManagedRelatedController,
     writeManagedRelatedController,
-} from "./managed.ts";
-import {
-    packageWorkflowLocks,
-    selectedPackage,
-    packageController,
-    updatePackageWorkflowMetadata,
-} from "./workflows.ts";
-import { recoverWindowsRename } from "../shared/native-file-replace-windows.ts";
+} from "./managed-plan-client.ts";
+import { packageWorkflowLocks, selectedPackage, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
+import { openNativeFileLock, recoverWindowsRename } from "@runwield/resources/fs";
 import { platform } from "node:process";
 import { open as fsOpen } from "node:fs/promises";
-import { openNativeFileLock } from "../shared/native-file-lock.ts";
 import { realpathSync as fsRealpathSync } from "node:fs";
 import {
     lstat as fsLstat,
@@ -39,7 +38,7 @@ import {
 } from "node:fs/promises";
 /** File-backed controller state shared by all worktrees of one project. */
 import { dirname, join, resolve } from "node:path";
-import { AsyncLocalStorage } from "node:async_hooks";
+import { currentControllerWriteTracking } from "./controller-write-tracking.ts";
 import {
     enterProjectRuntime,
     checkedProjectRuntimeLayout,
@@ -48,34 +47,21 @@ import {
     withProjectRuntimeReadScope,
 } from "@runwield/project-runtime/layout";
 import { inspectCheckoutWorktreeRegistry } from "@runwield/project-runtime/retained-worktrees";
-import { captureForegroundProcess } from "@runwield/resources/process";
-import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { isPublicationCleanupPending } from "@runwield/workflow/publication";
+import { attachedCheckoutPaths, readRolledBackCreationDocument } from "@runwield/project-runtime/retained-worktree-git";
+import { parsePlanFrontMatter } from "./format.ts";
+import { isPublicationCleanupPending } from "@runwield/workflow-publication-format";
 import {
     CONTROLLER_STATE_FIELDS,
+    controllerStatesEqual,
     pickControllerState,
     type ControllerRecord,
+    type ControllerWriteOptions,
     type WorkflowControllerState,
     type WorkflowWorktreeContext,
-} from "@runwield/plans/controller-state";
+} from "./controller-state.ts";
 
-type WriteScope = {
-    revisions: Map<string, number>;
-    previousRecovery: Map<string, WorkflowWorktreeContext | undefined>;
-    parent?: WriteScope;
-};
-const writes = new AsyncLocalStorage<WriteScope>();
-
-/** Attribute writes to their transition, including nested lifecycle transitions. */
-export function withControllerWriteTracking<T>(run: () => Promise<T>): Promise<T> {
-    return writes.run({ revisions: new Map(), previousRecovery: new Map(), parent: writes.getStore() }, run);
-}
-
-export function controllerStatesEqual(a: WorkflowControllerState, b: WorkflowControllerState): boolean {
-    const left = pickControllerState(a);
-    const right = pickControllerState(b);
-    return CONTROLLER_STATE_FIELDS.every((key) => JSON.stringify(left[key]) === JSON.stringify(right[key]));
-}
+export { controllerStatesEqual } from "./controller-state.ts";
+export { withControllerWriteTracking } from "./controller-write-tracking.ts";
 
 export async function restoreOwnControllerWrite(
     cwd: string,
@@ -84,7 +70,7 @@ export async function restoreOwnControllerWrite(
 ): Promise<boolean> {
     const current = await readControllerRecord(cwd, identity);
     const path = controllerRecordPath(cwd, identity);
-    const scope = writes.getStore();
+    const scope = currentControllerWriteTracking();
     const recovery = scope?.previousRecovery.has(path) ? scope.previousRecovery.get(path) : current?.recovery;
     if (
         controllerStatesEqual(current?.state || {}, state) &&
@@ -105,13 +91,6 @@ export async function restoreOwnControllerWrite(
     } catch (error) {
         if (error instanceof StaleControllerWriteError) return false;
         throw error;
-    }
-}
-
-export class StaleControllerWriteError extends Error {
-    constructor() {
-        super("The workflow advanced while this operation was running. Reload its current state and continue.");
-        this.name = "StaleControllerWriteError";
     }
 }
 
@@ -168,7 +147,7 @@ export async function readControllerRecord(cwd: string, identity: WorkflowIdenti
             revision: plan.metadata.revision,
             planId: plan.metadata.planId,
             planName: plan.metadata.name,
-            state: await packageController(plan),
+            state: await projectPlanFiles.forOwner(currentPackageProject()!).readController(plan),
         };
     }
     const layout = await checkedProjectRuntimeLayout(selectedRoot(cwd));
@@ -306,7 +285,7 @@ export async function writeControllerState(
                 return before;
             await atomicWrite(path, record);
             if (!options.initializeOnly) {
-                for (let scope = writes.getStore(); scope; scope = scope.parent) {
+                for (let scope = currentControllerWriteTracking(); scope; scope = scope.parent) {
                     scope.revisions.set(path, record.revision);
                     if (!scope.previousRecovery.has(path)) scope.previousRecovery.set(path, before?.recovery);
                 }
@@ -346,43 +325,11 @@ export async function readControllerWorktree(cwd: string, identity: WorkflowIden
 
 /** Prove that an older failed creation never saved the identity it was about to own. */
 async function isRolledBackAnonymousCreation(cwd: string, entry: WorktreeRegistryEntry): Promise<boolean> {
-    try {
-        await fsLstat(entry.path);
-        return false;
-    } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    }
-    const head = await captureForegroundProcess("git", {
-        cwd,
-        env: { GIT_NO_LAZY_FETCH: "1" },
-        args: ["rev-parse", "--verify", `refs/heads/${entry.branch}`],
-    });
-    if (head.code !== 0 || new TextDecoder().decode(head.stdout).trim() !== entry.baseCommit) return false;
-    const document = await captureForegroundProcess("git", {
-        cwd,
-        env: { GIT_NO_LAZY_FETCH: "1" },
-        args: ["show", `${entry.baseCommit}:docs/plans/${entry.planName}.md`],
-    });
-    return document.code === 0 && !parsePlanFrontMatter(new TextDecoder().decode(document.stdout)).attrs.planId;
-}
-
-interface PlanDocumentLocation {
-    planName: string;
-    path: string;
-    documentUnavailable?: string;
+    const document = await readRolledBackCreationDocument(cwd, entry);
+    return document !== undefined && !parsePlanFrontMatter(document).attrs.planId;
 }
 
 export type ControllerDocumentWorktree = WorktreeRegistryEntry & PlanDocumentLocation;
-
-export class RegisteredPlanDocumentUnavailableError extends Error {
-    readonly kind = "registered_plan_document_unavailable";
-    constructor(entry: PlanDocumentLocation) {
-        super(
-            `Registered Plan ${entry.planName} is unavailable at ${entry.path}: ${entry.documentUnavailable}. The primary copy will not be used.`,
-        );
-        this.name = "RegisteredPlanDocumentUnavailableError";
-    }
-}
 
 export function assertControllerDocumentAvailable(entry: PlanDocumentLocation): void {
     if (entry.documentUnavailable) throw new RegisteredPlanDocumentUnavailableError(entry);
@@ -394,22 +341,7 @@ export async function inspectControllerDocumentWorktrees<Entry extends PlanDocum
     entries: readonly Entry[],
 ): Promise<(Entry & PlanDocumentLocation)[]> {
     if (!entries.length) return [];
-    const output = await captureForegroundProcess("git", {
-        cwd: projectRoot(cwd),
-        env: { GIT_NO_LAZY_FETCH: "1" },
-        args: ["worktree", "list", "--porcelain", "-z"],
-    });
-    const attached = new Set<string>();
-    if (output.success) {
-        for (const field of new TextDecoder().decode(output.stdout).split("\0")) {
-            if (!field.startsWith("worktree ")) continue;
-            try {
-                attached.add(await fsRealpath(field.slice("worktree ".length)));
-            } catch {
-                /* Missing checkout. */
-            }
-        }
-    }
+    const attached = await attachedCheckoutPaths(projectRoot(cwd));
     return await Promise.all(
         entries.map(async (entry) => {
             try {

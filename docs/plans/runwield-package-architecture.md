@@ -314,15 +314,14 @@ saved result for that operation. Older receipts without this evidence require re
 History, storage paths, and commit coordination belong to the owner.
 [Review version](../../packages/plans/live-review.ts) · [Live review adapter](../../src/plan-store/lifecycle-review.ts)
 
-The package owns the state rules, the catalog archive and restore policy, and the review version. Plans captures
-an individual package review under the owner's family lock, checks the observed revision, and records digests for
-the retained documents and family workflow evidence. The managed client uses the same authenticated owner commands
-for capture and read-only verification after the host resolves the selected Plan. Core still binds checkout or SSH
-access and reads retained checkout documents. Moving review decision writes, Sequence transactions and their
-recovery out of `src/plan-store` remains part of the independence pass.
-[Package capture](../../packages/plans/project-plan-files.ts) · [Managed review client](../../packages/plans/managed-plan-client.ts)
-[Catalog transitions](../../packages/plans/catalog-lifecycle.ts) · [Individual decisions](../../src/plan-store/review.ts) ·
-[Sequence decisions](../../src/plan-store/sequence-review.ts) · [Recovery](../../src/plan-store/transitions.ts)
+Plans captures the reviewed documents and workflow evidence under the family lock. It commits an individual
+decision or the entire Sequence, and records the evidence needed to recognize an interrupted write. Recovery checks
+the durable journal against the stored documents and controller state before completing or rolling back the operation.
+A retry preserves a file that someone edited after the decision. Managed SSH uses the same owner and can look up a
+committed answer after a lost reply. The host admits the checkout and delivers the Session handoff after the commit. Plans reads the admitted
+worktree evidence through Project Runtime while capturing the Sequence. The host also coordinates recovery for other transitions with Git or worktree effects.
+[Individual decisions](../../packages/plans/individual-review.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) ·
+[Recovery journal](../../packages/plans/transition-journal.ts) · [Managed review client](../../packages/plans/managed-plan-review.ts)
 
 Plans owns the comparison between the displayed review and the current input. All review surfaces keep the original
 review usable across bookkeeping writes and check the Plan, required documents, family, execution policy and
@@ -337,7 +336,7 @@ through to the owner. A Sequence version includes the parent and all displayed c
 
 Remaining review recovery work
 
-- A retained checkout can finish an interrupted review write when the original review is replayed. If the Session loses that review before the write finishes, the Workspace can retrieve only a settled decision.
+- A retained checkout can finish an interrupted **individual** review write when the original review is replayed. If the Session loses that review before the write finishes, the Workspace can retrieve only a settled decision.
 - Attached approval and execution readiness have separate committed generations. Recovery between them still depends on the Attached workflow. A Sequence answer forwarded to a Session that dies before committing the decision requires reopening the review.
 
 ## Project-bound Plan Store
@@ -401,12 +400,12 @@ Plans owns the canonical operation receipt files and validates the retained oper
 The Plans filesystem driver stores individual review outcomes and the evidence used to resume interrupted writes in a
 retained checkout. Individual review replays return the original committed revision and the approval fields needed
 by the caller, including when reading older result files. Plans also stores Sequence review outcomes and returns
-compact decisions at their original committed revisions. It uses accepted transition evidence from the host to
-settle Sequence receipts and fill in missing child approval fields in older results. The host coordinates transition
-journals and milestone capture and publishes the full workflow handoff. Plans stores child authoring results before
+compact decisions at their original committed revisions. Plans uses its transition journal to
+settle Sequence receipts and fill in missing child approval fields in older results. The host publishes the full
+workflow handoff after the decision commits. Plans stores child authoring results before
 publishing the family and replays the original result after the matching receipt completes. The SSH execution host
 translates the saved paths for its callers.
-[Operation receipts](../../packages/plans/operation-receipts.ts) · [Sequence decisions](../../src/plan-store/sequence-review.ts) · [Recovery](../../src/plan-store/transitions.ts)
+[Operation receipts](../../packages/plans/operation-receipts.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) · [Recovery](../../packages/plans/transition-journal.ts)
 
 Plans also decides whether a change to reviewed text, definition, or family references reopens approval. Authoring,
 document edits, and history restore use the same comparison and commit the review update with the changed data.

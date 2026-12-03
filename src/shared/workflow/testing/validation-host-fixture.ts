@@ -27,7 +27,8 @@ import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { loadPlan } from "../../testing/plan-query-fixture.ts";
 import { withRetainedPlanFixture } from "../../testing/retained-plan-fixture.ts";
 
-import { selectedPackage, packageController } from "../../../plan-store/workflows.ts";
+import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
+import { packageController } from "../../../plan-store/workflows.ts";
 import { setCustomSetting, setExactProjectCustomSetting } from "../../settings.ts";
 import { parseDiffFiles } from "../review-diff.ts";
 import {

@@ -1,6 +1,6 @@
 import type { InterviewQuestion } from "@runwield/tools";
 
-import type { PlanQuestionAnswer } from "@runwield/plans/lifecycle";
+import type { PlanQuestionAnswer } from "./lifecycle.ts";
 
 export interface PlanQuestionBlock {
     id?: string;

@@ -7,3 +7,5 @@ export {
     writeJsonAtomically,
     writeTextAtomically,
 } from "./private-json-file.ts";
+
+export { atomicWriteTextFile, atomicWriteTextFileIfAbsent, syncDirectory } from "./atomic-text-file.ts";

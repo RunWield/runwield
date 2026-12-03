@@ -6,7 +6,7 @@ import { hashPlanBody, normalizeCollaborationFrontMatter, normalizePlanServerUrl
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 import { findPlanEvidenceById, loadPlan } from "../queries.ts";
-import { packageWorkflowLocks } from "../workflows.ts";
+import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
 import { operationDigest } from "@runwield/plans/operation-receipts";
 import {
     inspectCollaborationMutation,

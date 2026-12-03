@@ -1,8 +1,8 @@
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, readFile, readdir, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import {
     operationDigest,
@@ -14,9 +14,14 @@ import { packageFixture } from "../shared/testing/plan-package-fixture.ts";
 import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
-import { resumeRetainedReviewWrite } from "./review.ts";
+import { applySharedPlanReviewDecision } from "./review.ts";
 
-for (const change of ["proven review write", "foreign edit"] as const) {
+for (const change of [
+    "original review source",
+    "proven review write",
+    "foreign edit",
+    "edit during staged replacement",
+] as const) {
     test(`retained review restart preserves ${change}`, async () => {
         const fixture = await packageFixture();
         const directory = await mkdtemp(join(tmpdir(), "retained-review-result-"));
@@ -54,25 +59,54 @@ for (const change of ["proven review write", "foreign edit"] as const) {
                     }),
                     /Interrupted after staging/,
                 );
-                const observed =
-                    change === "proven review write" ? after : source.markdown.replace("Original", "Outside editing");
-                await writeFile(source.path, observed);
+                const outside = source.markdown.replace("Original", "Outside editing");
+                const committed = change === "original review source" || change === "proven review write";
+                if (change === "proven review write") await writeFile(source.path, after);
+                if (change === "foreign edit") await writeFile(source.path, outside);
                 const retry = () =>
                     runReceiptedOperation(directory, operationId, digest, planId, async () => {
-                        const applied = await resumeRetainedReviewWrite(fixture.root, {
+                        const applied = await applySharedPlanReviewDecision({
                             cwd: fixture.root,
                             planName: name,
                             planPath: source.path,
                             planWithFrontMatter: source.markdown,
                             planRevision: source.revision,
                             originalAttrs: source.attrs,
+                            retainedReplay: { required: true, refreshed: false },
+                            decision: { approved: true, approvalAction: "later" },
                         });
                         deepEqual(applied, result);
                         return { revision };
                     });
-                if (change === "proven review write") equal((await retry()).status, "completed");
-                else await rejects(retry(), /Current edits were preserved/);
-                equal(await readFile(source.path, "utf8"), observed);
+                if (committed) equal((await retry()).status, "completed");
+                else if (change === "foreign edit") await rejects(retry(), /Current edits were preserved/);
+                else {
+                    const probe = await open(source.path);
+                    const files: Pick<FileHandle, "sync"> = Object.getPrototypeOf(probe);
+                    await probe.close();
+                    const sync = files.sync;
+                    let edited = false;
+                    try {
+                        files.sync = async function (this: FileHandle) {
+                            const names = await readdir(dirname(source.path));
+                            if (
+                                !edited &&
+                                names.some(
+                                    (name) => name.startsWith(`.${basename(source.path)}.`) && name.endsWith(".tmp"),
+                                )
+                            ) {
+                                edited = true;
+                                await writeFile(source.path, outside);
+                            }
+                            await sync.call(this);
+                        };
+                        await rejects(retry(), /changed before saving/);
+                        equal(edited, true);
+                    } finally {
+                        files.sync = sync;
+                    }
+                }
+                equal(await readFile(source.path, "utf8"), committed ? after : outside);
             });
         } finally {
             await Promise.all([fixture.cleanup(), rm(directory, { recursive: true, force: true })]);

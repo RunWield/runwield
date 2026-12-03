@@ -58,7 +58,7 @@ test("ordinary Recorder shares retained preparation and canonical settlement", a
         const { fauxAssistantMessage, fauxToolCall } = await import("@earendil-works/pi-ai");
         const { HostedSession } = await import("@runwield/session-runtime/host");
         const { runValidationAttempt } = await import("./validation-supervisor.ts");
-        const { loadPackageWorkflowPlan } = await import("../../plan-store/workflows.ts");
+        const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
         const { createGitPort } = await import("../git-port.ts");
         const { systemLocalCIPort } = await import("./validation-local-ci.ts");
         const { attachRecorder, makeUi } = await import("./validation-test-helpers.ts");

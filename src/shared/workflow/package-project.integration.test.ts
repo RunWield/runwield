@@ -8,7 +8,8 @@ import { equal, deepEqual, rejects } from "node:assert/strict";
 import { create, packageFixture, tree } from "../testing/plan-package-fixture.ts";
 import { listPlanPackages } from "@runwield/plans/package-storage";
 import { currentWorkRecordOwner } from "@runwield/plans/work-record-files";
-import { loadPackageWorkflowPlan, withPackageWorkflow } from "../../plan-store/workflows.ts";
+import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
+import { withPackageWorkflow } from "../../plan-store/workflows.ts";
 
 test("Project package access can inspect an empty store without selecting a Plan or writing files", async () => {
     const fixture = await packageFixture();

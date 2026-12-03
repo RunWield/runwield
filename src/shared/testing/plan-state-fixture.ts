@@ -7,7 +7,7 @@ import { projects, type ProjectStoreIdentity } from "@runwield/projects";
  */
 import { savePlan, updatePlanFrontMatter } from "../../plan-store.ts";
 export { recordPlanEvent } from "../../plan-store/events.ts";
-import { readControllerRecord, writeControllerState } from "../../plan-store/controllers.ts";
+import { readControllerRecord, writeControllerState } from "@runwield/plans/workflow-controller";
 
 export async function seedPlan(...args: Parameters<typeof savePlan>) {
     return await savePlan(...args);
@@ -25,9 +25,10 @@ export async function inspectPlanFixtureController(...args: Parameters<typeof re
     return await readControllerRecord(...args);
 }
 
-import { getStoredPlanPath, getPlanDocumentRoot, withPlanLock, withPlanCatalogLock } from "../../plan-store.ts";
-import { getTransitionJournalDir, getTransitionJournalPath } from "../../plan-store/transitions.ts";
-import { controllerRecordPath } from "../../plan-store/controllers.ts";
+import { getStoredPlanPath, getPlanDocumentRoot } from "../../plan-store.ts";
+import { withPlanLock, withPlanCatalogLock } from "@runwield/plans/checkout-locks";
+import { getTransitionJournalDir, getTransitionJournalPath } from "@runwield/plans/transition-journal";
+import { controllerRecordPath } from "@runwield/plans/workflow-controller";
 /** Locate a deliberately retained legacy document for filesystem corruption/recovery fixtures. */
 export function legacyPlanFixturePath(...args: Parameters<typeof getStoredPlanPath>) {
     return getStoredPlanPath(...args);
@@ -53,7 +54,8 @@ export async function holdPlanFixtureCatalogLock<T>(cwd: string, action: () => P
 }
 
 import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
-import { selectedPackage, capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
+import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
+import { capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
 import { updatePlanPackageMetadata, type FrozenExecutionPublicationPolicy } from "@runwield/plans/package-storage";
 /** Arrange an already delivered attempt for read-only catalog/progress scenarios. */
 export async function seedPlanAttemptReference(cwd: string, name: string, attemptId: string): Promise<void> {
@@ -90,7 +92,7 @@ export async function seedPlanPublicationPolicy(
     });
 }
 
-import { inspectControllerView } from "../../plan-store/controllers.ts";
+import { inspectControllerView } from "@runwield/plans/workflow-controller";
 import { assertPackageWorkflowInput } from "../../plan-store/workflows.ts";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";

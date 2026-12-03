@@ -102,7 +102,7 @@ export {
     resumePlanAttempt,
     type PlanAccess,
 } from "./handles.ts";
-export type { TransitionResult, TransitionResource } from "./transitions.ts";
+export type { TransitionResult } from "./transitions.ts";
 
 export { loadReviewPlanDocument, isCurrentPlan, planControllerRoot } from "./resources.ts";
 export {
@@ -131,8 +131,6 @@ export {
     reconcileTransitionRecoveryRecords,
 } from "./transitions.ts";
 export type { EffectProver, TransitionReconciliation } from "./transitions.ts";
-export { PlanLockTimeoutError } from "../plan-store.ts";
-export { StaleControllerWriteError, RegisteredPlanDocumentUnavailableError } from "./controllers.ts";
 
 export {
     hasRetainedPublicationReceipt,
@@ -172,11 +170,6 @@ export {
 } from "./decomposition.ts";
 
 export { recordPlanHumanReview } from "./definition.ts";
-
-export {
-    readControllerWorktree as readPlanExecution,
-    listControllerDocumentWorktrees as listPlanExecutionDocuments,
-} from "./controllers.ts";
 
 export { collectArchivedPlanUnits, type ArchivedPlanUnit } from "./archive-retention.ts";
 
