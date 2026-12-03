@@ -1,4 +1,9 @@
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+import type {
+    ManifestPlanAssociation,
+    PlanAssociation,
+    SessionSegmentLineageEvidence,
+} from "@runwield/session-runtime/transcript";
 
 /**
  * @module shared/session/file-session-store-types
@@ -26,15 +31,6 @@ export interface SessionTranscriptSegment {
     sealedByteLength: number | null;
     sealedDigestHex: string | null;
     sealedTerminalEntryId: string | null;
-}
-
-export interface SessionSegmentLineageEvidence {
-    segmentId: string;
-    runwieldSessionId: string;
-    parentSegmentId?: string | null;
-    parentPiSessionId?: string | null;
-    lineageGroupKey?: string | null;
-    kind?: "planning" | "execution" | "semantic_repair";
 }
 
 export interface SessionLineageDiagnostic {
@@ -80,9 +76,6 @@ export interface LastPlanReviewReference {
     handledOperationId?: string;
     workspaceSubmission?: boolean;
 }
-
-export type ManifestPlanAssociation = import("./plan-association.ts").ManifestPlanAssociation;
-export type PlanAssociation = import("./plan-association.ts").PlanAssociation;
 
 export interface RegisterSessionArtifactOptions {
     kind: SessionArtifactKind;

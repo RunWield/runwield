@@ -12,7 +12,6 @@ import type {
     FileActivationProof,
     ProcessKind,
     TranscriptEvidence,
-    PlanAssociation,
 } from "./file-session-store-types.ts";
 import type {
     RemoteArtifactOptions,
@@ -23,13 +22,16 @@ import type {
     RemotePlanReviewImagePart,
 } from "../remote/session-protocol.ts";
 import { readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
-import { readPersistedTutorialContext } from "./tutorial-context-session.ts";
-import { readPersistedWorkflowContext } from "./workflow-context-session.ts";
+import {
+    normalizePlanAssociation,
+    readPersistedTutorialContext,
+    readPersistedWorkflowContext,
+    type PlanAssociation,
+} from "@runwield/session-runtime/transcript";
 import { readStoredProject } from "./file-session-storage.ts";
 import type { ManagedSessionMetadata } from "@runwield/session-runtime/host";
 import type { RemoteRolloverOptions, RemoteRolloverReceipt } from "../remote/session-protocol.ts";
 import { projectRemoteSessionRecords } from "../remote/session-records.ts";
-import { normalizePlanAssociation } from "./plan-association.ts";
 import {
     inspectRecoverableSessionTranscript,
     MAX_PLAN_REVIEW_IMAGE_BASE64,
@@ -52,7 +54,6 @@ export type {
     FileSessionProject,
     FileSessionStore,
 } from "./file-session-store-types.ts";
-export type { SessionSegmentLineageEvidence } from "./file-session-store-types.ts";
 export { FILE_SESSION_STORE_VERSION } from "./file-session-storage.ts";
 
 interface RemoteOperation {

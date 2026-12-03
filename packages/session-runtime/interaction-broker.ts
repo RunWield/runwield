@@ -6,7 +6,7 @@ import type { ParsePlanFrontMatterResult } from "@runwield/plans";
 import { planReviewSubmissionMatchesInteraction, type PlanReviewSubmissionSource } from "@runwield/plans/live-review";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import type { LastPlanReviewReference, PlanReviewImages } from "../../src/shared/session/file-session-store-types.ts";
-import type { ManagedOperationCapability } from "../../src/shared/session/managed-operation.ts";
+import type { ManagedOperationCapability } from "./managed-operation.ts";
 import type { ActiveInteractionRecord, HostedSession } from "./hosted-session.ts";
 import type {
     RuntimeInteractionRequest,

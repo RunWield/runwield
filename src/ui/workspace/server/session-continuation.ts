@@ -22,7 +22,7 @@ import type { PlanReviewVersion } from "@runwield/plans/lifecycle";
 import { plans, type PlanFrontMatter } from "@runwield/plans";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type { ReviewImageDecision } from "@runwield/plans/lifecycle";
-import type { ThinkingLevel } from "../../../shared/session/named-invocation.ts";
+import type { ThinkingLevel } from "@runwield/session-runtime/host";
 export interface CodeReviewRefreshContext {
     cwd: string;
     targetBranch: string;
@@ -58,7 +58,7 @@ export interface LiveCodeReviewOptions {
 }
 /* @module ui/workspace/server/session-continuation */
 
-import { mergePlanAssociations } from "../../../shared/session/plan-association.ts";
+import { mergePlanAssociations } from "@runwield/session-runtime/events";
 import { appendLiveSessionEvent } from "../../../shared/session/live-session-events.ts";
 import {
     projectLiveSessionInfo,

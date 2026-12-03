@@ -21,7 +21,7 @@ import {
     resumePlanAttempt,
     planDocumentsForCheckout,
 } from "../../plan-store/index.ts";
-import { normalizeWorkflowPlanName } from "../../shared/session/workflow-context-session.ts";
+import { normalizeWorkflowPlanName } from "@runwield/session-runtime/transcript";
 import { normalizeLedger, renderOpenItems } from "../../shared/workflow/review-ledger.ts";
 import type { HostedSession } from "@runwield/session-runtime/host";
 

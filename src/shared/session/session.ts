@@ -1,3 +1,8 @@
+import {
+    readNamedInvocationContextEntry,
+    type NamedInvocationContextData,
+    type NamedInvocationImageReference,
+} from "@runwield/session-runtime/transcript";
 import type {
     PromptTemplateMeta,
     PromptTemplateSource,
@@ -31,7 +36,7 @@ import type {
 import type { BashAllowedCommands } from "../bash-command-policy.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { TriageMeta } from "@runwield/workflow/state";
-import type { ManagedOperationCapability } from "./managed-operation.ts";
+import type { ManagedOperationCapability } from "@runwield/session-runtime/host";
 import type { ExecutionSession } from "./execution-backend.ts";
 import type { AgentMessageHandler } from "./agent-handler.ts";
 import type { RequestDispatchKind } from "./request-dispatch.ts";
@@ -1716,35 +1721,6 @@ export async function assembleFinalSystemPrompt(
         options,
     );
     return result.prompt;
-}
-
-export interface NamedInvocationImageReference {
-    ref?: string;
-    path?: string;
-    mimeType: string;
-}
-export interface NamedInvocationContextData {
-    version: number;
-    expandedRequest: string;
-    imageReferences: NamedInvocationImageReference[];
-}
-export interface NamedInvocationContextDataInput {
-    version?: number;
-    expandedRequest?: string;
-    imageReferences?: NamedInvocationImageReference[];
-}
-
-function readNamedInvocationContextEntry(entry: SessionEntry): NamedInvocationContextData | null {
-    if (entry.type !== "custom" || entry.customType !== "runwield.named_invocation") return null;
-    if (!entry.data || typeof entry.data !== "object") return null;
-    const data = entry.data as NamedInvocationContextDataInput;
-    if (data.version !== 1 || typeof data.expandedRequest !== "string") return null;
-    const imageReferences = Array.isArray(data.imageReferences)
-        ? data.imageReferences.filter(
-              (image) => image !== null && typeof image === "object" && typeof image.mimeType === "string",
-          )
-        : [];
-    return { version: data.version, expandedRequest: data.expandedRequest, imageReferences };
 }
 
 function namedInvocationImageMarker(image: NamedInvocationImageReference): string {

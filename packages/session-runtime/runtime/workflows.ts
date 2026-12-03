@@ -5,9 +5,9 @@ import { resolvePlanExecutionRuntimeAgent } from "../../../src/shared/workflow/e
 import { runActiveAgentTurn } from "../../../src/shared/session/agent-switching.ts";
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes } from "../events.ts";
-import { readPersistedPendingSegmentContinuationEntry } from "../../../src/shared/session/workflow-context-session.ts";
+import { readPersistedPendingSegmentContinuationEntry } from "../workflow-context-session.ts";
 import { hasRecordedRequestDispatch } from "../../../src/shared/session/request-dispatch.ts";
-import { readPlanAssociations } from "../../../src/shared/session/plan-association.ts";
+import { readPlanAssociations } from "../plan-association.ts";
 import { prepareSessionPlanningWorktree } from "../../../src/shared/workflow/session-planning-worktree.ts";
 import { executePlanAction } from "../../../src/shared/workflow/plan-actions.ts";
 
@@ -1367,7 +1367,7 @@ ${outcome.feedback || ""}`,
         entry: {
             planId: string;
             planName: string;
-            purpose: import("../../../src/shared/session/plan-association.ts").AssociationPurpose;
+            purpose: import("../plan-association.ts").AssociationPurpose;
         },
     ) {
         try {

@@ -14,7 +14,7 @@ import {
 } from "../../../src/shared/session/root-session.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { captureTranscriptEvidence } from "../session-transcript-projection.ts";
-import { recordSegmentLineageEvidence } from "../../../src/shared/session/workflow-context-session.ts";
+import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { isAbsolute } from "node:path";
 import type { CreateSessionOptions } from "./types.ts";
 
@@ -310,7 +310,7 @@ export class RuntimeLifecycle {
         provider?: string | null;
         thinkingLevel?: string | null;
         workflowContext?: import("../events.ts").WorkflowContext | null;
-        tutorialContext?: import("../../../src/shared/session/tutorial-context-session.ts").TutorialContext | null;
+        tutorialContext?: import("../tutorial-context-session.ts").TutorialContext | null;
     }) {
         const cataloged = options?.session;
         if (!cataloged) throw new Error("SessionRuntime.adoptManagedSession requires a cataloged Session");

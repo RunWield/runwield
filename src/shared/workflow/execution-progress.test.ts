@@ -33,7 +33,7 @@ import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execu
 import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { runInitCommand } from "../../cmd/init/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { recordTutorialContext } from "../session/tutorial-context-session.ts";
+import { recordTutorialContext } from "@runwield/session-runtime/transcript";
 import { createInitialTutorialContext } from "../../ui/tui/onboarding-content.ts";
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";

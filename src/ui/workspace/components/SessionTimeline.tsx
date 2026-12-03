@@ -1,6 +1,6 @@
 import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { ComponentProps, ToggleEvent } from "react";
-import type { ImageReference } from "../../../shared/session/named-invocation.ts";
+import type { RuntimeMessageImage } from "@runwield/session-runtime/events";
 import type { DeliveryReport, DeliveryReportArtifact } from "../../../shared/workflow/delivery-report.ts";
 import type { PlanDeviation } from "@runwield/plans/format";
 import type { CurrentPairCheckpoint, PairCheckpointReport } from "../../../shared/session/pair-checkpoint-session.ts";
@@ -78,7 +78,7 @@ export interface TimelineEvent {
     segmentKind?: string;
     agentName?: string;
     text?: string;
-    images?: ImageReference[];
+    images?: RuntimeMessageImage[];
     workflowMessage?: string;
     delta?: string;
     toolName?: string;
@@ -152,7 +152,7 @@ export interface TimelineItem {
     toolCallId?: string;
     semanticMessage?: boolean;
     status?: string;
-    images?: ImageReference[];
+    images?: RuntimeMessageImage[];
     done?: boolean;
     output?: string;
     toolName?: string;
@@ -193,7 +193,7 @@ interface SessionActivityRowProps extends TimelineItemProps {
 }
 
 interface SessionImageProps {
-    image: ImageReference;
+    image: RuntimeMessageImage;
     label: string;
 }
 

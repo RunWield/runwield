@@ -1,7 +1,7 @@
 /** Content-free observations of actual workflow operations, never delivery authority. */
 import { createHash } from "node:crypto";
 import { openFileSessionStore } from "../session/file-session-store.ts";
-import { planAssociationAtTime } from "../session/plan-association.ts";
+import { planAssociationAtTime } from "@runwield/session-runtime/transcript";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { recordWorkflowMetric } from "./metrics.ts";
 

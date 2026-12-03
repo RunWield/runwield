@@ -17,7 +17,7 @@ export type {
     SessionRuntimeEventListener,
     SteerSessionResult,
 } from "../contract.ts";
-import type { NamedInvocationPayload } from "../../../src/shared/session/named-invocation.ts";
+import type { NamedInvocationPayload } from "../named-invocation-record.ts";
 import type { SessionHost } from "../host.ts";
 
 export type OwnerProcessKind = NonNullable<SessionRuntimeOptions["ownerProcessKind"]>;
@@ -90,7 +90,7 @@ export interface PromptSessionOptions extends UserPromptOptions {
     preparedModelOverride?: string;
     namedInvocationPayload?: NamedInvocationPayload;
     promptTemplate?: import("../../../src/shared/session/named-invocation.ts").PromptTemplateInvocation;
-    initialTutorialContext?: import("../../../src/shared/session/tutorial-context-session.ts").TutorialContext;
+    initialTutorialContext?: import("../tutorial-context-session.ts").TutorialContext;
     planName?: string;
     planContent?: string;
     triageMeta?: Partial<import("@runwield/plans").PlanFrontMatter>;
@@ -108,7 +108,7 @@ export interface PromptSessionResult {
         kind: string;
         name: string;
         expansionDigest: string;
-        profile: import("../../../src/shared/session/named-invocation.ts").NamedInvocationPayload["profile"];
+        profile: NamedInvocationPayload["profile"];
         messageCount: number;
     };
 }

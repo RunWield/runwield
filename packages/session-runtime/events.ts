@@ -10,6 +10,10 @@ import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import type { RuntimeInteractionOutcome, RuntimeInteractionType } from "./interactions.ts";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
 
+export { mergePlanAssociations } from "./plan-association.ts";
+export { TUTORIAL_CONTEXT_VERSION } from "./tutorial-context-session.ts";
+export type { TutorialContext, TutorialContextUpdate } from "./tutorial-context-session.ts";
+
 /** An image carried by a user message or queued input, with optional persisted reference. */
 export type ImageAttachment = {
     base64: string;

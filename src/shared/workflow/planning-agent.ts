@@ -5,7 +5,7 @@ import { workflowEvents } from "@runwield/workflow/events";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { AssociationPurpose } from "../session/plan-association.ts";
+import type { AssociationPurpose } from "@runwield/session-runtime/transcript";
 
 /**
  * @typedef {"approved_execute" | "approved_decompose" | "saved" | "conversation" | "feedback" | "canceled" | "repair_required" | "no_call"} PlanOutcome

@@ -20,7 +20,7 @@ import { createReplayEvents as createProjectedReplayEvents } from "../session-tr
 import { emitSystemStatus } from "../event-publication.ts";
 import { recordHostedPlanReviewSubmission, requestHostedSessionInteraction } from "../interaction-broker.ts";
 import { sessionDirForCheckout } from "../../../src/shared/session/file-session-storage.ts";
-import { recordSegmentLineageEvidence } from "../../../src/shared/session/workflow-context-session.ts";
+import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { isAbsolute } from "node:path";
 
 import { enterGitProjectRuntime, isRuntimeRootSessionManager } from "./support.ts";

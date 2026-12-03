@@ -1,25 +1,25 @@
-import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { recordPlanEvent, seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
+import { withLocalPlanWorkflow } from "../../src/plan-store/index.ts";
 
-import { startActiveExecutionWorkflow, createExecutionStartPorts } from "../workflow/execution-start.ts";
+import { startActiveExecutionWorkflow, createExecutionStartPorts } from "../../src/shared/workflow/execution-start.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { loadPlan } from "../../src/shared/testing/plan-query-fixture.ts";
 
-import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
-import { git } from "../git-test-fixture.ts";
-import { openPersistedRootSession } from "./root-session.ts";
-import { RuntimeEventTypes } from "@runwield/session-runtime/events";
+import { makeManagedSessionFixture } from "../../src/testing/managed-session-fixture.ts";
+import { git } from "../../src/shared/git-test-fixture.ts";
+import { openPersistedRootSession } from "../../src/shared/session/root-session.ts";
+import { RuntimeEventTypes } from "./events.ts";
 import {
     readPersistedPendingSegmentContinuation,
     readPersistedSegmentLineageEvidence,
 } from "./workflow-context-session.ts";
-import { buildExecutionSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
-import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
+import { buildExecutionSegmentContinuation } from "../../src/shared/workflow/execution-segment-handoff.ts";
+import { loadPlanActionEvidence } from "../../src/shared/workflow/plan-actions.ts";
 
 interface TranscriptEntry {
     type?: string;

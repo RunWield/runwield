@@ -7,9 +7,9 @@ import { stat as fsStat } from "node:fs/promises";
 
 import { resolve } from "node:path";
 import { ACTIVE_AGENT_CUSTOM_TYPE, readActiveAgentFromEntry } from "../../src/shared/session/active-agent-session.ts";
-import { readPersistedWorkflowContext } from "../../src/shared/session/workflow-context-session.ts";
-import { readPersistedTutorialContext } from "../../src/shared/session/tutorial-context-session.ts";
-import { readPlanAssociations } from "../../src/shared/session/plan-association.ts";
+import { readPersistedWorkflowContext } from "./workflow-context-session.ts";
+import { readPersistedTutorialContext } from "./tutorial-context-session.ts";
+import { readPlanAssociations } from "./plan-association.ts";
 import { normalizeRuntimeUsage } from "./provider-usage.ts";
 import { RuntimeEventTypes } from "./events.ts";
 import { describeRuntimeTool } from "../../src/shared/session/tool-event-title.ts";
@@ -23,7 +23,7 @@ import {
     namedInvocationCompactText,
     namedInvocationDisplayText,
     namedInvocationImageReferences,
-} from "../../src/shared/session/named-invocation.ts";
+} from "./named-invocation-record.ts";
 import { agentRegistry } from "../../src/shared/session/agent-registry.ts";
 import { RuntimeUsageTotals } from "../../src/shared/session/runtime-usage-totals.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
@@ -49,8 +49,8 @@ import type {
     ContextProjectionCategory,
     SessionContextProjection,
 } from "../../src/shared/session/session-context-report.ts";
-import type { TutorialContextCandidate } from "../../src/shared/session/tutorial-context-session.ts";
-import type { PlanAssociation } from "../../src/shared/session/plan-association.ts";
+import type { TutorialContextCandidate } from "./tutorial-context-session.ts";
+import type { PlanAssociation } from "./plan-association.ts";
 
 /** A native Session transcript header or entry. */
 export type TranscriptEntry = SessionEntry | SessionHeader;
@@ -1128,7 +1128,7 @@ export function summarizeProjectedEntries(entries: TranscriptRecord[]) {
         }
         const backendFact = readExecutionBackendFact(value);
         if (backendFact) executionBackend = backendFact;
-        const maybeWorkflow = readPersistedWorkflowContext({ getEntries: () => [value] });
+        const maybeWorkflow = readPersistedWorkflowContext({ getEntries: () => [entry] });
         if (maybeWorkflow) workflowContext = maybeWorkflow;
     }
     return {

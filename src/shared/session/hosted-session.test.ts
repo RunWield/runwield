@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import { assertEquals, assertThrows } from "../../testing/assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { WORKFLOW_CONTEXT_CUSTOM_TYPE } from "./workflow-context-session.ts";
 import { SessionManager, type CustomEntry } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 
@@ -121,7 +120,7 @@ test("HostedSession hydrates and persists workflow context defensively", () => {
     const entries = [
         {
             type: "custom",
-            customType: WORKFLOW_CONTEXT_CUSTOM_TYPE,
+            customType: "runwield.workflow_context",
             data: { routingIntent: "PLANNED_CHANGE", complexity: "MEDIUM", planName: "old-plan" },
         },
     ];
@@ -249,7 +248,7 @@ test("HostedSession preserves workflow context across empty root manager swap an
         [
             {
                 type: "custom",
-                customType: WORKFLOW_CONTEXT_CUSTOM_TYPE,
+                customType: "runwield.workflow_context",
                 data: {
                     routingIntent: "PLANNED_CHANGE",
                     complexity: "MEDIUM",

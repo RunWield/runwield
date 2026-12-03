@@ -7,6 +7,7 @@ export function sessionDigest(contents: string | Uint8Array): string {
 }
 /** File-free, operation-scoped messages on the existing authenticated control channel. */
 import type { PlanAssociatedSession } from "../session/plan-session-lookup.ts";
+import type { ManifestPlanAssociation } from "@runwield/session-runtime/transcript";
 import type { TranscriptEvidence } from "../session/file-session-store-types.ts";
 
 export const MAX_SESSION_BYTES = 16 * 1024 * 1024;
@@ -86,7 +87,7 @@ export interface RemoteSessionRecords {
     projectId?: import("@runwield/projects").ProjectId;
     planSessions: RemotePlanSession[];
     lastPlanReview: import("../session/file-session-store-types.ts").LastPlanReviewReference | null;
-    planAssociations: import("../session/file-session-store-types.ts").ManifestPlanAssociation[];
+    planAssociations: ManifestPlanAssociation[];
 }
 export type RemoteArtifactOptions = Omit<
     import("../session/file-session-store-types.ts").RegisterSessionArtifactOptions,
