@@ -1,4 +1,4 @@
-import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
+import { withLocalProjectAction, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { DoctorIssue } from "@runwield/plans/maintenance";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
@@ -7,7 +7,7 @@ import { readControllerRecordAtPath, TargetBranchSnapshotUnavailableError } from
 import { resolveExistingTargetSnapshot, prepareExistingTargetSnapshot } from "../shared/workflow/planning-target.ts";
 import { inspectManagedOwner } from "./managed.ts";
 import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
-import { readLocalHomeStore } from "./index.ts";
+
 import { listPlanPackages, recoverPlanPackages } from "@runwield/plans/package-storage";
 import { listArchivedPlans } from "./queries.ts";
 import { inspectControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
@@ -31,7 +31,8 @@ import {
 } from "@runwield/plans/format";
 import { CLI_BIN } from "../constants.ts";
 import { WORKTREE_BRANCH_PREFIX } from "@runwield/project-runtime/legacy-paths";
-import { getPlanDocumentRoot, getPlansDir, inspectPlanFileStrict } from "../plan-store.ts";
+import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
+import { getPlansDir, inspectPlanFileStrict } from "../plan-store.ts";
 import { ensurePlanIdentity } from "./index.ts";
 import {
     enterProjectRuntime,

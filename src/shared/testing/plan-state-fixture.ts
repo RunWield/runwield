@@ -25,7 +25,8 @@ export async function inspectPlanFixtureController(...args: Parameters<typeof re
     return await readControllerRecord(...args);
 }
 
-import { getStoredPlanPath, getPlanDocumentRoot } from "../../plan-store.ts";
+import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
+import { getStoredPlanPath } from "../../plan-store.ts";
 import { withPlanLock, withPlanCatalogLock } from "@runwield/plans/checkout-locks";
 import { getTransitionJournalDir, getTransitionJournalPath } from "@runwield/plans/transition-journal";
 import { controllerRecordPath } from "@runwield/plans/workflow-controller";

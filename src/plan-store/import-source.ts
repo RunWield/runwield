@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { extractYaml, type FrontMatterRecord } from "../shared/front-matter.ts";
 import { EPIC_ARTIFACT_FILE_NAMES, canonicalPlanStatus } from "@runwield/plans/format";
 import { plans } from "@runwield/plans";
-import { getPlanDocumentRoot } from "../plan-store.ts";
+import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { resolveWorkflowPlanLocation, WorkflowPlanDocumentUnavailable } from "./location.ts";
 import { controllerRecordPath, inspectControllerView, readControllerRecord } from "@runwield/plans/workflow-controller";

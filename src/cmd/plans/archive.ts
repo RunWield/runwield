@@ -1,5 +1,6 @@
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { ArchivedPlanEntry, PlanListEntry as PlanEntry } from "@runwield/plans/project-plan-catalog";
-import { readLocalHomeStore } from "../../plan-store/index.ts";
+
 import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
 import { discoverPlanDocumentRoot } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";

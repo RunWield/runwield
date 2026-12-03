@@ -1,3 +1,4 @@
+import { listLocalArchivedPlans, readLocalArchivedPlan } from "@runwield/plans/project-plan-catalog";
 import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
@@ -136,19 +137,17 @@ export async function savePlanBodyById(
     return await saveManagedPlanBody(cwd, planId, body, expectedBodyHash, options.expectedRevision);
 }
 
-export async function listArchivedPlans(cwd: string): ReturnType<typeof import("../plan-store.ts").listArchivedPlans> {
-    return managedPlanStoreActive()
-        ? await listManagedArchives(cwd)
-        : await (await import("../plan-store.ts")).listArchivedPlans(cwd);
+export async function listArchivedPlans(cwd: string): ReturnType<typeof listLocalArchivedPlans> {
+    return managedPlanStoreActive() ? await listManagedArchives(cwd) : await listLocalArchivedPlans(cwd);
 }
 export async function loadArchivedPlan(
     cwd: string,
     reference: string,
     byId = false,
-): ReturnType<typeof import("../plan-store.ts").loadArchivedPlan> {
+): ReturnType<typeof readLocalArchivedPlan> {
     return managedPlanStoreActive()
         ? await readManagedArchive(cwd, reference, byId)
-        : await (await import("../plan-store.ts")).loadArchivedPlan(cwd, reference, byId);
+        : await readLocalArchivedPlan(cwd, reference, byId);
 }
 export async function archivePlan(
     ...args: Parameters<typeof import("../plan-store.ts").archivePlan>

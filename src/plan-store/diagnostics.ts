@@ -1,7 +1,8 @@
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
-import { readLocalHomeStore } from "./index.ts";
+
 import { listPlans } from "./queries.ts";
 import { readdir as fsReaddir, readFile as fsReadFile } from "node:fs/promises";
 /** Read-only identity evidence for repairing a registry that cannot route normal reads. */

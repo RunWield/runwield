@@ -16,6 +16,7 @@ const projectStoreBinding = "packages/plans/project-store-binding.ts";
 const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
 const projectStoreCollections = "packages/plans/project-store-collections.ts";
+const projectPlanCatalog = "packages/plans/project-plan-catalog.ts";
 const projectPlanArtifacts = "packages/plans/project-plan-artifacts.ts";
 const planWorkflows = "src/plan-store/workflows.ts";
 const workRecordProcessFixture = "src/shared/work-records/test-fixtures/package-record-process.ts";
@@ -106,6 +107,22 @@ const managedPlanAdapter = "src/plan-store/managed.ts";
 const projectPlansAdapter = "src/plan-store/project-plans.ts";
 const planQueriesAdapter = "src/plan-store/queries.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+    [projectPlanCatalog]: {
+        [projectPlanAuthoring]: ["readProjectArchivedPlan"],
+        [planQueriesAdapter]: ["listLocalArchivedPlans", "readLocalArchivedPlan"],
+        "src/plan-store.ts": [
+            "ARCHIVED_DIR_NAME",
+            "getArchivedPlanLocation",
+            "getArchivedPlansDir",
+            "readLocalArchivedPlan",
+            "projectRelativePath",
+        ],
+        "src/plan-store/archiving.ts": ["readLocalArchivedPlan"],
+        "src/plan-store/archive-retention.ts": ["listLocalArchivedPlans"],
+        "src/plan-store/transitions.ts": ["readLocalArchivedPlan"],
+        "src/plan-store/project-service.ts": ["listLocalArchivedPlans", "readLocalArchivedPlan"],
+        "src/plan-store/recording.ts": ["readLocalArchivedPlan"],
+    },
     [projectPlanArtifacts]: {
         "src/plan-store/checkout-artifacts.ts": [
             "appendProjectManualQaSection",
@@ -186,6 +203,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "packages/plans/managed-plan-review.ts": ["listManagedPlans"],
         [managedPlanAdapter]: ["listManagedPlans", "readManagedArchive"],
         [projectPlanAuthoring]: ["readManagedResourceCatalog"],
+        [projectPlanCatalog]: ["readManagedArchive"],
         [planQueriesAdapter]: [
             "listManagedPlans",
             "readManagedResourceCatalog",
@@ -398,30 +416,44 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     [projectPlanAuthoring]: ["inspectLocalHomeStore"],
     [projectPlansAdapter]: ["withLocalProjectAction"],
     "src/cmd/wr/index.test.ts": ["withLocalProjectAction"],
-    "src/cmd/wr/index.ts": ["withLocalProjectAction"],
-    "src/plan-store/access.ts": ["inspectLocalHomeStore"],
+    "src/cmd/wr/index.ts": ["withLocalProjectAction", "readLocalHomeStore"],
+    "src/plan-store/access.ts": ["inspectLocalHomeStore", "readLocalHomeStore"],
     "src/plan-store/agent-files.ts": ["inspectLocalHomeStore"],
     "src/plan-store/archiving.ts": ["withLocalProjectAction"],
     "src/plan-store/artifacts.ts": ["inspectLocalHomeStore"],
     "src/plan-store/children.ts": ["withLocalProjectAction"],
     "src/plan-store/continuation.ts": ["inspectLocalHomeStore"],
     "src/plan-store/decomposition.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
-    "src/plan-store/doctor.ts": ["withLocalProjectAction"],
+    "src/plan-store/doctor.ts": ["withLocalProjectAction", "readLocalHomeStore"],
     "src/plan-store/imports.ts": ["inspectLocalHomeStore"],
     "src/plan-store/location.ts": ["inspectLocalHomeStore"],
     "src/plan-store/preparation.ts": ["inspectLocalHomeStore"],
-    "src/plan-store/project-service.ts": ["inspectLocalHomeStore"],
+    [projectStoreService]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     "src/plan-store/queries.ts": ["inspectLocalHomeStore"],
     "src/plan-store/recording.ts": ["withLocalProjectAction"],
     "src/plan-store/resolution.ts": ["inspectLocalHomeStore"],
     "src/plan-store/transitions.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
     "src/plan-store/workflows.ts": ["inspectLocalHomeStore"],
-    "src/plan-store.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
+    "src/plan-store.ts": ["inspectLocalHomeStore", "withLocalProjectAction", "readLocalHomeStore"],
     "src/shared/testing/plan-controller-fixture.ts": ["inspectLocalHomeStore"],
-    "src/shared/work-records/store.ts": ["withLocalProjectAction"],
+    "src/shared/work-records/store.ts": ["withLocalProjectAction", "readLocalHomeStore"],
     "src/ui/tui/testing/published-plan-fixture.ts": ["inspectLocalHomeStore"],
     "src/ui/tui/testing/scenario-runner.ts": ["inspectLocalHomeStore"],
     "src/ui/workspace/package-review-links.test.ts": ["withLocalProjectAction"],
+    [projectPlanCatalog]: ["readLocalHomeStore"],
+    "src/cmd/plans/archive.ts": ["readLocalHomeStore"],
+    "src/cmd/plans/index.ts": ["readLocalHomeStore"],
+    "src/cmd/plans/prune.test.ts": ["readLocalHomeStore"],
+    "src/plan-store/archive-retention.ts": ["readLocalHomeStore"],
+    "src/plan-store/diagnostics.ts": ["readLocalHomeStore"],
+    "src/plan-store/documents.ts": ["readLocalHomeStore"],
+    "src/plan-store/remote-operations.test.ts": ["readLocalHomeStore"],
+    "src/plan-store/resources.ts": ["readLocalHomeStore"],
+    "src/plan-store/retention.ts": ["readLocalHomeStore"],
+    "src/plan-store/session-artifacts.ts": ["readLocalHomeStore"],
+    "src/plan-store/work-record-readers.ts": ["readLocalHomeStore"],
+    "src/shared/work-records/index-adapter.ts": ["readLocalHomeStore"],
+    "src/shared/work-records/search.ts": ["readLocalHomeStore"],
 };
 const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
     "packages/plans/individual-review.ts": ["projectPlanDocuments"],
@@ -975,9 +1007,13 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         const operationImports = storeOperationImports[target];
         if (operationImports) {
             const entry = target.replace(/^packages\/plans\//, "@runwield/plans/").replace(/\.ts$/, "");
+            const importsCatalogTypes =
+                target === projectPlanCatalog &&
+                ts.isImportDeclaration(node.parent) &&
+                node.parent.importClause?.isTypeOnly;
             if (
                 (!file.startsWith("packages/plans/") && specifier !== entry) ||
-                !isAllowedNamedImport(node, operationImports[file])
+                (!importsCatalogTypes && !isAllowedNamedImport(node, operationImports[file]))
             )
                 violations.push({
                     file,

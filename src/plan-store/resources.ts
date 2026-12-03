@@ -1,3 +1,4 @@
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { PlanReviewPresentation } from "@runwield/plans/lifecycle";
 import { currentManagedPlanSelection } from "@runwield/plans/managed-plan-scope";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
@@ -214,7 +215,6 @@ export async function readLocalPlanEditor(
 
 /** Read document and edit capability together, without requiring a surface to select a storage kind. */
 export async function loadPlanDetail(cwd: string, planId: string, reviewOnly = false) {
-    const { readLocalHomeStore } = await import("./access.ts");
     const { findPlanEvidenceById, findPlanById, loadPlanBodyById } = await import("./queries.ts");
     const { readPlanDocuments } = await import("./documents.ts");
     const { isProjectPlan } = await import("@runwield/plans/format");

@@ -1,3 +1,4 @@
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { authenticatedProjectStoreRequest } from "../shared/remote/project-store-request.ts";
 import { workRecords } from "@runwield/plans/work-records";
@@ -5505,7 +5506,7 @@ test("managed pruning changes laptop records and bound execution copies while ma
             const binding: import("@runwield/plans/project-store-wire").ProjectStoreBinding = await admission.json();
             const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
             const cwd = projects.home.storeLocation(owner);
-            const { readLocalHomeStore } = await import("./index.ts");
+
             const { restoreWorkRecordDocument, listWorkRecords } = await import("../shared/work-records/store.ts");
             const { recordAttrs, recordBody } = await import("../shared/work-records/test-fixtures/package-records.ts");
             const { retainWorkRecordLocation, workRecordDigest } = await import("../shared/work-records/import.ts");

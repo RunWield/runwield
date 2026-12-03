@@ -1,5 +1,6 @@
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { PlanListEntry as PlanEntry } from "@runwield/plans/project-plan-catalog";
-import { readLocalHomeStore } from "../../plan-store/index.ts";
+
 import { runPlansHistoryCommand } from "./history.ts";
 import { runPlansImportCommand } from "./import.ts";
 /**

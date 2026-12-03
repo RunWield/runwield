@@ -1,3 +1,4 @@
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
@@ -62,7 +63,7 @@ export interface PlanDocumentIdentity {
 /** Read one Plan resource through its admitted source, including retained execution documents. */
 export async function readPlanResource(cwd: string, identity: PlanDocumentIdentity, resource = "context.md") {
     if (managedPlanStoreActive()) return await readManagedDocument(identity.planId, resource, cwd);
-    const { readLocalHomeStore } = await import("./access.ts");
+
     return await readLocalHomeStore(
         cwd,
         async () => {
@@ -91,7 +92,7 @@ export async function readPlanResource(cwd: string, identity: PlanDocumentIdenti
 export async function savePlanProse(cwd: string, name: string, body: string, expectedRevision: string) {
     if (managedPlanStoreActive()) return await saveManagedProse(cwd, name, body, expectedRevision);
     const { loadPlan, writePlanMarkdownWithRevisionLocked } = await import("../plan-store.ts");
-    const { readLocalHomeStore, withLocalPlanWorkflow } = await import("./access.ts");
+    const { withLocalPlanWorkflow } = await import("./access.ts");
     const { splitPlanMarkdownBody } = await import("@runwield/plans/format");
     return await withLocalPlanWorkflow(cwd, name, async () => {
         if (currentPackageProject()) {

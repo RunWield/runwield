@@ -116,7 +116,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/plan-store-passive-reads.test.ts": {
         reason: "Qualify private controller diagnostics and retained reads without preparation or filesystem mutation.",
-        modules: ["src/plan-store.ts", "packages/plans/workflow-controller.ts"],
+        modules: ["packages/plans/checkout-plan-read.ts", "packages/plans/workflow-controller.ts"],
     },
     "src/plan-store/artifacts.test.ts": {
         reason: "Verify archived and restored retained checkout artifacts at the filesystem driver.",
@@ -215,6 +215,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     "src/shared/testing/plan-state-fixture.ts": {
         reason: "Arrange historical/interrupted states and observe controllers/journals for consumer tests; never production API.",
         modules: [
+            "packages/plans/checkout-plan-read.ts",
             "packages/plans/checkout-locks.ts",
             "packages/plans/lifecycle-metadata.ts",
             "packages/plans/transition-journal.ts",

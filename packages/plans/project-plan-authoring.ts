@@ -48,6 +48,7 @@ import {
     type PackageDefinition,
     type PlanPackageBatchWrite,
 } from "./package-storage.ts";
+import { readProjectArchivedPlan } from "./project-plan-catalog.ts";
 import { projectPlanDocuments } from "./project-plan-documents.ts";
 import { projectPlanCatalogFields, projectPlanDocumentFields, projectPlanFiles } from "./project-plan-files.ts";
 import type {
@@ -378,7 +379,7 @@ export function saveLocalPulledPlan(
     });
 }
 
-function requireAuthoringPlanId(planId: string) {
+function requireBoundPlanId(planId: string) {
     if (!isPlanId(planId)) throw new Error("Plan access requires a durable Plan ID.");
     return planId;
 }
@@ -409,7 +410,7 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
 
     function revise(id: string, input: ReviseProjectPlan): Promise<ProjectPlanDocument> {
         return run(async (cwd) => {
-            const planId = requireAuthoringPlanId(id);
+            const planId = requireBoundPlanId(id);
             const { expectedRevision } = input;
             if (!expectedRevision) throw new Error("Plan mutation requires an expected revision.");
             if (managedPlanStoreActive()) return await reviseManagedPlanDocument(cwd, planId, input);
@@ -422,7 +423,7 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
 
     function editBody(id: string, { body, expectedRevision }: EditProjectPlanBody): Promise<ProjectPlanDocument> {
         return run(async (cwd) => {
-            const planId = requireAuthoringPlanId(id);
+            const planId = requireBoundPlanId(id);
             if (!expectedRevision) throw new Error("Plan mutation requires an expected revision.");
             if (!managedPlanStoreActive())
                 return (await boundLocalPlanDocuments().editBody(planId, { body, expectedRevision })).plan;
@@ -458,7 +459,7 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
         expectedPlanId?: string,
     ): Promise<ProjectPlanDocument | undefined> {
         const { name } = canonicalizeStoredPlanName(reference);
-        const planId = expectedPlanId === undefined ? undefined : requireAuthoringPlanId(expectedPlanId);
+        const planId = expectedPlanId === undefined ? undefined : requireBoundPlanId(expectedPlanId);
         return await run(async (cwd) => {
             const managed = managedPlanStoreActive();
             if (planId !== undefined) {
@@ -489,6 +490,7 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
     return {
         ...binding,
         ...bindProjectPlanHistory(run),
+        readArchived: (id: PlanId) => run((cwd) => readProjectArchivedPlan(cwd, requireBoundPlanId(id)), "read"),
         create,
         revise,
         editBody,

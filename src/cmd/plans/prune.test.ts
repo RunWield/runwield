@@ -1,3 +1,4 @@
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
 import { projects } from "@runwield/projects";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
@@ -133,7 +134,7 @@ test("canonical archived families retain records and remove only confirmed, cove
         assertStringIncludes(await captureLogs(() => runPlansPruneCommand(["--dry-run"])), "Due: 1");
         const before = await listFixturePlanHistory(projectRoot, "uncovered");
         assertEquals(before.milestones.length, 1);
-        const { readLocalHomeStore } = await import("../../plan-store/index.ts");
+
         const { mkdir, writeFile, unlink, stat } = await import("node:fs/promises");
         const { join } = await import("node:path");
         const pinPath = await readLocalHomeStore(

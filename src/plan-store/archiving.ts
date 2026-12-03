@@ -1,3 +1,4 @@
+import { readLocalArchivedPlan as loadArchivedPlan } from "@runwield/plans/project-plan-catalog";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
@@ -18,7 +19,8 @@ import {
 } from "./managed.ts";
 import { rmdir } from "node:fs/promises";
 import { relative } from "node:path";
-import { archivePlan, restoreArchivedPlan, loadArchivedPlan, getPlanDocumentRoot } from "../plan-store.ts";
+import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
+import { archivePlan, restoreArchivedPlan } from "../plan-store.ts";
 import { loadPlan, listPlans } from "./queries.ts";
 import { runArchiveTransition, type TransitionResult } from "./transitions.ts";
 import { type ObservedCheckoutPlan } from "./project-lifecycle.ts";

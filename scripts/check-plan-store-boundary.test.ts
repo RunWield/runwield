@@ -97,6 +97,16 @@ test("CLI and UI cannot import managed SSH wire types", () => {
     );
 });
 
+test("applications import Plan catalog types through the package entry", () => {
+    const app = "src/tools/example.ts";
+    const entry = 'import type { ArchivedPlanDocument } from "@runwield/plans/project-plan-catalog";';
+    const source = 'import type { ArchivedPlanDocument } from "../../packages/plans/project-plan-catalog.ts";';
+    const internal = 'import type { ArchivedPlanDocument } from "./project-plan-catalog.ts";';
+    equal(inspectPlanStoreImports(app, entry).length, 0);
+    equal(inspectPlanStoreImports(app, source).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/managed-plan-catalog.ts", internal).length, 0);
+});
+
 test("managed catalog reads and history restores stay behind their store adapters", () => {
     const catalog = 'import { readManagedResourceCatalog } from "@runwield/plans/managed-plan-catalog";';
     const restore = 'import { restoreManagedPlanMilestone } from "@runwield/plans/managed-plan-history";';
