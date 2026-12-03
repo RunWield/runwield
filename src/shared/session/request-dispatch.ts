@@ -128,6 +128,24 @@ export function readRequestAttemptEntries(sessionManager: SessionManager): Reque
         .filter((entry): entry is RequestAttemptEntry => Boolean(entry));
 }
 
+/** A started attempt counts only once its user prompt reaches the Pi transcript. */
+export function hasRecordedRequestDispatch(sessionManager: Pick<SessionManager, "getEntries">, taskId: string) {
+    const inRequest = new Set<string>();
+    for (const entry of sessionManager.getEntries()) {
+        if (entry.type === "custom" && entry.customType === "runwield.request_attempt") {
+            const attempt = (entry as TranscriptCustomEntry).data;
+            if (attempt?.taskId === taskId && attempt.phase === "completed") return true;
+            if (attempt?.phase === "started" && attempt.taskId === taskId) inRequest.add(entry.id);
+            continue;
+        }
+        if (entry.parentId && inRequest.has(entry.parentId)) {
+            if (entry.type === "message" && entry.message.role === "user") return true;
+            inRequest.add(entry.id);
+        }
+    }
+    return false;
+}
+
 export function recordRequestAttemptSnapshot(sessionManager: SessionManager, attempt: RequestAttemptEntry): void {
     sessionManager.appendCustomEntry("runwield.request_attempt", { ...attempt });
 }

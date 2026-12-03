@@ -81,6 +81,19 @@ test("the latest Plan review is readable from another store before the writer se
             ),
         );
         assertEquals(reader.getLastPlanReview(session.runwieldSessionId, project.projectId), first);
+        const submission = {
+            planId: first.planId,
+            operationId: "3b8d1c45-b99e-4630-bb21-c4e8e75f4012",
+            documentRevision: "a".repeat(64),
+            decisionDigest: "b".repeat(64),
+        };
+        const submitted = writer.recordLastPlanReview(proof, { ...first, submission, workspaceSubmission: true });
+        const handled = writer.recordLastPlanReview(proof, {
+            ...submitted,
+            handledOperationId: submission.operationId,
+        });
+        assertEquals(writer.recordLastPlanReview(proof, { ...first, submission }), handled);
+        assertEquals(reader.getLastPlanReview(session.runwieldSessionId, project.projectId), handled);
         const second = writer.recordLastPlanReview(proof, {
             planId: "sequence-id",
             planName: "sequence-container",

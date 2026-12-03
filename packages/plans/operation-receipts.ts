@@ -8,6 +8,7 @@ import type { PlanFrontMatter } from "./document.ts";
 import type {
     PlanApprovalAction,
     PlanReviewApproval,
+    ReviewAnswerReference,
     PlanReviewDecisionInput,
     PlanWorktreeExpectation,
     ProjectPlanLifecycleResult,
@@ -547,14 +548,6 @@ export function readChildAuthoringResult(
     return JSON.parse(readFileSync(path, "utf8"));
 }
 
-/** Identifies one displayed source and answer without carrying any of its content. */
-export interface ReviewAnswerReference {
-    planId: string;
-    operationId: string;
-    documentRevision: string;
-    decisionDigest: string;
-}
-
 interface ReviewAnswerDecision extends PlanReviewDecisionInput {
     approved?: boolean;
     conversationTurn?: boolean;
@@ -598,12 +591,39 @@ export interface ReviewAnswerReceipt {
     reference: ReviewAnswerReference;
 }
 
+/** Resolve an interrupted operation only when its registration belongs to this displayed answer. */
+export function pendingReviewAnswerIntent(
+    directory: string,
+    binding: ProjectStoreBinding,
+    reference: ReviewAnswerReference,
+): BatchOperationIntent | undefined {
+    const { planId, operationId, documentRevision, decisionDigest } = reference;
+    const receipt = readRegisteredOperationReceipt(directory, operationId, planId);
+    if (
+        !receipt ||
+        receipt.reviewAnswerDigest !==
+            managedReviewAnswerDigest(binding, {
+                planId,
+                operationId,
+                documentRevision,
+                decisionDigest,
+            })
+    )
+        return undefined;
+    if (receipt.outcome.status === "completed" && !existsSync(effectPath(directory))) return undefined;
+    return { planId, operationId, digest: receipt.digest };
+}
+
+/** The original workflow handoff verified against its owner's completed review receipt. */
+export type AcceptedReviewAnswer =
+    { kind: "individual"; result: SharedPlanReviewActionResult } | { kind: "sequence"; result: SequenceReviewResult };
+
 /** Observe a completed answer without admitting a new write or recovering an interrupted one. */
-export function hasCommittedManagedReviewAnswer(
+export function readCommittedReviewAnswer(
     directory: string,
     binding: ProjectStoreBinding,
     { planId, operationId, documentRevision, decisionDigest }: ReviewAnswerReference,
-): boolean {
+): AcceptedReviewAnswer | undefined {
     const reference = { planId, operationId, documentRevision, decisionDigest };
     try {
         const receipt = readRegisteredOperationReceipt(directory, operationId, planId);
@@ -613,46 +633,67 @@ export function hasCommittedManagedReviewAnswer(
             receipt.reviewAnswerDigest !== managedReviewAnswerDigest(binding, reference) ||
             !receipt.reviewResultDigest
         )
-            return false;
+            return undefined;
         const effect = effectPath(directory);
         assertSafePath(directory, effect);
         if (existsSync(effect)) {
             const stat = lstatSync(effect);
-            if (!stat.isFile() || stat.size > 16 * 1024 * 1024) return false;
+            if (!stat.isFile() || stat.size > 16 * 1024 * 1024) return undefined;
             const pending: Effect = JSON.parse(readFileSync(effect, "utf8"));
             if (
                 pending.version !== 1 ||
                 !/^[a-f0-9-]{36}$/.test(pending.receipt.operationId) ||
                 pending.receipt.operationId === operationId
             )
-                return false;
+                return undefined;
         }
         const sequence = operationReceiptResultPath(directory, operationId, "sequence-review-results");
         if (existsSync(sequence)) {
             const serialized = readFileSync(sequence, "utf8");
-            if (operationHash(serialized) !== receipt.reviewResultDigest) return false;
+            if (operationHash(serialized) !== receipt.reviewResultDigest) return undefined;
             const stored: SequenceOperationResult = JSON.parse(serialized);
-            return (
-                stored.operationId === operationId &&
-                stored.planId === planId &&
-                stored.digest === receipt.digest &&
-                stored.result.revision === receipt.outcome.revision &&
-                isAcceptedReviewResult(stored.result)
-            );
+            if (
+                stored.operationId !== operationId ||
+                stored.planId !== planId ||
+                stored.digest !== receipt.digest ||
+                stored.result.revision !== receipt.outcome.revision ||
+                !isAcceptedReviewResult(stored.result)
+            )
+                return undefined;
+            const { planAttrs: _legacyAttrs, ...result } = stored.result;
+            return { kind: "sequence", result };
         }
         const individual = operationReceiptResultPath(directory, operationId, "plan-review-results");
         const serialized = readFileSync(individual, "utf8");
-        if (operationHash(serialized) !== receipt.reviewResultDigest) return false;
+        if (operationHash(serialized) !== receipt.reviewResultDigest) return undefined;
         const { result, retained }: PlanReviewOperationResult = JSON.parse(serialized);
-        return (
-            (result.planId === undefined || result.planId === planId) &&
-            (result.revision === undefined || result.revision === receipt.outcome.revision) &&
-            (!retained || (retained.planId === planId && retained.afterRevision === receipt.outcome.revision)) &&
-            isAcceptedReviewResult(result)
-        );
+        if (
+            (result.planId !== undefined && result.planId !== planId) ||
+            (result.revision !== undefined && result.revision !== receipt.outcome.revision) ||
+            (retained && (retained.planId !== planId || retained.afterRevision !== receipt.outcome.revision)) ||
+            !isAcceptedReviewResult(result)
+        )
+            return undefined;
+        return {
+            kind: "individual",
+            result: {
+                ...projectStoredPlanReviewResult(result),
+                planId: normalizePlanId(planId),
+                revision: receipt.outcome.revision,
+            },
+        };
     } catch {
-        return false;
+        return undefined;
     }
+}
+
+/** Confirm delivery for older clients that only need a yes or no. */
+export function hasCommittedManagedReviewAnswer(
+    directory: string,
+    binding: ProjectStoreBinding,
+    reference: ReviewAnswerReference,
+) {
+    return readCommittedReviewAnswer(directory, binding, reference) !== undefined;
 }
 
 function isAcceptedReviewResult(result: SharedPlanReviewActionResult | SequenceReviewResult): boolean {
@@ -681,6 +722,10 @@ export interface RetainedReviewCommit {
     afterRevision: string;
     markdown: string;
     controllerRevision: number;
+    beforeController?: {
+        state: WorkflowControllerState;
+        recovery?: WorkflowWorktreeContext;
+    };
     controllerState: WorkflowControllerState;
     controllerRecovery?: WorkflowWorktreeContext;
     worktreeId?: string;
@@ -757,6 +802,13 @@ export function readPendingRetainedReview(): PlanReviewOperationResult | undefin
 /** Check whether an operation staged proof of a retained checkout write. */
 export function hasRetainedReviewCommit(directory: string, operationId: string): boolean {
     return Boolean(readRetainedReviewCommit(operationReceiptResultPath(directory, operationId, "plan-review-results")));
+}
+
+/** Read the exact controller proof retained by a completed checkout operation. */
+export function readCommittedRetainedReviewProof(directory: string, operationId: string, planId: string) {
+    if (inspectOperationReceipt(directory, operationId, planId).status !== "completed") return undefined;
+    return readRetainedReviewCommit(operationReceiptResultPath(directory, operationId, "plan-review-results"))
+        ?.retained;
 }
 
 function readRetainedReviewCommit(path: string): PlanReviewOperationResult | undefined {

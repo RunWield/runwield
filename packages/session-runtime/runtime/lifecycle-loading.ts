@@ -17,7 +17,8 @@ import {
 } from "../../../src/shared/session/root-session.ts";
 import { createSessionRuntimeEvent, RuntimeEventTypes } from "../events.ts";
 import { createReplayEvents as createProjectedReplayEvents } from "../session-transcript-projection.ts";
-import { requestHostedSessionInteraction } from "../interaction-broker.ts";
+import { emitSystemStatus } from "../event-publication.ts";
+import { recordHostedPlanReviewSubmission, requestHostedSessionInteraction } from "../interaction-broker.ts";
 import { sessionDirForCheckout } from "../../../src/shared/session/file-session-storage.ts";
 import { recordSegmentLineageEvidence } from "../../../src/shared/session/workflow-context-session.ts";
 import { isAbsolute } from "node:path";
@@ -59,10 +60,11 @@ type RuntimeManagedSyncDependency = Pick<
     RuntimeManagedSync,
     "ensureInitialSessionGeneration" | "synchronizeManagedSession"
 >;
-type RuntimeWorkflowsDependency = Pick<RuntimeWorkflows, "recordPlanAssociation">;
+type RuntimeWorkflowsDependency = Pick<RuntimeWorkflows, "recordPlanAssociation" | "recoverAcceptedPlanReview">;
 type RuntimeTurnsDependency = Pick<RuntimeTurns, "rollManagedSessionSegment">;
 
 export class RuntimeLifecycleLoading {
+    private readonly resumedSessions = new Set<string>();
     private events!: RuntimeEventsDependency;
     private managedOperations!: RuntimeManagedOperationsDependency;
     private reads!: RuntimeReadsDependency;
@@ -218,6 +220,7 @@ export class RuntimeLifecycleLoading {
                     type: RuntimeEventTypes.SESSION_LOADED,
                     cwd: hostedSession.cwd,
                 });
+                this.resumedSessions.add(hostedSession.id);
                 return {
                     sessionId: hostedSession.id,
                     cwd: hostedSession.cwd,
@@ -301,6 +304,7 @@ export class RuntimeLifecycleLoading {
                       )
                     : setupEvents;
                 this.events.replacePendingReplayEvents(adopted.sessionId, replayEvents);
+                this.resumedSessions.add(adopted.sessionId);
                 return {
                     sessionId: adopted.sessionId,
                     cwd: hostedSession.cwd,
@@ -416,6 +420,7 @@ export class RuntimeLifecycleLoading {
                 cwd: hostedSession.cwd,
                 _meta: { sessionManagerId: resolved.sessionId, sessionPath: resolved.sessionPath },
             });
+            this.resumedSessions.add(hostedSession.id);
             return {
                 sessionId: hostedSession.id,
                 cwd: hostedSession.cwd,
@@ -445,6 +450,13 @@ export class RuntimeLifecycleLoading {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return { ok: false, error: "not_found" };
         session.setInteractionAdapter(adapter);
+        if (adapter && this.resumedSessions.delete(sessionId)) {
+            queueMicrotask(() => {
+                void this.workflows.recoverAcceptedPlanReview(sessionId).catch((error: Error) => {
+                    emitSystemStatus(session, error.message, { level: "error" });
+                });
+            });
+        }
         return { ok: true };
     }
 
@@ -462,6 +474,19 @@ export class RuntimeLifecycleLoading {
         } catch {
             return false;
         }
+    }
+
+    recordPlanReviewSubmission(
+        sessionId: string,
+        interactionId: string,
+        submission: import("@runwield/plans/lifecycle").ReviewAnswerReference,
+        action?: "record" | "release",
+        approvalImages?: import("../../../src/shared/session/file-session-store-types.ts").PlanReviewImages,
+    ) {
+        const session = this.services.sessionHost.getSession(sessionId);
+        return session
+            ? recordHostedPlanReviewSubmission(session, interactionId, submission, action, approvalImages)
+            : false;
     }
 
     async requestInteraction(

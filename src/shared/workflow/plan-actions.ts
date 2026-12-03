@@ -6,6 +6,7 @@ import { type PlanFrontMatter } from "@runwield/plans";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { retainedApprovalControllerEvidence } from "../../plan-store/index.ts";
 import { prepareWorktreeRegistry } from "../../plan-store/index.ts";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import { WorktreeRegistryAmbiguityError } from "@runwield/project-runtime/registry-inspection";
@@ -48,6 +49,8 @@ export type PlanActionEvidence = {
     revision: string;
     status: string;
     worktree: PlanWorktreeExpectation;
+    reviewOperationId?: string;
+    controllerEvidence?: string;
 };
 
 export type PlanActionResult =
@@ -211,6 +214,9 @@ export async function loadPlanActionEvidence(projectRoot: string, planId: string
             revision,
             status: currentStatus(plan.attrs),
             worktree: registry.live ? toAttemptExpectation(registry.live) : { kind: "none" },
+            ...((plan.attrs.retainedReviewApprovalId || plan.attrs.retainedReviewExecution) && {
+                controllerEvidence: retainedApprovalControllerEvidence(plan.attrs),
+            }),
         },
     };
 }
@@ -221,7 +227,11 @@ export const SAVED_APPROVAL_CHANGED =
 export async function readApprovedExecutionEvidence(
     cwd: string,
     planName: string,
-    approved: ProjectPlanLifecycleResult,
+    approved: ProjectPlanLifecycleResult & {
+        reviewOperationId?: string;
+        worktree?: PlanWorktreeExpectation;
+        controllerEvidence?: string;
+    },
 ): Promise<PlanActionEvidence | undefined> {
     const result = await loadPlanActionEvidence(cwd, approved.planId).catch(() => null);
     if (!result || result.kind !== "success") return undefined;
@@ -230,9 +240,11 @@ export async function readApprovedExecutionEvidence(
         evidence.planId === approved.planId &&
         evidence.planName === planName &&
         evidence.revision === approved.revision &&
+        (!approved.worktree || JSON.stringify(evidence.worktree) === JSON.stringify(approved.worktree)) &&
+        (!approved.controllerEvidence || evidence.controllerEvidence === approved.controllerEvidence) &&
         evidence.status === "ready_for_work"
     )
-        return evidence;
+        return { ...evidence, ...(approved.reviewOperationId && { reviewOperationId: approved.reviewOperationId }) };
 }
 
 function validateRequest(request: PlanActionRequest): string | null {

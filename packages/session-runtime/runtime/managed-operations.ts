@@ -19,6 +19,7 @@ import { sessionDirForCheckout } from "../../../src/shared/session/file-session-
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import {
+    isRuntimeRootSessionManager,
     normalizeManagedActiveModelState,
     normalizeThinkingLevel,
     resolvePersistedResumeModel,
@@ -460,6 +461,19 @@ export class RuntimeManagedOperations {
                 recordLastPlanReview(review) {
                     this.assertLive();
                     return JSON.parse(hydration!.bridge.request("plan-review", JSON.stringify(review)).contents);
+                },
+                getLastPlanReview() {
+                    this.assertLive();
+                    return persistence.records(session).lastPlanReview;
+                },
+                async readPlanReviewImages(source) {
+                    this.assertLive();
+                    const { readPlanReviewImages } = await import("../../../src/shared/session/image-attachments.ts");
+                    const manager = session.getRootSessionManager();
+                    return readPlanReviewImages(source, {
+                        runwieldSessionId: managed.runwieldSessionId,
+                        manager: isRuntimeRootSessionManager(manager) ? manager : undefined,
+                    });
                 },
                 getCurrentSegmentKind() {
                     this.assertLive();

@@ -767,6 +767,13 @@ Before acceptance, recovery clears the preparation even if no member metadata ch
 metadata already written. It preserves editor documents and leaves unrelated Plans untouched. The request uses the
 ordinary history API. Subsequent reads leave the settled store untouched.
 
+**Acceptance: Recover a submitted approval.** Workspace records the decision with Plans for the individual Plan or
+the whole displayed Sequence before acknowledging submission. Attached does the same for its individual Plan reviews.
+When the original Session resumes after a crash, Workflow uses the saved decision to finish readiness. Approve & Run
+authorizes one execution attempt. If the attempt already exists, recovery continues it. Approve for Later leaves
+the work saved. A changed review input before acceptance requires a fresh decision. Bookkeeping alone preserves an
+open review and any decision already accepted.
+
 **Requirement: Conversation is not a Plan Status.** Review chat alone does not change status or write Plan front
 matter. Legacy `feedback` and `in_review` Plans read as `draft` in every surface, including Epic, Sequence, dependency,
 and load-plan paths. No user migration is needed. A later write uses `draft`. The board has no Feedback column or
@@ -835,6 +842,11 @@ child status separately from standalone Plans. While a child's publication is pe
 that state and offers the child's publication continuation. Changed child scope after an Epic revision needs the user's
 review. Ready Epics also offer the explicit Architect send-back action defined in
 [Plan review](#plan-review); it preserves child work and requires new parent approval.
+
+**Requirement: Resume an accepted Slicer handoff.** Approve & Slice starts Slicer in the Session that received the
+review answer, with the approved ready revision, review annotations, and images. When that Session reattaches after
+an interruption, RunWield retries a handoff that failed before dispatch. A recorded handoff stays in the existing
+Slicer conversation.
 
 **Requirement: Every Epic starts and ends on its own branch.** Architect names an Epic branch, by default
 `epic/<epic-name>`. Each child Plan publishes its implementation to that branch. The integration gate reviews their combined changes before the branch can be merged into its final target. When the Epic
@@ -954,6 +966,10 @@ siblings active. Listings show held work separately from active and finished wor
 - Given missing or duplicate child order, the picker explains the ambiguity and offers no next-child shortcut;
   automatic continuation blocks, while viewing an individual child still works. Filename numbers never resolve the tie.
 - Given an unstarted child, loading, selecting, viewing, or canceling creates no worktree and changes no Git refs.
+- Given an accepted Approve & Slice answer and Slicer waiting for the user, reopening the Session restores the
+  question without sending the original handoff again.
+- Given an accepted Approve & Slice answer and a failure before the first Slicer turn, reopening the Session with
+  Slicer available starts it with the original ready revision and review context without asking for another approval.
 - Given completed Slicer decomposition, resuming a draft child in the same Session opens its planning worktree with
   Planner active. The handoff does not reload or restore the Epic-scoped Slicer as a selectable Agent.
 - Given a target-branch child without a Plan ID, starting its session creates a durable identity and planning worktree.

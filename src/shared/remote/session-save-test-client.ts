@@ -1,4 +1,6 @@
 import { codingAgent } from "@runwield/pi-ai/coding-agent";
+import { resizeImage, type FileEntry } from "@earendil-works/pi-coding-agent";
+import { Buffer } from "node:buffer";
 import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import process from "node:process";
@@ -15,7 +17,13 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { recordManualModelSelection } from "../session/active-agent-session.ts";
 import { configureRemotePersonalResources } from "./personal-resources.ts";
 import { workflowEvents } from "@runwield/workflow/events";
-import { MAX_SESSION_BYTES, type RemoteSessionConnection, type SessionWorkerRequest } from "./session-protocol.ts";
+import {
+    MAX_SESSION_BYTES,
+    sessionDigest,
+    type RemotePlanReviewAttachmentQuery,
+    type RemoteSessionConnection,
+    type SessionWorkerRequest,
+} from "./session-protocol.ts";
 import type { RemoteModelConnection } from "@runwield/pi-ai/remote-models";
 import { makeSaveAgent } from "./session-save-agent-fixture.ts";
 import { persistImageAttachment } from "../session/image-attachments.ts";
@@ -34,6 +42,8 @@ interface ClientInput {
         | "lifecycle"
         | "mount"
         | "reload"
+        | "review-image"
+        | "review-image-reload"
         | "worker-fault"
         | "turn"
         | "agent-fault"
@@ -47,6 +57,21 @@ interface ClientInput {
     faultPoint?: "before-prompt" | "before-tool" | "after-tool" | "tool-hook";
     blockedMethod?: string;
     faultGate?: string;
+    reviewImage?: RemotePlanReviewAttachmentQuery;
+}
+
+function imageEvidence(data: string, mimeType: string) {
+    const bytes = Buffer.from(data, "base64");
+    return { digest: sessionDigest(bytes), byteLength: bytes.length, mimeType };
+}
+
+function lastUserImage(entries: FileEntry[]) {
+    const entry = entries.findLast((item) => item.type === "message" && item.message.role === "user");
+    if (entry?.type !== "message" || entry.message.role !== "user" || !Array.isArray(entry.message.content))
+        throw new Error("Missing saved Pi user message");
+    const image = entry.message.content.find((block) => block.type === "image");
+    if (!image) throw new Error("Missing saved Pi image");
+    return imageEvidence(image.data, image.mimeType);
 }
 
 function denied(action: () => void): boolean {
@@ -171,7 +196,45 @@ try {
     }
     const retainedRead = manager.getEntries;
     const retainedWrite = manager.appendSessionInfo;
-    if (input.mode === "allocation-fault" || input.mode === "oversized") {
+    if (input.mode === "review-image") {
+        if (!input.reviewImage) throw new Error("Missing Plan review image reference");
+        const original = bridge.readPlanReviewAttachment(input.reviewImage);
+        const resized = await resizeImage(Buffer.from(original.base64, "base64"), original.mimeType, {
+            maxWidth: 3500,
+            maxHeight: 3500,
+            maxBytes: 26 * 1024 * 1024,
+            jpegQuality: 100,
+        });
+        if (!resized?.wasResized || resized.data === original.base64 || resized.data.length <= MAX_SESSION_BYTES)
+            throw new Error("Fixture requires a transformed Pi image above the general Session request limit");
+        const normalizedImage = imageEvidence(resized.data, resized.mimeType);
+        const failed = denied(() =>
+            manager.appendMessage({
+                role: "user",
+                content: [{ type: "image", data: resized.data, mimeType: resized.mimeType }],
+                timestamp: Date.now(),
+            }),
+        );
+        if (failed) {
+            console.log(
+                JSON.stringify({
+                    normalizedImage,
+                    failed,
+                    aborted: bridge.signal.aborted,
+                    readStopped: denied(() => retainedRead()),
+                    checkpointStopped: denied(() => bridge.request("checkpoint")),
+                }),
+            );
+        } else {
+            const savedImage = lastUserImage(manager.getEntries());
+            bridge.request("checkpoint");
+            console.log(JSON.stringify({ normalizedImage, savedImage }));
+        }
+    } else if (input.mode === "review-image-reload") {
+        const savedImage = lastUserImage(manager.getEntries());
+        bridge.request("checkpoint");
+        console.log(JSON.stringify({ savedImage, file: manager.getSessionFile() ?? null }));
+    } else if (input.mode === "allocation-fault" || input.mode === "oversized") {
         const allocator = globalThis.SharedArrayBuffer;
         let allocationAttempted = false;
         // Model a genuine memory-allocation refusal in this isolated caller, not Session machinery.

@@ -32,7 +32,8 @@ export type ExecutionSegmentContinuation = {
     kind: "execution";
     session: { runwieldSessionId: string; stableSessionId?: string };
     plan: { planId: string; planName: string; approvedRevision: string; approvedStatus: string; markdown: string };
-    approval: { feedback?: string; images: HandoffImage[] };
+    approval: { feedback?: string; images: HandoffImage[]; imageSegmentId?: string };
+    reviewOperationId?: string;
     preparedEvidence: PlanActionEvidence;
     activeWorkflow: import("@runwield/workflow/state").ActiveExecutionWorkflow;
     /** Runtime Agent that resumes the segment. `engineer` only appears in markers written before the Plan Engineer split. */
@@ -90,6 +91,8 @@ export type BuildExecutionContinuationArgs = {
     approvedMarkdown: string;
     approvalFeedback?: string;
     approvalImages?: HandoffImage[];
+    approvalImageSegmentId?: string;
+    reviewOperationId?: string;
     preparedEvidence: PlanActionEvidence;
     activeWorkflow: import("@runwield/workflow/state").ActiveExecutionWorkflow;
     executionOwner: "plan-engineer" | "frontend-engineer";
@@ -121,12 +124,19 @@ export type BuildSemanticRepairContinuationArgs = {
 };
 
 export function buildExecutionSegmentContinuation(args: BuildExecutionContinuationArgs): ExecutionSegmentContinuation {
+    if (args.approvalImageSegmentId && (!args.reviewOperationId || args.approvalImages?.length))
+        throw new Error("Execution handoff images must refer to one accepted review.");
     return {
         version: 1,
         kind: "execution",
         session: sessionIdentity(args),
         plan: planIdentity(args),
-        approval: { feedback: args.approvalFeedback, images: normalizeImages(args.approvalImages || []) },
+        approval: {
+            feedback: args.approvalFeedback,
+            images: normalizeImages(args.approvalImages || []),
+            ...(args.approvalImageSegmentId && { imageSegmentId: args.approvalImageSegmentId }),
+        },
+        ...(args.reviewOperationId && { reviewOperationId: args.reviewOperationId }),
         preparedEvidence: args.preparedEvidence,
         activeWorkflow: args.activeWorkflow,
         executionOwner: args.executionOwner,
@@ -172,7 +182,7 @@ export async function resolvePendingSegmentHandoff(args: {
     runwieldSessionId: string;
 }): Promise<ResolvedPendingSegmentHandoff> {
     if (!args.marker) return { kind: "absent" };
-    if (hasLaterTurnEntry(args.marker.entries, args.marker.entryIndex)) return { kind: "consumed" };
+    if (segmentHandoffWasDispatched(args.marker)) return { kind: "consumed" };
     const parsed = parseContinuation(args.marker.payload);
     if (parsed.kind !== "ok") return parsed.result;
     const continuation = parsed.continuation;
@@ -244,6 +254,8 @@ function parseContinuation(
         plan?: { planId?: string; planName?: string; approvedRevision?: string; approvedStatus?: string };
         preparedEvidence?: PlanActionEvidence;
         executionOwner?: string;
+        reviewOperationId?: string;
+        approval?: { imageSegmentId?: string; images?: HandoffImage[] };
     };
     if (candidate.version !== 1) {
         return {
@@ -279,10 +291,28 @@ function parseContinuation(
             result: { kind: "recovery_required", message: "Segment handoff marker has an invalid execution owner." },
         };
     }
+    if (
+        candidate.kind === "execution" &&
+        candidate.approval?.imageSegmentId !== undefined &&
+        (typeof candidate.approval.imageSegmentId !== "string" ||
+            !candidate.approval.imageSegmentId ||
+            typeof candidate.reviewOperationId !== "string" ||
+            !candidate.reviewOperationId ||
+            !Array.isArray(candidate.approval.images) ||
+            candidate.approval.images.length !== 0)
+    )
+        return {
+            kind: "recovery_required",
+            result: {
+                kind: "recovery_required",
+                message: "Execution handoff images are missing their accepted review.",
+            },
+        };
     return { kind: "ok", continuation: candidate as SegmentHandoffContinuation };
 }
 
-function hasLaterTurnEntry(entries: PendingSegmentMarker["entries"], markerIndex: number): boolean {
+/** The transcript owns launch acceptance as soon as it records the first turn entry. */
+export function segmentHandoffWasDispatched({ entries, entryIndex: markerIndex }: PendingSegmentMarker): boolean {
     for (let index = markerIndex + 1; index < entries.length; index += 1) {
         const entry = entries[index];
         if (entry.type === "message") return true;
@@ -298,6 +328,7 @@ function sameEvidence(left: PlanActionEvidence, right: PlanActionEvidence): bool
         left.planName === right.planName &&
         left.revision === right.revision &&
         left.status === right.status &&
+        (!right.controllerEvidence || left.controllerEvidence === right.controllerEvidence) &&
         JSON.stringify(left.worktree) === JSON.stringify(right.worktree)
     );
 }

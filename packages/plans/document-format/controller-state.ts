@@ -39,6 +39,16 @@ export type WorkflowControllerState = {
     /** Document location may outlive execution, e.g. while revising a retired attempt. */
     documentWorktreeId?: string | null;
     executionMode?: "worktree" | "non_git_in_place" | null;
+    /** Identifies the retained Plan approval across bookkeeping-only writes. */
+    retainedReviewApprovalId?: string;
+    /** Proof of the retained checkout input admitted by an accepted review. */
+    retainedReviewExecution?: {
+        reviewOperationId: string;
+        attemptId: string;
+        revision: string;
+        controllerRevision: number;
+        controllerEvidence?: string;
+    } | null;
     validationCheckpoint?: ValidationCheckpoint | null;
     epicIntegrationReview?: EpicIntegrationReviewState;
     /** Passed phase owned by this Plan execution; reset whenever implementation changes. */
@@ -71,6 +81,8 @@ export const CONTROLLER_STATE_FIELDS = [
     "updatedAt",
     "documentWorktreeId",
     "executionMode",
+    "retainedReviewApprovalId",
+    "retainedReviewExecution",
     "validationCheckpoint",
     "epicIntegrationReview",
     "validationPhase",

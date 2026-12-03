@@ -26,6 +26,50 @@ test("the protocol refuses paths, forged authority, unsupported operations and p
         throws(() => validateProjectStoreRequest(JSON.parse(JSON.stringify({ binding, command }))));
     throws(() => validateProjectStoreRequest({ ...valid, binding: { ...binding, ownerId: "foreign" } }));
 });
+test("a managed review handoff belongs to the answer that requested it", () => {
+    const reference = {
+        planId: "plan-one",
+        operationId: crypto.randomUUID(),
+        documentRevision: "a".repeat(64),
+        decisionDigest: "b".repeat(64),
+    };
+    const lookup = {
+        kind: "lookup-review-decision" as const,
+        planId: reference.planId,
+        reviewOperationId: reference.operationId,
+        documentRevision: reference.documentRevision,
+        decisionDigest: reference.decisionDigest,
+    };
+    const request = { binding, command: { ...lookup, kind: "resume-review-decision" as const } };
+    const answer = {
+        kind: "sequence" as const,
+        reference,
+        result: { approved: true, revision: "c".repeat(64), approvalAction: "run" as const },
+    };
+    const reply = { binding, result: { reviewCommitted: true, answer } };
+    validateProjectStoreRequest(request);
+    validateProjectStoreReply(reply, request);
+    throws(() => validateProjectStoreReply(reply, { binding, command: lookup }));
+    for (const changed of [
+        { planId: "another-plan" },
+        { operationId: crypto.randomUUID() },
+        { documentRevision: "d".repeat(64) },
+        { decisionDigest: "e".repeat(64) },
+    ]) {
+        throws(() =>
+            validateProjectStoreReply(
+                {
+                    binding,
+                    result: { reviewCommitted: true, answer: { ...answer, reference: { ...reference, ...changed } } },
+                },
+                request,
+            ),
+        );
+    }
+    throws(() => validateProjectStoreReply({ binding, result: { reviewCommitted: true } }, request));
+    throws(() => validateProjectStoreReply({ binding, result: { reviewCommitted: false, answer } }, request));
+});
+
 test("streamed request bounds apply without Content-Length", async () => {
     const body = new ReadableStream<Uint8Array>({
         start(controller) {

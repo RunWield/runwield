@@ -1,7 +1,9 @@
+import { Buffer } from "node:buffer";
+import { savePlanReviewImages } from "../session/image-attachments.ts";
 import { seedPlan as saveOwnedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { appendFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../testing/assertions.ts";
@@ -25,9 +27,10 @@ import {
 } from "../session/workflow-context-session.ts";
 import { recordTutorialContext } from "../session/tutorial-context-session.ts";
 import { appendExecutionWorkflowSnapshot } from "../session/execution-workflow-session.ts";
-import { parseRemoteSessionTranscript } from "./session-protocol.ts";
+import { parseRemoteSessionTranscript, sessionDigest } from "./session-protocol.ts";
 import {
     assertRemoteStorageAbsent,
+    largeReviewPng,
     withRemoteRuntimeFixture,
     withRetainedRemoteRuntimeFixture,
     type RuntimeFixture,
@@ -144,7 +147,7 @@ test("remote reads find laptop-seeded review and associations and enforce commit
         const ready = await client.read();
         assert(ready.savedId);
         await seedLaptopRecords(f, ready.savedId);
-        await client.send({ kind: "load", sessionId: ready.savedId });
+        await client.send({ kind: "load", sessionId: ready.savedId, attachReview: true });
         const loaded = await client.read();
         assertEquals(loaded.ok, true, loaded.error);
         assertEquals(loaded.canReopen, true);
@@ -176,6 +179,140 @@ test("remote reads find laptop-seeded review and associations and enforce commit
         assertEquals(review.reviewKind, "unanswered");
         assertEquals(f.modelRequests.length, 1, "Read and review operations do not run a model");
         await client.close();
+        await assertRemoteStorageAbsent(f);
+    });
+});
+
+test("a reattached dormant remote Session recovers its accepted approval from the laptop owner", async () => {
+    await withRetainedRemoteRuntimeFixture(async (f) => {
+        await savePlan(f.remoteProject, "laptop-only", "# Checked Plan\n", {
+            planId: "laptop-only-plan",
+            classification: "PLANNED_CHANGE",
+            status: "draft",
+            executionAgent: "engineer",
+            collaborationRecommendation: "autonomous",
+        });
+        f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved conversation.")));
+        const client = await f.start();
+        await client.read();
+        await client.send({ kind: "turn", text: "Create laptop-owned history." });
+        const created = await client.read();
+        assert(created.savedId);
+        const id = created.savedId;
+        await seedLaptopRecords(f, id);
+        await client.send({ kind: "load", sessionId: id });
+        const loaded = await client.read();
+        assertEquals(loaded.ok, true, loaded.error);
+        assertEquals(loaded.dormant, true);
+        await client.send({ kind: "reopen-review", acceptForLater: true });
+        const canceledBeforeDelivery = await client.read();
+        assertEquals(canceledBeforeDelivery.reviewKind, "unanswered", canceledBeforeDelivery.error);
+        const accepted = f.store.getLastPlanReview(id);
+        assert(accepted?.submission);
+        assertEquals(accepted.handledOperationId, undefined);
+        const readyStatus = async () =>
+            await withRetainedPlanFixture(f.remoteProject, async () => {
+                const result = await loadPlanActionEvidence(f.remoteProject, "laptop-only-plan");
+                assert(result.kind === "success", result.message);
+                return result.evidence.status;
+            });
+        assertEquals(await readyStatus(), "approved");
+
+        await client.send({ kind: "load", sessionId: id, attachReview: true });
+        assertEquals((await client.read()).ok, true);
+        const deadline = Date.now() + 10_000;
+        while (
+            Date.now() < deadline &&
+            f.store.getLastPlanReview(id)?.handledOperationId !== accepted.submission.operationId
+        )
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        assertEquals(f.store.getLastPlanReview(id)?.handledOperationId, accepted.submission.operationId);
+        assertEquals(await readyStatus(), "ready_for_work");
+        assertEquals(f.modelRequests.length, 1, "Approve Later does not start a second model turn");
+        await client.close();
+        await assertRemoteStorageAbsent(f);
+    });
+});
+
+test("remote Slicer reattachment reads the approved large image in its dispatch writer", async () => {
+    await withRetainedRemoteRuntimeFixture(async (f) => {
+        await savePlan(f.remoteProject, "laptop-only", "# Approved remote Epic\n", {
+            planId: "laptop-only-plan",
+            classification: "PROJECT",
+            type: "epic",
+            status: "draft",
+        });
+        let providerCalls = 0;
+        f.setModelResponseFactory(() => {
+            providerCalls += 1;
+            return fauxAssistantMessage(fauxText("Saved conversation."));
+        });
+        const client = await f.start();
+        await client.read();
+        await client.send({ kind: "turn", text: "Create the Epic review Session." });
+        const created = await client.read();
+        assert(created.savedId);
+        const id = created.savedId;
+        await seedLaptopRecords(f, id);
+        const segment = f.store.getCurrentSessionSegment(id);
+        assert(segment);
+        const bytes = largeReviewPng();
+        const images = savePlanReviewImages(
+            [{ name: "decomposition-evidence.png", base64: bytes.toString("base64"), mimeType: "image/png" }],
+            segment,
+        );
+        assert(images);
+
+        await client.send({ kind: "load", sessionId: id });
+        assertEquals((await client.read()).ok, true);
+        await client.send({ kind: "reopen-review", acceptDecomposition: true, planReviewImages: images });
+        const interrupted = await client.read();
+        assertEquals(interrupted.reviewKind, "unanswered", JSON.stringify(interrupted));
+        const accepted = f.store.getLastPlanReview(id);
+        assert(accepted?.submission);
+        assertEquals(accepted.handledOperationId, undefined);
+        await client.close();
+
+        const fresh = await f.start();
+        await fresh.read();
+        await fresh.send({ kind: "load", sessionId: id, reviewImageTurn: "slicer", attachReview: true });
+        const reattached = await fresh.read();
+        assertEquals(reattached.ok, true, reattached.error);
+        const deadline = Date.now() + 12_000;
+        while (Date.now() < deadline && !f.saves.some(({ kind }) => kind === "plan-review-append"))
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        const append = f.saves.findLast(({ kind }) => kind === "plan-review-append");
+        assert(append, JSON.stringify(f.saves.map(({ kind }) => kind)));
+        const imageRead = f.saves.findLast(({ kind }) => kind === "plan-review-attachment-read");
+        assertEquals(imageRead?.operation, append.operation, "Image refs must be authorized by the Slicer writer");
+        assert(append.contents.length < 16 * 1024);
+
+        await fresh.close();
+        const transcript = parseRemoteSessionTranscript(await readFile(segment.transcriptPath, "utf8"));
+        const userWithImage = transcript.findLast(
+            (entry) =>
+                entry.type === "message" &&
+                entry.message.role === "user" &&
+                Array.isArray(entry.message.content) &&
+                entry.message.content.some((block) => block.type === "image"),
+        );
+        assert(
+            userWithImage?.type === "message" &&
+                userWithImage.message.role === "user" &&
+                Array.isArray(userWithImage.message.content),
+        );
+        const image = userWithImage.message.content.find((block) => block.type === "image");
+        assert(image);
+        assertEquals(sessionDigest(Buffer.from(image.data, "base64")), sessionDigest(bytes));
+        const gatewayFailure = transcript.findLast(
+            (entry) =>
+                entry.type === "message" &&
+                entry.message.role === "assistant" &&
+                entry.message.stopReason === "error" &&
+                entry.message.errorMessage === "Remote model stream unavailable (400)",
+        );
+        assert(gatewayFailure, "The model gateway rejection remains visible in the saved Session");
+        assertEquals(providerCalls, 1, "The oversized request does not reach the model provider");
         await assertRemoteStorageAbsent(f);
     });
 });

@@ -1,3 +1,4 @@
+import type { PlanReviewSubmissionSource } from "@runwield/plans/live-review";
 /** Per-conversation runtime state owned by a Session Host entry. */
 
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
@@ -150,6 +151,8 @@ export type MinimalSessionManagerLike = MinimalSessionManagerShape | (SessionMan
 export interface ActiveInteractionRecord {
     request?: RuntimeInteractionRequest;
     abortController?: AbortController;
+    lastPlanReview?: import("../../src/shared/session/file-session-store-types.ts").LastPlanReviewReference;
+    planReviewSubmissionSource?: PlanReviewSubmissionSource;
     answer?: (response: RuntimeInteractionResponse, source?: NotificationSurface) => void;
 }
 
@@ -207,7 +210,9 @@ interface WorkflowContextReplacementOptions {
     persist?: boolean;
 }
 
-type PlanAssociationInput = Partial<Pick<PlanAssociation, "planId" | "planName" | "purpose">>;
+type PlanAssociationInput = Partial<
+    Pick<PlanAssociation, "planId" | "planName" | "purpose" | "reviewOperationId" | "reviewAttemptId">
+>;
 
 /** Agent and model choices to apply when the next managed operation acquires its writer. */
 export interface PendingManagedTurnIntent {
@@ -1226,6 +1231,8 @@ export class HostedSession {
             planId: details?.planId,
             planName: details?.planName,
             purpose: details?.purpose,
+            reviewOperationId: details?.reviewOperationId,
+            reviewAttemptId: details?.reviewAttemptId,
             segmentId: managed?.currentSegmentId,
             segmentKind: capability?.getCurrentSegmentKind?.() || "session",
             recordedAt: new Date().toISOString(),

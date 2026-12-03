@@ -1,5 +1,6 @@
 import type { FileEntry } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
+import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
 
 export function sessionDigest(contents: string | Uint8Array): string {
     return createHash("sha256").update(contents).digest("hex");
@@ -9,6 +10,9 @@ import type { PlanAssociatedSession } from "../session/plan-session-lookup.ts";
 import type { TranscriptEvidence } from "../session/file-session-store-types.ts";
 
 export const MAX_SESSION_BYTES = 16 * 1024 * 1024;
+export const MAX_SESSION_SNAPSHOT_BYTES = MAX_SESSION_BYTES * 6 + 4096;
+export const MAX_PLAN_REVIEW_IMAGE_BASE64 = Math.ceil(MAX_REVIEW_IMAGE_BYTES / 3) * 4;
+export const MAX_PLAN_REVIEW_IMAGE_PART = 4 * 1024 * 1024;
 export const REMOTE_SESSION_IDENTITY_ENTRY = "runwield.remote_identity";
 export interface RemoteSessionRequest {
     operation: string;
@@ -20,6 +24,9 @@ export interface RemoteSessionRequest {
         | "rewrite"
         | "attachment"
         | "attachment-read"
+        | "plan-review-attachment-read"
+        | "plan-review-image-part"
+        | "plan-review-append"
         | "checkpoint"
         | "uncertain"
         | "artifact"
@@ -32,6 +39,26 @@ export interface RemoteSessionRequest {
     /** Exact JSONL bytes, attachment JSON, or an attachment ref; never a path or a writer proof. */
     contents: string;
 }
+export interface RemotePlanReviewAttachmentQuery {
+    segmentId: string;
+    ref: string;
+}
+
+export interface RemotePlanReviewImageBlock extends RemotePlanReviewAttachmentQuery {
+    index: number;
+}
+
+export interface RemotePlanReviewImagePart extends RemotePlanReviewImageBlock {
+    offset: number;
+    data: string;
+}
+
+export interface RemotePlanReviewAppend {
+    entry: Extract<FileEntry, { type: "message" }>;
+    blocks: RemotePlanReviewImageBlock[];
+    digest: string;
+}
+
 export interface RemoteRolloverOptions {
     kind: "execution" | "semantic_repair";
     transcriptCwd?: string;
@@ -67,7 +94,13 @@ export type RemoteArtifactOptions = Omit<
 >;
 export type RemotePlanReview = Pick<
     import("../session/file-session-store-types.ts").LastPlanReviewReference,
-    "planId" | "planName" | "planningAgentName"
+    | "planId"
+    | "planName"
+    | "planningAgentName"
+    | "submission"
+    | "handledOperationId"
+    | "workspaceSubmission"
+    | "approvalImages"
 >;
 export interface RemoteSessionResponse {
     operation: string;
@@ -168,6 +201,9 @@ export function validateSessionRequest(input: RemoteSessionRequest): void {
             "rewrite",
             "attachment",
             "attachment-read",
+            "plan-review-attachment-read",
+            "plan-review-image-part",
+            "plan-review-append",
             "checkpoint",
             "uncertain",
             "artifact",
@@ -185,6 +221,9 @@ export function validateSessionRequest(input: RemoteSessionRequest): void {
             "rewrite",
             "attachment",
             "attachment-read",
+            "plan-review-attachment-read",
+            "plan-review-image-part",
+            "plan-review-append",
             "artifact",
             "plan-association",
             "plan-review",

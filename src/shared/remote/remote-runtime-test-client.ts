@@ -23,9 +23,16 @@ import { createPlanWrittenTool } from "../../tools/plan-written.ts";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { buildAgentSession } from "../session/session.ts";
+import { buildAgentSession, runRootTurn } from "../session/session.ts";
+import { getSettingsManager } from "../settings.ts";
 import { createRemoteRootSessionManager, getRemoteSessionSaveBridge } from "../session/root-session.ts";
-import { readImageRef } from "../session/image-attachments.ts";
+import { readImageRef, readPlanReviewImages } from "../session/image-attachments.ts";
+import type { PlanReviewImages } from "../session/file-session-store-types.ts";
+import { sessionDigest } from "./session-protocol.ts";
+import { Buffer } from "node:buffer";
+import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { switchActiveAgent } from "../session/agent-switching.ts";
 import { recordNormalizedWorkflowContext } from "../session/workflow-context-session.ts";
 import { recordTutorialContext } from "../session/tutorial-context-session.ts";
 import { appendExecutionWorkflowSnapshot } from "../session/execution-workflow-session.ts";
@@ -107,7 +114,13 @@ export interface RuntimeClientCommand {
     sessionId?: string;
     image?: boolean;
     ref?: string;
+    planReviewImages?: PlanReviewImages;
+    reviewImageTurn?: "run" | "reload" | "slicer";
+    acceptDecomposition?: boolean;
     modelOverride?: string;
+    /** Open the saved review and leave an accepted owner receipt before delivery. */
+    acceptForLater?: boolean;
+    attachReview?: boolean;
 }
 export interface RuntimeClientSnapshot {
     id: string;
@@ -130,6 +143,9 @@ export interface RuntimeClientReport {
     dormant?: boolean;
     ref?: string;
     base64?: string;
+    reviewImages?: { name: string; mimeType: string; byteLength: number; digest: string }[];
+    providerImageDigest?: string;
+    savedImageDigest?: string;
     errors?: string[];
     selectedId?: string;
     notices?: string[];
@@ -217,12 +233,26 @@ const report = (kind: string, ok?: boolean, error?: string) => {
 const pending: Promise<void>[] = [];
 let turnTools: ToolDefinition[] | undefined;
 let reviewCount = 0;
-function attachReviewInput() {
+function attachReviewInput(approval?: "later" | "decompose", images?: PlanReviewImages) {
     runtime.setInteractionAdapter(sessionId, {
         supportsInteraction: (type) => type === "plan_review",
-        requestInteraction(request) {
+        async requestInteraction(request) {
             if (request.type !== "plan_review") throw new Error("Unexpected interaction");
             reviewCount++;
+            if (approval) {
+                const { acceptPlanReview, createPlanReviewSubmission } = await import("../../plan-store/index.ts");
+                const displayed = request._meta?.displayedVersion;
+                if (!displayed || !request.id) throw new Error("No displayed Plan review.");
+                const decision = { approved: true, approvalAction: approval } as const;
+                const submission = createPlanReviewSubmission(displayed, decision);
+                if (
+                    !submission ||
+                    !(await runtime.recordPlanReviewSubmission(sessionId, request.id, submission, "record", images))
+                )
+                    throw new Error("Could not retain the original review answer.");
+                const accepted = await acceptPlanReview(input.cwd, displayed, decision, submission);
+                if (!accepted.approved) throw new Error(accepted.feedback);
+            }
             return { outcome: "canceled" };
         },
     });
@@ -429,7 +459,10 @@ async function runCommands() {
                 );
                 console.log(JSON.stringify({ kind: command.kind, ...result }));
             } else if (command.kind === "reopen-review") {
-                attachReviewInput();
+                attachReviewInput(
+                    command.acceptDecomposition ? "decompose" : command.acceptForLater ? "later" : undefined,
+                    command.planReviewImages,
+                );
                 const result = await runtime.reopenPlanReview(sessionId);
                 console.log(JSON.stringify({ kind: command.kind, reviewKind: result.kind, reviewCount }));
             } else if (command.kind === "artifact") {
@@ -652,9 +685,112 @@ async function runCommands() {
                         control.sessionConnection(operation),
                     );
                     bridge = getRemoteSessionSaveBridge(manager);
-                    const image = await readImageRef(command.ref || "", { cwd: input.cwd, sessionManager: manager });
-                    await control.checkpoint(operation);
-                    console.log(JSON.stringify({ kind: "image-read", ...image }));
+                    if (command.reviewImageTurn) {
+                        const digestOfUserImage = (context: AgentMessage[]) => {
+                            for (const message of context.toReversed()) {
+                                if (message.role !== "user" || !Array.isArray(message.content)) continue;
+                                const image = message.content.find((block) => block.type === "image");
+                                if (image) return sessionDigest(Buffer.from(image.data, "base64"));
+                            }
+                        };
+                        let providerImageDigest: string | undefined;
+                        if (command.reviewImageTurn === "run") {
+                            const images = readPlanReviewImages(command.planReviewImages, {
+                                runwieldSessionId: command.sessionId || "",
+                                manager,
+                            });
+                            const hosted = new HostedSession({ cwd: input.cwd, sessionManager: manager });
+                            try {
+                                const fixture = fauxProvider({ tokensPerSecond: 0 });
+                                fixture.setResponses([
+                                    (context) => {
+                                        providerImageDigest = digestOfUserImage(context.messages);
+                                        return fauxAssistantMessage(fauxText("Reviewed image reached the model."));
+                                    },
+                                ]);
+                                await switchActiveAgent(hosted, {
+                                    agentName: "remote-runtime",
+                                    sessionManager: manager,
+                                });
+                                const agent =
+                                    hosted.getRootAgentSession() as import("@earendil-works/pi-coding-agent").AgentSession;
+                                Object.defineProperty(agent.settingsManager, "getImageAutoResize", {
+                                    configurable: true,
+                                    value: () => false,
+                                });
+                                agent.agent.streamFunction = (_model, context, options) =>
+                                    fixture.provider.streamSimple(fixture.getModel(), context, options);
+                                bridge!.bindAgentSession(agent);
+                                const messages = await runRootTurn({
+                                    hostedSession: hosted,
+                                    agentName: "remote-runtime",
+                                    userRequest: "Implement the change with the approved image.",
+                                    images,
+                                    dispatchKind: "plan_execution",
+                                });
+                                if (!providerImageDigest) {
+                                    const input = messages.findLast((message) => message.role === "user");
+                                    const text = Array.isArray(input?.content)
+                                        ? input.content
+                                              .filter((block) => block.type === "text")
+                                              .map((block) => block.text)
+                                              .join(" ")
+                                        : input?.content;
+                                    const assistant = messages.findLast((message) => message.role === "assistant");
+                                    throw new Error(
+                                        `Pi provider did not receive the approved image: ${JSON.stringify({
+                                            text,
+                                            loadedImages: images.map(({ base64, mimeType }) => ({
+                                                length: base64.length,
+                                                mimeType,
+                                            })),
+                                            userBlocks: Array.isArray(input?.content)
+                                                ? input.content.map((block) => block.type)
+                                                : [],
+                                            model: agent.model && { id: agent.model.id, input: agent.model.input },
+                                            assistant: assistant && {
+                                                stopReason: assistant.stopReason,
+                                                errorMessage: assistant.errorMessage,
+                                            },
+                                        })}`,
+                                    );
+                                }
+                            } finally {
+                                await hosted.dispose();
+                            }
+                        }
+                        const messages = manager
+                            .getEntries()
+                            .flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
+                        const savedImageDigest = digestOfUserImage(messages);
+                        await control.checkpoint(operation);
+                        console.log(JSON.stringify({ kind: "image-read", providerImageDigest, savedImageDigest }));
+                    } else if (command.planReviewImages) {
+                        const images = readPlanReviewImages(command.planReviewImages, {
+                            runwieldSessionId: command.sessionId || "",
+                            manager,
+                        });
+                        await control.checkpoint(operation);
+                        console.log(
+                            JSON.stringify({
+                                kind: "image-read",
+                                reviewImages: images.map(({ name, mimeType, base64 }) => {
+                                    const bytes = Buffer.from(base64, "base64");
+                                    return { name, mimeType, byteLength: bytes.length, digest: sessionDigest(bytes) };
+                                }),
+                            }),
+                        );
+                    } else {
+                        const image = await readImageRef(command.ref || "", {
+                            cwd: input.cwd,
+                            sessionManager: manager,
+                        });
+                        await control.checkpoint(operation);
+                        console.log(JSON.stringify({ kind: "image-read", ...image }));
+                    }
+                } catch (error) {
+                    await control.markUncertain(operation).catch(() => {});
+                    throw error;
                 } finally {
                     bridge?.close();
                 }
@@ -737,9 +873,15 @@ async function runCommands() {
                 });
                 report("turn", result.ok, result.error);
             } else if (command.kind === "load") {
+                if (command.reviewImageTurn === "slicer")
+                    Object.defineProperty(getSettingsManager(input.cwd), "getImageAutoResize", {
+                        configurable: true,
+                        value: () => false,
+                    });
                 await runtime.closeAllSessionsWhenIdle();
                 sessionId = (await runtime.resumeSession({ cwd: input.cwd, sessionId: command.sessionId || "" }))
                     .sessionId;
+                if (command.attachReview) attachReviewInput();
                 report("load", true);
             } else {
                 const result = await runtime.promptUserTurn(sessionId, {

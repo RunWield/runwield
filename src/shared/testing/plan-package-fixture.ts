@@ -8,7 +8,11 @@ import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { createPlanPackage, readPlanPackage } from "@runwield/plans/package-storage";
 import type { CreatePlanPackage, PackageInspection, LoadedPlanPackage } from "@runwield/plans/package-storage";
 import type { SerializedPlanReviewVersion } from "@runwield/plans/live-review";
-import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
+import type {
+    ReviewAnswerReference,
+    SequenceReviewDecision,
+    SharedPlanReviewDecision,
+} from "@runwield/plans/lifecycle";
 import type { ProjectStoreCommand } from "@runwield/plans/project-store-wire";
 
 const fixture = defineCommittedGitFixture({ "README.md": "package fixture\n" });
@@ -53,6 +57,9 @@ export interface DriverRequest {
     command:
         | "review-race"
         | "review"
+        | "accept-individual-review"
+        | "finish-individual-readiness"
+        | "recover-accepted-review-execution"
         | "sequence-race"
         | "finalize"
         | "resume-finalize"
@@ -84,6 +91,13 @@ export interface DriverRequest {
     operationId?: string;
     sequenceDecision?: Extract<ProjectStoreCommand, { kind: "sequence-decision" }>;
     retainSequenceReviewAnswer?: boolean;
+    acceptedIndividualReview?: {
+        version: SerializedPlanReviewVersion;
+        decision: SharedPlanReviewDecision;
+        submission: ReviewAnswerReference;
+        sessionId: string;
+        retained?: boolean;
+    };
     localSequenceReview?: { version: SerializedPlanReviewVersion; decision: SequenceReviewDecision; sessionId: string };
     barrier?: string;
     expectedRevision?: number;

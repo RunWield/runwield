@@ -53,11 +53,33 @@ export class ManagedOperationCapability {
     recordLastPlanReview(
         review: Pick<
             import("../../../src/shared/session/file-session-store-types.ts").LastPlanReviewReference,
-            "planId" | "planName" | "planningAgentName"
+            | "planId"
+            | "planName"
+            | "planningAgentName"
+            | "submission"
+            | "handledOperationId"
+            | "workspaceSubmission"
+            | "approvalImages"
         >,
     ) {
         this.assertLive();
         return this.#sessionStore.recordLastPlanReview(this.#proof, review);
+    }
+
+    getLastPlanReview() {
+        this.assertLive();
+        return this.#sessionStore.getLastPlanReview(this.runwieldSessionId, this.#proof.projectId);
+    }
+
+    async readPlanReviewImages(
+        source: import("../../../src/shared/session/file-session-store-types.ts").PlanReviewImages,
+    ) {
+        this.assertLive();
+        const { readPlanReviewImages } = await import("../../../src/shared/session/image-attachments.ts");
+        return readPlanReviewImages(source, {
+            runwieldSessionId: this.runwieldSessionId,
+            store: this.#sessionStore,
+        });
     }
 
     stagePlanAssociation(entry: import("../../../src/shared/session/file-session-store-types.ts").PlanAssociation) {

@@ -3,8 +3,11 @@ import { RuntimeEventTypes } from "./events.ts";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "./interactions.ts";
 
 import type { ParsePlanFrontMatterResult } from "@runwield/plans";
+import { planReviewSubmissionMatchesInteraction, type PlanReviewSubmissionSource } from "@runwield/plans/live-review";
+import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+import type { LastPlanReviewReference, PlanReviewImages } from "../../src/shared/session/file-session-store-types.ts";
 import type { ManagedOperationCapability } from "../../src/shared/session/managed-operation.ts";
-import type { HostedSession } from "./hosted-session.ts";
+import type { ActiveInteractionRecord, HostedSession } from "./hosted-session.ts";
 import type {
     RuntimeInteractionRequest,
     RuntimeInteractionResponse,
@@ -46,6 +49,50 @@ function normalizeInteractionResponse(
         outcome: RuntimeInteractionOutcomes.UNSUPPORTED,
         message: `Unsupported interaction outcome: ${String(outcome)}`,
     };
+}
+
+/** Bind a final answer to the active Session review before Plans accepts it. */
+export function recordHostedPlanReviewSubmission(
+    hostedSession: HostedSession,
+    interactionId: string,
+    submission: ReviewAnswerReference,
+    action: "record" | "release" = "record",
+    approvalImages?: PlanReviewImages,
+): boolean {
+    const active = hostedSession.getActiveInteractions().get(interactionId);
+    const displayed = active?.planReviewSubmissionSource;
+    const capability = hostedSession.getManagedOperationCapability();
+    if (
+        !active?.lastPlanReview ||
+        !displayed ||
+        !capability?.recordLastPlanReview ||
+        active.abortController?.signal.aborted ||
+        capability.signal?.aborted
+    )
+        return false;
+    if (!planReviewSubmissionMatchesInteraction(displayed, submission))
+        throw new Error("Plan review submission does not match the live Session review.");
+    capability.assertLive();
+    const { planId, planName, planningAgentName, submission: prior, ...review } = active.lastPlanReview;
+    const same =
+        prior?.operationId === submission.operationId &&
+        prior.documentRevision === submission.documentRevision &&
+        prior.decisionDigest === submission.decisionDigest;
+    if (action === "release") {
+        if (same) active.lastPlanReview = { ...review, planId, planName, planningAgentName };
+        return same;
+    }
+    if (same) return true;
+    if (prior) throw new Error("A decision is already being accepted for this Plan review.");
+    active.lastPlanReview = capability.recordLastPlanReview({
+        planId,
+        planName,
+        planningAgentName,
+        submission,
+        ...(approvalImages && { approvalImages }),
+        ...(hostedSession.localInputSurface === "workspace" && { workspaceSubmission: true }),
+    });
+    return true;
 }
 
 /** Route a prompt through the Hosted Session and settle it on answer or cancellation. */
@@ -133,8 +180,11 @@ async function requestHostedSessionInteractionInScope(
     }
 
     let reviewContainerPlanId: string | null = null;
+    let lastPlanReview: LastPlanReviewReference | undefined;
+    let planReviewSubmissionSource: PlanReviewSubmissionSource | undefined;
     if (request.type === RuntimeInteractionTypes.PLAN_REVIEW) {
-        const meta = interaction._meta || {};
+        const meta = { ...interaction._meta };
+        interaction._meta = meta;
         const triagePlanId =
             meta.triageMeta && typeof meta.triageMeta === "object" && "planId" in meta.triageMeta
                 ? meta.triageMeta.planId
@@ -154,7 +204,11 @@ async function requestHostedSessionInteractionInScope(
             )
                 throw new Error("Plan review requires a Plan ID, name, and planning Agent with writer authority");
             // Verify the writer proof after the reviewed source and revision checks.
-            capability.recordLastPlanReview({ planId, planName, planningAgentName });
+            lastPlanReview = capability.recordLastPlanReview({ planId, planName, planningAgentName });
+            if (meta.displayedVersion) {
+                const { getPlanReviewSubmissionSource } = await import("../../src/plan-store/index.ts");
+                planReviewSubmissionSource = getPlanReviewSubmissionSource(meta.displayedVersion);
+            }
         }
         if (
             typeof planId === "string" &&
@@ -243,10 +297,13 @@ async function requestHostedSessionInteractionInScope(
             operationSignal?.removeEventListener("abort", abort);
         };
     }
+    let activeInteraction: ActiveInteractionRecord | undefined;
     const remoteAnswer = new Promise<RuntimeInteractionResponse>((resolve) => {
-        hostedSession.addActiveInteraction(id, {
+        activeInteraction = {
             request: interaction,
             abortController,
+            lastPlanReview,
+            planReviewSubmissionSource,
             answer: (response, source) => {
                 if (!hostedSession.getActiveInteractions().has(id)) {
                     throw new Error("This question has already been answered.");
@@ -263,7 +320,8 @@ async function requestHostedSessionInteractionInScope(
                 hostedSession.removeActiveInteraction(id);
                 resolve(normalized);
             },
-        });
+        };
+        hostedSession.addActiveInteraction(id, activeInteraction);
     });
     let retainCodeReview = false;
     try {
@@ -305,6 +363,22 @@ async function requestHostedSessionInteractionInScope(
                 canceled,
             ]),
         );
+        const submitted = response._meta?.committedPlanReview;
+        const savedReview = activeInteraction?.lastPlanReview;
+        if (
+            submitted &&
+            savedReview?.approvalImages &&
+            savedReview.submission?.operationId === submitted.operationId &&
+            savedReview.submission.documentRevision === submitted.documentRevision &&
+            savedReview.submission.decisionDigest === submitted.decisionDigest
+        ) {
+            if (!capability?.readPlanReviewImages)
+                throw new Error("The Session cannot read its saved Plan review images.");
+            response._meta = {
+                ...response._meta,
+                images: await capability.readPlanReviewImages(savedReview.approvalImages),
+            };
+        }
         retainCodeReview =
             request.type === RuntimeInteractionTypes.CODE_REVIEW &&
             response.outcome === RuntimeInteractionOutcomes.SELECTED &&

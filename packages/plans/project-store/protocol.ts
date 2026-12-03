@@ -159,6 +159,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             command.kind === "read-authoring-result" ||
             command.kind === "plan-resource" ||
             command.kind === "lookup-review-decision" ||
+            command.kind === "resume-review-decision" ||
             command.kind === "check-review-source" ||
             command.kind === "read-documents" ||
             command.kind === "collaboration" ||
@@ -270,6 +271,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         "record-human-review": [...common, "metadata"],
         "save-epic-review": [...common, "review"],
         "lookup-review-decision": ["kind", "planId", "reviewOperationId", "documentRevision", "decisionDigest"],
+        "resume-review-decision": ["kind", "planId", "reviewOperationId", "documentRevision", "decisionDigest"],
         "check-review-source": [
             "kind",
             "planId",
@@ -492,7 +494,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
     )
         throw new Error("Invalid Plan name.");
     if (
-        command.kind === "lookup-review-decision" &&
+        (command.kind === "lookup-review-decision" || command.kind === "resume-review-decision") &&
         (typeof command.reviewOperationId !== "string" ||
             !/^[a-f0-9-]{36}$/.test(command.reviewOperationId) ||
             typeof command.documentRevision !== "string" ||
@@ -854,7 +856,9 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
     if ("planResource" in result) allowed = ["planResource"];
     if ("presentation" in result) allowed = ["presentation"];
     if ("reviewInput" in result) allowed = ["reviewInput"];
-    if ("reviewCommitted" in result) allowed = ["reviewCommitted"];
+    if ("reviewCommitted" in result)
+        allowed =
+            request.command.kind === "resume-review-decision" ? ["reviewCommitted", "answer"] : ["reviewCommitted"];
     if ("reviewSourceMatches" in result) allowed = ["reviewSourceMatches"];
     if ("reviewResult" in result && request.command.kind === "review-decision" && "operationId" in result) {
         allowed.push("reviewResult");
@@ -937,9 +941,29 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
     } else if (request.command.kind === "check-review-source") {
         if (!("reviewSourceMatches" in result) || typeof result.reviewSourceMatches !== "boolean")
             throw new Error("Invalid Plan review source check result.");
-    } else if (request.command.kind === "lookup-review-decision") {
+    } else if (request.command.kind === "lookup-review-decision" || request.command.kind === "resume-review-decision") {
         if (!("reviewCommitted" in result) || typeof result.reviewCommitted !== "boolean")
             throw new Error("Invalid Plan review lookup result.");
+        if (request.command.kind === "resume-review-decision") {
+            if (result.reviewCommitted !== Boolean(result.answer)) throw new Error("Missing committed review answer.");
+            if (result.answer) {
+                const { kind, result: outcome, reference } = result.answer;
+                if (
+                    (kind !== "individual" && kind !== "sequence") ||
+                    reference?.planId !== request.command.planId ||
+                    reference.operationId !== request.command.reviewOperationId ||
+                    reference.documentRevision !== request.command.documentRevision ||
+                    reference.decisionDigest !== request.command.decisionDigest ||
+                    typeof outcome?.approved !== "boolean" ||
+                    typeof outcome.revision !== "string" ||
+                    !outcome.revision ||
+                    outcome.cancellationReason ||
+                    outcome.recoveryRequired ||
+                    (kind === "individual" && result.answer.result.planId !== request.command.planId)
+                )
+                    throw new Error("Invalid committed review answer.");
+            }
+        }
     } else if (request.command.kind === "sequence-snapshot") {
         if (!("sequenceDocuments" in result) || !Array.isArray(result.sequenceDocuments))
             throw new Error("Invalid Sequence snapshot.");

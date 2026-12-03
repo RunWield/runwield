@@ -1,5 +1,7 @@
 import { seedPlan, seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
 import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { Buffer } from "node:buffer";
 import { fileURLToPath } from "node:url";
 // @ts-nocheck: Owner-service result records have implicit types.
 import { collectProcessOutput } from "../../testing/subprocess-output.ts";
@@ -29,6 +31,9 @@ function stopChild(child) {
 async function withRemoteReview(changePlan, expectDecision) {
     await withRuntimeCommandFixture("workspace-cross-review-", async ({ homeDir, projectRoot }) => {
         const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+        const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        const imagePath = join(homeDir, "workspace-approval.png");
+        await writeFile(imagePath, Buffer.from(png, "base64"));
         const plan = await seedPlan(projectRoot, "saved", "# Saved\n\n## Context\n\nThe original review body.\n", {
             planId: "saved-id",
             classification: "PLANNED_CHANGE",
@@ -112,6 +117,7 @@ async function withRemoteReview(changePlan, expectDecision) {
                             executionAgent: "engineer",
                             collaborationRecommendation: "autonomous",
                             documentRevision,
+                            globalAttachments: [{ name: "Workspace image", path: imagePath }],
                         },
                     },
                 });
@@ -119,7 +125,14 @@ async function withRemoteReview(changePlan, expectDecision) {
             const output = await outputPromise;
             finished = true;
             assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
-            assertEquals(JSON.parse(new TextDecoder().decode(output.stdout).trim()).outcome, "accepted");
+            const response = JSON.parse(new TextDecoder().decode(output.stdout).trim());
+            assertEquals(response.outcome, "accepted");
+            const saved = serviceStore.getLastPlanReview(fixture.session.runwieldSessionId, fixture.project.projectId);
+            assert(saved?.submission);
+            assertEquals(response._meta?.committedPlanReview, saved.submission);
+            assertEquals(saved.submission.planId, "saved-id");
+            assertEquals(saved.approvalImages?.attachments[0]?.name, "Workspace image");
+            assertEquals(response._meta?.images, [{ name: "Workspace image", mimeType: "image/png", base64: png }]);
         } finally {
             if (!finished) {
                 stopChild(child);

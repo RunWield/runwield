@@ -1,4 +1,5 @@
-import { recordPlanEvent, seedPlanState } from "../testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanController, seedPlanState } from "../testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
@@ -322,8 +323,88 @@ test("a newer Core approval cannot reuse an earlier Attached run decision", asyn
         assertEquals((await listEntries(root)).length, 0);
         assertEquals(await loadPlan(root, "dark-mode-toggle"), before);
         assertEquals(await readRecordBytes(root, workflow.workflowId), record);
+
+        const start = await spawnAttachedCli(
+            "start_execution",
+            root,
+            executionInput(fresh.result.workflow, "superseded-run"),
+        );
+        assert(!start.result.ok);
+        assertEquals(start.result.rejection.code, "action_superseded");
+        assertEquals(await listEntries(root), []);
     });
 });
+
+for (const reapprove of [false, true]) {
+    test(
+        reapprove
+            ? "a newer retained approval cannot inherit Attached Run"
+            : "Attached Run keeps its retained approval across sidecar bookkeeping",
+        async () => {
+            await withProject((root) =>
+                withRetainedPlanFixture(root, async () => {
+                    const workflow = await submitReview(root);
+                    const opened = await openAttachedReviewRound(root, workflow.workflowId);
+                    assert(opened.kind === "opened");
+                    await applyAttachedReviewDecision(root, workflow.workflowId, opened.basis, approval);
+                    const planName = "dark-mode-toggle";
+                    const approved = await loadPlan(root, planName);
+                    assert(approved?.attrs.planId && approved.attrs.retainedReviewApprovalId);
+                    if (reapprove) {
+                        await recordPlanEvent({
+                            cwd: root,
+                            planName,
+                            event: "review_reopened",
+                            currentStatus: "ready_for_work",
+                        });
+                        await recordPlanEvent({
+                            cwd: root,
+                            planName,
+                            event: "review_approved",
+                            currentStatus: "draft",
+                        });
+                        await recordPlanEvent({
+                            cwd: root,
+                            planName,
+                            event: "readiness_passed",
+                            currentStatus: "approved",
+                        });
+                        const newer = await loadPlan(root, planName);
+                        assert(newer?.attrs.retainedReviewApprovalId);
+                        assert(newer.attrs.retainedReviewApprovalId !== approved.attrs.retainedReviewApprovalId);
+                        await fsWriteFile(newer.path, approved.markdown);
+                        assertEquals((await loadPlan(root, planName))?.revision, approved.revision);
+                    }
+                    await seedPlanController(
+                        root,
+                        { planName, planId: approved.attrs.planId },
+                        {
+                            updatedAt: "2041-01-01T00:00:00.000Z",
+                            collaborationSyncedAt: "2041-01-02T00:00:00.000Z",
+                        },
+                    );
+                    const status = await runOperation("status", root, { workflowId: workflow.workflowId });
+                    assert(status.ok);
+                    assertEquals(status.workflow.nextAction.kind, reapprove ? "plan_saved" : "plan_ready");
+                    const start = await runOperation(
+                        "start_execution",
+                        root,
+                        executionInput(status.workflow, "retained-run"),
+                    );
+                    if (reapprove) {
+                        assert(!start.ok);
+                        assertEquals(start.rejection.code, "action_superseded");
+                        assertEquals(await listEntries(root), []);
+                    } else {
+                        assert(start.ok, JSON.stringify(start));
+                        assertEquals(start.workflow.nextAction.kind, "implementation");
+                        assertEquals((await listEntries(root)).length, 1);
+                    }
+                }),
+            );
+        },
+    );
+}
 
 test("an older saved run outcome without approval revision proof stays saved for later", async () => {
     await withProject(async (root) => {

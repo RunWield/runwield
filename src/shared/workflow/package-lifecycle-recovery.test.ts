@@ -799,6 +799,68 @@ for (const live of [false, true]) {
     });
 }
 
+for (const boundary of ["sequence-before-acceptance", "sequence-accepted"] as const) {
+    test(`the Plan owner recovers a managed Sequence decision only after acceptance at ${boundary}`, async () => {
+        const fixture = await packageFixture();
+        try {
+            const { parent, child } = await createReplaySequence(fixture.identity);
+            const planId = parent.metadata.planId;
+            const operationId = crypto.randomUUID();
+            const owner = new PreparedProjectStore(fixture.root);
+            const { result } = await owner.execute({ kind: "sequence-snapshot", planId });
+            ok("sequenceDocuments" in result);
+            const documents = result.sequenceDocuments;
+            const decision = {
+                approved: true,
+                approvalAction: "run" as const,
+                documents: documents.map(({ planId, plan }) => ({ planId, plan })),
+            };
+            const interrupted = await driver({
+                identity: fixture.identity,
+                command: "sequence",
+                planId,
+                boundary,
+                retainSequenceReviewAnswer: true,
+                sequenceDecision: {
+                    kind: "sequence-decision",
+                    planId,
+                    operationId,
+                    expectedRevision: documents[0].revision,
+                    documents,
+                    decision,
+                },
+            });
+            equal(interrupted.code, 86, interrupted.output + interrupted.errors);
+            const service = new PreparedProjectStore(fixture.root);
+            const request = {
+                kind: "resume-review-decision" as const,
+                planId,
+                reviewOperationId: operationId,
+                documentRevision: sequenceReviewDocumentRevision(documents),
+                decisionDigest: planReviewAnswerDigest(decision),
+            };
+            deepEqual((await service.execute({ ...request, kind: "lookup-review-decision" })).result, {
+                reviewCommitted: false,
+            });
+            deepEqual((await service.execute({ ...request, decisionDigest: "f".repeat(64) })).result, {
+                reviewCommitted: false,
+            });
+            const resumed = (await service.execute(request)).result;
+            if (boundary === "sequence-before-acceptance") {
+                deepEqual(resumed, { reviewCommitted: false });
+                return;
+            }
+            ok("reviewCommitted" in resumed && resumed.answer?.kind === "sequence");
+            equal(resumed.answer.result.approvalAction, "run");
+            equal(resumed.answer.result.workflowOutcome?.approval?.planId, child.metadata.planId);
+            deepEqual((await new PreparedProjectStore(fixture.root).execute(request)).result, resumed);
+            equal((await fs.readdir(planPackageJournalDirectory(fixture.identity))).length, 0);
+        } finally {
+            await fixture.cleanup();
+        }
+    });
+}
+
 for (const [childProof, historyFirst, replaceFails] of [
     [true, false, false],
     [false, false, false],

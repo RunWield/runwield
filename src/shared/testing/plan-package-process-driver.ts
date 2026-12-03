@@ -51,8 +51,28 @@ const observedRename = (from: fs.PathLike, to: fs.PathLike) => {
         JSON.parse(fs.readFileSync(from, "utf8")).outcome.status === "completed"
     )
         throw Object.assign(new Error("Sequence receipt replace failed"), { code: "EIO" });
+    if (
+        request.boundary === "dispatched-before-review-settlement" &&
+        String(to).endsWith(".json") &&
+        JSON.parse(fs.readFileSync(from, "utf8")).lastPlanReview?.handledOperationId ===
+            request.acceptedIndividualReview?.submission.operationId
+    )
+        exit("dispatched-before-review-settlement");
     originalRename(from, to);
     const path = String(to);
+    if (request.acceptedIndividualReview?.retained) {
+        const planPath = join(request.identity.checkoutRoot, "docs/plans/one.md");
+        const planStarted = () => /^status: "in_progress"$/m.test(fs.readFileSync(planPath, "utf8"));
+        if (path === planPath && planStarted()) exit("retained-execution-document-written");
+        if (
+            request.boundary === "execution-prepared-before-handoff" &&
+            path.includes("/operations/") &&
+            path.endsWith(".json") &&
+            JSON.parse(fs.readFileSync(path, "utf8")).outcome?.status === "completed" &&
+            planStarted()
+        )
+            exit("execution-prepared-before-handoff");
+    }
     if (path.includes("/plans/") && path.endsWith("/context.md")) exit("reviewed-context");
     if (
         (request.command === "review-race" || request.command === "sequence-race") &&
@@ -370,23 +390,25 @@ try {
         setInterval(() => {}, 1000);
         await new Promise(() => {});
     } else {
-        const current = [
-            "create",
-            "race-execution",
-            "list",
-            "workflow-location",
-            "activated-workflow-location",
-            "workflow-admission",
-            "saved-workflow-admission",
-            "inspect-pending-import",
-            "import",
-            "history",
-        ].includes(request.command)
-            ? null
-            : await store.readPlanPackage(
-                  request.identity,
-                  request.command === "read" && request.name ? { name: request.name } : { planId },
-              );
+        const current =
+            request.acceptedIndividualReview?.retained ||
+            [
+                "create",
+                "race-execution",
+                "list",
+                "workflow-location",
+                "activated-workflow-location",
+                "workflow-admission",
+                "saved-workflow-admission",
+                "inspect-pending-import",
+                "import",
+                "history",
+            ].includes(request.command)
+                ? null
+                : await store.readPlanPackage(
+                      request.identity,
+                      request.command === "read" && request.name ? { name: request.name } : { planId },
+                  );
         console.log("ready");
         if (
             !racingExecution &&
@@ -398,6 +420,66 @@ try {
             await waitForBarrier();
         let result;
         switch (request.command) {
+            case "accept-individual-review":
+            case "finish-individual-readiness":
+            case "recover-accepted-review-execution": {
+                const input = request.acceptedIndividualReview;
+                if (!input) throw new Error("Missing the accepted individual review.");
+                const { acceptPlanReview, recoverAcceptedPlanReview, restorePlanReviewVersion } =
+                    await import("../../plan-store/lifecycle-review.ts");
+                const cwd = request.identity.checkoutRoot;
+                const name = current?.kind === "loaded" ? current.metadata.name : "one";
+                const run = async () => {
+                    if (request.command === "accept-individual-review") {
+                        const displayed = restorePlanReviewVersion(input.version, input.sessionId);
+                        if (!displayed) throw new Error("Missing the displayed individual review.");
+                        const accepted = await acceptPlanReview(cwd, displayed, input.decision, input.submission);
+                        if (!accepted.approved) throw new Error(accepted.feedback);
+                        exit("accepted-before-ack");
+                        return accepted;
+                    }
+                    if (request.command === "recover-accepted-review-execution") {
+                        const { createInteractiveSessionRuntime } = await import("@runwield/session-runtime/services");
+                        const { registerFauxProvider } = await import("@earendil-works/pi-ai/compat");
+                        const { fauxAssistantMessage, fauxText } = await import("@earendil-works/pi-ai");
+                        const provider = registerFauxProvider({
+                            api: "runtime-command-faux",
+                            provider: "runtime-command-fixture",
+                            models: [
+                                {
+                                    id: "fixture-model",
+                                    name: "Runtime Command Fixture Model",
+                                    input: ["text", "image"],
+                                },
+                            ],
+                        });
+                        provider.setResponses([
+                            () => fauxAssistantMessage(fauxText("Child dispatched implementation.")),
+                        ]);
+                        const runtime = createInteractiveSessionRuntime();
+                        try {
+                            const resumed = await runtime.resumeSession({ cwd, sessionId: input.sessionId });
+                            if (!resumed) throw new Error("Missing Session for the accepted review.");
+                            return await runtime.recoverAcceptedPlanReview(resumed.sessionId);
+                        } finally {
+                            await runtime.closeAllSessionsWhenIdle();
+                            provider.unregister();
+                        }
+                    }
+                    const accepted = await recoverAcceptedPlanReview(cwd, input.submission, name);
+                    if (!accepted) throw new Error("Missing the accepted individual approval.");
+                    const { finishAcceptedIndividualPlanReadiness } = await import("../../plan-store/index.ts");
+                    return await finishAcceptedIndividualPlanReadiness(
+                        cwd,
+                        name,
+                        accepted,
+                        input.submission.operationId,
+                    );
+                };
+                const { withRetainedPlanFixture } = await import("./retained-plan-fixture.ts");
+                result = input.retained ? await withRetainedPlanFixture(cwd, run) : await run();
+                break;
+            }
             case "review":
             case "sequence-race":
             case "review-race":

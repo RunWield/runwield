@@ -420,7 +420,7 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
         },
         getLastPlanReview(runwieldSessionId, projectId) {
             const found = manifests.resolve(runwieldSessionId, projectId);
-            return found?.manifest.lastPlanReview ? { ...found.manifest.lastPlanReview } : null;
+            return found?.manifest.lastPlanReview ? structuredClone(found.manifest.lastPlanReview) : null;
         },
         getCurrentSessionSegment(runwieldSessionId) {
             const found = manifests.resolve(runwieldSessionId);

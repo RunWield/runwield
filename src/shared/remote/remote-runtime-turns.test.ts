@@ -2,13 +2,17 @@ import { test } from "node:test";
 import { readFile as fsReadFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { Buffer } from "node:buffer";
+import { saveImageAttachment, savePlanReviewImages } from "../session/image-attachments.ts";
+import { sessionDigest } from "./session-protocol.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { type SessionEntry } from "@earendil-works/pi-coding-agent";
 import {
     assertRemoteStorageAbsent,
     assertSmallControlBodies,
     latch,
+    largeReviewPng,
     within,
     withRemoteRuntimeFixture,
 } from "./remote-runtime-test-fixture.ts";
@@ -221,6 +225,134 @@ test("fresh remote runtime reads a laptop attachment through attachment-read aft
         assertEquals(result.base64, "AQIDBA==");
         assertEquals(result.ref, ref);
         assert(f.saves.some((entry) => entry.kind === "attachment-read" && entry.contents === ref));
+        assertSmallControlBodies(f);
+        await assertRemoteStorageAbsent(f);
+    });
+});
+
+test("a managed remote successor reads a 17 MiB review image from its original Session segment", async () => {
+    await withRemoteRuntimeFixture(async (f) => {
+        f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Remote turn finished.")));
+        const child = await f.start();
+        await child.read();
+        await child.send({ kind: "turn", text: "Open the saved Session for a review." });
+        const first = await child.read();
+        assertEquals(first.ok, true, first.error);
+        assert(first.savedId);
+        const runwieldSessionId = first.savedId;
+        const original = f.store.getCurrentSessionSegment(runwieldSessionId);
+        assert(original);
+        const proof = f.store.acquireSessionActivation({
+            runwieldSessionId,
+            projectId: original.projectId,
+            ownerInstanceId: "workspace-review-owner",
+            ownerProcessKind: "workspace",
+            expectedCurrentSegmentId: original.segmentId,
+            expectedGeneration: f.store.inspectSessionActivation(runwieldSessionId).generation?.generation,
+        });
+        const review = { planId: "image-review-plan", planName: "image-review", planningAgentName: "planner" };
+        f.store.recordLastPlanReview(proof, review);
+        const smallPng = Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "base64",
+        );
+        const bytes = largeReviewPng();
+        const approvalImages = savePlanReviewImages(
+            [
+                {
+                    name: "review evidence.png",
+                    base64: bytes.toString("base64"),
+                    mimeType: "image/png",
+                },
+            ],
+            original,
+        );
+        assert(approvalImages);
+        const unrelated = saveImageAttachment(
+            { base64: smallPng.toString("base64"), mimeType: "image/png" },
+            join(dirname(original.transcriptPath), `${original.piSessionId}_images`),
+        );
+        assert(unrelated.ref);
+        f.store.recordLastPlanReview(proof, {
+            ...review,
+            submission: {
+                planId: review.planId,
+                operationId: crypto.randomUUID(),
+                documentRevision: "a".repeat(64),
+                decisionDigest: "b".repeat(64),
+            },
+            approvalImages,
+        });
+        f.store.releaseUnchangedActivation(proof);
+
+        await child.send({ kind: "rollover", segmentKind: "execution" });
+        const rolled = await child.read();
+        assertEquals(rolled.ok, true, rolled.error);
+        const successor = f.store.getCurrentSessionSegment(runwieldSessionId);
+        assert(successor && successor.segmentId !== original.segmentId);
+        await child.send({ kind: "turn", text: "Settle the successor segment." });
+        const continued = await child.read();
+        assertEquals(continued.ok, true, continued.error);
+
+        const fresh = await f.start();
+        await fresh.read();
+        await fresh.send({ kind: "image-read", sessionId: runwieldSessionId, planReviewImages: approvalImages });
+        const read = await fresh.read();
+        assertEquals(read.kind, "image-read", JSON.stringify(read));
+        assertEquals(read.reviewImages, [
+            {
+                name: "review evidence.png",
+                mimeType: "image/png",
+                digest: sessionDigest(bytes),
+                byteLength: bytes.length,
+            },
+        ]);
+        const request = f.saves.findLast(({ kind }) => kind === "plan-review-attachment-read");
+        assert(request);
+        assertEquals(JSON.parse(request.contents), {
+            segmentId: original.segmentId,
+            ref: approvalImages.attachments[0].ref,
+        });
+
+        await fresh.send({
+            kind: "image-read",
+            sessionId: runwieldSessionId,
+            planReviewImages: approvalImages,
+            reviewImageTurn: "run",
+        });
+        const turn = await fresh.read();
+        assertEquals(turn.kind, "image-read", JSON.stringify(turn));
+        assertEquals(turn.providerImageDigest, sessionDigest(bytes), JSON.stringify(turn));
+        assertEquals(turn.savedImageDigest, sessionDigest(bytes));
+        const append = f.saves.findLast(({ kind }) => kind === "plan-review-append");
+        assert(append);
+        assert(append.contents.length < 4096);
+        assertEquals(
+            f.saves.some(({ kind }) => kind === "plan-review-image-part"),
+            false,
+        );
+        const persisted = await fsReadFile(successor.transcriptPath, "utf8");
+        assert(persisted.includes(bytes.toString("base64")));
+        await fresh.send({ kind: "image-read", sessionId: runwieldSessionId, reviewImageTurn: "reload" });
+        const reloaded = await fresh.read();
+        assertEquals(reloaded.kind, "image-read", JSON.stringify(reloaded));
+        assertEquals(reloaded.savedImageDigest, sessionDigest(bytes));
+
+        const unapproved = {
+            ...approvalImages,
+            attachments: [
+                {
+                    ref: unrelated.ref,
+                    name: "unrelated",
+                    mimeType: "image/png",
+                    digest: sessionDigest(smallPng),
+                },
+            ],
+        };
+        await fresh.send({ kind: "image-read", sessionId: runwieldSessionId, planReviewImages: unapproved });
+        const rejected = await fresh.read();
+        assertEquals(rejected.ok, false, JSON.stringify(rejected));
+        assertStringIncludes(rejected.error || "", "refused (409)");
         assertSmallControlBodies(f);
         await assertRemoteStorageAbsent(f);
     });

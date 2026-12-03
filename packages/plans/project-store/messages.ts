@@ -22,6 +22,7 @@ import type {
     PlanHumanReviewMetadata,
     PlanWorktreeExpectation,
     PlanReviewPresentation,
+    ReviewAnswerReference,
     SequenceChildInput,
     SequenceReviewDecision,
     SharedPlanReviewDecision,
@@ -29,6 +30,7 @@ import type {
 } from "../lifecycle.ts";
 import type { SequenceReviewDocument } from "../live-review.ts";
 import type {
+    AcceptedReviewAnswer,
     OperationOutcome,
     SavedChildFeaturePlan,
     SequenceReviewResult,
@@ -547,6 +549,11 @@ export interface ProjectStoreReviewDecisionLookup {
     documentRevision: string;
     decisionDigest: string;
 }
+/** Resume receipt settlement for the exact accepted answer on its original owner. */
+export interface ProjectStoreReviewDecisionResume extends Omit<ProjectStoreReviewDecisionLookup, "kind"> {
+    kind: "resume-review-decision";
+}
+
 export interface ProjectStoreRecordCreate {
     kind: "create-project-work-record";
     operationId: string;
@@ -690,6 +697,7 @@ export type ProjectStoreCommand =
     | ProjectStoreReviewCapture
     | ProjectStoreReviewDecision
     | ProjectStoreReviewDecisionLookup
+    | ProjectStoreReviewDecisionResume
     | ProjectStoreReviewSourceCheck
     | ProjectStoreRecordCreate
     | ProjectStoreRecordCatalog
@@ -768,7 +776,7 @@ export interface ProjectStoreReply {
         | ProjectStorePlanResource
         | ProjectStoreReviewPresentation
         | ProjectStoreReviewInput
-        | { reviewCommitted: boolean }
+        | { reviewCommitted: boolean; answer?: AcceptedReviewAnswer & { reference: ReviewAnswerReference } }
         | { reviewSourceMatches: boolean }
         | ProjectStoreRecordCreated
         | ProjectStoreRecordResources

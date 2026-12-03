@@ -423,6 +423,10 @@ export class SessionRuntime implements SessionRuntimeContract {
     adoptManagedSession(...args: Parameters<RuntimeLifecycle["adoptManagedSession"]>) {
         return this.#lifecycle.adoptManagedSession(...args);
     }
+
+    recoverAcceptedPlanReview(sessionId: string) {
+        return this.#workflows.recoverAcceptedPlanReview(sessionId);
+    }
     /** Submit user input and return its outcome and any replacement Session. */
     promptUserTurn(...args: Parameters<RuntimeTurns["promptUserTurn"]>) {
         this.#ownPlanReviewRuntime(args[0]);
@@ -459,6 +463,10 @@ export class SessionRuntime implements SessionRuntimeContract {
     /** Deliver a response to a pending chat interaction. */
     answerInteraction(...args: Parameters<RuntimeLifecycleLoading["answerInteraction"]>) {
         return this.#loading.answerInteraction(...args);
+    }
+    /** Record a final Plan review submission during the active managed interaction. */
+    recordPlanReviewSubmission(...args: Parameters<RuntimeLifecycleLoading["recordPlanReviewSubmission"]>) {
+        return this.#loading.recordPlanReviewSubmission(...args);
     }
     /** Present a typed request and wait for an answer or cancellation. */
     requestInteraction(...args: Parameters<RuntimeLifecycleLoading["requestInteraction"]>) {

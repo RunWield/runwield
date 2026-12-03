@@ -20,6 +20,11 @@ import {
     prepareSequenceReviewVersion,
 } from "../plan-store/index.ts";
 import { applySequencePlanReviewForWorkflow } from "../plan-store/project-lifecycle.ts";
+import { recoverAcceptedPlanReview } from "../plan-store/index.ts";
+import {
+    finishAcceptedIndividualPlanReadiness,
+    readCommittedPlanReviewReference,
+} from "../shared/workflow/accepted-plan-review.ts";
 /**
  * @module plan-written
  * Custom tool for planning agents to declare a plan and
@@ -360,6 +365,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                     details: ToolResultDetails,
                     images: ReviewImage[] = [],
                     approval?: PlanWrittenEventPayload["approval"],
+                    decompositionApproval?: PlanWrittenEventPayload["decompositionApproval"],
                 ) => {
                     if (!details.outcome) return;
                     if (details.outcome === "repair_required") return;
@@ -379,6 +385,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                                 | "no_call",
                             planName: eventPlanName,
                             ...(approval && { approval }),
+                            ...(decompositionApproval && { decompositionApproval }),
                             triageMeta: details.triageMeta,
                             feedback: details.feedback,
                             images,
@@ -684,18 +691,22 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 reviewUrl = "";
                 updateToolBlock("Plan review decision received.");
                 const reviewMeta = parsePlanReviewMeta(reviewResponse._meta);
+                const submission = readCommittedPlanReviewReference(reviewResponse._meta);
+                const committed = submission && (await recoverAcceptedPlanReview(reviewCwd, submission, planName));
+                if (submission && !committed) throw new Error("The accepted Plan review is unavailable.");
                 if (
                     displayedVersion &&
-                    reviewMeta.sequenceDecision &&
+                    (reviewMeta.sequenceDecision || (committed && sequenceDocuments)) &&
                     reviewResponse.outcome !== RuntimeInteractionOutcomes.CANCELED
                 ) {
-                    const decision = reviewMeta.sequenceDecision;
-                    const accepted = await applySequencePlanReviewForWorkflow(
-                        reviewCwd,
-                        displayedVersion,
-                        decision,
-                        reviewMeta.documentRevision,
-                    );
+                    const accepted =
+                        committed ??
+                        (await applySequencePlanReviewForWorkflow(
+                            reviewCwd,
+                            displayedVersion,
+                            reviewMeta.sequenceDecision!,
+                            reviewMeta.documentRevision,
+                        ));
                     if (accepted.cancellationReason) {
                         return textResult(accepted.feedback || "Refresh the Sequence review.", {
                             outcome: "repair_required",
@@ -731,7 +742,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                                 ? "conversation"
                                 : "feedback",
                         planName: handoffPlanName,
-                        ...(approval && { approval }),
+                        ...(approval && { approval: { ...approval, reviewOperationId: submission?.operationId } }),
                         feedback: accepted.feedback,
                         ...(!saved &&
                             sequence && {
@@ -780,11 +791,13 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                     conversationTurn: reviewMeta.conversationTurn === true,
                     approved: reviewMeta.approved === true,
                     feedback: reviewMeta.feedback,
-                    images: reviewMeta.images,
+                    // The receiving Workflow writer loads accepted approval images from the Session submission.
+                    images: submission ? undefined : reviewMeta.images,
                     approvalAction: reviewMeta.approvalAction,
                     planAttrs: reviewMeta.planAttrs,
                     revision: typeof reviewMeta.revision === "string" ? reviewMeta.revision : undefined,
                     cancellationReason: reviewMeta.cancellationReason,
+                    ...committed,
                 };
 
                 if (reviewMeta.remoteReview === true) {
@@ -927,6 +940,22 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 };
 
                 const applyReadiness = async (event: "readiness_passed" | "epic_readiness_passed") => {
+                    if (submission && committed) {
+                        const prepared = await finishAcceptedIndividualPlanReadiness(
+                            reviewCwd,
+                            planName,
+                            committed,
+                            submission.operationId,
+                        );
+                        if (!prepared) throw new Error(SAVED_APPROVAL_CHANGED);
+                        const { revision } = prepared.evidence;
+                        return {
+                            planId: committed.planId!,
+                            revision,
+                            reviewOperationId: submission.operationId,
+                            controllerEvidence: prepared.controllerEvidence,
+                        };
+                    }
                     const observed = await observeCheckoutPlan(reviewCwd, {
                         planName,
                         attrs: { status: "approved", planId: reviewedPlanId },
@@ -937,7 +966,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
 
                 if (approvedMeta.classification === "PROJECT") {
                     const projectMeta = { ...approvedMeta };
-                    await applyReadiness("epic_readiness_passed");
+                    const ready = await applyReadiness("epic_readiness_passed");
                     await recordWorkflowMetricFn({
                         category: "planning",
                         event: "readiness_outcome",
@@ -1014,7 +1043,11 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                         triageMeta: projectMeta,
                         ...reviewContextDetails(reviewResult),
                     };
-                    publishAcceptedPlanOutcome(details, reviewResult.images);
+                    publishAcceptedPlanOutcome(details, reviewResult.images, undefined, {
+                        planId: ready.planId,
+                        revision: ready.revision,
+                        ...(submission && { review: { submission, planningAgentName: agentName } }),
+                    });
                     return textResult(
                         appendPlanAssociationFailure(
                             `PROJECT Epic "${planName}" approved for Slicer decomposition. ${slicerFeedbackSuffix}`,

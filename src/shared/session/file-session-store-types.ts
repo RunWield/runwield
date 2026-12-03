@@ -1,3 +1,5 @@
+import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+
 /**
  * @module shared/session/file-session-store-types
  * Domain contracts for file-authoritative Session storage.
@@ -56,11 +58,27 @@ export interface SessionArtifactReference {
     sourceSegmentId: string | null;
 }
 
+export interface PlanReviewImageReference {
+    ref: string;
+    name: string;
+    mimeType: string;
+    digest: string;
+}
+
+export interface PlanReviewImages {
+    segmentId: string;
+    attachments: PlanReviewImageReference[];
+}
+
 export interface LastPlanReviewReference {
     planId: string;
     planName: string;
     planningAgentName: string;
     requestedAt: string;
+    submission?: ReviewAnswerReference;
+    approvalImages?: PlanReviewImages;
+    handledOperationId?: string;
+    workspaceSubmission?: boolean;
 }
 
 export type ManifestPlanAssociation = import("./plan-association.ts").ManifestPlanAssociation;
@@ -509,7 +527,16 @@ export interface FileSessionStore {
     stagePlanAssociation(proof: FileActivationProof, entry: PlanAssociation): ManifestPlanAssociation;
     recordLastPlanReview(
         proof: FileActivationProof,
-        review: Pick<LastPlanReviewReference, "planId" | "planName" | "planningAgentName">,
+        review: Pick<
+            LastPlanReviewReference,
+            | "planId"
+            | "planName"
+            | "planningAgentName"
+            | "submission"
+            | "handledOperationId"
+            | "workspaceSubmission"
+            | "approvalImages"
+        >,
     ): LastPlanReviewReference;
     publishGenerationAndRelease(
         proof: FileActivationProof,

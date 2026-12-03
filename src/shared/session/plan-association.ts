@@ -16,6 +16,8 @@ export interface PlanAssociation {
     segmentId: string;
     segmentKind: SessionTranscriptSegment["kind"];
     recordedAt: string;
+    reviewOperationId?: string;
+    reviewAttemptId?: string;
 }
 
 /** Keep committed associations while overlaying live evidence, without growing on every update. */
@@ -55,6 +57,8 @@ export function normalizePlanAssociation(value: unknown): PlanAssociation | null
     const purpose = normalizePurpose(data.purpose);
     const segmentId = normalizeString(data.segmentId);
     const recordedAt = normalizeString(data.recordedAt);
+    const reviewOperationId = normalizeString(data.reviewOperationId);
+    const reviewAttemptId = normalizeString(data.reviewAttemptId);
     if (!planId || !purpose || !segmentId) return null;
     return {
         planId,
@@ -63,6 +67,11 @@ export function normalizePlanAssociation(value: unknown): PlanAssociation | null
         segmentId,
         segmentKind: normalizeSegmentKind(data.segmentKind),
         recordedAt: recordedAt || new Date(0).toISOString(),
+        ...(purpose === "execution" &&
+            /^[a-f0-9-]{36}$/.test(reviewOperationId) && {
+                reviewOperationId,
+                ...(reviewAttemptId && { reviewAttemptId }),
+            }),
     };
 }
 

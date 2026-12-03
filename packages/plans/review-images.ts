@@ -10,7 +10,7 @@ export interface LoadedReviewImage {
     name: string;
 }
 
-const MAX_REVIEW_IMAGE_BYTES = 20 * 1024 * 1024;
+export const MAX_REVIEW_IMAGE_BYTES = 20 * 1024 * 1024;
 
 /**
  * Read image attachments while the review decision and its temp files are

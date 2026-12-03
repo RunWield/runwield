@@ -18,6 +18,9 @@ import {
 } from "../../plan-store/index.ts";
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
+import { hasRecordedRequestDispatch } from "../session/request-dispatch.ts";
+import type { PlanDecompositionApproval } from "@runwield/workflow/events";
+import { SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";
 import { buildSlicerRequest } from "./workflow-prompts.ts";
 import { ensureEpicBranch } from "./epic-branch.ts";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -28,6 +31,7 @@ const slicerFinalize = toolRegistry.get("slicer_finalize_decomposition");
 export interface RunSlicerAgentOptions {
     planName: string;
     triageMeta?: TriageMeta;
+    decompositionApproval?: PlanDecompositionApproval;
     reviewFeedback?: string;
     reviewImages?: Array<{ base64: string; mimeType: string }>;
     hostedSession: HostedSession;
@@ -264,6 +268,7 @@ function createSlicerCustomTools(planName, cwd) {
 export async function runSlicerAgent({
     planName,
     triageMeta,
+    decompositionApproval,
     reviewFeedback,
     reviewImages,
     hostedSession,
@@ -274,11 +279,47 @@ export async function runSlicerAgent({
     const slicerDisplay = agentRegistry.isolated.displayNameFallback(SUBAGENTS.SLICER);
     const previousAgentName = hostedSession.getRootAgentName();
     let boundary = null;
+    const review = decompositionApproval?.review;
+    const reviewOperationId = review?.submission.operationId;
+    const owner = hostedSession.getManagedOperationCapability?.();
+    const markHandledIfDispatched = () => {
+        const manager = hostedSession.getRootSessionManager() ?? sessionManager;
+        if (!review || !manager?.getEntries || !hasRecordedRequestDispatch(manager, review.submission.operationId))
+            return false;
+        owner?.recordLastPlanReview?.({
+            planId: review.submission.planId,
+            planName,
+            planningAgentName: review.planningAgentName,
+            submission: review.submission,
+            handledOperationId: review.submission.operationId,
+        });
+        return true;
+    };
 
+    const latest = review ? owner?.getLastPlanReview?.() : undefined;
+    if (review) {
+        const { submission } = review;
+        if (
+            latest?.submission?.operationId !== submission.operationId ||
+            latest.submission.planId !== submission.planId ||
+            latest.submission.documentRevision !== submission.documentRevision ||
+            latest.submission.decisionDigest !== submission.decisionDigest
+        )
+            return { ok: false, error: SAVED_APPROVAL_CHANGED };
+        if (latest.handledOperationId === submission.operationId) return { ok: true };
+    }
+    if (markHandledIfDispatched()) return { ok: true };
     try {
         const epic = await planDocumentsForCheckout(projectRoot).load(planName);
         if (!epic) throw new Error(`Epic plan not found: ${planName}`);
         if (!isEpicPlan(epic.attrs)) throw new Error(`Plan is not a PROJECT Epic: ${planName}`);
+        if (
+            decompositionApproval &&
+            (epic.attrs.planId !== decompositionApproval.planId ||
+                epic.revision !== decompositionApproval.revision ||
+                epic.attrs.status !== "ready_for_decomposition")
+        )
+            throw new Error(SAVED_APPROVAL_CHANGED);
         const children = (await planDocumentsForCheckout(projectRoot).children(planName))
             .filter((child) => isPlannedChangeClassification(child.attrs.classification))
             .map(summarizeChild);
@@ -300,6 +341,10 @@ export async function runSlicerAgent({
             hostedSession.recordPlanAssociation({ planId, planName, purpose: "planning" });
         }
         const slicerCustomTools = createSlicerCustomTools(planName, projectRoot);
+        if (latest?.approvalImages) {
+            if (!owner?.readPlanReviewImages) throw new Error("Saved Plan review images require their owning Session.");
+            reviewImages = await owner.readPlanReviewImages(latest.approvalImages);
+        }
         await runActiveAgentTurn({
             hostedSession,
             agentName: AGENTS.SLICER,
@@ -308,13 +353,15 @@ export async function runSlicerAgent({
             sessionManager: slicerSessionManager,
             subAgentDefinition: { id: SUBAGENTS.SLICER },
             customTools: slicerCustomTools,
+            taskId: reviewOperationId,
         });
-        return { ok: true };
     } catch (e) {
         console.error("[RunWield] slicer_agent_failed", e);
-        restoreFailedSlicerContextPhase(boundary);
-        if (previousAgentName && hostedSession.getRootAgentName() !== previousAgentName) {
-            await switchActiveAgent(hostedSession, { agentName: previousAgentName });
+        if (!markHandledIfDispatched()) {
+            restoreFailedSlicerContextPhase(boundary);
+            if (previousAgentName && hostedSession.getRootAgentName() !== previousAgentName) {
+                await switchActiveAgent(hostedSession, { agentName: previousAgentName });
+            }
         }
         const error = e instanceof Error ? e.message : String(e);
         emitSystemStatus(hostedSession, `${slicerDisplay} failed: ${error}`, {
@@ -323,6 +370,8 @@ export async function runSlicerAgent({
         });
         return { ok: false, error };
     }
+    markHandledIfDispatched();
+    return { ok: true };
 }
 
 /**

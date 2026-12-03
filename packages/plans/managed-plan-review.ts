@@ -18,10 +18,11 @@ import {
     type ManagedPlanSelection,
 } from "./managed-plan-scope.ts";
 import { withManagedProjectConnection } from "./managed-project-connection.ts";
+import type { ReviewAnswerReference } from "./lifecycle.ts";
 import {
     operationHash,
     projectPlanReviewApproval,
-    type ReviewAnswerReference,
+    type AcceptedReviewAnswer,
     type SharedPlanReviewActionResult,
 } from "./operation-receipts.ts";
 import { ProjectStoreRequestRefusedError, sameProjectStoreBinding } from "./project-store-wire.ts";
@@ -168,28 +169,49 @@ export async function applyManagedReview(
 }
 
 /** Use the current connection's read-only access, including when the host has just reconnected. */
-export async function hasManagedReviewAnswer(
+async function lookupManagedReviewAnswer(
     cwd: string,
     { planId, operationId, documentRevision, decisionDigest }: ReviewAnswerReference,
-): Promise<boolean> {
+    kind: "lookup-review-decision" | "resume-review-decision",
+) {
     return await withManagedProjectConnection(async () => {
         const owner = await managedPlanClient(cwd);
-        if (!owner) return false;
+        if (!owner) return undefined;
         try {
             const { result } = await owner.execute({
-                kind: "lookup-review-decision",
+                kind,
                 planId,
                 reviewOperationId: operationId,
                 documentRevision,
                 decisionDigest,
             });
-            return "reviewCommitted" in result && result.reviewCommitted;
+            return "reviewCommitted" in result ? result : undefined;
         } catch (error) {
             // Older owners reject commands they do not recognize.
-            if (error instanceof ProjectStoreRequestRefusedError && error.status === 400) return false;
+            if (error instanceof ProjectStoreRequestRefusedError && error.status === 400) {
+                if (kind === "resume-review-decision")
+                    throw new Error(
+                        "Update the connected RunWield Plan owner and reconnect to resume submitted approvals.",
+                        { cause: error },
+                    );
+                return undefined;
+            }
             throw error;
         }
     });
+}
+
+/** Confirm acceptance without requesting the workflow outcome. */
+export async function hasManagedReviewAnswer(cwd: string, reference: ReviewAnswerReference): Promise<boolean> {
+    return (await lookupManagedReviewAnswer(cwd, reference, "lookup-review-decision"))?.reviewCommitted === true;
+}
+
+/** Read the owner's original decision and handoff after a Session loses its acknowledgement. */
+export async function readManagedReviewAnswer(
+    cwd: string,
+    reference: ReviewAnswerReference,
+): Promise<AcceptedReviewAnswer | undefined> {
+    return (await lookupManagedReviewAnswer(cwd, reference, "resume-review-decision"))?.answer;
 }
 
 /** Read the Sequence and its members from the managed owner. */

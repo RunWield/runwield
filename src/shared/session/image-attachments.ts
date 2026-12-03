@@ -11,7 +11,7 @@ import { mkdirSync, openSync, writeSync, fsyncSync, closeSync, statSync, fstatSy
  * Helpers for session-scoped image attachments and vision fallback routing.
  */
 
-import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { discoverProviderModel } from "@runwield/pi-ai/models";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
@@ -20,6 +20,14 @@ import { getResolvedVisionFallbackModelSetting } from "../settings.ts";
 import { getRemoteSessionSaveBridge, getRunWieldSessionDir } from "./root-session.ts";
 import { MAX_SESSION_BYTES } from "../remote/session-protocol.ts";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
+import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
+import type {
+    FileSessionStore,
+    PlanReviewImageReference,
+    PlanReviewImages,
+    SessionTranscriptSegment,
+} from "./file-session-store-types.ts";
 
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { TurnImage } from "@runwield/pi-ai/turn";
@@ -120,18 +128,92 @@ export function saveImageAttachment(image: ImageAttachment, directory: string): 
     return { ...image, ref: `attachment:${uuid}`, path };
 }
 
+interface PlanReviewImage extends ImageAttachment {
+    name: string;
+}
+
+function reviewImageDigest(base64: string) {
+    return createHash("sha256").update(base64, "base64").digest("hex");
+}
+
+function reviewImageDirectory(segment: SessionTranscriptSegment) {
+    if (!segment.piSessionId || basename(segment.piSessionId) !== segment.piSessionId)
+        throw new Error("Plan review attachment Session is unavailable.");
+    return join(dirname(segment.transcriptPath), `${segment.piSessionId}_images`);
+}
+
+/** Keep the submitted bytes in the original Session segment before accepting approval. */
+export function savePlanReviewImages(
+    images: PlanReviewImage[],
+    segment: SessionTranscriptSegment,
+): PlanReviewImages | undefined {
+    if (!images.length) return undefined;
+    const directory = reviewImageDirectory(segment);
+    const attachments = images.map((image) => {
+        const saved = saveImageAttachment(image, directory);
+        return { ref: saved.ref!, name: image.name, mimeType: image.mimeType, digest: reviewImageDigest(image.base64) };
+    });
+    return { segmentId: segment.segmentId, attachments };
+}
+
+function checkedPlanReviewImage(image: ImageAttachment, reference: PlanReviewImageReference): PlanReviewImage {
+    if (image.mimeType !== reference.mimeType || reviewImageDigest(image.base64) !== reference.digest)
+        throw new Error("A saved Plan review attachment changed.");
+    return { base64: image.base64, mimeType: image.mimeType, name: reference.name };
+}
+
+export function readPlanReviewSegmentImages(source: PlanReviewImages, segment: SessionTranscriptSegment) {
+    if (source.segmentId !== segment.segmentId) throw new Error("Plan review attachment Session is unavailable.");
+    const directory = reviewImageDirectory(segment);
+    return source.attachments.map((reference) =>
+        checkedPlanReviewImage(readSessionImageAttachment(reference.ref, directory, MAX_REVIEW_IMAGE_BYTES), reference),
+    );
+}
+
+interface PlanReviewImageContext {
+    runwieldSessionId: string;
+    store?: Pick<FileSessionStore, "listSessionTranscriptSegments"> | null;
+    manager?: SessionManager;
+}
+
+/** Verify the original Session's attachment bytes before handing an approval to Workflow. */
+export function readPlanReviewImages(
+    source: PlanReviewImages | undefined,
+    { runwieldSessionId, store, manager }: PlanReviewImageContext,
+): PlanReviewImage[] {
+    if (!source) return [];
+    const segment = store
+        ?.listSessionTranscriptSegments(runwieldSessionId)
+        .find(({ segmentId }) => segmentId === source.segmentId);
+    if (segment) return readPlanReviewSegmentImages(source, segment);
+    const bridge = getRemoteSessionSaveBridge(manager);
+    if (!bridge) throw new Error("The original Plan review attachment segment is missing.");
+    try {
+        return source.attachments.map((reference) => {
+            const image = bridge.readPlanReviewAttachment({ segmentId: source.segmentId, ref: reference.ref });
+            return checkedPlanReviewImage(image, reference);
+        });
+    } catch (error) {
+        return bridge.fail(error instanceof Error ? error : new Error(String(error)));
+    }
+}
+
 function parseAttachmentRef(imageRef: string): string | null {
     const match = /^attachment:([0-9a-fA-F-]{32,36})$/.exec(imageRef.trim());
     return match ? match[1] : null;
 }
 
 /** Read laptop-owned attachment bytes without exposing a laptop path to a remote caller. */
-export function readSessionImageAttachment(imageRef: string, directory: string): ImageAttachment {
+export function readSessionImageAttachment(
+    imageRef: string,
+    directory: string,
+    maxBytes = MAX_SESSION_BYTES,
+): ImageAttachment {
     const ref = String(imageRef || "").trim();
     const uuid = parseAttachmentRef(ref);
     if (!uuid) throw new Error(`Invalid image attachment reference: ${ref}`);
     const resolved = resolveAttachmentPath(ref, uuid, directory);
-    return { ...readImageFile(resolved.path, resolved.mimeType), ref };
+    return { ...readImageFile(resolved.path, resolved.mimeType, maxBytes), ref };
 }
 
 function resolveAttachmentPath(ref: string, uuid: string, directory: string): ResolvedImageReference {
@@ -149,11 +231,11 @@ function resolveAttachmentPath(ref: string, uuid: string, directory: string): Re
 }
 
 /** Bound file reads even if a file grows after it is opened. The wire carries base64, not paths. */
-function readImageFile(path: string, mimeType: string): ImageAttachment {
+function readImageFile(path: string, mimeType: string, maxBytes = MAX_SESSION_BYTES): ImageAttachment {
     const file = openSync(path, "r");
     try {
         const size = fstatSync(file).size;
-        if (size > MAX_SESSION_BYTES) throw new Error("Session image exceeds the read limit");
+        if (size > maxBytes) throw new Error("Session image exceeds the read limit");
         const bytes = new Uint8Array(size + 1);
         let length = 0;
         while (length < bytes.length) {

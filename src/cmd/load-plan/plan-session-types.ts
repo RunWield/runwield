@@ -41,6 +41,7 @@ export interface PlanReviewOutcome {
     reused?: boolean;
     message?: string;
     sequenceDecision?: SequenceReviewDecision;
+    committedPlanReview?: import("@runwield/plans/lifecycle").ReviewAnswerReference;
 }
 
 /** The metadata a review is opened with. */

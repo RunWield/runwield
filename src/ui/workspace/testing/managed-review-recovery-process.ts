@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createSocketServer } from "node:net";
+import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import type { RuntimeInteractionLifecycleEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { getHomeDir } from "../../../constants.ts";
@@ -32,6 +33,7 @@ interface SessionAnswer {
     action: string;
     interactionId: string;
     response: RuntimeInteractionResponse;
+    submission?: ReviewAnswerReference;
 }
 
 async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
@@ -41,6 +43,7 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
     const reference = { projectId, runwieldSessionId, operationId, interactionId };
     const legacy = scenario === "legacy bookkeeping" || scenario === "legacy meaningful";
     const sequence = scenario === "committed sequence" || scenario === "uncommitted sequence";
+    const canRecordPlanReviewSubmission = scenario !== "uncommitted sequence";
     const origin = "http://127.0.0.1:8787";
     const store = openOwnerCoordinationStore({ dbPath, sessionBaseDir });
     // Native Workspace stores open before activating the managed execution process.
@@ -79,6 +82,8 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
             delete version.source.review.packageInput.reviewWorkflowRevision;
         }
         const { planId } = planReview;
+        const initialReview = { planId, planName, planningAgentName: "planner" };
+        if (canRecordPlanReviewSubmission) store.recordLastPlanReview(activation, initialReview);
         const key = createHash("sha256")
             .update(`${getHomeDir()}:${runwieldSessionId}:${operationId}`)
             .digest("hex")
@@ -98,7 +103,7 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
             },
         };
         let sessionFailure: Error | undefined;
-        // The external Session exposes its live socket and can stop between receiving and committing a Sequence answer.
+        // Simulate current and older Session peers so the owner can lose a reply or reconnect mid-review.
         const http = createHttpServer(async (request, response) => {
             try {
                 if (request.url === "/attention") {
@@ -111,6 +116,7 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
                     response.end(
                         JSON.stringify({
                             operationId,
+                            canRecordPlanReviewSubmission,
                             events,
                             queuedMessages: [],
                             ...(pending?.id === interactionId && { reviewVersion: version }),
@@ -123,22 +129,18 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
                 request.setEncoding("utf8");
                 for await (const chunk of request) body += chunk;
                 const answer: SessionAnswer = JSON.parse(body);
+                assert.equal(answer.interactionId, interactionId);
+                if (answer.action === "record_plan_review_submission") {
+                    assert(canRecordPlanReviewSubmission && answer.submission);
+                    store.recordLastPlanReview(activation, { ...initialReview, submission: answer.submission });
+                    response.end(JSON.stringify({ ok: true }));
+                    return;
+                }
                 deliveries.push(answer);
                 assert.equal(answer.action, "answer");
-                assert.equal(answer.interactionId, interactionId);
                 if (scenario === "committed sequence") {
-                    const decision = answer.response._meta?.sequenceDecision;
-                    assert(decision && typeof decision === "object");
-                    const result = await lifecycle.applyEvent(planId, {
-                        ...decision,
-                        event: "review_approved",
-                        displayedVersion,
-                    });
-                    assert.equal(
-                        result.approved,
-                        true,
-                        result.feedback ?? "The Session could not commit the Sequence approval.",
-                    );
+                    assert(answer.response._meta?.committedPlanReview);
+                    assert.equal((await loadPlan(cwd, planName))?.attrs.status, "ready_for_work");
                 }
                 events.push({
                     type: "interaction_resolved",
@@ -234,7 +236,12 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
                     assert.equal(refreshedResult.status, 202, await refreshedResult.text());
                 } else {
                     assert.equal(initial.status, 202, await initial.text());
-                    assert.deepEqual(receipt()?.resultBody?.planReview, { ...planReview, documentRevision });
+                    assert.deepEqual(receipt()?.resultBody?.planReview, {
+                        ...planReview,
+                        documentRevision,
+                        decisionDigest: store.getLastPlanReview(runwieldSessionId, projectId)?.submission
+                            ?.decisionDigest,
+                    });
                 }
                 assert.equal((await loadPlan(cwd, planName))?.attrs.status, "approved");
                 return;
@@ -243,6 +250,15 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
             if (sessionFailure) throw sessionFailure;
             // Drop the first reply after the handler runs. For individual review the owner reply was also lost.
             const initialBody = await initial.text();
+            if (!canRecordPlanReviewSubmission) {
+                assert.equal(initial.status, 409, initialBody);
+                assert.match(initialBody, /Update the RunWield host.*reconnect and reopen the review/i);
+                assert.equal(receipt(), null);
+                assert.equal(deliveries.length, 0);
+                assert.equal((await loadPlan(cwd, planName))?.attrs.status, "draft");
+                assert.equal((await loadPlan(cwd, `${planName}/child`))?.attrs.status, "draft");
+                return;
+            }
             assert.equal(initial.status, sequence ? 202 : 409, initialBody);
             if (sequence) assert.deepEqual(JSON.parse(initialBody), { status: "accepted" });
             else assert.match(initialBody, /refused \(503\)/i);
@@ -250,6 +266,7 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
             assert.deepEqual(receipt()?.resultBody?.planReview, {
                 ...planReview,
                 documentRevision,
+                decisionDigest: store.getLastPlanReview(runwieldSessionId, projectId)?.submission?.decisionDigest,
                 ...(sequence && { reviewKind: "sequence" }),
             });
             assert.equal(deliveries.length, sequence ? 1 : 0);
@@ -260,37 +277,7 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
             if (scenario === "individual") assert.equal(settledPlans[0]?.body, "# Accepted review\n");
             for (const plan of settledPlans) {
                 assert(plan);
-                assert.equal(plan.attrs.status === "draft", scenario === "uncommitted sequence");
-            }
-
-            if (scenario === "uncommitted sequence") {
-                // The runtime received this answer and is still handling it.
-                const replay = await post(app, requestId);
-                assert.equal(replay.status, 202, await replay.clone().text());
-                assert.deepEqual(await replay.json(), { status: "accepted" });
-                assert.equal(deliveries.length, 1);
-
-                // A different prompt on the same live operation supersedes the first answer's delivery evidence.
-                const nextInteractionId = randomUUID();
-                pending = { id: nextInteractionId, type: "text", prompt: "Provide more details." };
-                const superseded = await post(app, requestId);
-                assert.equal(superseded.status, 409);
-                assert.match(await superseded.text(), /reopen the review/i);
-                const changedId = randomUUID();
-                const changed = {
-                    ...browserAnswer,
-                    _meta: { ...browserAnswer._meta, feedback: "A change to the superseded answer." },
-                };
-                const changedReply = await post(app, changedId, changed);
-                assert.equal(changedReply.status, 409);
-                assert.match(await changedReply.text(), /reopen the review/i);
-                assert.equal(receipt(changedId, changed), null);
-                const active = app.sessionContinuation.getOperation(operationId);
-                assert.equal(active.operationId, operationId);
-                assert.equal(active.status, "running");
-                assert.equal(active.liveInteraction?.interactionId, nextInteractionId);
-                assert.equal(deliveries.length, 1);
-                assert.deepEqual(await readPlans(), settledPlans);
+                assert.notEqual(plan.attrs.status, "draft");
             }
 
             // End the live Session while the warm Workspace still has its last observed operation.
@@ -336,12 +323,8 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
                 assert.equal(coldApp.sessionContinuation.getOperation(operationId).liveInteraction, undefined);
                 for (const workspace of [coldApp, staleApp]) {
                     const retry = await post(workspace, requestId);
-                    if (scenario === "uncommitted sequence") {
-                        await rejected(retry, /reopen the review/i);
-                    } else {
-                        assert.equal(retry.status, 202, await retry.clone().text());
-                        assert.deepEqual(await retry.json(), { status: "accepted" });
-                    }
+                    assert.equal(retry.status, 202, await retry.clone().text());
+                    assert.deepEqual(await retry.json(), { status: "accepted" });
                 }
                 assert.equal(deliveries.length, sequence ? 1 : 0);
                 assert.deepEqual(await readPlans(), settledPlans);

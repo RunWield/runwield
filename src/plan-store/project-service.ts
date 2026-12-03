@@ -88,12 +88,13 @@ import {
 } from "@runwield/plans/package-storage";
 import { withLocalPlanWorkflow, readLocalHomeStore } from "./access.ts";
 import { packageWorkflowLocks, selectedPackage } from "@runwield/plans/lifecycle-metadata";
+import { recoverOwnerReviewAnswer } from "@runwield/plans/transition-journal";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 import { readPlanDocuments, savePlanProse } from "./documents.ts";
 import { savePlanDefinition } from "./definition.ts";
 import { recordProjectPlanEvent, recordManagedExecutionCheckpoint } from "./events.ts";
 import {
-    hasCommittedManagedReviewAnswer,
+    readCommittedReviewAnswer,
     individualReviewDocumentRevision,
     inspectOperationReceipt,
     planReviewAnswerDigest,
@@ -299,19 +300,22 @@ export class PreparedProjectStore {
             });
             return { binding: this.binding, result: { reviewSourceMatches } };
         }
-        if (command.kind === "lookup-review-decision") {
+        if (command.kind === "lookup-review-decision" || command.kind === "resume-review-decision") {
             const { planId, reviewOperationId, documentRevision, decisionDigest } = command;
-            const reviewCommitted = await withPlanPackageCatalogRead(owner, () =>
-                Promise.resolve(
-                    hasCommittedManagedReviewAnswer(directory, this.binding, {
-                        planId,
-                        operationId: reviewOperationId,
-                        documentRevision,
-                        decisionDigest,
-                    }),
-                ),
-            );
-            return { binding: this.binding, result: { reviewCommitted } };
+            const reference = { planId, operationId: reviewOperationId, documentRevision, decisionDigest };
+            const resume = command.kind === "resume-review-decision";
+            const answer = resume
+                ? await recoverOwnerReviewAnswer(owner, this.binding, reference)
+                : await withPlanPackageCatalogRead(owner, () =>
+                      Promise.resolve(readCommittedReviewAnswer(directory, this.binding, reference)),
+                  );
+            return {
+                binding: this.binding,
+                result: {
+                    reviewCommitted: answer !== undefined,
+                    ...(resume && answer && { answer: { ...answer, reference } }),
+                },
+            };
         }
         const result = await readLocalHomeStore(
             this.cwd,

@@ -9,6 +9,8 @@ import {
     inspectProjectRuntimeReadAccess,
     resolveProjectRuntimeLayout,
 } from "@runwield/project-runtime/layout";
+import type { ReviewAnswerReference } from "./lifecycle.ts";
+import type { ProjectStoreBinding } from "./project-store-wire.ts";
 import { plans } from "./index.ts";
 import { SharedPlanLockError } from "./collaboration-lock.ts";
 import { getRecordedPlanWriteRevision } from "./checkout-markdown.ts";
@@ -19,6 +21,8 @@ import type { LoadedPlan } from "./project-plan-catalog.ts";
 import { inspectLocalHomeStore } from "./local-plan-owner.ts";
 import {
     captureBatchOperation,
+    pendingReviewAnswerIntent,
+    readCommittedReviewAnswer,
     planOperationReceiptDirectory,
     settleSequenceOperationResult,
     verifyRetainedSequenceOperationResult,
@@ -29,6 +33,7 @@ import {
     readPlanPackageInput,
     updatePlanPackageMetadata,
     withPlanPackageCatalogDiscovery,
+    withPlanPackageCatalogRead,
     type PackageAttemptReference,
     type PlanPackageMetadata,
 } from "./package-storage.ts";
@@ -500,6 +505,27 @@ function acceptedPackageSequenceProof(record: TransitionJournalRecord) {
         /^[a-f0-9]{64}$/.test(parent.afterRevision)
     )
         return { operationId: accepted.toolCallId, revision: parent.afterRevision };
+}
+
+/** Resume a recorded answer after its host lost the acknowledgement, preserving the original committed outcome. */
+export async function recoverOwnerReviewAnswer(
+    owner: ProjectStoreIdentity,
+    binding: ProjectStoreBinding,
+    reference: ReviewAnswerReference,
+) {
+    const directory = planOperationReceiptDirectory(owner);
+    const inspect = () => readCommittedReviewAnswer(directory, binding, reference);
+    const observation = await withPlanPackageCatalogRead(owner, () => {
+        const answer = inspect();
+        return Promise.resolve({
+            answer,
+            pending: answer ? undefined : pendingReviewAnswerIntent(directory, binding, reference),
+        });
+    });
+    if (!observation.pending) return observation.answer;
+    // Opening the writer also settles a package transaction interrupted after its durable commit.
+    await recoverAcceptedSequenceReview(owner, observation.pending);
+    return await withPlanPackageCatalogRead(owner, () => Promise.resolve(inspect()));
 }
 
 /** Recover the exact owner's operation from its durable acceptance before reading mutable Plans. */

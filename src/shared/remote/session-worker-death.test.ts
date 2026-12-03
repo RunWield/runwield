@@ -1,10 +1,11 @@
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { test } from "node:test";
-import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
+import { mkdir as fsMkdir, readFile as fsReadFile, symlink, writeFile as fsWriteFile } from "node:fs/promises";
 import { getCwd } from "../../constants.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { assertEquals } from "../../testing/assertions.ts";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { makeControlFixture, within } from "./session-save-test-fixture.ts";
 import process from "node:process";
 
@@ -15,6 +16,11 @@ test("Worker startup death faults at the total deadline without a main-thread ca
     const directory = join(runtimeRoot, "src/shared/remote");
     await fsMkdir(directory, { recursive: true });
     try {
+        await symlink(
+            fileURLToPath(new URL("../../../node_modules", import.meta.url)),
+            join(runtimeRoot, "node_modules"),
+            "junction",
+        );
         await fsWriteFile(
             join(runtimeRoot, "runtime-root.ts"),
             await fsReadFile(new URL("../../../runtime-root.ts", import.meta.url), "utf8"),

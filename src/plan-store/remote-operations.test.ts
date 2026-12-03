@@ -368,6 +368,25 @@ for (const wire of ["current", "legacy", "no worktree", "prepare execution", "le
             );
             const reviewCommitted = wire !== "prepare execution" && wire !== "legacy unsettled";
             deepEqual((await reconnected.execute(lookup)).result, { reviewCommitted });
+            const resumed = (await reconnected.execute({ ...lookup, kind: "resume-review-decision" })).result;
+            deepEqual(
+                resumed,
+                reviewCommitted
+                    ? {
+                          reviewCommitted: true,
+                          answer: {
+                              kind: "individual",
+                              result: first.result.reviewResult,
+                              reference: {
+                                  planId: lookup.planId,
+                                  operationId: lookup.reviewOperationId,
+                                  documentRevision: lookup.documentRevision,
+                                  decisionDigest: lookup.decisionDigest,
+                              },
+                          },
+                      }
+                    : { reviewCommitted: false },
+            );
             deepEqual(await client.execute(command), first);
             deepEqual((await reconnected.execute(lookup)).result, { reviewCommitted });
             if (wire === "current") {
@@ -392,9 +411,12 @@ for (const wire of ["current", "legacy", "no worktree", "prepare execution", "le
                     { documentRevision: hash("different display") },
                     { decisionDigest: planReviewAnswerDigest({ ...command.decision, feedback: "Changed feedback." }) },
                 ]) {
-                    deepEqual((await reconnected.execute({ ...lookup, ...mismatch })).result, {
-                        reviewCommitted: false,
-                    });
+                    deepEqual(
+                        (await reconnected.execute({ ...lookup, ...mismatch, kind: "resume-review-decision" })).result,
+                        {
+                            reviewCommitted: false,
+                        },
+                    );
                 }
                 const directory = planOperationReceiptDirectory(fixture.identity);
                 const receiptPath = join(directory, "operations", `${command.operationId}.json`);
@@ -549,6 +571,18 @@ test("a managed Sequence lookup confirms only a completed decision for the full 
         await client.execute(command);
         const reconnected = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
         deepEqual((await reconnected.execute(lookup)).result, { reviewCommitted: true });
+        const resumed = (await reconnected.execute({ ...lookup, kind: "resume-review-decision" })).result;
+        ok("reviewCommitted" in resumed && resumed.reviewCommitted && resumed.answer?.kind === "sequence");
+        const saved = (
+            await reconnected.execute({
+                kind: "read-sequence-result",
+                planId: parent.planId,
+                operationId: command.operationId,
+            })
+        ).result;
+        ok("sequenceResult" in saved);
+        deepEqual(resumed.answer.result, saved.sequenceResult);
+        equal(resumed.answer.result.workflowOutcome?.outcome, "saved");
         const reviewPath = operationReceiptResultPath(
             planOperationReceiptDirectory(fixture.identity),
             command.operationId,
@@ -558,7 +592,9 @@ test("a managed Sequence lookup confirms only a completed decision for the full 
         const decoded = JSON.parse(savedReview);
         const contradicted = JSON.stringify({ ...decoded, result: { ...decoded.result, approved: false } });
         await writeFile(reviewPath, contradicted);
-        deepEqual((await reconnected.execute(lookup)).result, { reviewCommitted: false });
+        deepEqual((await reconnected.execute({ ...lookup, kind: "resume-review-decision" })).result, {
+            reviewCommitted: false,
+        });
         equal(await readFile(reviewPath, "utf8"), contradicted);
         await writeFile(reviewPath, savedReview);
         deepEqual(

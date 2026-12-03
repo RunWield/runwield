@@ -1107,11 +1107,12 @@ receipts. A failed Work Record keeps the delivery confirmation and offers **Retr
 that backfill regenerates missing or failed records across completed Plans. On narrow screens, identifiers wrap and
 every action stays available.
 
-**Requirement: Recover the acknowledgement of a saved managed Plan review.** When Workspace reconnects after losing the
-acknowledgement for a live individual or Sequence review, repeating the original answer checks the Plan owner's saved
-decision for that Project, Plan, displayed revision, and review operation. Workspace shows acceptance for an exact
-match without applying the decision again or starting another workflow step. Without matching committed evidence,
-Workspace directs the user to reopen review and keeps their draft.
+**Requirement: Recover a submitted Plan review.** Workspace acknowledges the individual or Sequence decision after
+the Plan owner records it. An answer belongs to the original Project, Session, Plan, displayed version, and review
+operation. After reconnecting, Workspace can recover the accepted answer even if the Session died before replying.
+The original Session resumes the workflow from that decision. If the attempt already started, it continues the same
+attempt. Approve for Later leaves the Plan ready for a separate Run action. When the owner cannot verify acceptance,
+Workspace preserves the draft and shows the current review.
 
 **Acceptance scenarios:**
 
