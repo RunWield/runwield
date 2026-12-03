@@ -181,7 +181,7 @@ for (const [domain, formatDirectory, format] of [
     });
 
     test(`${format} participates in the independence checks as a separate package`, async (context) => {
-        const parentName = `@runwield/${domain}`;
+        const parentName = `@sample/${domain}`;
         const { lintRepository } = await makeRepository(context, {
             [`${parent}/package.json`]: JSON.stringify({ name: parentName, exports: "./index.ts" }),
             [`${parent}/index.ts`]: `import "${format}";`,
@@ -340,7 +340,8 @@ test("independent packages cannot reach root src through aliases, public exports
         "helpers/result.ts": 'export type { Result } from "app-alias";',
         "src/app.ts": "export type Result = string;",
         "src/legacy.d.ts": "export {};",
-        "packages/plans/index.ts": 'export type { Result } from "../../src/app.ts";',
+        "packages/workflow/package.json": JSON.stringify({ name: "@runwield/workflow", exports: "./index.ts" }),
+        "packages/workflow/index.ts": 'export type { Result } from "../../src/app.ts";',
     });
     assert.deepEqual(lintRepository(), [
         {
@@ -357,7 +358,16 @@ test("independent packages cannot reach root src through aliases, public exports
     ]);
 });
 
-for (const domain of ["agents", "projects"]) {
+for (const domain of [
+    "agents",
+    "projects",
+    "plans",
+    "pi-ai",
+    "bundled-assets",
+    "parsing",
+    "resources",
+    "session-files",
+]) {
     test(`${domain} package tests must use portable fixtures`, async (context) => {
         const directory = `packages/${domain}`;
         const testFile = `${directory}/registry.test.ts`;
@@ -396,6 +406,11 @@ test("reports type-only package cycles downstream of an independent package", as
     });
     assert.deepEqual(lintRepository(), [
         {
+            file: "packages/beta/entry.ts",
+            line: 1,
+            message: "Package dependency cycle from @runwield/plans: @runwield/plans -> beta -> @runwield/plans.",
+        },
+        {
             file: "helpers/value.ts",
             line: 1,
             message:
@@ -411,8 +426,9 @@ test("permits unrelated legacy dependencies and dependencies used only by anothe
         "packages/beta/entry.ts": "export const result = 1;",
         "packages/beta/entry.test.ts": 'import "./test-fixture.ts";',
         "packages/beta/test-fixture.ts": 'import "@runwield/tools";\nimport "../../src/app.ts";',
-        "packages/plans/index.ts": 'import "../../src/app.ts";\nimport "@sample/alpha";',
-        "packages/alpha/src/index.ts": 'import "@runwield/plans";',
+        "packages/workflow/package.json": JSON.stringify({ name: "@runwield/workflow", exports: "./index.ts" }),
+        "packages/workflow/index.ts": 'import "../../src/app.ts";\nimport "@sample/alpha";',
+        "packages/alpha/src/index.ts": 'import "@runwield/workflow";',
         "src/app.ts": "export {};",
     });
     assert.deepEqual(lintRepository(), []);

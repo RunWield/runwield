@@ -62,12 +62,18 @@ interface ModuleDependency {
     line: number;
 }
 
-// Add each package here once its implementation has moved out of the application.
+// Add each package here once its code and tests can run without importing root src/.
 const INDEPENDENT_PACKAGES = new Set([
     "@runwield/tools",
     "@runwield/agents",
     "@runwield/projects",
     "@runwield/project-runtime",
+    "@runwield/plans",
+    "@runwield/pi-ai",
+    "@runwield/bundled-assets",
+    "@runwield/parsing",
+    "@runwield/resources",
+    "@runwield/session-files",
     "@runwield/plan-document-format",
     "@runwield/plan-storage-format",
     "@runwield/workflow-publication-format",

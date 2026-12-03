@@ -47,6 +47,34 @@ old callers. Give it one implementation and remove the forwarder when the last c
 wired directly to HostedSession, bind contextual operations at the host edge. Keep that binding outside the portable
 tool implementation so importing Tools never loads Agents or starts a Session.
 
+### Migration status
+
+The December 3, 2026 baseline at `87d56b109` had published interfaces for all eight domains. Git tracked no
+files under `apps/` and 1,986 files under root `src/`, including 893 TypeScript test files. Workflow had 55
+direct production module references to root `src/`. Session Runtime had 248 plus one JSDoc type reference.
+Those counts include type-only imports. Pi-AI and ACP each had six direct references from package tests.
+
+CI now checks Plans, Pi-AI, Bundled Assets, Parsing, Resources, and Session Files alongside Tools, Agents,
+Projects, Project Runtime, Plan Document Format, Plan Storage Format, and Workflow Publication Format. It
+traces imports and type references from their source and tests to root `src/` and checks production package
+cycles. Pi-AI’s remote model test exercises its public bindings over loopback HTTP. The application still
+opens the Plan store, admits Projects, supplies authenticated SSH transport, and wires local search. Those
+adapters live under `src/plan-store/` and `src/shared/`. [Boundary check](../../scripts/check-package-boundaries.ts) ·
+[Plan Store opener](../../src/plan-store/project-plans.ts) · [Remote model test](../../packages/pi-ai/remote-model-composition.test.ts)
+
+Workflow still uses host validation, publication, and recovery code under `src/shared/workflow/`. Session
+Runtime still uses the file store, Pi session construction, and managed integrations under `src/`. ACP uses
+Session Runtime and has tests that use app browser interactions. The Langfuse exporter has app-dependent
+integration tests. Move domain code to its owners and put host integration tests with their apps before
+extending the independence check to these packages. [Workflow host binding](../../packages/workflow/project-host.ts) ·
+[Session Runtime](../../packages/session-runtime/hosted-session.ts) · [ACP integration test](../../packages/acp/interaction-mapper.test.ts)
+
+For the app move, relocate the remaining command, presentation, and process entry points to `apps/` with
+their tests and assets. Update build, packaging, and release paths. Verify the compiled CLI, `wld --mode acp`
+over stdio, the TUI, Workspace, and Connect through their shipped entry points. Verify bundled assets after
+moving the executable and check that release packages resolve the new paths. The app move is complete when
+those checks pass and root `src/` is gone.
+
 ## Tools registry
 
 `@runwield/tools` exports one runtime value, `toolRegistry`. It exports `ToolRegistry`, `ToolName`, `ToolEntry<Name>`, and `ToolParameters<Name>` for typed consumers. The package also exports the results its operations produce, such as `TriageOutcome` and `PreparedInterview`. Adapters own the results of live execution, including delegate session details and Pi result envelopes. The registry owns membership of the RunWield tool set and the ordered list of bundled extension tools used for session prompts. Agent permissions, Pi-provided tools, and tools discovered through an MCP connection stay with their respective hosts. [Package entry point](../../packages/tools/index.ts) · [Registry interface](../../packages/tools/registry.ts)
