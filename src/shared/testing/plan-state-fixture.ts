@@ -127,6 +127,11 @@ export function planFixtureEvidenceDirectory(identity: ProjectStoreIdentity) {
     return join(planFixturePackageRuntimeDirectory(identity), "controller-evidence");
 }
 
+/** Identify the exact owner bookkeeping file for a Plan write audit. */
+export function planFixtureReviewContinuityPath(identity: ProjectStoreIdentity, planId: string) {
+    return join(planFixturePackageRuntimeDirectory(identity), "review-continuity", `${planId}.json`);
+}
+
 function planFixturePackageRuntimeDirectory(identity: ProjectStoreIdentity): string {
     return join(identity.executionAccountHome, ".wld", "projects", identity.projectId, "internal", "plan-packages");
 }

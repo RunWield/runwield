@@ -1,6 +1,9 @@
 import { projects } from "@runwield/projects";
-import { seedPlanState } from "../testing/plan-state-fixture.ts";
-import { planFixtureEvidenceDirectory } from "../testing/plan-state-fixture.ts";
+import {
+    planFixtureEvidenceDirectory,
+    planFixtureReviewContinuityPath,
+    seedPlanState,
+} from "../testing/plan-state-fixture.ts";
 import type { HostValidationMetric } from "./testing/validation-host-fixture.ts";
 import {
     realpath as fsRealpath,
@@ -67,8 +70,11 @@ test("fresh network-denied host turns validate real work without a Session or hi
         const layout = resolveProjectRuntimeLayout(fixture.root);
         const identity = projects.checkout.inspect(fixture.root);
         assert(identity.kind === "existing");
+        const planId = plan.attrs.planId;
+        assertExists(planId);
         const controllerEvidenceRoot = await canonicalPath(planFixtureEvidenceDirectory(identity.identity));
         const metadataPath = await canonicalPath(join(dirname(plan.path), "plan.wld.json"));
+        const continuityPath = await canonicalPath(planFixtureReviewContinuityPath(identity.identity, planId));
         const metricsPath = await canonicalPath(getWorkflowMetricsFilePath(fixture.root));
         const metricsFiles = new Set([
             metricsPath,
@@ -104,6 +110,7 @@ test("fresh network-denied host turns validate real work without a Session or hi
                         path.startsWith(canonicalCwd + "/") ||
                         path.startsWith(deliveryEvidenceRoot + "/") ||
                         path === metadataPath ||
+                        path === continuityPath ||
                         path.startsWith(controllerEvidenceRoot + "/") ||
                         (path.startsWith(validationLogsDir + "/") && path.endsWith(".log")) ||
                         metricsFiles.has(path) ||
