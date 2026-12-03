@@ -509,6 +509,46 @@ function forOwner(identity: ProjectStoreIdentity) {
         );
     }
 
+    async function withFamilyLocks<T>(
+        targets: PackagePlanTarget[],
+        run: () => Promise<T>,
+        selection?: PackageReadSelection,
+    ) {
+        const plans = await Promise.all(targets.map((target) => select(target, selection)));
+        return await withPlanPackageLocks(identity, await planPackageFamilyIds(identity, plans), run);
+    }
+
+    /** Capture one coherent review document and its required family input under the owner lock. */
+    async function captureReviewDocument(selection: PackageReadSelection, expectedRevision?: string) {
+        const target = { planId: selection.planId };
+        return await withFamilyLocks(
+            [target],
+            async () => {
+                const { loaded: document } = await readGeneration(target, selection);
+                if (expectedRevision && document.revision !== expectedRevision)
+                    throw new StalePlanWriteError(expectedRevision, document.revision);
+                const packageInput = await captureReviewInput(target, selection);
+                await assertInput(target, selection, packageInput);
+                const { loaded: current } = await readGeneration(target, selection);
+                if (document.revision !== current.revision)
+                    throw new StalePlanWriteError(document.revision, current.revision);
+                const [reviewDocumentsRevision, workflowRevision] = await Promise.all([
+                    reviewInputDocumentsRevision(identity, packageInput),
+                    reviewWorkflowRevision(target, selection),
+                ]);
+                return {
+                    document,
+                    packageInput: {
+                        ...packageInput,
+                        reviewDocumentsRevision,
+                        reviewWorkflowRevision: workflowRevision,
+                    },
+                };
+            },
+            selection,
+        );
+    }
+
     /** Authenticate the displayed generation and compare it to the live packages under their write locks. */
     async function assertManagedReviewSource(
         target: PackagePlanTarget,
@@ -784,15 +824,9 @@ function forOwner(identity: ProjectStoreIdentity) {
         async archiveWorktreeStatus(plan: LoadedPlanPackage) {
             return (await observeAttempt(identity, plan, plan.metadata.workflow?.attempt))?.status;
         },
-        async withFamilyLocks<T>(
-            targets: PackagePlanTarget[],
-            run: () => Promise<T>,
-            selection?: PackageReadSelection,
-        ) {
-            const plans = await Promise.all(targets.map((target) => select(target, selection)));
-            return await withPlanPackageLocks(identity, await planPackageFamilyIds(identity, plans), run);
-        },
+        withFamilyLocks,
         captureReviewInput,
+        captureReviewDocument,
         async legacyReviewInputStillMatches(
             target: PackagePlanTarget,
             selection: PackageReadSelection,

@@ -314,9 +314,13 @@ saved result for that operation. Older receipts without this evidence require re
 History, storage paths, and commit coordination belong to the owner.
 [Review version](../../packages/plans/live-review.ts) · [Live review adapter](../../src/plan-store/lifecycle-review.ts)
 
-The package owns the state rules, the catalog archive and restore policy, and the review version. The host still
-binds checkout or SSH access and runs the existing storage and recovery operations for decisions. Moving the remaining
-implementation of review writes, Sequence transactions and their recovery out of `src/plan-store` remains part of the independence pass.
+The package owns the state rules, the catalog archive and restore policy, and the review version. Plans captures
+an individual package review under the owner's family lock, checks the observed revision, and records digests for
+the retained documents and family workflow evidence. The managed client uses the same authenticated owner commands
+for capture and read-only verification after the host resolves the selected Plan. Core still binds checkout or SSH
+access and reads retained checkout documents. Moving review decision writes, Sequence transactions and their
+recovery out of `src/plan-store` remains part of the independence pass.
+[Package capture](../../packages/plans/project-plan-files.ts) · [Managed review client](../../packages/plans/managed-plan-client.ts)
 [Catalog transitions](../../packages/plans/catalog-lifecycle.ts) · [Individual decisions](../../src/plan-store/review.ts) ·
 [Sequence decisions](../../src/plan-store/sequence-review.ts) · [Recovery](../../src/plan-store/transitions.ts)
 

@@ -573,46 +573,6 @@ export async function verifyManagedRecording(
     return result.manifest;
 }
 
-export async function captureManagedReview(
-    cwd: string,
-    name: string,
-    expectedRevision: string,
-): Promise<PackageWorkflowInput> {
-    return await withManagedProjectConnection(async () => {
-        const selection = await selectManagedPlan(cwd, name);
-        const result = (
-            await (
-                await client(cwd, true)
-            ).execute({ kind: "capture-review", planId: selection.planId, expectedRevision })
-        ).result;
-        if (!("reviewInput" in result)) throw new Error("Managed owner returned another review result.");
-        return result.reviewInput;
-    });
-}
-export async function managedReviewSourceStillMatches(
-    review: import("@runwield/plans/live-review").IndividualReviewSource,
-): Promise<boolean> {
-    const { packageInput, reviewEvidence } = review;
-    if (!packageInput || !reviewEvidence) return false;
-    return await withManagedProjectConnection(async () => {
-        const result = (
-            await (
-                await client(review.cwd, true)
-            ).execute({
-                kind: "check-review-source",
-                planId: reviewEvidence.planId,
-                expectedRevision: review.planRevision,
-                sourceStatus: review.originalAttrs.status ?? "draft",
-                sourceMarkdown: review.planWithFrontMatter,
-                controllerRevision: review.expectedControllerRevision ?? null,
-                sourceWorktree: reviewEvidence.worktree,
-                input: packageInput,
-            })
-        ).result;
-        return "reviewSourceMatches" in result && result.reviewSourceMatches;
-    });
-}
-
 export async function applyManagedReview(
     options: import("./review.ts").SharedPlanReviewActionOptions,
     disposition?: "prepare_execution",

@@ -1,3 +1,4 @@
+import { managedReviewSourceStillMatches } from "@runwield/plans/managed-plan-client";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SequenceChildInput, SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
@@ -10,12 +11,7 @@ import {
     type IndividualReviewSource,
 } from "@runwield/plans/live-review";
 import { projectPlanFiles, type ReviewDocumentEquivalence } from "@runwield/plans/project-plan-files";
-import {
-    prepareManagedSequence,
-    snapshotManagedSequence,
-    applyManagedSequenceDecision,
-    managedReviewSourceStillMatches,
-} from "./managed.ts";
+import { prepareManagedSequence, snapshotManagedSequence, applyManagedSequenceDecision } from "./managed.ts";
 import {
     captureBatchOperation,
     retainSequenceOperationResult,
