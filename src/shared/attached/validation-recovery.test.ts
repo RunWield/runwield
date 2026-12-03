@@ -7,7 +7,7 @@ import { runAttachedOperation } from "./coordinator.ts";
 import { readRecordBytes } from "./attached-test-fixture.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows, writeAttachedWorkflowRecord } from "./record-store.ts";
-import { classifyValidationOperationalError } from "../workflow/validation-operational-errors.ts";
+import { classifyValidationOperationalError } from "@runwield/workflow/decisions";
 import { parseDiffFiles } from "../workflow/review-diff.ts";
 
 test("a lost validation request write is recovered from Core without rerunning CI", async () => {

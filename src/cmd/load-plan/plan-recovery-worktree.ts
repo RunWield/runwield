@@ -19,7 +19,7 @@ import {
     buildPlanRecoveryUserMessage,
     buildValidationRecoveryNotice,
     planRecoveryMessage,
-} from "../../shared/workflow/validation-user-messages.ts";
+} from "@runwield/workflow/decisions";
 import { getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
 import { getWorktreeStatus } from "@runwield/project-runtime/retained-worktree-git";
 

@@ -11,7 +11,7 @@ import { recordDeliveryEvidence } from "./delivery-evidence.ts";
 import { AGENTS } from "../session/agent-registry.ts";
 import { captureWorktreeTree, getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { buildDiffInspectionSection, requiredReviewDiffFiles, ReviewDiffParseError } from "./review-diff.ts";
-import { ReviewInspection } from "./review-inspection.ts";
+import { ReviewInspection } from "@runwield/workflow/state";
 import { loadEpicReviewContext, recordIntegrationNotes } from "../../plan-store/index.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
 import {
@@ -23,7 +23,11 @@ import {
     unaccountedOpenItems,
 } from "./review-ledger.ts";
 import { candidateIdentity, hasImplementationDiff, requiresImplementationDiff } from "./validation-scope.ts";
-import { buildValidationUserMessage, validationReviewerPauseMessage } from "./validation-user-messages.ts";
+import {
+    buildValidationUserMessage,
+    classifyValidationOperationalError,
+    validationReviewerPauseMessage,
+} from "@runwield/workflow/decisions";
 import type {
     IsolatedAgentSessionOutcome,
     ValidationReviewData,
@@ -54,7 +58,6 @@ import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
 import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
 import { type ValidationReviewState } from "@runwield/plans/controller-state";
 import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
-import { classifyValidationOperationalError } from "./validation-operational-errors.ts";
 import {
     decideValidationRecovery,
     readValidationRetryPolicy,

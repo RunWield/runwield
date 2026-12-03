@@ -8,10 +8,14 @@ import { semanticReviewMode } from "./validation-types.ts";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
 import { type ValidationCheckpoint } from "@runwield/plans/controller-state";
 import { readValidationReviewState } from "./validation-checkpoint.ts";
-import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
-import type { ValidationHostResume } from "@runwield/workflow/host-contract";
+import {
+    sameHostIdentity,
+    ValidationHostRejected,
+    ValidationHostWait,
+    type ValidationHostRequest,
+    type ValidationHostResume,
+} from "@runwield/workflow/host-contract";
 import type { TriageMeta } from "@runwield/workflow/state";
-import type { ValidationHostRequest } from "@runwield/workflow/host-contract";
 
 export async function saveHostCheckpoint(
     args: ValidationLoopArgs,
@@ -133,8 +137,7 @@ export interface HostReviewerCandidateArgs {
 export async function assertHostReviewerCandidate(args: HostReviewerCandidateArgs): Promise<void> {
     const { getWorktreeReviewDiff, getWorkflowDiff } = await import("@runwield/project-runtime/git-snapshot");
     const { requiredReviewDiffFiles } = await import("./review-diff.ts");
-    const { ReviewInspection } = await import("./review-inspection.ts");
-    const { sameHostIdentity } = await import("@runwield/workflow/host-contract");
+    const { ReviewInspection } = await import("@runwield/workflow/state");
     const fullDiff = await getWorktreeReviewDiff(args.cwd, args.baseBranch, args.baseRef);
     const checkpoint = args.checkpoint;
     const resume = args.resume;

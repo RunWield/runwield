@@ -28,7 +28,7 @@ import {
 import { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";
 import { retryValidationLater } from "./validation-recovery.ts";
 import { logValidationFailure, ValidationStateError } from "./validation-state-errors.ts";
-import { validationUserMessage } from "./validation-user-messages.ts";
+import { validationUserMessage } from "@runwield/workflow/decisions";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { claimReviewFixes, renderOpenItems } from "./review-ledger.ts";

@@ -22,7 +22,7 @@ import process from "node:process";
 import { readPinnedBunVersion } from "../../../scripts/check-bun-runtime.ts";
 import { promisify } from "node:util";
 import { Terminal } from "@xterm/headless";
-import { buildValidationUserMessage } from "../workflow/validation-user-messages.ts";
+import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 import { getHomeDir } from "../../constants.ts";
 import { extractReleaseRuntime, releaseRuntimeCacheDirectory, releaseRuntimeName } from "./release-artifact.ts";
 import { sha256Bytes } from "../../../scripts/build-metadata.ts";

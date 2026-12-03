@@ -529,7 +529,7 @@ export interface AttachedValidationCheckpoint {
     chat?: AttachedReviewChat;
     actionId?: string;
     request?: import("@runwield/workflow/host-contract").ValidationHostRequest;
-    coverage: import("../workflow/review-inspection.ts").ReviewDiffSpan[];
+    coverage: import("@runwield/workflow/state").ReviewDiffSpan[];
     resume?: import("@runwield/workflow/host-contract").ValidationHostResume;
     operationId?: string;
     operation?: AttachedOperationName;

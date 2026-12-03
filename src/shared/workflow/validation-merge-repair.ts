@@ -13,7 +13,7 @@ import { requestHostRepair } from "./validation-host-state.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
 import type { PhaseContext, UserActionPause, ValidationLoopArgs } from "./validation-types.ts";
 import { emitStatus } from "./validation-emit.ts";
-import { buildValidationUserMessage, validationMergeRepairMessage } from "./validation-user-messages.ts";
+import { buildValidationUserMessage, validationMergeRepairMessage } from "@runwield/workflow/decisions";
 import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
 import {
     assertNoRuntimePathsInNewHistory,

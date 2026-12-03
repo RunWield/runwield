@@ -592,7 +592,7 @@ delay uses bounded jitter with a 2-second default base and 60-second default cap
 Protocol correction has a separate limit of three corrections. User-requested retries and repair loops have the
 different limits stated in V1/V2/H/D; do not treat these counters as interchangeable.
 
-Sources: [error classification](../src/shared/workflow/validation-operational-errors.ts),
+Sources: [error classification](../packages/workflow/validation-operational-errors.ts),
 [recovery decisions and delay](../src/shared/workflow/validation-recovery.ts),
 [user choice](../packages/workflow/interactions.ts).
 

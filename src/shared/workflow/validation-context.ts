@@ -34,7 +34,7 @@ import type {
 } from "./validation-types.ts";
 import type { ValidationWorkflowState } from "./validation-ports.ts";
 import { emitHalted } from "./validation-emit.ts";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
+import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 import { readValidationReviewState } from "./validation-checkpoint.ts";
 
 export async function resolvePhaseContext(

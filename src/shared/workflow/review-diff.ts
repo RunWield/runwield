@@ -1,6 +1,6 @@
 /** Host-neutral, read-only diff parsing and byte paging. */
 import { readTextPage } from "../text-page.ts";
-import type { ReviewDiffScope, ReviewDiffSpan } from "./review-inspection.ts";
+import type { ReviewDiffScope, ReviewDiffSpan } from "@runwield/workflow/state";
 
 export type DiffChangeType = "added" | "deleted" | "modified" | "renamed" | "copied";
 export interface DiffHunkLines {

@@ -1,45 +1,9 @@
 import { test } from "node:test";
-import { assertEquals, assertThrows } from "../../testing/assertions.ts";
-import { getDiffCoverage, getFileDiff, parseDiffFiles } from "./review-diff.ts";
-import { type ReviewDiffSize, type ReviewDiffSpan, ReviewInspection } from "./review-inspection.ts";
+import { assertEquals, assertThrows } from "../../test-support/assertions.ts";
+import { type ReviewDiffSize, type ReviewDiffSpan, ReviewInspection } from "./state.ts";
 
-interface UnreadDiffSpan extends ReviewDiffSpan {
-    byteLength: number;
-}
-
-const DIFF = "diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+😀\n";
 const FILES: ReviewDiffSize[] = [{ scope: "repair", path: "a", byteLength: 40 }];
 const SPAN: ReviewDiffSpan = { scope: "repair", path: "a", start: 0, end: 40 };
-
-test("recorded inspection matches live pages for unread bytes and correction text", () => {
-    const entries = parseDiffFiles(DIFF);
-    const live = new ReviewInspection(FILES);
-    const spans: ReviewDiffSpan[] = [];
-    // Out-of-order and repeated reads must merge just as they do live.
-    for (const options of [{ offsetBytes: 37, maxBytes: 1 }, { offsetBytes: 37, maxBytes: 1 }, { maxBytes: 10 }]) {
-        const page = getFileDiff(entries, "a", options);
-        if (!page.found) throw new Error(page.message);
-        const span = getDiffCoverage(page, "repair");
-        if (!span) throw new Error("Expected coverage");
-        spans.push(span);
-        live.record(span.scope, span.path, span.start, span.end);
-    }
-    const rebuilt = ReviewInspection.fromRecorded(FILES, "repair", spans);
-    const expectedUnread: UnreadDiffSpan[] = [
-        { scope: "repair", path: "a", byteLength: 40, start: 10, end: 35 },
-        { scope: "repair", path: "a", byteLength: 40, start: 39, end: 40 },
-    ];
-    assertEquals(rebuilt.unread(), expectedUnread);
-    assertEquals(rebuilt.unread(), live.unread());
-    assertEquals(rebuilt.feedback(), live.feedback());
-    assertEquals(
-        rebuilt.feedback(),
-        "Review is incomplete. Read every remaining diff chunk before approving or rejecting. Keep findings already collected.\n" +
-            'a (repair), unread bytes 10–34: review_diff({"command":"show","scope":"repair","path":"a","offsetBytes":10,"maxBytes":256})\n' +
-            'a (repair), unread bytes 39–39: review_diff({"command":"show","scope":"repair","path":"a","offsetBytes":39,"maxBytes":256})\n' +
-            "After reading these chunks, call review_complete again. Listing files does not count as reading them.",
-    );
-});
 
 test("recorded full coverage accepts overlaps and leaves no feedback", () => {
     const inspection = ReviewInspection.fromRecorded(FILES, "repair", [

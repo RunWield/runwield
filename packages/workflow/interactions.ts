@@ -19,7 +19,7 @@ import type {
     ValidationLoopArgs,
 } from "../../src/shared/workflow/validation-types.ts";
 import { emitStatus } from "../../src/shared/workflow/validation-emit.ts";
-import { buildValidationUserMessage } from "../../src/shared/workflow/validation-user-messages.ts";
+import { buildValidationUserMessage } from "./validation-user-messages.ts";
 
 import {
     hostResponseDigest,

@@ -38,7 +38,7 @@ import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { loadPlanActionEvidence } from "./plan-actions.ts";
 import { executePlan, executePreparedPlanSegmentHandoff } from "./plan-executor.ts";
-import { ReviewInspection } from "./review-inspection.ts";
+import { ReviewInspection } from "@runwield/workflow/state";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
 
