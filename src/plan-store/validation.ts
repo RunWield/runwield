@@ -8,7 +8,7 @@ import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { withOrderedTransitionResources, type TransitionResource } from "@runwield/plans/checkout-locks";
 import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
-import { recoverGeneratedManualQaArtifact } from "./workflows.ts";
+import { recoverGeneratedManualQaArtifact } from "@runwield/plans/artifact-files";
 
 type PublicationExecution = Awaited<ReturnType<typeof readLegacyActiveCheckoutWorktree>>;
 /** Publication Git effects run while the owner holds both the primary and recorded execution documents. */

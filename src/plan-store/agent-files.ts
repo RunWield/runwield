@@ -11,7 +11,12 @@ import { fileURLToPath } from "node:url";
 import { getHomeDir } from "../constants.ts";
 import { mountedPersonalGlobalRoot, personalGlobalRoot } from "../shared/remote/personal-resources.ts";
 import { readManagedPlan } from "@runwield/plans/managed-plan-client";
-import { managedDocumentRoot, readManagedDocument, saveManagedDocument, saveManagedDocumentBatch } from "./managed.ts";
+import {
+    readManagedDocument,
+    saveManagedDocument,
+    saveManagedDocumentBatch,
+} from "@runwield/plans/managed-plan-documents";
+import { managedDocumentRoot } from "./managed.ts";
 import { mkdir, readFile, stat, realpath, lstat } from "node:fs/promises";
 import { dirname, basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readPlanPackage } from "@runwield/plans/package-storage";

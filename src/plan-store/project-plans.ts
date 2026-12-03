@@ -1,9 +1,9 @@
 import type { PlanResource } from "@runwield/plans/project-plan-catalog";
 import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
+import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import { projectPlanDocuments } from "./checkout-documents.ts";
-import { projectPlanArtifacts } from "./artifacts.ts";
+import { checkoutPlanArtifacts } from "./checkout-artifacts.ts";
 
 import { currentRetainedCheckoutSource, hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { plans, type PlanId } from "@runwield/plans";
@@ -22,39 +22,14 @@ import {
     projectPlanDocumentFields,
     projectPlanFiles,
 } from "@runwield/plans/project-plan-files";
-import { editBoundLocalPlanBody } from "../plan-store.ts";
-export { editBoundLocalPlanBody } from "../plan-store.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
-import { hashPlanBody, planArtifactReference } from "@runwield/plans/format";
-import {
-    listLocalPlanHistory,
-    readLocalPlanMilestone,
-    resolveLocalHistoryPlan,
-    restoreLocalPlanMilestone,
-} from "./history.ts";
-import {
-    managedPersonalStoreActive,
-    managedPlanStoreActive,
-    managedRetainedExecutionActive,
-} from "@runwield/plans/managed-project-connection";
+import { planArtifactReference } from "@runwield/plans/format";
+import { managedPlanStoreActive, managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
 import { bindProjectPlanStoreOperations } from "@runwield/plans/project-plan-authoring";
 import { readManagedActivePlanDocument } from "@runwield/plans/managed-plan-client";
-import {
-    readManagedPlanHistory,
-    readManagedPlanMilestone,
-    resolveManagedHistoryPlan,
-    restoreManagedPlanMilestone,
-} from "@runwield/plans/managed-plan-history";
 import { admitManagedPlanCheckout } from "./managed.ts";
-import {
-    findPlanById,
-    listPlanDocuments,
-    loadArchivedPlan,
-    loadPlanBodyById,
-    readPlanResourceCatalog,
-    savePlanBodyById,
-} from "./queries.ts";
+import { findPlanById, listPlanDocuments, loadArchivedPlan, readPlanResourceCatalog } from "./queries.ts";
 
 export function requirePlanId(planId: string): PlanId {
     if (!plans.identity.isValid(planId)) throw new Error("Plan access requires a durable Plan ID.");
@@ -118,37 +93,16 @@ function projectPlanStore({
     projectId,
     run,
     workRecords,
+    history,
     publicationCopies,
     create,
     revise,
+    editBody,
 }: ReturnType<typeof bindProjectPlanStoreOperations>): ProjectPlanStore {
     return {
         projectId,
-        artifacts: projectPlanArtifacts(run),
-        history: {
-            list: (id) =>
-                run((cwd) => {
-                    const planId = requirePlanId(id);
-                    return managedPersonalStoreActive()
-                        ? readManagedPlanHistory(cwd, planId)
-                        : listLocalPlanHistory(cwd, planId);
-                }, "retained"),
-            read: (id, version) =>
-                run((cwd) => {
-                    const planId = requirePlanId(id);
-                    return managedPersonalStoreActive()
-                        ? readManagedPlanMilestone(cwd, planId, version)
-                        : readLocalPlanMilestone(cwd, planId, version);
-                }, "retained"),
-            restore: (id, version, expectedRevision) =>
-                run((cwd) => {
-                    const planId = requirePlanId(id);
-                    requireRevision(expectedRevision);
-                    return managedPersonalStoreActive()
-                        ? restoreManagedPlanMilestone(cwd, planId, version, expectedRevision)
-                        : restoreLocalPlanMilestone(cwd, planId, version, expectedRevision);
-                }, "retained"),
-        },
+        artifacts: checkoutPlanArtifacts(run),
+        history,
         publicationCopies,
         workRecords,
         list: () => run(readProjectPlanDisplayCatalog, "read"),
@@ -156,21 +110,7 @@ function projectPlanStore({
         readArchived: (planId) => run((cwd) => readArchivedProjectPlan(cwd, requirePlanId(planId)), "read"),
         create,
         revise,
-        editBody: (id, { body, expectedRevision }) =>
-            run(async (cwd) => {
-                const planId = requirePlanId(id);
-                requireRevision(expectedRevision);
-                const owner = currentPackageProject();
-                if (owner && !managedPlanStoreActive())
-                    return (await editBoundLocalPlanBody(owner, planId, { body, expectedRevision })).plan;
-                await readActiveProjectPlan(cwd, planId);
-                const current = await loadPlanBodyById(cwd, planId);
-                checkRevision(expectedRevision, current.revision);
-                const saved = await savePlanBodyById(cwd, planId, body, current.bodyHash, {
-                    expectedRevision,
-                });
-                return document(saved, planId);
-            }),
+        editBody,
     };
 }
 
@@ -179,29 +119,12 @@ export function openPlanStoreForCheckout(cwd: string): CoreProjectPlanStore | un
     const identity = checkoutPlanIdentity(cwd);
     if (!identity) return undefined;
     const binding = bindProjectPlanStoreOperations(identity.projectId, { admitted: identity });
-    const { run, author, resolveAuthoredPlan } = binding;
+    const { run, author, resolveAuthoredPlan, editBodyWithHash } = binding;
     const store = projectPlanStore(binding);
     return {
         ...store,
-        editBodyWithHash: (id, input, expectedBodyHash) =>
-            run(async (cwd) => {
-                const owner = currentPackageProject();
-                if (owner && !managedPlanStoreActive())
-                    return (await editBoundLocalPlanBody(owner, id, input, expectedBodyHash)).plan;
-                const current = await readActiveProjectPlan(cwd, id);
-                checkRevision(input.expectedRevision, current.revision);
-                const actual = await hashPlanBody(current.body);
-                if (actual !== expectedBodyHash) throw new StalePlanBodyError(expectedBodyHash, actual);
-                return await store.editBody(id, input);
-            }),
-        resolveHistoryPlan: (reference) =>
-            run(
-                (cwd) =>
-                    managedPersonalStoreActive()
-                        ? resolveManagedHistoryPlan(cwd, reference)
-                        : resolveLocalHistoryPlan(cwd, reference),
-                "retained",
-            ),
+        editBodyWithHash,
+        resolveHistoryPlan: binding.resolveHistoryPlan,
         author,
         resolveAuthoredPlan,
         withWorkflow: (id, name, operation) =>

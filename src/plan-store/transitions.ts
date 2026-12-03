@@ -8,6 +8,7 @@ import {
 import {} from "@runwield/plans/checkout-markdown";
 import {
     activeTransitionIds,
+    applyJournalReconciliations,
     withActiveTransition,
     planFileActions,
     unresolvedTransitionMessage,
@@ -18,25 +19,22 @@ import {
     enteredTransitionJournalDir,
     enteredTransitionJournalPath,
     getTransitionJournalPath,
-    interruptedSequenceApprovals,
     listTransitionRecoveryRecords as readTransitionRecoveryRecords,
     metadataOnlyJournalVerdict,
-    reconcilePackageJournal,
+    reconcileRecordedJournal,
+    recordedTransitionEffects,
     runSequenceReviewTransition as runPackageSequenceReviewTransition,
     removeJournal,
     retireCommittedTransition,
-    settleAcceptedSequenceReceipt,
     withPackageTransitionJournal,
     writeJournal,
+    type JournalReconciliation,
     type TransitionJournalEffect,
     type TransitionJournalRecord,
 } from "@runwield/plans/transition-journal";
 import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { currentPackageSelection, currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { loadPlan, loadPlanStrict, inspectPlanStrict } from "./queries.ts";
-import { withLocalPlanWorkflow } from "./access.ts";
-import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
-import { type PlanPackageMetadata } from "@runwield/plans/package-storage";
 import { mkdir as fsMkdir, readFile as fsReadFile } from "node:fs/promises";
 /**
  * @module shared/workflow/state-transition
@@ -1128,34 +1126,6 @@ export async function writePlanDocumentAndController(opts: PlanDocumentUpdate) {
     }
 }
 
-export async function hasInterruptedSequenceHistory(
-    cwd: string,
-    plan: Pick<PlanPackageMetadata, "planId" | "name" | "parentPlanId">,
-): Promise<boolean> {
-    return (await interruptedSequenceApprovals(cwd, plan)).length > 0;
-}
-
-/** A crashed Sequence review can leave individual member writes ahead of the family decision. */
-export async function settleSequenceHistory(
-    cwd: string,
-    plan: Pick<PlanPackageMetadata, "planId" | "name" | "parentPlanId">,
-): Promise<void> {
-    const names = new Set((await interruptedSequenceApprovals(cwd, plan)).map((record) => String(record.planName)));
-    for (const name of names) {
-        await withLocalPlanWorkflow(cwd, name, () =>
-            packageWorkflowLocks([name], async () => {
-                const outcomes = await reconcileTransitionRecoveryRecords(cwd, {
-                    planName: name,
-                    apply: true,
-                    operations: ["sequence_review_approved"],
-                });
-                if (outcomes.some((result) => !result.resolved) || !outcomes.length)
-                    throw new Error("The Sequence decision requires recovery.");
-            }),
-        );
-    }
-}
-
 /**
  * Close a record RunWield cannot prove, on the user's word instead of evidence.
  *
@@ -1236,16 +1206,10 @@ export type EffectProver = (
 ) => Promise<EffectVerdict> | EffectVerdict;
 
 /** A journal record paired with whether it can be retired without a human. */
-export interface TransitionReconciliation {
-    transitionId: string;
+export interface TransitionReconciliation extends JournalReconciliation {
     planName?: string;
     operation?: string;
     state?: string;
-    /** True when repository facts prove the record describes no outstanding work. */
-    resolvable: boolean;
-    /** Why it is resolvable, or what remains uncertain. */
-    reason: string;
-    resolved?: boolean;
     /** The effects the record claims, with each one's verdict when a prover ran. */
     effects?: Array<JournaledEffect & { verdict?: EffectVerdict }>;
     /** The recovery recipe the transition itself journaled, when it left one. */
@@ -1346,27 +1310,12 @@ export async function reconcileTransitionRecoveryRecords(
             reconciliations.push({ ...base, resolvable, resolved, reason });
             continue;
         }
-        const packageVerdict = await reconcilePackageJournal(record, apply);
-        if (packageVerdict) {
-            reconciliations.push({ ...base, ...packageVerdict });
+        const verdict = await reconcileRecordedJournal(record, apply);
+        if (verdict) {
+            reconciliations.push({ ...base, ...verdict });
             continue;
         }
-        if (state === "committed") {
-            if (apply && operation?.startsWith("sequence_review_"))
-                settleAcceptedSequenceReceipt(Array.isArray(record.completedEffects) ? record.completedEffects : []);
-            reconciliations.push({
-                ...base,
-                resolvable: true,
-                reason: "transition committed; only its journal cleanup was interrupted",
-            });
-            continue;
-        }
-        const completedEffects: JournaledEffect[] = (
-            Array.isArray(record.completedEffects) ? record.completedEffects : []
-        ).filter(
-            (effect: unknown): effect is JournaledEffect =>
-                Boolean(effect) && typeof (effect as JournaledEffect).effect === "string",
-        );
+        const completedEffects = recordedTransitionEffects(record);
         if (completedEffects.length > 0) {
             if (!proveEffect) {
                 reconciliations.push({
@@ -1406,38 +1355,7 @@ export async function reconcileTransitionRecoveryRecords(
             : await loadPlan(projectRoot, planName).catch(() => null);
         reconciliations.push({ ...base, ...metadataOnlyJournalVerdict(record, current) });
     }
-    if (apply) {
-        for (const reconciliation of reconciliations) {
-            if (!reconciliation.resolvable || reconciliation.resolved) continue;
-            // A committed recovery may have lost the unlink of one of its older journals.
-            const committed = records.find(
-                (record) => record.transitionId === reconciliation.transitionId && record.state === "committed",
-            );
-            const superseded = committed?.beforeFacts?.supersededTransitionIds ?? [];
-            if (
-                !Array.isArray(superseded) ||
-                superseded.some(
-                    (id) =>
-                        typeof id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(id) || id === reconciliation.transitionId,
-                )
-            ) {
-                reconciliation.resolvable = false;
-                reconciliation.reason = "The recovery record does not identify its earlier journals.";
-                continue;
-            }
-            for (const id of superseded) {
-                await removeJournal(projectRoot, id);
-                const prior = reconciliations.find((item) => item.transitionId === id);
-                if (prior) {
-                    prior.resolvable = true;
-                    prior.resolved = true;
-                    prior.reason = "Superseded by the committed recovery";
-                }
-            }
-            await removeJournal(projectRoot, reconciliation.transitionId);
-            reconciliation.resolved = true;
-        }
-    }
+    if (apply) await applyJournalReconciliations(projectRoot, records, reconciliations);
     return reconciliations;
 }
 

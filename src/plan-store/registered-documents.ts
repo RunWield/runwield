@@ -7,7 +7,8 @@ import { resolveWorkflowPlanLocation } from "./location.ts";
 import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
 import { findPlanById, findPlanEvidenceById, listPlanResources, readPlanResourceCatalog } from "./queries.ts";
 import { assertReadablePlanResource, loadPlanDetail, readLocalPlanEditor } from "./resources.ts";
-import { editBoundLocalPlanBody, requirePlanId } from "./project-plans.ts";
+import { requirePlanId } from "./project-plans.ts";
+import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 
 interface RegisteredDocumentEdit {
     expectedRevision: string;
@@ -27,7 +28,7 @@ async function saveRegisteredDocument(planId: string, name: string, edit: Regist
     const owner = currentPackageProject();
     if (owner && name === "context.md") {
         const id = requirePlanId(planId);
-        return (await editBoundLocalPlanBody(owner, id, edit, edit.expectedBodyHash)).document;
+        return (await projectPlanDocuments.forOwner(owner).editBody(id, edit, edit.expectedBodyHash)).document;
     }
     return await savePlanDocument(planId, name, edit.expectedRevision, edit.body);
 }

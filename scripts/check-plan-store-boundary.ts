@@ -14,6 +14,7 @@ const projectStoreBinding = "packages/plans/project-store-binding.ts";
 const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
 const projectStoreCollections = "packages/plans/project-store-collections.ts";
+const projectPlanArtifacts = "packages/plans/project-plan-artifacts.ts";
 const planWorkflows = "src/plan-store/workflows.ts";
 const workRecordProcessFixture = "src/shared/work-records/test-fixtures/package-record-process.ts";
 const workflowScopeMembers = [
@@ -28,9 +29,10 @@ const familyLockMembers = [...workflowScopeMembers, "packageWorkflowLocks", "sel
 const workflowAdmissionMembers = [...workflowScopeMembers, "preparePackageWorkflow", "withoutPackageProject"];
 const scopeImportsByOwner: Readonly<Record<string, readonly string[]>> = {
     [planWorkflows]: workflowAdmissionMembers,
+    [projectPlanArtifacts]: ["currentPackageProject", "currentPackageSelection", "preparePackageWorkflow"],
     "packages/plans/checkout-locks.ts": ["currentPackageProject", "packageWorkflowLocks"],
     "packages/plans/lifecycle-metadata.ts": familyLockMembers,
-    "packages/plans/transition-journal.ts": familyLockMembers,
+    "packages/plans/transition-journal.ts": [...familyLockMembers, "preparePackageWorkflow"],
 };
 const workRecordFileTypes = [
     "ListWorkRecordsOptions",
@@ -94,6 +96,7 @@ const localPlanOwner = "packages/plans/local-plan-owner.ts";
 const managedPlanAuthoring = "packages/plans/managed-plan-authoring.ts";
 const managedPlanClient = "packages/plans/managed-plan-client.ts";
 const managedPlanCatalog = "packages/plans/managed-plan-catalog.ts";
+const managedPlanDocuments = "packages/plans/managed-plan-documents.ts";
 const managedPlanHistory = "packages/plans/managed-plan-history.ts";
 const managedPublication = "packages/plans/managed-publication.ts";
 const managedWorkRecords = "packages/plans/managed-work-records.ts";
@@ -101,6 +104,14 @@ const managedPlanAdapter = "src/plan-store/managed.ts";
 const projectPlansAdapter = "src/plan-store/project-plans.ts";
 const planQueriesAdapter = "src/plan-store/queries.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+    [projectPlanArtifacts]: {
+        "src/plan-store/checkout-artifacts.ts": [
+            "appendProjectManualQaSection",
+            "findProjectManualQaSection",
+            "readProjectPlanArtifact",
+            "saveProjectPlanArtifact",
+        ],
+    },
     [managedPlanAuthoring]: {
         [projectPlanAuthoring]: ["authorManagedPlan", "createManagedPlanDocument", "reviseManagedPlanDocument"],
     },
@@ -132,6 +143,12 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "readManagedPlan",
         ],
         [managedPlanCatalog]: ["managedLocator", "managedPlanClient", "readManagedPlanResource"],
+        [managedPlanDocuments]: [
+            "managedPlanClient",
+            "mutateManagedPlan",
+            "readManagedPlan",
+            "readManagedPlanResource",
+        ],
         [managedPlanHistory]: ["managedPlanClient", "mutateManagedPlan", "readPagedStoreText"],
         [managedWorkRecords]: ["executeManagedMutation", "managedLocator", "managedPlanClient"],
         [managedPublication]: ["managedPlanClient"],
@@ -150,7 +167,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [projectPlanAuthoring]: ["readManagedActivePlanDocument"],
         [planQueriesAdapter]: ["readManagedPlan", "readManagedPlanResource"],
         "src/plan-store/agent-files.ts": ["readManagedPlan"],
-        "src/plan-store/artifacts.ts": ["readManagedActivePlanById"],
+        [projectPlanArtifacts]: ["mutateManagedPlan", "readManagedActivePlanById"],
         "src/plan-store/continuation.ts": ["readManagedPlan", "readManagedPlanResource"],
         "src/plan-store/events.ts": ["mutateManagedPlan", "readManagedActivePlanById", "readManagedPlan"],
         "src/plan-store/execution-recovery.ts": ["readManagedPlan"],
@@ -175,6 +192,15 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
         "src/plan-store/archiving.ts": ["readManagedArchive"],
     },
+    [managedPlanDocuments]: {
+        [projectPlanAuthoring]: ["readManagedPlanBody", "saveManagedPlanBody"],
+        [planQueriesAdapter]: ["readManagedPlanBody", "saveManagedPlanBody"],
+        "src/plan-store/agent-files.ts": ["readManagedDocument", "saveManagedDocument", "saveManagedDocumentBatch"],
+        [projectPlanArtifacts]: ["readManagedDocument"],
+        "src/plan-store/documents.ts": ["readManagedDocument", "saveManagedDocument", "saveManagedProse"],
+        "src/plan-store/resources.ts": ["readManagedDocument"],
+        "src/plan-store/session-artifacts.ts": ["readManagedDocument"],
+    },
     [managedWorkRecords]: {
         [projectStoreCollections]: ["createManagedProjectWorkRecord", "listManagedWorkRecords"],
         [managedPlanAdapter]: ["listManagedWorkRecords"],
@@ -190,7 +216,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/published-source.ts": ["readManagedPublication"],
     },
     [managedPlanHistory]: {
-        [projectPlansAdapter]: [
+        "packages/plans/local-history.ts": [
             "resolveManagedHistoryPlan",
             "readManagedPlanHistory",
             "readManagedPlanMilestone",
@@ -400,8 +426,9 @@ const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store.ts": ["projectPlanDocuments"],
     "src/plan-store/agent-files.ts": ["projectPlanDocuments", "PreparedPlanDocumentEdit"],
     "src/plan-store/documents.ts": ["projectPlanDocuments", "PlanDocumentView"],
-    "src/plan-store/project-plans.ts": ["projectPlanDocuments"],
-    "src/plan-store/managed.ts": ["PlanDocumentView", "PreparedPlanDocumentEdit"],
+    [projectPlanAuthoring]: ["projectPlanDocuments"],
+    "src/plan-store/registered-documents.ts": ["projectPlanDocuments"],
+    [managedPlanDocuments]: ["PlanDocumentView", "PreparedPlanDocumentEdit"],
 };
 const collaborationBypassCallers = new Set([
     "src/cmd/plans/collaboration-commands.integration.test.ts",
@@ -1041,7 +1068,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             violations.push({
                 file,
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
-                message: "Only the Plan workflow adapter prepares or clears the package workflow scope.",
+                message: "Only named Plan adapters can prepare or clear the package workflow scope.",
             });
             return;
         }

@@ -8,7 +8,7 @@ import {
     isSharedPlanLocked,
     type CollaborationWriteOptions,
 } from "@runwield/plans/collaboration-lock";
-import { readManagedDocument, saveManagedDocument, saveManagedProse } from "./managed.ts";
+import { readManagedDocument, saveManagedDocument, saveManagedProse } from "@runwield/plans/managed-plan-documents";
 
 export async function saveReviewedPlanDocument(planName: string, before: string, after: string): Promise<void> {
     const owner = currentPackageProject();

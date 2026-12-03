@@ -35,6 +35,7 @@ import {
 import {
     currentPackageProject,
     currentPackageSelection,
+    preparePackageWorkflow,
     packageExecutionJournalOwner,
     packageWorkflowLocks,
     selectedPackage,
@@ -238,6 +239,49 @@ export async function removeJournal(projectRoot: string, transitionId: string) {
     });
 }
 
+export interface JournalReconciliation {
+    transitionId: string;
+    resolvable: boolean;
+    reason: string;
+    resolved?: boolean;
+}
+
+/** Apply the proven verdicts, including cleanup of journals named by a committed recovery. */
+export async function applyJournalReconciliations(
+    projectRoot: string,
+    records: readonly TransitionJournalRecord[],
+    reconciliations: JournalReconciliation[],
+): Promise<void> {
+    for (const reconciliation of reconciliations) {
+        if (!reconciliation.resolvable || reconciliation.resolved) continue;
+        const committed = records.find(
+            (record) => record.transitionId === reconciliation.transitionId && record.state === "committed",
+        );
+        const superseded = committed?.beforeFacts?.supersededTransitionIds ?? [];
+        if (
+            !Array.isArray(superseded) ||
+            superseded.some(
+                (id) => typeof id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(id) || id === reconciliation.transitionId,
+            )
+        ) {
+            reconciliation.resolvable = false;
+            reconciliation.reason = "The recovery record does not identify its earlier journals.";
+            continue;
+        }
+        for (const id of superseded) {
+            await removeJournal(projectRoot, id);
+            const prior = reconciliations.find((item) => item.transitionId === id);
+            if (prior) {
+                prior.resolvable = true;
+                prior.resolved = true;
+                prior.reason = "Superseded by the committed recovery";
+            }
+        }
+        await removeJournal(projectRoot, reconciliation.transitionId);
+        reconciliation.resolved = true;
+    }
+}
+
 /**
  * Retire an already committed journal only after its receipt and prior records settle.
  * Keep the commit record available for recovery after any cleanup failure.
@@ -290,22 +334,77 @@ async function readTransitionJournalDirectory(dir: string) {
 
 type SequenceHistoryPlan = Pick<PlanPackageMetadata, "planId" | "name" | "parentPlanId">;
 
-export async function interruptedSequenceApprovals(cwd: string, plan: SequenceHistoryPlan) {
-    const records = await listTransitionRecoveryRecords(cwd);
-    return records.filter((record) => {
-        if (record.operation !== "sequence_review_approved") return false;
+async function packageSequenceApprovals(owner: ProjectStoreIdentity) {
+    return (await readTransitionJournalDirectory(planPackageJournalDirectory(owner))).filter(
+        (record) => record.operation === "sequence_review_approved",
+    );
+}
+
+export async function interruptedSequenceApprovals(owner: ProjectStoreIdentity, plan: SequenceHistoryPlan) {
+    return (await packageSequenceApprovals(owner)).filter((record) => {
         const writes = record.packageWrites;
         const hasWrites = Array.isArray(writes) && writes.length > 0;
-        if (hasWrites && writes.some((write) => write.planId === plan.planId)) return true;
+        if (hasWrites && writes.some((write) => write?.planId === plan.planId)) return true;
         if (!hasWrites && record.state !== "prepared" && record.state !== "applying") return false;
         const source = record.packageSource;
         const resources = record.resources;
         return (
             (source?.planId === plan.planId || source?.planId === plan.parentPlanId) &&
             Array.isArray(resources) &&
-            resources.some((resource) => resource.kind === "plan" && resource.id === plan.name)
+            resources.some((resource) => resource?.kind === "plan" && resource.id === plan.name)
         );
     });
+}
+
+/** Settle only the canonical Sequence decisions relevant to the selected history. */
+export async function settleInterruptedSequenceApprovals(
+    owner: ProjectStoreIdentity,
+    cwd: string,
+    plan: SequenceHistoryPlan,
+): Promise<void> {
+    const names = new Set((await interruptedSequenceApprovals(owner, plan)).map((record) => String(record.planName)));
+    const files = projectPlanFiles.forOwner(owner);
+    for (const name of names) {
+        const parent = await files.select(name);
+        const selection = {
+            identity: owner,
+            planId: parent.metadata.planId,
+            expectedRevision: parent.metadata.revision,
+        };
+        const { runSelected } = await preparePackageWorkflow(cwd, selection);
+        // Re-enter the canonical selection so an execution checkout's journals stay outside this recovery.
+        await runSelected(() => packageWorkflowLocks([name], () => settlePackageSequenceApprovals(owner, cwd, name)));
+    }
+}
+
+async function settlePackageSequenceApprovals(owner: ProjectStoreIdentity, cwd: string, name: string): Promise<void> {
+    const records = (await packageSequenceApprovals(owner)).filter(
+        (record) => record.planName === name && !activeTransitionIds().has(String(record.transitionId || "")),
+    );
+    const files = projectPlanFiles.forOwner(owner);
+    const reconciliations: JournalReconciliation[] = [];
+    for (const record of records) {
+        const transitionId = String(record.transitionId || "");
+        if (!/^[a-zA-Z0-9_-]+$/.test(transitionId)) {
+            reconciliations.push({ transitionId, resolvable: false, reason: "invalid journal identity" });
+            continue;
+        }
+        const verdict = await reconcileRecordedJournal(record, true);
+        if (verdict) {
+            reconciliations.push({ transitionId, ...verdict });
+            continue;
+        }
+        if (recordedTransitionEffects(record).length) {
+            reconciliations.push({ transitionId, resolvable: false, reason: "the journal's effects require proof" });
+            continue;
+        }
+        const observed = await files.readActiveWorkflowByName(name).catch(() => null);
+        const current = observed?.kind === "loaded" ? observed : null;
+        reconciliations.push({ transitionId, ...metadataOnlyJournalVerdict(record, current) });
+    }
+    await applyJournalReconciliations(cwd, records, reconciliations);
+    if (!reconciliations.length || reconciliations.some((result) => !result.resolved))
+        throw new Error("The Sequence decision requires recovery.");
 }
 
 function legacySequenceApprovalProof(effects: TransitionJournalEffect[]) {
@@ -333,7 +432,7 @@ function legacySequenceApprovalProof(effects: TransitionJournalEffect[]) {
         : undefined;
 }
 
-export function settleAcceptedSequenceReceipt(effects: TransitionJournalEffect[]): void {
+function settleAcceptedSequenceReceipt(effects: TransitionJournalEffect[]): void {
     const accepted = effects.find((effect) => effect.effect === "sequence_review_accepted")?.proof;
     const operationId = accepted?.toolCallId;
     const owner = currentPackageProject();
@@ -462,8 +561,23 @@ function journalBelongsToPackageOwner(
     );
 }
 
+export function recordedTransitionEffects(record: TransitionJournalRecord): TransitionJournalEffect[] {
+    return Array.isArray(record.completedEffects)
+        ? record.completedEffects.filter((effect) => typeof effect?.effect === "string")
+        : [];
+}
+
+/** Reconcile a recorded decision against its committed state or canonical package evidence. */
+export async function reconcileRecordedJournal(record: TransitionJournalRecord, apply: boolean) {
+    const verdict = await reconcilePackageJournal(record, apply);
+    if (verdict || record.state !== "committed") return verdict;
+    if (apply && typeof record.operation === "string" && record.operation.startsWith("sequence_review_"))
+        settleAcceptedSequenceReceipt(Array.isArray(record.completedEffects) ? record.completedEffects : []);
+    return { resolvable: true, reason: "transition committed; only its journal cleanup was interrupted" };
+}
+
 /** Reconcile only facts owned by the canonical Plan package. */
-export async function reconcilePackageJournal(record: TransitionJournalRecord, apply: boolean) {
+async function reconcilePackageJournal(record: TransitionJournalRecord, apply: boolean) {
     const selection = currentPackageSelection();
     const { packageSource: source, packageWrites: writes } = record;
     if (!selection || !source) return;

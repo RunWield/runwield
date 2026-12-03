@@ -1,17 +1,15 @@
 import { test } from "node:test";
-import { strictEqual, deepStrictEqual, rejects } from "node:assert/strict";
+import { strictEqual, deepStrictEqual, ok, rejects } from "node:assert/strict";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { openPlanStoreForCheckout, withLocalPlanWorkflow } from "../../plan-store/index.ts";
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
-import {
-    assertPackageWorkflowInput,
-    recoverGeneratedManualQaArtifact,
-    saveGeneratedManualQaArtifact,
-} from "../../plan-store/workflows.ts";
+import { plans } from "@runwield/plans";
+import { recoverGeneratedManualQaArtifact } from "@runwield/plans/artifact-files";
+import { assertPackageWorkflowInput } from "../../plan-store/workflows.ts";
 
-test("generated checklist retains reviewed input and rejects later document edits", async () => {
+async function generatedChecklistFixture() {
     const root = await makeValidationProjectRoot("epic", { classification: "PROJECT", status: "draft" });
     await makeValidationProjectRoot(
         "child",
@@ -19,13 +17,31 @@ test("generated checklist retains reviewed input and rejects later document edit
         "# Child",
         root,
     );
+    const { child, parent } = await withLocalPlanWorkflow(root, "child", async () => ({
+        child: await selectedPackage("child"),
+        parent: await selectedPackage("epic"),
+    }));
+    const input = child.metadata.workflow!.attempt!.input;
+    const epicId = plans.identity.parse(parent.metadata.planId)!;
+    const childId = plans.identity.parse(child.metadata.planId)!;
+    const artifacts = openPlanStoreForCheckout(root)!.artifacts;
+    const section = {
+        childHeading: "Check delivery",
+        checklistMarkdown: "Manual verification steps for child\n\n- [ ] Check delivered behavior",
+    };
+    return { root, child, parent, input, epicId, childId, artifacts, section };
+}
+
+test("generated checklist retains reviewed input and rejects later document edits", async () => {
+    const { root, parent, input, epicId, childId, artifacts, section } = await generatedChecklistFixture();
+    strictEqual((await artifacts.appendManualQaSection(epicId, childId, section)).status, "recorded");
+    strictEqual((await artifacts.appendManualQaSection(epicId, childId, section)).status, "already_present");
+    const document = await artifacts.read(epicId, "manual-qa.md");
+    ok(document);
+    ok(document.body.includes("- [ ] Check delivered behavior"));
+    const text = document.body;
+    const path = join(parent.path, "manual-qa.md");
     await withLocalPlanWorkflow(root, "child", async () => {
-        const before = await selectedPackage("child");
-        const input = before.metadata.workflow!.attempt!.input;
-        const parent = await selectedPackage("epic");
-        const path = join(parent.path, "manual-qa.md");
-        const text = "# Manual QA\n\n- [ ] Check delivered behavior\n";
-        await saveGeneratedManualQaArtifact("child", "epic", null, text);
         deepStrictEqual((await selectedPackage("child")).metadata.workflow!.attempt!.input, input);
         await assertPackageWorkflowInput("child", input);
         strictEqual(await readFile(path, "utf8"), text);
@@ -36,5 +52,21 @@ test("generated checklist retains reviewed input and rejects later document edit
         await writeFile(path, "# User changed this checklist\n");
         await rejects(() => recoverGeneratedManualQaArtifact("child"), /document changed/);
         await rejects(() => assertPackageWorkflowInput("child", input), /documents changed/);
+    });
+});
+
+test("generated checklist refuses a child body changed after execution input was frozen", async () => {
+    const { root, child, input, epicId, childId, artifacts, section } = await generatedChecklistFixture();
+    strictEqual(await artifacts.read(epicId, "manual-qa.md"), null);
+    strictEqual(child.metadata.workflow?.generatedArtifact, undefined);
+
+    await writeFile(join(child.path, "context.md"), "# Updated child plan\n");
+    await rejects(() => artifacts.appendManualQaSection(epicId, childId, section), /documents changed/);
+
+    strictEqual(await artifacts.read(epicId, "manual-qa.md"), null);
+    await withLocalPlanWorkflow(root, "child", async () => {
+        const { workflow } = (await selectedPackage("child")).metadata;
+        deepStrictEqual(workflow?.attempt?.input, input);
+        strictEqual(workflow?.generatedArtifact, undefined);
     });
 });

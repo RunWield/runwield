@@ -3,12 +3,7 @@ import {
     planControllerLocation,
     withControllerMetadata,
 } from "@runwield/plans/checkout-plan-read";
-import {
-    withCheckoutCatalogLock,
-    withCheckoutPlanLock,
-    withPlanCatalogLock,
-    withPlanLock,
-} from "@runwield/plans/checkout-locks";
+import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import { readCheckoutMarkdown, writeObservedCheckoutMarkdown } from "@runwield/plans/checkout-markdown";
 import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type {
@@ -28,22 +23,14 @@ import { currentPackageProject, currentPackageSelection } from "@runwield/plans/
 import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
-import { projectPlanDocumentFields, projectPlanFiles } from "@runwield/plans/project-plan-files";
-import {
-    PlanNotFoundError,
-    StalePlanBodyError,
-    StalePlanWriteError,
-    type EditProjectPlanBody,
-    type ProjectPlanDocument,
-} from "@runwield/plans/store";
-import { projects, type ProjectStoreIdentity } from "@runwield/projects";
-import type { ContainedFileSnapshot } from "@runwield/resources/fs";
+import { projectPlanFiles } from "@runwield/plans/project-plan-files";
+import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
+import { projects } from "@runwield/projects";
 import { type PlanFrontMatter, type PlanFrontMatterInput, type PlanFrontMatterWithCustomFields } from "@runwield/plans";
 
 import type { MoveEpicArtifactResult } from "@runwield/plans/artifact-files";
 
-import { TargetBranchSnapshotUnavailableError, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { withWorktreeRegistryMutation } from "@runwield/project-runtime/retained-registry";
+import { TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
 import type { ControllerDocumentWorktree } from "@runwield/plans/workflow-controller";
 import { assertContainedProjectPath } from "./plan-store/resources.ts";
 
@@ -214,7 +201,6 @@ export interface PlanDependencyState extends Partial<Pick<SiblingPlan, "planName
 }
 
 import {
-    type PlanId,
     type PlanTextMalformed,
     canonicalizeStoredPlanName,
     PLAN_FRONT_MATTER_KEY_ORDER,
@@ -323,7 +309,6 @@ import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-sea
 import { effectivePlanLifecycleAttrs, pickControllerState, stripRuntimeFields } from "@runwield/plans/controller-state";
 
 import {
-    checkedProjectRuntimeLayout,
     inspectProjectRuntimeReadAccess,
     ProjectRuntimeReadPendingError,
     WORKFLOW_DETAILS_PENDING,
@@ -590,20 +575,9 @@ export async function writePlanMarkdownWithRevision(
     nextMarkdown: string,
     expectedRevision: string | undefined,
 ): Promise<string> {
-    return await replacePlanMarkdownWithRevision(filePath, nextMarkdown, expectedRevision);
-}
-
-async function replacePlanMarkdownWithRevision(
-    filePath: string,
-    nextMarkdown: string,
-    expectedRevision: string | undefined,
-    editTarget?: ContainedFileSnapshot,
-): Promise<string> {
     const precondition =
-        expectedRevision === undefined
-            ? undefined
-            : { expectedRevision, current: await loadPlanFileStrict(filePath, Boolean(editTarget)) };
-    return await writeObservedCheckoutMarkdown(filePath, nextMarkdown, precondition, editTarget);
+        expectedRevision === undefined ? undefined : { expectedRevision, current: await loadPlanFileStrict(filePath) };
+    return await writeObservedCheckoutMarkdown(filePath, nextMarkdown, precondition);
 }
 
 /**
@@ -2959,100 +2933,6 @@ async function loadPlanBodyByIdInProject(cwd: string, planId: string): Promise<P
         markdown,
         bodyHash: await hashPlanBody(body),
     };
-}
-
-/** Save the active Project editor's observed document through its current owner. */
-export async function editBoundLocalPlanBody(
-    owner: ProjectStoreIdentity,
-    planId: PlanId,
-    input: EditProjectPlanBody,
-    expectedBodyHash?: string,
-) {
-    const files = projectPlanFiles.forOwner(owner);
-    const { retained } = await files.readEditorResource(planId);
-    if (!retained) {
-        return await projectPlanDocuments
-            .forOwner(owner)
-            .editBody(planId, input, expectedBodyHash === undefined ? undefined : { expectedBodyHash });
-    }
-    if (input.expectedRevision !== retained.projectRevision)
-        throw new StalePlanWriteError(input.expectedRevision, retained.projectRevision);
-    const checkout = retained.checkout;
-    if (!checkout || projects.home.isOwner(owner))
-        throw new Error("The original Plan checkout is unavailable for editing. Restore it and reopen the Plan.");
-
-    const admittedCheckout = owner;
-    async function saveCurrent() {
-        projects.launch.verifyAccountHome(admittedCheckout);
-        const admitted = projects.checkout.inspect(admittedCheckout.checkoutRoot, { context: admittedCheckout });
-        if (
-            admitted.kind !== "existing" ||
-            admitted.identity.projectId !== admittedCheckout.projectId ||
-            admitted.identity.repositoryId !== admittedCheckout.repositoryId ||
-            admitted.identity.checkoutId !== admittedCheckout.checkoutId ||
-            admitted.identity.personalOwner.identity !== admittedCheckout.personalOwner.identity
-        )
-            throw new Error("Project Plan authority changed.");
-        const { selected, retained: current, editTarget, resource } = await files.readEditorResource(planId);
-        const revision = current?.projectRevision ?? resource.revision;
-        if (input.expectedRevision !== revision || !current?.checkout || !editTarget)
-            throw new StalePlanWriteError(input.expectedRevision, revision);
-        if (current.readAvailability.kind === "pending")
-            throw new Error(current.readAvailability.message || WORKFLOW_DETAILS_PENDING);
-        assertSharedPlanWriteAllowed(await files.readController(selected));
-        assertSharedPlanWriteAllowed(current.attrs);
-        if (expectedBodyHash !== undefined) {
-            const actual = await hashPlanBody(current.body);
-            if (actual !== expectedBodyHash) throw new StalePlanBodyError(expectedBodyHash, actual);
-        }
-        let committedRevision = current.revision;
-        let committedBody = current.body;
-        if (current.body !== input.body) {
-            const { frontMatterBlock } = splitPlanMarkdownBody(current.markdown);
-            const separator =
-                frontMatterBlock.endsWith("\n") || !input.body ? "" : frontMatterBlock.includes("\r\n") ? "\r\n" : "\n";
-            const markdown = `${frontMatterBlock}${separator}${input.body}`;
-            const next = await parsePlanTextStrict(markdown, current.path);
-            if (next.kind === "malformed") throw next.error;
-            committedRevision = await withRetainedCheckoutSource(current.checkout, () =>
-                replacePlanMarkdownWithRevision(current.path, markdown, current.revision, editTarget),
-            );
-            committedBody = splitPlanMarkdownBody(markdown).body;
-        }
-        const plan: ProjectPlanDocument = {
-            ...projectPlanDocumentFields({
-                ...resource,
-                body: committedBody,
-                projectRevision: editTarget.projectRevisionFor(committedRevision),
-            }),
-            planId,
-        };
-        return {
-            plan,
-            document: {
-                planId,
-                planName: plan.name,
-                resource: "context.md",
-                body: plan.body,
-                bodyHash: await hashPlanBody(plan.body),
-                revision: plan.revision,
-                metadataRevision: selected.metadata.revision,
-                writable: true,
-                documents: selected.documents.map(({ name, role }) => ({ name, role })),
-            },
-        };
-    }
-
-    return await projects.launch.withContext(owner, async () => {
-        const catalog = await checkedProjectRuntimeLayout(owner.checkoutRoot);
-        const original = await checkedProjectRuntimeLayout(checkout.checkoutRoot);
-        // Use the same checkout locks as the resumed workflow, then freeze the import and attempt.
-        return await withCheckoutCatalogLock(catalog, () =>
-            withCheckoutPlanLock(original, retained.planName, () =>
-                files.withFamilyLocks([{ planId }], () => withWorktreeRegistryMutation(catalog, saveCurrent)),
-            ),
-        );
-    });
 }
 
 /**

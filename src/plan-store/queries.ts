@@ -2,7 +2,7 @@ import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { PlanListEntry } from "@runwield/plans/project-plan-catalog";
-import { StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
+import { readManagedPlanBody, saveManagedPlanBody } from "@runwield/plans/managed-plan-documents";
 import { join } from "node:path";
 import { mergeFrontMatterText } from "@runwield/plans/format";
 import {
@@ -61,9 +61,7 @@ export async function loadPlanBodyById(
     planId: string,
 ): ReturnType<typeof import("../plan-store.ts").loadPlanBodyById> {
     if (!managedPlanStoreActive()) return await (await import("../plan-store.ts")).loadPlanBodyById(cwd, planId);
-    const resource = await findPlanById(cwd, planId);
-    const { hashPlanBody } = await import("@runwield/plans/format");
-    return { ...resource, body: resource.markdown, bodyHash: await hashPlanBody(resource.markdown) };
+    return await readManagedPlanBody(cwd, planId);
 }
 
 export async function readPlanResourceCatalog(
@@ -135,13 +133,7 @@ export async function savePlanBodyById(
 ): ReturnType<typeof import("../plan-store.ts").savePlanBodyById> {
     if (!managedPlanStoreActive()) return await (await import("../plan-store.ts")).savePlanBodyById(...args);
     const [cwd, planId, body, expectedBodyHash, options = {}] = args;
-    const current = await loadPlanBodyById(cwd, planId);
-    if (current.bodyHash !== expectedBodyHash) throw new StalePlanBodyError(expectedBodyHash, current.bodyHash);
-    if (options.expectedRevision !== current.revision)
-        throw new StalePlanWriteError(options.expectedRevision || "required", current.revision);
-    const { saveManagedDocument } = await import("./managed.ts");
-    await saveManagedDocument(planId, "context.md", current.revision, body);
-    return await loadPlanBodyById(cwd, planId);
+    return await saveManagedPlanBody(cwd, planId, body, expectedBodyHash, options.expectedRevision);
 }
 
 export async function listArchivedPlans(cwd: string): ReturnType<typeof import("../plan-store.ts").listArchivedPlans> {

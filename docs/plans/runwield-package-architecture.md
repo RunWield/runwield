@@ -492,13 +492,15 @@ A caller opens the Project Plan Store once, then uses its `history` collection w
 
 Lifecycle operations trigger capture on approval, delivery, closure, and archive. The store assigns the version. Restore keeps the current Plan identity and delivery evidence and reopens review when changed content requires it. Managed callers use the personal owner’s store and its existing restore receipts. [Core milestone requirements](../prd/runwield-core-prd.md#plan-lifecycle)
 
-Plans owns local catalog selection, milestone reads, and atomic document restoration. Today the host settles interrupted
-Sequence approvals before returning history. Before restoring a milestone, the host checks live controller state
-with the Plans collaboration guard. Plans reopens review when the restored documents change reviewed content.
+A clean history read performs no writes. When an interrupted storage transaction blocks a consistent Project catalog
+read, Plans recovers that transaction under the catalog lock. When a Sequence approval was interrupted, reading a
+member’s history settles its family and receipt before returning milestones. Restore checks the current controller’s collaboration state and
+commits the restored documents and any reopened review together. Both the local caller and the SSH host use this
+implementation. [Local history](../../packages/plans/local-history.ts)
 
 ### Plan artifacts and publication copies
 
-An Epic can own a Manual QA checklist and an integration report. Use `store.artifacts` with the stable Plan ID and artifact name to read or save either document. A read of an absent optional document returns `null`. A successful read returns the Markdown, its logical reference, and the revision used for editing. The QA operations take the Epic and child IDs so a retried append can recognize the child's existing section. The Plans filesystem driver checks active Epic ownership, reads artifacts with their package revision, and revalidates saves under the Plan family locks. The workflow retains the child's attempt and frozen input evidence for generated QA. [Store contract](../../packages/plans/store.ts)
+An Epic can own a Manual QA checklist and an integration report. Use `store.artifacts` with the stable Plan ID and artifact name to read or save either document. A read of an absent optional document returns `null`. A successful read returns the Markdown, its logical reference, and the revision used for editing. The QA operations take the Epic and child IDs so a retried append can recognize the child's existing section. The Plans filesystem driver checks active Epic ownership, reads artifacts with their package revision, and revalidates saves under the Plan family locks. When appending generated QA, Plans checks the child’s execution attempt and frozen input. Workflow resumes unfinished imported executions and supplies the generated checklist. [Store contract](../../packages/plans/store.ts) · [Bound artifact operations](../../packages/plans/project-plan-artifacts.ts)
 
 Sessions that register a Plan document keep its stable Plan ID and resource so the TUI and Workspace can reopen it after a rename or archive. Older references that contain only a name still resolve that name through the admitted store. If a different Plan later takes that name, the old reference alone cannot identify the original. Workspace document editing and Attached document reads use the same package content and revision while retaining their existing permissions and response formats.
 
@@ -506,8 +508,9 @@ The Plans document driver reads canonical documents and owns edits to `context.m
 editor, and legacy canonical write adapters use the same owner. Plans checks the selected document and its observed
 revision under the family locks, checks any supplied body hash, applies collaboration locks, and commits prose and any
 review reopening together. An observed revision from an unfinished imported checkout cannot authorize editing the saved
-canonical copy. The application routes explicit retained checkout and SSH operations, checks the source of generated
-Epic prose before saving, and assembles the Workspace response and catalog.
+canonical copy. When the editor is bound to a live imported document, Plans verifies its checkout and the file
+observed by the editor before replacing the Markdown. Plans also owns the managed document requests and their retries.
+Workspace presents the response and catalog.
 [Plans document driver](../../packages/plans/project-plan-documents.ts)
 
 A batch commits only after every edit passes validation. For mixed Plan and source edits, the file tool keeps the
