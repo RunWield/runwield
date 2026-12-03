@@ -2,7 +2,8 @@ import { isAbsolute, join, relative } from "node:path";
 import type { PlanId } from "@runwield/plan-storage-format";
 import { projects, type ProjectIdentity } from "@runwield/projects";
 import { personalGlobalRoot } from "@runwield/resources/personal";
-import type { ProjectPlanDocument } from "./store.ts";
+import type { IndividualReviewSource } from "./live-review.ts";
+import type { PackageWorkflowInput, ProjectPlanDocument } from "./store.ts";
 import { PlanNotFoundError } from "./store-errors.ts";
 import { currentManagedPlanSelection } from "./managed-plan-scope.ts";
 import { executeRetainedManagedMutation, type EpicArtifactRevisionSource } from "./managed-operation.ts";
@@ -76,6 +77,37 @@ export async function readManagedPlan(cwd: string, reference: string) {
               hasFrontMatter: plan.hasFrontMatter ?? false,
           }
         : null;
+}
+
+/** Retain the reviewed input after the host resolves the selected Plan. */
+export async function captureManagedReviewInput(
+    cwd: string,
+    planId: string,
+    expectedRevision: string,
+): Promise<PackageWorkflowInput> {
+    const owner = await managedPlanClient(cwd, true);
+    const { result } = await owner.execute({ kind: "capture-review", planId, expectedRevision });
+    if (!("reviewInput" in result)) throw new Error("Managed owner returned another review result.");
+    return result.reviewInput;
+}
+
+export async function managedReviewSourceStillMatches(review: IndividualReviewSource): Promise<boolean> {
+    const { packageInput, reviewEvidence } = review;
+    if (!packageInput || !reviewEvidence) return false;
+    return await withManagedProjectConnection(async () => {
+        const owner = await managedPlanClient(review.cwd, true);
+        const { result } = await owner.execute({
+            kind: "check-review-source",
+            planId: reviewEvidence.planId,
+            expectedRevision: review.planRevision,
+            sourceStatus: review.originalAttrs.status ?? "draft",
+            sourceMarkdown: review.planWithFrontMatter,
+            controllerRevision: review.expectedControllerRevision ?? null,
+            sourceWorktree: reviewEvidence.worktree,
+            input: packageInput,
+        });
+        return "reviewSourceMatches" in result && result.reviewSourceMatches;
+    });
 }
 
 export async function readManagedPlanResource(cwd: string, planId: string) {

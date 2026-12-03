@@ -131,7 +131,9 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/published-source.ts": ["readManagedPlan"],
         "src/plan-store/resolution.ts": ["readManagedPlan"],
         "src/plan-store/resources.ts": ["readManagedPlan"],
-        "src/plan-store/review-snapshots.ts": ["readManagedPlan"],
+        "src/plan-store/review-snapshots.ts": ["captureManagedReviewInput", "readManagedPlan"],
+        "src/plan-store/lifecycle-review.ts": ["managedReviewSourceStillMatches"],
+        "src/plan-store/sequence-review.ts": ["managedReviewSourceStillMatches"],
         "src/plan-store/workflow-evidence.ts": ["readManagedActivePlanDocument"],
     },
     [managedPlanCatalog]: {
