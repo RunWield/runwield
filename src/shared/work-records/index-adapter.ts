@@ -1,6 +1,7 @@
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { WorkRecordIndexFailure, WorkRecordIndexRebuildResult } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
-import { readLocalHomeStore, workRecordsForCheckout } from "../../plan-store/index.ts";
+import { workRecordsForCheckout } from "../../plan-store/index.ts";
 import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
 import { assertContainedPath } from "@runwield/resources/fs";
 import { mkdir as fsMkdir } from "node:fs/promises";

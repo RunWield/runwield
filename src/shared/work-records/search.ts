@@ -1,3 +1,4 @@
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type {
     WorkRecordAccessMode,
     WorkRecordHydratedResult,
@@ -6,7 +7,6 @@ import type {
 } from "@runwield/plans/work-records";
 import {
     searchOwnedWorkRecords as searchWorkRecords,
-    readLocalHomeStore,
     withWorkRecordReadScope,
     workRecordDisplayPath,
     workRecordsForCheckout,

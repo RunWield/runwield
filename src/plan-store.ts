@@ -1,14 +1,24 @@
 import {
+    collectPlans,
+    documentDiagnostic,
+    getPlanDocumentRoot,
     inspectPlanTextStrict,
     planControllerLocation,
+    PlanFileIssueError,
+    type PlanParseIssue,
     withControllerMetadata,
 } from "@runwield/plans/checkout-plan-read";
+import {
+    ARCHIVED_DIR_NAME,
+    getArchivedPlanLocation,
+    getArchivedPlansDir,
+    readLocalArchivedPlan as loadArchivedPlan,
+    projectRelativePath,
+} from "@runwield/plans/project-plan-catalog";
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import { readCheckoutMarkdown, writeObservedCheckoutMarkdown } from "@runwield/plans/checkout-markdown";
-import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
+import { inspectLocalHomeStore, readLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type {
-    ArchivedPlanDocument,
-    ArchivedPlanEntry,
     LoadedPlan,
     PlanDocumentDiagnostic,
     PlanListEntry,
@@ -31,7 +41,6 @@ import { type PlanFrontMatter, type PlanFrontMatterInput, type PlanFrontMatterWi
 import type { MoveEpicArtifactResult } from "@runwield/plans/artifact-files";
 
 import { TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
-import type { ControllerDocumentWorktree } from "@runwield/plans/workflow-controller";
 import { assertContainedProjectPath } from "./plan-store/resources.ts";
 
 import type { FrontMatterValue } from "./shared/front-matter.ts";
@@ -156,13 +165,6 @@ export interface PlanResourceEntry extends PlanListEntry {
     markdown?: string;
 }
 
-export interface PlanParseIssue {
-    name: string;
-    path: string;
-    message: string;
-    error: unknown;
-}
-
 export interface ArchivePlanOptions {
     reason?: string;
     force?: boolean;
@@ -249,7 +251,7 @@ import { requiresPlanWorkflow } from "./plan-store/index.ts";
 
 import { atomicWriteTextFileIfAbsent, syncDirectory } from "@runwield/resources/fs";
 
-import { readLocalHomeStore, missingHomePlan, withLocalPlanWorkflow } from "./plan-store/access.ts";
+import { missingHomePlan, withLocalPlanWorkflow } from "./plan-store/access.ts";
 
 import {
     commitPulledPlanPackage,
@@ -288,7 +290,7 @@ import {
 
 import { extractYaml, test as hasFrontMatter } from "./shared/front-matter.ts";
 
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 import { CLI_BIN } from "./constants.ts";
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
@@ -314,7 +316,6 @@ import { effectivePlanLifecycleAttrs, pickControllerState, stripRuntimeFields } 
 
 import {
     inspectProjectRuntimeReadAccess,
-    ProjectRuntimeReadPendingError,
     WORKFLOW_DETAILS_PENDING,
     ProjectRuntimeEntryRefusedError,
     withProjectRuntimeReadScope,
@@ -390,23 +391,6 @@ function pickKnownPlanFrontMatter(attrs: PlanFrontMatterInput): PlanFrontMatterI
     return picked;
 }
 
-/** Directory that owns the selected document and its lock. @param {string} filePath */
-export function getPlanDocumentRoot(filePath: string) {
-    const owner = currentPackageProject();
-    if (owner) {
-        const root = join(owner.executionAccountHome, ".wld", "projects", owner.projectId, "plans");
-        const child = relative(root, resolve(filePath));
-        if (child && !child.startsWith("../") && child !== ".." && !isAbsolute(child))
-            return projects.home.storeLocation(owner);
-    }
-    if (/^[^:]+:docs\/plans\//.test(filePath)) {
-        throw new Error(`Published Plan snapshot is not a writable document path: ${filePath}`);
-    }
-    const location = planControllerLocation(filePath);
-    if (!location) throw new Error(`Not a stored Plan path: ${filePath}`);
-    return location.cwd;
-}
-
 /** Explicit write preparation must not use a pending read projection for guards.
  * @param {string} filePath
  * @param {PlanFrontMatter} attrs
@@ -437,26 +421,6 @@ async function prepareStoredPlan(cwd: string, planName: string) {
     const plan = await loadPlan(cwd, planName);
     if (!plan) return null;
     return { ...plan, ...(await prepareControllerMetadata(plan.path, parsePlanFrontMatter(plan.markdown).attrs)) };
-}
-
-/**
- * @param {unknown} error
- * @returns {string}
- */
-function formatErrorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
-
-export class PlanFileIssueError extends Error {
-    declare path: string;
-    declare kind: string;
-
-    constructor(path: string, kind: string, message: string) {
-        super(message);
-        this.name = "PlanFileIssueError";
-        this.path = path;
-        this.kind = kind;
-    }
 }
 
 /** Read one Plan document without controller imports or writes.
@@ -1473,93 +1437,6 @@ export async function clearPlanCollaborationMetadata(
 }
 
 /**
- * @param {PlanParseIssue} issue
- * @returns {PlanDocumentDiagnostic}
- */
-function documentDiagnostic(issue: PlanParseIssue): PlanDocumentDiagnostic {
-    return {
-        name: issue.name,
-        path: issue.path,
-        kind:
-            issue.error instanceof PlanFrontMatterParseError
-                ? "malformed"
-                : issue.error instanceof PlanFileIssueError && issue.error.kind === "not_file"
-                  ? "not_file"
-                  : "unreadable",
-        message: issue.message,
-    };
-}
-
-/**
- * @param {string} dir
- * @param {string[]} prefix
- * @param {Array<{ name: string, path: string, attrs: PlanFrontMatter, readAvailability?: PlanReadAvailability }>} results
- * @param {PlanParseIssue[]} [parseIssues]
- * @param {boolean} [documentOnly] Read file metadata without entering runtime storage.
- * @returns {Promise<void>}
- */
-async function collectPlans(
-    dir: string,
-    prefix: string[],
-    results: Array<PlanListEntry>,
-    parseIssues?: PlanParseIssue[],
-    documentOnly: boolean = false,
-): Promise<void> {
-    for await (const entry of await fsReaddir(dir, { withFileTypes: true })) {
-        const entryPath = join(dir, entry.name);
-        const name = [...prefix, entry.name.replace(/\.md$/, "")].join("/");
-        if (entry.isDirectory()) {
-            if (entry.name.endsWith(".md")) {
-                parseIssues?.push({
-                    name,
-                    path: entryPath,
-                    message: `Plan path is a directory, not a markdown file: ${entryPath}`,
-                    error: new PlanFileIssueError(
-                        entryPath,
-                        "not_file",
-                        `Plan path is a directory, not a markdown file: ${entryPath}`,
-                    ),
-                });
-                continue;
-            }
-            if (prefix.length === 0 && isHiddenPlanName(entry.name)) continue;
-            await collectPlans(entryPath, [...prefix, entry.name], results, parseIssues, documentOnly);
-            continue;
-        }
-        if (!entry.name.endsWith(".md")) continue;
-        if (isEpicArtifactPlanName(name)) continue;
-        if (!entry.isFile()) {
-            parseIssues?.push({
-                name,
-                path: entryPath,
-                message: `Plan path is not a regular markdown file: ${entryPath}`,
-                error: new PlanFileIssueError(
-                    entryPath,
-                    "not_file",
-                    `Plan path is not a regular markdown file: ${entryPath}`,
-                ),
-            });
-            continue;
-        }
-        try {
-            const markdown = await fsReadFile(entryPath, "utf8");
-            try {
-                const { attrs } = parsePlanFrontMatter(markdown);
-                const current = documentOnly ? { attrs } : await withControllerMetadata(entryPath, attrs);
-                results.push({ name, path: entryPath, ...current });
-            } catch (error) {
-                if (error instanceof ProjectRuntimeEntryRefusedError) throw error;
-                const wrapped = new PlanFrontMatterParseError(entryPath, { cause: error });
-                parseIssues?.push({ name, path: entryPath, message: formatErrorMessage(error), error: wrapped });
-            }
-        } catch (error) {
-            if (error instanceof ProjectRuntimeEntryRefusedError) throw error;
-            parseIssues?.push({ name, path: entryPath, message: formatErrorMessage(error), error });
-        }
-    }
-}
-
-/**
  * List all saved plans in the project's plans directory in canonical UI order.
  *
  * @param {string} cwd
@@ -1814,41 +1691,6 @@ async function listPlanDocumentsInProject(cwd: string): Promise<Array<PlanListEn
     return plans.sort(comparePlansForList);
 }
 
-const ARCHIVED_DIR_NAME = "archived";
-
-/**
- * @param {string} cwd
- * @returns {string}
- */
-function getArchivedPlansDir(cwd: string): string {
-    return join(getPlansDir(cwd), ARCHIVED_DIR_NAME);
-}
-
-/**
- * @param {string} cwd
- * @param {string} absolutePath
- * @returns {string}
- */
-function projectRelativePath(cwd: string, absolutePath: string): string {
-    return relative(cwd, absolutePath).replaceAll("\\", "/");
-}
-
-/**
- * @param {string} cwd
- * @param {string} planName
- * @returns {{ name: string, segments: string[], filePath: string }}
- */
-function getArchivedPlanLocation(cwd: string, planName: string): StoredPlanLocation {
-    const { segments } = canonicalizeStoredPlanName(planName);
-    const archiveSegments = segments[0] === ARCHIVED_DIR_NAME ? segments.slice(1) : segments;
-    if (archiveSegments.length === 0) throw new Error("Archived plan name cannot be empty");
-    return {
-        name: archiveSegments.join("/"),
-        segments: archiveSegments,
-        filePath: join(getArchivedPlansDir(cwd), ...archiveSegments) + ".md",
-    };
-}
-
 /**
  * @param {string} path
  * @returns {Promise<boolean>}
@@ -2088,82 +1930,6 @@ export async function archivePlansByStatus(
 }
 
 /**
- * List archived Plans under docs/plans/archived/.
- * @param {string} cwd
- * @returns {Promise<ArchivedPlanEntry[]>}
- */
-export async function listArchivedPlans(cwd: string): Promise<ArchivedPlanEntry[]> {
-    return await readLocalHomeStore(
-        cwd,
-        () => listArchivedPlansInProject(cwd),
-        () => [],
-    );
-}
-
-/** @param {string} cwd @returns {Promise<ArchivedPlanEntry[]>} */
-async function listArchivedPlansInProject(cwd: string): Promise<ArchivedPlanEntry[]> {
-    const owner = currentPackageProject();
-    if (owner) {
-        const plans = await projectPlanFiles.forOwner(owner).listArchived();
-        return plans.map((plan) => ({ ...plan, relativePath: projectRelativePath(cwd, plan.path) }));
-    }
-    const dir = getArchivedPlansDir(cwd);
-    /** @type {Array<{ name: string, path: string, attrs: PlanFrontMatter, readAvailability?: PlanReadAvailability }>} */
-    const results: Array<PlanListEntry> = [];
-    /** @type {PlanParseIssue[]} */
-    const parseIssues: PlanParseIssue[] = [];
-    try {
-        await collectPlans(dir, [], results, parseIssues);
-    } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    }
-    /** @type {import("@runwield/plans/workflow-controller").ControllerDocumentWorktree[]} */
-    let attempts: ControllerDocumentWorktree[];
-    try {
-        attempts = await listControllerDocumentWorktrees(cwd);
-    } catch (error) {
-        if (!(error instanceof ProjectRuntimeReadPendingError)) throw error;
-        // Local documents already carry a pending notice; unknown workflow authority cannot replace them.
-        attempts = [];
-    }
-    for (const attempt of attempts) {
-        if (attempts.filter((entry) => entry.planName === attempt.planName).length !== 1) continue;
-        if (attempt.documentUnavailable) {
-            const index = results.findIndex((plan) => plan.name === attempt.planName);
-            if (index >= 0) results.splice(index, 1);
-            continue;
-        }
-        const archived = await loadArchivedPlanByName(attempt.path, attempt.planName);
-        if (!archived || (attempt.planId && archived.attrs.planId !== attempt.planId)) continue;
-        const index = results.findIndex((plan) => plan.name === attempt.planName);
-        const item = {
-            name: attempt.planName,
-            path: archived.path,
-            attrs: archived.attrs,
-            readAvailability: archived.readAvailability,
-        };
-        if (index < 0) results.push(item);
-        else results[index] = item;
-    }
-    for (const issue of parseIssues) {
-        console.warn(`Skipping malformed archived Plan ${projectRelativePath(cwd, issue.path)}: ${issue.message}`);
-    }
-    return results
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((plan) => ({
-            name: plan.name,
-            planName: plan.name,
-            relativePath: projectRelativePath(cwd, plan.path),
-            path: plan.path,
-            attrs: plan.attrs,
-            readAvailability: plan.readAvailability,
-            status: plan.attrs.status,
-            summary: plan.attrs.summary || "",
-            planId: plan.attrs.planId,
-        }));
-}
-
-/**
  * Delete one top-level archived Plan unit. If the Plan has an archived child
  * directory, every file in that directory must be markdown and is removed with
  * the parent Plan.
@@ -2236,103 +2002,6 @@ export async function deleteArchivedPlanUnit(cwd: string, archivedPlanName: stri
         if (directoryExists) await syncDirectory(dirname(directoryPath));
         return removedPaths.sort((a, b) => a.localeCompare(b));
     });
-}
-
-/**
- * @param {string} cwd
- * @param {string} archivedPlanName
- * @returns {Promise<ArchivedPlanDocument | null>}
- */
-async function loadArchivedPlanByName(cwd: string, archivedPlanName: string): Promise<ArchivedPlanDocument | null> {
-    const { name, filePath } = getArchivedPlanLocation(cwd, archivedPlanName);
-    let markdown;
-    try {
-        markdown = await fsReadFile(filePath, "utf8");
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-        throw error;
-    }
-
-    try {
-        const { attrs, body } = parsePlanFrontMatter(markdown);
-        const current = await withControllerMetadata(filePath, attrs);
-        return {
-            name,
-            path: filePath,
-            markdown,
-            attrs: current.attrs,
-            readAvailability: current.readAvailability,
-            body,
-            revision: await getPlanRevisionForText(markdown),
-        };
-    } catch (error) {
-        if (error instanceof ProjectRuntimeEntryRefusedError) throw error;
-        throw new Error(`Malformed archived Plan ${projectRelativePath(cwd, filePath)}: ${formatErrorMessage(error)}`);
-    }
-}
-
-/**
- * Load an archived Plan by archived name/path or durable planId.
- * @param {string} cwd
- * @param {string} archivedPlanNameOrId
- * @returns {Promise<ArchivedPlanDocument | null>}
- */
-export async function loadArchivedPlan(
-    cwd: string,
-    archivedPlanNameOrId: string,
-    byId = false,
-): Promise<ArchivedPlanDocument | null> {
-    return await readLocalHomeStore(
-        cwd,
-        () => loadArchivedPlanInProject(cwd, archivedPlanNameOrId, byId),
-        () => null,
-    );
-}
-
-/** @param {string} cwd @param {string} archivedPlanNameOrId @returns {Promise<ArchivedPlanDocument | null>} */
-async function loadArchivedPlanInProject(
-    cwd: string,
-    archivedPlanNameOrId: string,
-    byId: boolean,
-): Promise<ArchivedPlanDocument | null> {
-    const owner = currentPackageProject();
-    if (owner)
-        return await projectPlanFiles
-            .forOwner(owner)
-            .readArchivedResource(byId ? { planId: archivedPlanNameOrId } : archivedPlanNameOrId);
-    if (byId) {
-        const matches = (await listArchivedPlans(cwd)).filter((plan) => plan.planId === archivedPlanNameOrId);
-        if (matches.length > 1) throw new Error(`Duplicate archived Plan ID: ${archivedPlanNameOrId}`);
-        const result = matches[0]
-            ? await loadArchivedPlanByName(getPlanDocumentRoot(matches[0].path), matches[0].name)
-            : null;
-        return result?.attrs.planId === archivedPlanNameOrId ? result : null;
-    }
-    const name = getArchivedPlanLocation(cwd, archivedPlanNameOrId).name;
-    let attempts;
-    try {
-        attempts = (await listControllerDocumentWorktrees(cwd)).filter((entry) => entry.planName === name);
-    } catch (error) {
-        if (!(error instanceof ProjectRuntimeReadPendingError)) throw error;
-        return await loadArchivedPlanByName(cwd, archivedPlanNameOrId);
-    }
-    if (attempts.length === 1) {
-        assertControllerDocumentAvailable(attempts[0]);
-        const archived = await loadArchivedPlanByName(attempts[0].path, name);
-        if (archived && (!attempts[0].planId || archived.attrs.planId === attempts[0].planId)) return archived;
-    }
-    const byName = await loadArchivedPlanByName(cwd, archivedPlanNameOrId);
-    if (byName) return byName;
-
-    const planId = normalizePlanId(archivedPlanNameOrId);
-    if (!planId) return null;
-
-    const matches = (await listArchivedPlans(cwd)).filter((plan) => plan.planId === planId);
-    if (matches.length > 1) {
-        throw new Error(`Duplicate archived planId values found for ${planId}; use an archived Plan name instead.`);
-    }
-    if (matches.length === 0) return null;
-    return await loadArchivedPlanByName(getPlanDocumentRoot(matches[0].path), matches[0].name);
 }
 
 /**

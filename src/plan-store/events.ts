@@ -28,7 +28,8 @@ import {
 } from "@runwield/plans/lifecycle-metadata";
 import { preparePlanWorkflow } from "./preparation.ts";
 import { loadPlan as queryPlan } from "./queries.ts";
-import { getPlanDocumentRoot, updatePlanFrontMatter, updateRetainedPlanFrontMatter, loadPlan } from "../plan-store.ts";
+import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
+import { updatePlanFrontMatter, updateRetainedPlanFrontMatter, loadPlan } from "../plan-store.ts";
 import {
     isPlannedChangeClassification,
     isProjectPlan,

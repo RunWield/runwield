@@ -1,16 +1,6 @@
-import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import {
-    currentPackageProject,
-    withPackageProject,
-    currentPackageSelection,
-    type PackageWorkflowSelection,
-} from "@runwield/plans/project-workflow-scope";
-import {
-    managedPersonalStoreActive,
-    managedPlanStoreActive,
-    withManagedProjectConnection,
-} from "@runwield/plans/managed-project-connection";
-import { bindProjectPlanStore, PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
+import { inspectLocalHomeStore, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import { currentPackageSelection, type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
+import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
 import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
 import { withMissingImportedExecutionRecovery } from "./legacy.ts";
@@ -18,36 +8,6 @@ import { withMissingImportedExecutionRecovery } from "./legacy.ts";
 /** Whether this request still needs an admitted Plan workflow, without exposing storage selection. */
 export function requiresPlanWorkflow(cwd: string): boolean {
     return !currentPackageSelection() && inspectLocalHomeStore(cwd).kind === "local";
-}
-
-/** Local passive reads have exactly one authority. A missing home never enables checkout discovery. */
-export async function readLocalHomeStore<T>(
-    cwd: string,
-    read: () => Promise<T>,
-    empty: () => T | Promise<T>,
-): Promise<T> {
-    const current = currentPackageProject();
-    const store = inspectLocalHomeStore(cwd);
-    if (current) {
-        if (
-            store.kind !== "local" ||
-            store.identity.projectId !== current.projectId ||
-            store.identity.personalOwner.identity !== current.personalOwner.identity ||
-            store.identity.executionAccountHome !== current.executionAccountHome
-        )
-            throw new PlanAccessMismatchError("Plan read belongs to a different Project or personal owner.");
-        if (store.identity.repositoryId !== current.repositoryId) {
-            if (currentPackageSelection())
-                throw new PlanAccessMismatchError("Selected Plan read belongs to a different repository.");
-            return await withPackageProject(cwd, store.identity, read);
-        }
-        return await read();
-    }
-    if (store.kind === "empty") return empty();
-    if (store.kind === "managed-remote" && managedPersonalStoreActive())
-        return await withManagedProjectConnection(read);
-    if (store.kind !== "local") return await read();
-    return await bindProjectPlanStore(store.identity.projectId, { admitted: store.identity })(read, "read");
 }
 
 export function missingHomePlan(path: string) {

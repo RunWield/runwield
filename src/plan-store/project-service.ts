@@ -1,4 +1,5 @@
-import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import { listLocalArchivedPlans, readLocalArchivedPlan } from "@runwield/plans/project-plan-catalog";
+import { inspectLocalHomeStore, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import {
     HISTORY_PAGE_CHARS,
@@ -86,7 +87,7 @@ import {
     withPlanPackageCatalogRead,
     type LoadedPlanPackage,
 } from "@runwield/plans/package-storage";
-import { withLocalPlanWorkflow, readLocalHomeStore } from "./access.ts";
+import { withLocalPlanWorkflow } from "./access.ts";
 import { packageWorkflowLocks, selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { recoverOwnerReviewAnswer } from "@runwield/plans/transition-journal";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
@@ -982,12 +983,11 @@ export class PreparedProjectStore {
                         ),
                     );
                 }
-                if (command.kind === "archive-catalog")
-                    return { archives: await (await import("../plan-store.ts")).listArchivedPlans(this.cwd) };
+                if (command.kind === "archive-catalog") return { archives: await listLocalArchivedPlans(this.cwd) };
                 if (command.kind === "read-archive") {
                     const archived = files
                         ? await files.readArchivedResource(command.reference)
-                        : await (await import("../plan-store.ts")).loadArchivedPlan(this.cwd, command.reference);
+                        : await readLocalArchivedPlan(this.cwd, command.reference);
                     return { archived };
                 }
                 if (command.kind === "plan-resource-catalog") {

@@ -1,3 +1,4 @@
+import { readLocalArchivedPlan as loadArchivedPlan } from "@runwield/plans/project-plan-catalog";
 import { isRetainedSequenceJournal, reconcileRetainedSequenceJournal } from "@runwield/plans/sequence-review";
 import { restoreOwnPlanWrite } from "@runwield/plans/checkout-rollback";
 import {
@@ -51,12 +52,8 @@ import {
 import { withControllerWriteTracking, writeControllerState } from "@runwield/plans/workflow-controller";
 import { getKnownFrontMatterRevision } from "@runwield/plans/store-format";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
-import {
-    getPlanDocumentRoot,
-    loadArchivedPlan,
-    updatePlanFrontMatter,
-    writePlanMarkdownWithRevision,
-} from "../plan-store.ts";
+import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
+import { updatePlanFrontMatter, writePlanMarkdownWithRevision } from "../plan-store.ts";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { atomicWriteTextFile } from "@runwield/resources/fs";
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";

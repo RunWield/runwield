@@ -24,12 +24,11 @@ import {
 } from "@runwield/plans/project-plan-files";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
-import { planArtifactReference } from "@runwield/plans/format";
 import { managedPlanStoreActive, managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
 import { bindProjectPlanStoreOperations } from "@runwield/plans/project-plan-authoring";
 import { readManagedActivePlanDocument } from "@runwield/plans/managed-plan-client";
 import { admitManagedPlanCheckout } from "./managed.ts";
-import { findPlanById, listPlanDocuments, loadArchivedPlan, readPlanResourceCatalog } from "./queries.ts";
+import { findPlanById, listPlanDocuments, readPlanResourceCatalog } from "./queries.ts";
 
 export function requirePlanId(planId: string): PlanId {
     if (!plans.identity.isValid(planId)) throw new Error("Plan access requires a durable Plan ID.");
@@ -62,14 +61,6 @@ export async function readActiveProjectPlan(cwd: string, planId: PlanId): Promis
     return document(await findPlanById(cwd, planId), planId);
 }
 
-export async function readArchivedProjectPlan(cwd: string, planId: PlanId): Promise<ProjectPlanDocument> {
-    const identity = currentPackageProject();
-    if (identity && !managedPlanStoreActive()) return await projectPlanFiles.forOwner(identity).readArchived(planId);
-    const resource = await loadArchivedPlan(cwd, planId, true);
-    if (!resource || resource.attrs.planId !== planId) throw new PlanNotFoundError(planId);
-    return { ...projectPlanDocumentFields({ ...resource, relativePath: planArtifactReference(planId) }), planId };
-}
-
 /** Internal review entry point for workflows that still use operational Plan evidence. */
 interface CoreProjectPlanStore extends ProjectPlanStore {
     /** Keep the checkout client's body hash and revision together through the canonical write. */
@@ -95,6 +86,7 @@ function projectPlanStore({
     workRecords,
     history,
     publicationCopies,
+    readArchived,
     create,
     revise,
     editBody,
@@ -107,7 +99,7 @@ function projectPlanStore({
         workRecords,
         list: () => run(readProjectPlanDisplayCatalog, "read"),
         read: (planId) => run((cwd) => readActiveProjectPlan(cwd, requirePlanId(planId)), "read"),
-        readArchived: (planId) => run((cwd) => readArchivedProjectPlan(cwd, requirePlanId(planId)), "read"),
+        readArchived,
         create,
         revise,
         editBody,

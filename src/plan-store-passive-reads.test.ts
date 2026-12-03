@@ -5,8 +5,10 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import process from "node:process";
 import { withProcessGlobalTestLock } from "./testing/process-global-lock.ts";
 import { dirname, join } from "node:path";
-import { getPlanDocumentRoot } from "./plan-store.ts";
-import { parsePlanTextStrict } from "@runwield/plans/format";
+import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
+import { normalizePlanId, parsePlanTextStrict, planArtifactReference } from "@runwield/plans/format";
+import { PlanNotFoundError } from "@runwield/plans/store";
+import { openPlanStoreForCheckout } from "./plan-store/index.ts";
 import {
     findPlanById,
     listPlanResources,
@@ -22,6 +24,7 @@ import {
     enterProjectRuntime,
     resolveProjectRuntimeLayout,
     ProjectRuntimeEntryRefusedError,
+    WORKFLOW_DETAILS_PENDING,
 } from "@runwield/project-runtime/layout";
 import { inspectControllerView, writeControllerState } from "@runwield/plans/workflow-controller";
 import { loadTargetPlan } from "./shared/workflow/planning-worktree.ts";
@@ -286,7 +289,9 @@ test("pending archived catalogs retain local documents with their read availabil
     const root = await fixture.checkout();
     try {
         await withRetainedPlanFixture(root, async () => {
-            await writeDocument(root, "archived/old", document("old-id", "validationCiAttempts: 2\n"));
+            const id = normalizePlanId("old-id")!;
+            const body = "# Plan\n\nRésumé 世界 🧭\n";
+            await writeDocument(root, "archived/old", document(id, "validationCiAttempts: 2\n", body));
             const legacy = resolveProjectRuntimeLayout(root).primary.controllerPlansDir;
             await mkdir(legacy, { recursive: true });
             await writeFile(
@@ -298,6 +303,20 @@ test("pending archived catalogs retain local documents with their read availabil
             strictEqual(archived.length, 1);
             strictEqual(archived[0].readAvailability?.kind, "pending");
             strictEqual((await loadArchivedPlan(root, "old"))?.readAvailability?.kind, "pending");
+            const store = openPlanStoreForCheckout(root)!;
+            const bound = await store.readArchived(id);
+            const { name, planId, relativePath, readAvailability } = bound;
+            deepStrictEqual(
+                { name, planId, relativePath, body: bound.body, readAvailability },
+                {
+                    name: "old",
+                    planId: id,
+                    relativePath: planArtifactReference(id),
+                    body,
+                    readAvailability: { kind: "pending", message: WORKFLOW_DETAILS_PENDING },
+                },
+            );
+            await rejects(store.readArchived(normalizePlanId("missing-id")!), PlanNotFoundError);
             deepStrictEqual(await snapshot(root), before);
         });
     } finally {

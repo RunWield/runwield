@@ -19,11 +19,10 @@ export {
     createPulledCollaborationPlan,
     updatePlanCollaborationMetadata,
     clearPlanCollaborationMetadata,
-    PlanFileIssueError,
 } from "../plan-store.ts";
 export type { PlanBodyResource, PlanWriteOptions } from "../plan-store.ts";
 export { authorPackageChildren, saveChildFeaturePlans, type SavedChildFeaturePlan } from "./children.ts";
-export { readLocalHomeStore, withLocalPlanWorkflow } from "./access.ts";
+export { withLocalPlanWorkflow } from "./access.ts";
 export { continueMissingPlanExecution } from "./access.ts";
 export { planDocumentReference } from "./access.ts";
 export { resolveCheckoutWorkflowReference, type CheckoutWorkflowReference } from "./checkout-workflow-reference.ts";
