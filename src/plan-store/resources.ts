@@ -3,12 +3,8 @@ import { currentManagedPlanSelection } from "@runwield/plans/managed-plan-scope"
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { managedExecutionRoot } from "@runwield/plans/managed-project-connection";
-import {
-    managedPlanStoreActive,
-    readManagedPlan,
-    readManagedReviewPresentation,
-    readManagedDocument,
-} from "./managed.ts";
+import { readManagedPlan } from "@runwield/plans/managed-plan-client";
+import { managedPlanStoreActive, readManagedReviewPresentation, readManagedDocument } from "./managed.ts";
 import { hashPlanBody, normalizePlanId, planDocumentMarkdown, injectFrontMatter } from "@runwield/plans/format";
 import { isSharedPlanLocked } from "@runwield/plans/collaboration-lock";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";

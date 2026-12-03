@@ -8,7 +8,8 @@ import { managedPersonalStoreActive, withManagedProjectConnection } from "@runwi
 import { bindProjectPlanStore, PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
 import type { CreateProjectPlan, PlanAuthoringInput, ProjectPlanDocument } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
-import { managedPlanStoreActive, authorManagedPlan, selectManagedPlan, withManagedPlan } from "./managed.ts";
+import { authorManagedPlan } from "@runwield/plans/managed-plan-authoring";
+import { managedPlanStoreActive, selectManagedPlan, withManagedPlan } from "./managed.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { remoteProjectOwner } from "../shared/remote/personal-resources.ts";
 import {

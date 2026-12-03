@@ -97,6 +97,40 @@ test("CLI and UI cannot import managed SSH wire types", () => {
     );
 });
 
+test("managed catalog reads and history restores stay behind their store adapters", () => {
+    const catalog = 'import { readManagedResourceCatalog } from "@runwield/plans/managed-plan-catalog";';
+    const restore = 'import { restoreManagedPlanMilestone } from "@runwield/plans/managed-plan-history";';
+    equal(inspectPlanStoreImports("src/plan-store/queries.ts", catalog).length, 0);
+    equal(inspectPlanStoreImports("src/cmd/plan/list.ts", catalog).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", restore).length, 0);
+    equal(inspectPlanStoreImports("src/cmd/plan/restore.ts", restore).length, 1);
+});
+
+test("managed Plan authoring and retry helpers are available only to named adapters", () => {
+    const authoring = "@runwield/plans/managed-plan-authoring";
+    const client = "@runwield/plans/managed-plan-client";
+    const adapter = "src/plan-store/project-plans.ts";
+    const create = `import { createManagedPlanDocument } from "${authoring}";`;
+    equal(inspectPlanStoreImports(adapter, create).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/access.ts", create).length, 1);
+    equal(
+        inspectPlanStoreImports(
+            adapter,
+            'import { createManagedPlanDocument } from "../../packages/plans/managed-plan-authoring.ts";',
+        ).length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports("src/plan-store/index.ts", `export { createManagedPlanDocument } from "${authoring}";`)
+            .length,
+        1,
+    );
+    const retry = `import { executeManagedMutation as execute } from "${client}";`;
+    equal(inspectPlanStoreImports("src/plan-store/managed.ts", retry).length, 0);
+    equal(inspectPlanStoreImports(adapter, retry).length, 1);
+    equal(inspectPlanStoreImports("src/tools/example.ts", `await import("${client}");`).length, 1);
+});
+
 test("direct lifecycle writes cannot be reexported through the Plan store", () => {
     const surface = "src/plan-store/index.ts";
     equal(inspectPlanStoreImports(surface, 'export { archivePlan as archive } from "./queries.ts";').length, 1);

@@ -365,6 +365,11 @@ formats. Plans checks the Project binding and validates each reply against the r
 authenticates the connection, owns its lifetime, and dispatches accepted commands to the store.
 [Managed Plan store protocol](../../packages/plans/project-store-wire.ts)
 
+Plans translates managed create and revise requests into owner commands, replays an interrupted request under its
+original identity, and reads its committed result. It also reads the managed catalog, archived Plans and history.
+The CLI, Desktop and worker use the same project-bound store methods for either owner.
+[Managed authoring](../../packages/plans/managed-plan-authoring.ts) · [Managed catalog](../../packages/plans/managed-plan-catalog.ts) · [Managed history](../../packages/plans/managed-plan-history.ts)
+
 The SSH host opens the Plans authoring filesystem driver for the admitted Project. It calls `createPlan(request)`
 or `revisePlan(request)` after authenticating and validating the wire command. A fresh create carries the content
 and operation ID. The driver reserves its Plan ID with that operation. A revise carries the existing Plan ID and

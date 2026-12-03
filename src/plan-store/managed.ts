@@ -12,31 +12,34 @@ import {
     findRetainedLegacyManagedUnshare,
     findRetainedManagedPush,
     findRetainedManagedUnshare,
-    type EpicArtifactRevisionSource,
     type ManagedUnshareTarget,
 } from "@runwield/plans/managed-operation";
+import {
+    executeManagedMutation,
+    managedPlanClientAccess as clientAccess,
+    managedPlanClient as client,
+    managedLocator,
+    mutateManagedPlan,
+    readManagedActivePlanById,
+    readManagedPlan,
+    readManagedRetentionPreviewText,
+} from "@runwield/plans/managed-plan-client";
+import { listManagedPlans, readManagedArchive } from "@runwield/plans/managed-plan-catalog";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import type { ArchiveProjectPlan, ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
-import { projectPlanDocumentFields } from "@runwield/plans/project-plan-files";
 import type { PlanDocumentView, PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import type { PlanImportOptions } from "@runwield/plans/package-storage";
 import type {
-    CreateProjectPlan,
     CreateProjectWorkRecord,
     ManualQaSection,
     PackageWorkflowInput,
-    ProjectPlanDocument,
     ProjectWorkRecord,
-    PlanAuthoringInput,
-    ReviseProjectPlan,
 } from "@runwield/plans/store";
 import {
     managedExecutionRoot,
     managedPersonalStoreActive,
-    managedProjectStoreAccess,
     managedRetainedExecutionActive,
-    withCurrentManagedProjectConnection,
     withManagedProjectConnection,
 } from "@runwield/plans/managed-project-connection";
 import {
@@ -54,24 +57,17 @@ import {
     PlanUnshareAlreadyDeletedError,
 } from "@runwield/plans/store-errors";
 import {
-    ProjectStoreClient,
     ProjectStoreRequestRefusedError,
-    parseCommittedPlanDocument,
-    parseHistoryList,
-    parseMilestoneDocuments,
     sameProjectStoreBinding,
     validateProjectStoreRequest,
     type ProjectStoreCommand,
-    type ProjectStoreReply,
-    type StoreTextPage,
 } from "@runwield/plans/project-store-wire";
 import type { PlanExecutionReservation, PlanWorkflowAttempt } from "@runwield/plans/execution";
 import { workRecords } from "@runwield/plans/work-records";
-import { projects, type ProjectIdentity } from "@runwield/projects";
-/** Connection selection and durable requests stay inside the public Plan owner. */
+import { projects } from "@runwield/projects";
 import { randomUUID } from "node:crypto";
-import { join, relative, isAbsolute } from "node:path";
-import { mountedPersonalGlobalRoot, personalGlobalRoot } from "../shared/remote/personal-resources.ts";
+import { join } from "node:path";
+import { mountedPersonalGlobalRoot, personalGlobalRoot } from "@runwield/resources/personal";
 import { readFile } from "node:fs/promises";
 import {
     operationDigest,
@@ -96,77 +92,15 @@ import {
 export function managedPlanStoreActive(): boolean {
     return managedPersonalStoreActive() && !managedRetainedExecutionActive();
 }
-interface ManagedClientAccess {
-    owner: ProjectStoreClient;
-    checkout: ProjectIdentity;
-}
-
-function clientAccess(cwd: string, admit: true): Promise<ManagedClientAccess>;
-function clientAccess(cwd: string, admit: boolean): Promise<ManagedClientAccess | undefined>;
-async function clientAccess(cwd: string, admit: boolean): Promise<ManagedClientAccess | undefined> {
-    const access = await managedProjectStoreAccess(cwd, admit);
-    if (!access) {
-        if (admit) throw new Error("Managed Plan owner admission returned no binding.");
-        return undefined;
-    }
-    return { owner: new ProjectStoreClient(access.request, access.binding), checkout: access.checkout };
-}
-
-function client(cwd: string, admit: true): Promise<ProjectStoreClient>;
-function client(cwd: string, admit?: false): Promise<ProjectStoreClient | undefined>;
-async function client(cwd: string, admit = false): Promise<ProjectStoreClient | undefined> {
-    return (await clientAccess(cwd, admit))?.owner;
-}
-
 /** The trusted launcher admits its configured execution repository on the first deliberate write. */
 export async function admitManagedPlanCheckout(cwd: string): Promise<void> {
     await client(cwd, true);
 }
 
-function managedLocator(cwd: string, path: string, toOwner = false): string {
-    const inspected = projects.checkout.inspect(cwd);
-    if (inspected.kind !== "existing") throw new Error("Managed locator requires admitted identity.");
-    const ownerRoot = join(inspected.identity.personalOwner.identity, ".wld", "projects", inspected.identity.projectId);
-    const mountedRoot = join(personalGlobalRoot(), "projects", inspected.identity.projectId);
-    const source = toOwner ? mountedRoot : ownerRoot;
-    const destination = toOwner ? ownerRoot : mountedRoot;
-    if (toOwner && !path.startsWith(`${source}/`)) return path;
-    const suffix = relative(source, path);
-    if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith("../"))
-        throw new Error("Plan locator leaves its admitted personal Project.");
-    return join(destination, suffix);
-}
 export function managedDocumentRoot(cwd: string): string {
     const inspected = projects.checkout.inspect(cwd);
     if (inspected.kind !== "existing") throw new Error("Managed document requires admitted identity.");
     return join(mountedPersonalGlobalRoot() ?? personalGlobalRoot(), "projects", inspected.identity.projectId, "plans");
-}
-export async function readManagedPlan(cwd: string, reference: string) {
-    const owner = await client(cwd);
-    if (!owner) return null;
-    const result = (await owner.execute({ kind: "resolve-plan", reference: managedLocator(cwd, reference, true) }))
-        .result;
-    if (!("plan" in result)) throw new Error("Managed owner returned another query result.");
-    const plan = result.plan;
-    const selected = currentManagedPlanSelection();
-    if (selected?.planName === reference && plan?.attrs.planId !== selected.planId)
-        throw new Error("The bound Plan identity changed.");
-    return plan
-        ? {
-              ...plan,
-              path: managedLocator(cwd, plan.path),
-              kind: "loaded" as const,
-              frontMatterRevision: plan.frontMatterRevision,
-              hasFrontMatter: plan.hasFrontMatter ?? false,
-          }
-        : null;
-}
-export async function listManagedPlans(cwd: string, documentsOnly = false) {
-    const owner = await client(cwd);
-    if (!owner) return [];
-    const result = (await owner.execute({ kind: documentsOnly ? "list-plan-documents" : "list-plans" })).result;
-    if (!("plans" in result)) throw new Error("Managed owner returned another catalog result.");
-    return result.plans.map((plan) => ({ ...plan, path: managedLocator(cwd, plan.path) }));
 }
 export async function selectManagedPlan(cwd: string, reference: string, byId = false): Promise<ManagedPlanSelection> {
     return await withManagedProjectConnection(async () => {
@@ -216,63 +150,6 @@ export async function withManagedPlan<T>(
         return await withManagedPlanSelection(cwd, current, retained, run);
     });
 }
-async function executeManagedMutation<Result>(
-    cwd: string,
-    command: ProjectStoreCommand,
-    readResult: (
-        result: ProjectStoreReply["result"],
-        owner: ProjectStoreClient,
-        authoringResults: boolean,
-    ) => Result | Promise<Result>,
-    artifactRevisionSource: EpicArtifactRevisionSource = "explicit",
-    disposition?: "prepare_execution",
-): Promise<Result> {
-    if (!("operationId" in command)) throw new Error("Managed mutation requires an operation identity.");
-    // A completed document batch can settle local source files after its authenticated reply.
-    const withConnection =
-        command.kind === "edit-documents" ? withCurrentManagedProjectConnection : withManagedProjectConnection;
-    return await withConnection(async () => {
-        const { owner, checkout } = await clientAccess(cwd, true);
-        return await executeRetainedManagedMutation(
-            { cwd, binding: owner.binding, checkout, command, artifactRevisionSource },
-            (binding, retained) => validateProjectStoreRequest({ binding, command: retained }),
-            (retained) =>
-                withConnection(async () => {
-                    if (command.kind === "create-plan" || command.kind === "revise-plan") {
-                        const { reply, authoringResults } = await owner.executeWithCapabilities(
-                            retained,
-                            undefined,
-                            disposition,
-                        );
-                        return await readResult(reply.result, owner, authoringResults);
-                    }
-                    return await readResult(
-                        (await owner.execute(retained, undefined, disposition)).result,
-                        owner,
-                        false,
-                    );
-                }),
-        );
-    });
-}
-export async function mutateManagedPlan(
-    cwd: string,
-    command: ProjectStoreCommand,
-    artifactRevisionSource: EpicArtifactRevisionSource = "explicit",
-    disposition?: "prepare_execution",
-) {
-    return await executeManagedMutation(
-        cwd,
-        command,
-        (result) => {
-            if (!("status" in result) || result.status !== "completed")
-                throw new Error("Managed Plan operation remains recoverable under its retained identity.");
-            return result;
-        },
-        artifactRevisionSource,
-        disposition,
-    );
-}
 export async function mutateManagedExecutionCheckpoint(
     cwd: string,
     command: Omit<Extract<ProjectStoreCommand, { kind: "execution-checkpoint" }>, "attemptId">,
@@ -289,75 +166,6 @@ export async function mutateManagedExecutionCheckpoint(
         const { checkpoint, ...intent } = command;
         return await mutateManagedPlan(cwd, { ...intent, attemptId: resolved, checkpoint });
     });
-}
-export async function authorManagedPlan(cwd: string, input: PlanAuthoringInput): Promise<void> {
-    const { expectedRevision, ...draft } = input;
-    if (expectedRevision === undefined) {
-        await mutateManagedPlan(cwd, managedPlanCreation(draft));
-        return;
-    }
-    await withManagedProjectConnection(async () => {
-        await client(cwd, true);
-        const prior = await readManagedPlan(cwd, input.planName);
-        const planId = prior?.attrs.planId;
-        if (!planId || !expectedRevision)
-            throw new StalePlanWriteError(expectedRevision || "required", prior?.revision || "missing");
-        const { planName: _name, ...content } = draft;
-        await mutateManagedPlan(cwd, managedPlanRevision(planId, { ...content, expectedRevision }));
-    });
-}
-
-type ManagedPlanAuthoring = Extract<ProjectStoreCommand, { kind: "create-plan" | "revise-plan" }>;
-
-function managedPlanCreation(input: CreateProjectPlan): ManagedPlanAuthoring {
-    return { kind: "create-plan", operationId: randomUUID(), input };
-}
-
-function managedPlanRevision(planId: string, { expectedRevision, ...input }: ReviseProjectPlan): ManagedPlanAuthoring {
-    return { kind: "revise-plan", operationId: randomUUID(), planId, expectedRevision, input };
-}
-
-async function commitManagedPlanDocument(cwd: string, command: ManagedPlanAuthoring): Promise<ProjectPlanDocument> {
-    const committed = await executeManagedMutation(cwd, command, async (result, owner, authoringResults) => {
-        if (
-            !("status" in result) ||
-            result.status !== "completed" ||
-            !plans.identity.isValid(result.planId) ||
-            !result.revision
-        )
-            throw new Error("Managed authoring did not return a committed Plan revision.");
-        const { operationId, planId, revision } = result;
-        if (authoringResults) {
-            const text = await collectStorePages(async (offset, snapshot) => {
-                const { result } = await owner.execute({
-                    kind: "read-authoring-result",
-                    authoringOperationId: operationId,
-                    planId,
-                    revision,
-                    offset,
-                    snapshot,
-                });
-                if (!("authoringPage" in result)) throw new Error("Missing Plan authoring result.");
-                return result.authoringPage;
-            });
-            if (text !== null) return parseCommittedPlanDocument(text, planId, revision);
-        }
-        // A legacy creation settles after the live lookup. A legacy revision settles before it.
-        return command.kind === "create-plan" ? await readManagedActivePlanDocument(cwd, planId) : planId;
-    });
-    return typeof committed === "string" ? await readManagedActivePlanDocument(cwd, committed) : committed;
-}
-
-export async function createManagedPlanDocument(cwd: string, input: CreateProjectPlan): Promise<ProjectPlanDocument> {
-    return await commitManagedPlanDocument(cwd, managedPlanCreation(input));
-}
-
-export async function reviseManagedPlanDocument(
-    cwd: string,
-    planId: PlanId,
-    input: ReviseProjectPlan,
-): Promise<ProjectPlanDocument> {
-    return await commitManagedPlanDocument(cwd, managedPlanRevision(planId, input));
 }
 export async function reserveManagedExecution(
     planName: string,
@@ -952,24 +760,6 @@ export async function hasManagedReviewAnswer(
     });
 }
 
-export async function readManagedPlanResource(cwd: string, planId: string) {
-    const owner = await client(cwd);
-    if (!owner) throw new Error("Plan owner is unavailable.");
-    const result = (await owner.execute({ kind: "plan-resource", planId })).result;
-    if (!("planResource" in result)) throw new Error("Managed owner returned another resource result.");
-    return { ...result.planResource, path: managedLocator(cwd, result.planResource.path) };
-}
-
-export async function readManagedActivePlanById(cwd: string, planId: string) {
-    const resource = await readManagedPlanResource(cwd, planId);
-    return resource.attrs.archivedAt ? null : resource;
-}
-
-export async function readManagedActivePlanDocument(cwd: string, planId: PlanId): Promise<ProjectPlanDocument> {
-    const resource = await readManagedActivePlanById(cwd, planId);
-    if (!resource) throw new PlanNotFoundError(planId);
-    return { ...projectPlanDocumentFields(resource), planId };
-}
 export function managedCommittedLifecycleResult(
     planId: PlanId,
     receipt: Awaited<ReturnType<typeof mutateManagedPlan>>,
@@ -1024,49 +814,6 @@ export async function saveManagedEpicReview(
     });
 }
 
-export async function readManagedResourceCatalog(
-    cwd: string,
-): ReturnType<typeof import("../plan-store.ts").readPlanResourceCatalog> {
-    const owner = await client(cwd);
-    if (!owner) return { resources: [], diagnostics: [] };
-    const result = (await owner.execute({ kind: "plan-resource-catalog" })).result;
-    if (!("resourceCatalog" in result)) throw new Error("Managed owner returned another catalog result.");
-    return {
-        resources: result.resourceCatalog.resources.map((resource) => ({
-            ...resource,
-            path: managedLocator(cwd, resource.path),
-        })),
-        diagnostics: result.resourceCatalog.diagnostics.map((diagnostic) => ({
-            ...diagnostic,
-            path: managedLocator(cwd, diagnostic.path),
-        })),
-    };
-}
-
-export async function listManagedArchives(
-    cwd: string,
-): ReturnType<typeof import("../plan-store.ts").listArchivedPlans> {
-    const owner = await client(cwd);
-    if (!owner) return [];
-    const result = (await owner.execute({ kind: "archive-catalog" })).result;
-    if (!("archives" in result)) throw new Error("Managed owner returned another archive result.");
-    return result.archives.map((entry) => ({ ...entry, path: managedLocator(cwd, entry.path) }));
-}
-export async function readManagedArchive(
-    cwd: string,
-    reference: string,
-    byId = false,
-): ReturnType<typeof import("../plan-store.ts").loadArchivedPlan> {
-    if (byId) {
-        const resource = await readManagedPlanResource(cwd, reference);
-        return resource.attrs.archivedAt !== undefined ? resource : null;
-    }
-    const owner = await client(cwd);
-    if (!owner) return null;
-    const result = (await owner.execute({ kind: "read-archive", reference })).result;
-    if (!("archived" in result)) throw new Error("Managed owner returned another archive result.");
-    return result.archived ? { ...result.archived, path: managedLocator(cwd, result.archived.path) } : null;
-}
 export async function archiveManagedProjectPlan(
     cwd: string,
     planId: PlanId,
@@ -2239,82 +1986,6 @@ export async function settleRetainedExecutionAbandonment(cwd: string, name: stri
     });
 }
 
-async function readHistoryPages(cwd: string, target: { planId: PlanId } | { reference: string }, version?: string) {
-    const owner = await client(cwd);
-    if (!owner) throw new Error("Plan history requires an admitted Plan.");
-    return await readPagedStoreText(owner, (offset, snapshot) =>
-        version === undefined
-            ? { kind: "list-history", ...target, offset, snapshot }
-            : { kind: "show-history", ...target, version, offset, snapshot },
-    );
-}
-type PagedCommand = Extract<ProjectStoreCommand, { kind: "list-history" | "show-history" | "preview-retention" }>;
-async function readPagedStoreText(
-    owner: ProjectStoreClient,
-    request: (offset: number, snapshot: string) => PagedCommand,
-) {
-    const text = await collectStorePages(async (offset, snapshot) => {
-        const { result } = await owner.execute(request(offset, snapshot));
-        if ("historyPage" in result) return result.historyPage;
-        if ("retentionPage" in result) return result.retentionPage;
-        throw new Error("Missing Project store page.");
-    });
-    if (text === null) throw new Error("Missing Project store page.");
-    return text;
-}
-
-async function collectStorePages(
-    readPage: (offset: number, snapshot: string) => Promise<StoreTextPage | null>,
-): Promise<string | null> {
-    const chunks: string[] = [];
-    let offset = 0,
-        snapshot = "";
-    while (true) {
-        const page = await readPage(offset, snapshot);
-        if (page === null) {
-            if (offset === 0) return null;
-            throw new Error("Missing Project store page.");
-        }
-        chunks.push(page.text);
-        if (page.complete) {
-            const text = chunks.join("");
-            if (operationHash(text) !== page.snapshot) throw new Error("Incomplete Project store response.");
-            return text;
-        }
-        offset += page.text.length;
-        snapshot = page.snapshot;
-    }
-}
-
-export async function resolveManagedHistoryPlan(cwd: string, reference: string) {
-    return parseHistoryList(await readHistoryPages(cwd, { reference })).planId;
-}
-
-export async function readManagedPlanHistory(cwd: string, planId: PlanId) {
-    return parseHistoryList(await readHistoryPages(cwd, { planId }), planId);
-}
-
-export async function readManagedPlanMilestone(cwd: string, planId: PlanId, version: string) {
-    return parseMilestoneDocuments(await readHistoryPages(cwd, { planId }, version));
-}
-
-export async function restoreManagedPlanMilestone(
-    cwd: string,
-    planId: PlanId,
-    version: string,
-    expectedRevision: string,
-) {
-    const result = await mutateManagedPlan(cwd, {
-        kind: "restore-history",
-        planId,
-        version,
-        expectedRevision,
-        operationId: randomUUID(),
-    });
-    if (!result.revision) throw new Error("Managed history restore has no committed revision.");
-    return result.revision;
-}
-
 type PreviewRetentionCommand = { kind: "preview-retention" };
 type ConfirmRetentionCommand = Extract<ProjectStoreCommand, { kind: "confirm-retention" | "settle-prune-copies" }>;
 export function requestManagedRetention(
@@ -2326,29 +1997,28 @@ export function requestManagedRetention(
     command: ConfirmRetentionCommand,
 ): Promise<import("@runwield/plans/maintenance").PruneResult>;
 export async function requestManagedRetention(cwd: string, command: PreviewRetentionCommand | ConfirmRetentionCommand) {
-    const owner = command.kind === "preview-retention" ? await client(cwd) : await client(cwd, true);
-    if (!owner) {
-        const policy = (await import("./retention.ts")).retentionPolicies(cwd);
-        return {
-            plans: {
-                policy: policy.plans,
-                units: [],
-                due: [],
-                ineligible: [],
-                sparedByKeepLast: [],
-                withinRetention: [],
-            },
-            records: { policy: policy.records, due: [] },
-        };
-    }
     if (command.kind === "preview-retention") {
-        const preview: import("./retention.ts").RetentionPreview = JSON.parse(
-            await readPagedStoreText(owner, (offset, snapshot) => ({ kind: "preview-retention", offset, snapshot })),
-        );
+        const text = await readManagedRetentionPreviewText(cwd);
+        if (text === null) {
+            const policy = (await import("./retention.ts")).retentionPolicies(cwd);
+            return {
+                plans: {
+                    policy: policy.plans,
+                    units: [],
+                    due: [],
+                    ineligible: [],
+                    sparedByKeepLast: [],
+                    withinRetention: [],
+                },
+                records: { policy: policy.records, due: [] },
+            };
+        }
+        const preview: import("./retention.ts").RetentionPreview = JSON.parse(text);
         if (!Array.isArray(preview.plans?.due) || !Array.isArray(preview.records?.due))
             throw new Error("Invalid prune preview.");
         return preview;
     }
+    const owner = await client(cwd, true);
     const { result } = await owner.execute(command);
     if ("pruneResult" in result) return result.pruneResult;
     throw new Error("Missing retention result from the Project owner.");

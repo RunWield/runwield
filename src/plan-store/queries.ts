@@ -8,7 +8,14 @@ import {
     loadPlanStrict as loadLocalPlanStrict,
     inspectPlanStrict as inspectLocalPlanStrict,
 } from "../plan-store.ts";
-import { managedPlanStoreActive, readManagedPlan, listManagedPlans } from "./managed.ts";
+import { readManagedPlan, readManagedPlanResource } from "@runwield/plans/managed-plan-client";
+import {
+    listManagedArchives,
+    listManagedPlans,
+    readManagedArchive,
+    readManagedResourceCatalog,
+} from "@runwield/plans/managed-plan-catalog";
+import { managedPlanStoreActive } from "./managed.ts";
 import { inspectLocalHomeStore } from "./access.ts";
 import { packageDocumentContent, readPlanPackage } from "@runwield/plans/package-storage";
 export async function loadPlan(cwd: string, name: string) {
@@ -38,7 +45,7 @@ export async function findPlanEvidenceById(
     cwd: string,
     planId: string,
 ): ReturnType<typeof import("../plan-store.ts").findPlanEvidenceById> {
-    if (managedPlanStoreActive()) return await (await import("./managed.ts")).readManagedPlanResource(cwd, planId);
+    if (managedPlanStoreActive()) return await readManagedPlanResource(cwd, planId);
     return await (await import("../plan-store.ts")).findPlanEvidenceById(cwd, planId);
 }
 export async function findPlanById(
@@ -62,7 +69,7 @@ export async function readPlanResourceCatalog(
     cwd: string,
 ): ReturnType<typeof import("../plan-store.ts").readPlanResourceCatalog> {
     return managedPlanStoreActive()
-        ? await (await import("./managed.ts")).readManagedResourceCatalog(cwd)
+        ? await readManagedResourceCatalog(cwd)
         : await (await import("../plan-store.ts")).readPlanResourceCatalog(cwd);
 }
 export async function listPlanResources(cwd: string): ReturnType<typeof import("../plan-store.ts").listPlanResources> {
@@ -140,7 +147,7 @@ export async function savePlanBodyById(
 
 export async function listArchivedPlans(cwd: string): ReturnType<typeof import("../plan-store.ts").listArchivedPlans> {
     return managedPlanStoreActive()
-        ? await (await import("./managed.ts")).listManagedArchives(cwd)
+        ? await listManagedArchives(cwd)
         : await (await import("../plan-store.ts")).listArchivedPlans(cwd);
 }
 export async function loadArchivedPlan(
@@ -149,7 +156,7 @@ export async function loadArchivedPlan(
     byId = false,
 ): ReturnType<typeof import("../plan-store.ts").loadArchivedPlan> {
     return managedPlanStoreActive()
-        ? await (await import("./managed.ts")).readManagedArchive(cwd, reference, byId)
+        ? await readManagedArchive(cwd, reference, byId)
         : await (await import("../plan-store.ts")).loadArchivedPlan(cwd, reference, byId);
 }
 export async function archivePlan(

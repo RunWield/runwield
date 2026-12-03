@@ -15,12 +15,8 @@ import type { PackagePublicationReference } from "@runwield/plans/publication-co
 import { validatedRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { PlanNotFoundError, type ProjectPlanReadAvailability } from "@runwield/plans/store";
 import { readRetainedManagedExecutionBatch } from "./retained-managed-execution.ts";
-import {
-    inspectManagedWorkflowAttempts,
-    managedPlanStoreActive,
-    readManagedActivePlanDocument,
-    readManagedRetainedExecution,
-} from "./managed.ts";
+import { readManagedActivePlanDocument } from "@runwield/plans/managed-plan-client";
+import { inspectManagedWorkflowAttempts, managedPlanStoreActive, readManagedRetainedExecution } from "./managed.ts";
 import { readCheckoutWorktreeForPlan } from "@runwield/project-runtime/retained-worktrees";
 import { findPlanById, listPlanDocuments } from "./queries.ts";
 import { planDocumentsForCheckout } from "./project-plans.ts";

@@ -4,12 +4,12 @@ import { samePackagePublicationReference, type PackagePublicationReference } fro
 import { decodePackageMarkdown } from "@runwield/plans/format";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
+import { readManagedPlan } from "@runwield/plans/managed-plan-client";
 import {
     managedPlanStoreActive,
     readManagedDeliverySources,
     readManagedPublication,
     readManagedRecordingContext,
-    readManagedPlan,
     settleManagedPublication,
 } from "./managed.ts";
 import { AsyncLocalStorage } from "node:async_hooks";

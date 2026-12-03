@@ -86,8 +86,75 @@ const projectBindingImports: Readonly<Record<string, readonly string[]>> = {
     "src/cmd/load-plan/index.integration.test.ts": ["PlanAccessMismatchError"],
     "src/shared/attached/coordinator.ts": ["PlanAccessMismatchError"],
 };
+const managedPlanAuthoring = "packages/plans/managed-plan-authoring.ts";
+const managedPlanClient = "packages/plans/managed-plan-client.ts";
+const managedPlanCatalog = "packages/plans/managed-plan-catalog.ts";
+const managedPlanHistory = "packages/plans/managed-plan-history.ts";
+const managedPlanAdapter = "src/plan-store/managed.ts";
+const projectPlansAdapter = "src/plan-store/project-plans.ts";
+const planQueriesAdapter = "src/plan-store/queries.ts";
+const managedPlanImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+    [managedPlanAuthoring]: {
+        "src/plan-store/access.ts": ["authorManagedPlan"],
+        [projectPlansAdapter]: ["createManagedPlanDocument", "reviseManagedPlanDocument"],
+    },
+    [managedPlanClient]: {
+        [managedPlanAuthoring]: [
+            "collectStorePages",
+            "executeManagedMutation",
+            "managedPlanClient",
+            "mutateManagedPlan",
+            "readManagedActivePlanDocument",
+            "readManagedPlan",
+        ],
+        [managedPlanCatalog]: ["managedLocator", "managedPlanClient", "readManagedPlanResource"],
+        [managedPlanHistory]: ["managedPlanClient", "mutateManagedPlan", "readPagedStoreText"],
+        [managedPlanAdapter]: [
+            "executeManagedMutation",
+            "managedLocator",
+            "managedPlanClient",
+            "managedPlanClientAccess",
+            "mutateManagedPlan",
+            "readManagedActivePlanById",
+            "readManagedPlan",
+            "readManagedRetentionPreviewText",
+        ],
+        [projectPlansAdapter]: ["readManagedActivePlanDocument"],
+        [planQueriesAdapter]: ["readManagedPlan", "readManagedPlanResource"],
+        "src/plan-store/agent-files.ts": ["readManagedPlan"],
+        "src/plan-store/artifacts.ts": ["readManagedActivePlanById"],
+        "src/plan-store/continuation.ts": ["readManagedPlan", "readManagedPlanResource"],
+        "src/plan-store/events.ts": ["mutateManagedPlan", "readManagedActivePlanById", "readManagedPlan"],
+        "src/plan-store/execution-recovery.ts": ["readManagedPlan"],
+        "src/plan-store/location.ts": ["readManagedPlan"],
+        "src/plan-store/published-source.ts": ["readManagedPlan"],
+        "src/plan-store/resolution.ts": ["readManagedPlan"],
+        "src/plan-store/resources.ts": ["readManagedPlan"],
+        "src/plan-store/review-snapshots.ts": ["readManagedPlan"],
+        "src/plan-store/workflow-evidence.ts": ["readManagedActivePlanDocument"],
+    },
+    [managedPlanCatalog]: {
+        [managedPlanAdapter]: ["listManagedPlans", "readManagedArchive"],
+        [planQueriesAdapter]: [
+            "listManagedPlans",
+            "readManagedResourceCatalog",
+            "listManagedArchives",
+            "readManagedArchive",
+        ],
+        "src/plan-store/archiving.ts": ["readManagedArchive"],
+    },
+    [managedPlanHistory]: {
+        [projectPlansAdapter]: [
+            "resolveManagedHistoryPlan",
+            "readManagedPlanHistory",
+            "readManagedPlanMilestone",
+            "restoreManagedPlanMilestone",
+        ],
+    },
+};
 const managedPlanScope = "packages/plans/managed-plan-scope.ts";
 const managedPlanScopeImports: Readonly<Record<string, readonly string[]>> = {
+    [managedPlanClient]: ["currentManagedPlanSelection"],
     "src/plan-store/managed.ts": ["currentManagedPlanSelection", "withManagedPlanSelection", "ManagedPlanSelection"],
     "src/plan-store/handles.ts": ["currentManagedPlanSelection", "ManagedPlanSelection"],
     "src/plan-store/resources.ts": ["currentManagedPlanSelection"],
@@ -146,6 +213,7 @@ const privateMembers = new Set([
     managedPlanScope,
     managedRetainedExecution,
     "packages/plans/managed-operation.ts",
+    ...Object.keys(managedPlanImports),
     "packages/plans/managed-store-host.ts",
     "packages/plans/managed-execution-adoption.ts",
     "packages/plans/project-plan-files.ts",
@@ -747,6 +815,20 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Direct transition writes and retained review data are private to the Plan lifecycle.",
                 });
+        }
+        const managedImports = managedPlanImports[target];
+        if (managedImports) {
+            const entry = target.replace(/^packages\/plans\//, "@runwield/plans/").replace(/\.ts$/, "");
+            if (
+                (!file.startsWith("packages/plans/") && specifier !== entry) ||
+                !isAllowedNamedImport(node, managedImports[file])
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Managed Plan client operations are private to their named adapters.",
+                });
+            return;
         }
         if (target === managedPlanScope) {
             if (!isAllowedNamedImport(node, managedPlanScopeImports[file]))

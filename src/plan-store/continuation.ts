@@ -1,4 +1,5 @@
-import { managedPlanStoreActive, readManagedPlan, readManagedPlanResource } from "./managed.ts";
+import { readManagedPlan, readManagedPlanResource } from "@runwield/plans/managed-plan-client";
+import { managedPlanStoreActive } from "./managed.ts";
 /** Intent-specific continuation queries; callers never read a controller file or patch its fields. */
 import { readControllerRecord } from "./controllers.ts";
 import { inspectLocalHomeStore } from "./access.ts";
