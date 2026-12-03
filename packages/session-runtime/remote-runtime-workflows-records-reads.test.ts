@@ -26,7 +26,7 @@ import {
     recordNormalizedWorkflowContext,
 } from "./workflow-context-session.ts";
 import { recordTutorialContext } from "./tutorial-context-session.ts";
-import { appendExecutionWorkflowSnapshot } from "../../src/shared/session/execution-workflow-session.ts";
+import { appendExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import { parseRemoteSessionTranscript, sessionDigest } from "../../src/shared/remote/session-protocol.ts";
 import {
     assertRemoteStorageAbsent,

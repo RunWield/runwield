@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { RuntimeUsageTotals } from "../../shared/session/runtime-usage-totals.ts";
-import type { RuntimeUsage } from "@runwield/session-runtime/events";
+import { RuntimeEventTypes, RuntimeUsageTotals, type RuntimeUsage } from "@runwield/session-runtime/events";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { theme } from "../theme/theme.ts";
@@ -9,7 +8,6 @@ import { getCwd, getHomeDir } from "../../constants.ts";
 import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
 import { getSettingsManager } from "../../shared/settings.ts";
 import { createSessionSnapshotWindow } from "./session-snapshot-window.ts";
-import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { readRunWieldPackageInstallSync } from "../../shared/package-install.ts";
 import type { Component } from "@earendil-works/pi-tui";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";

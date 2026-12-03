@@ -9,6 +9,7 @@ import type { ManagedSessionMetadata } from "@runwield/session-runtime/host";
 import type { FileActivationProof } from "./file-session-store-types.ts";
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "./root-session.ts";
 import {
+    appendExecutionWorkflowSnapshot,
     captureTranscriptEvidence,
     recordNormalizedWorkflowContext,
     recordPendingSegmentContinuation,
@@ -16,7 +17,6 @@ import {
     recordTutorialContext,
 } from "@runwield/session-runtime/transcript";
 import type { TutorialContext } from "@runwield/session-runtime/events";
-import { appendExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import type { SegmentHandoffPayload } from "../workflow/execution-segment-handoff.ts";
 
 type RolloverKind = "execution" | "semantic_repair";

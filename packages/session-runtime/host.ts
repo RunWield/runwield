@@ -7,6 +7,7 @@ import type { RuntimeEventDraft } from "./events.ts";
 export { HostedSession };
 export { createNamedInvocationPayload } from "./named-invocation-record.ts";
 export type { NamedInvocationPayload, NamedInvocationSource } from "./named-invocation-record.ts";
+export { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 export type { ManagedOperationCapability } from "./managed-operation.ts";
 export type {
     ActiveInteractionRecord,

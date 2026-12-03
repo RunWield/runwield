@@ -7,10 +7,13 @@
  * usage reconciliation, context snapshots, and execution settlement.
  */
 
-import { estimateContextTextTokens } from "../session/session-context-report.ts";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { openFileSessionStore } from "../session/file-session-store.ts";
-import { planAssociationAtTime, type AssociationTimeScope } from "@runwield/session-runtime/transcript";
+import {
+    estimateContextTextTokens,
+    planAssociationAtTime,
+    type AssociationTimeScope,
+} from "@runwield/session-runtime/transcript";
 import {
     classifyToolSubUsage,
     drainWorkflowMetrics,

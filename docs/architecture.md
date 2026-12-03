@@ -1061,7 +1061,7 @@ dependency guard are what prevent this seam from silently returning.
 | One ordered turn lifecycle and error settlement        | `src/shared/session/session-runtime.test.ts`                                        |
 | One Pi text/thinking/tool translation                  | `src/shared/session/session-subscribers.test.ts`                                    |
 | Consumer-ready event identity, usage, and tool data    | `src/shared/session/session-runtime-events.test.ts`                                 |
-| One shared tool title and semantic-kind implementation | `src/shared/session/tool-event-title.test.ts`                                       |
+| One shared tool title and semantic-kind implementation | `packages/session-runtime/tool-event-title.test.ts`                                  |
 | TUI and ACP consume the same transcript                | `src/ui/tui/runtime-adapter.test.ts`, `packages/acp/event-mapper.test.ts`                |
 | Duplicate TUI adapter attachment fails until disposal  | `src/ui/tui/runtime-adapter.test.ts`                                                |
 | Local shell is Runtime-owned                           | `src/shared/session/session-runtime.test.ts`, `src/ui/tui/bash-interceptor.test.js` |

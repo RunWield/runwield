@@ -38,7 +38,7 @@ import {
     type SessionExportTimelineEvent,
 } from "../../../src/shared/session/session-export.ts";
 import { listRecentResumableSessions } from "../../../src/shared/session/session-resume-list.ts";
-import { buildSessionContextReport } from "../../../src/shared/session/session-context-report.ts";
+import { buildSessionContextReport } from "../session-context-report.ts";
 import { deriveWorkflowContextFromExecutionWorkflow } from "../workflow-context-session.ts";
 import { dirname, isAbsolute } from "node:path";
 

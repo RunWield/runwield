@@ -17,7 +17,7 @@ import {
     validateGuidedReviewExplainer,
     type GuidedReviewPlanAttributes,
 } from "../../../../shared/workflow/guided-review.ts";
-import { RuntimeUsageTotals, type UsageAvailability } from "../../../../shared/session/runtime-usage-totals.ts";
+import { RuntimeUsageTotals, type UsageAvailability } from "@runwield/session-runtime/events";
 import { ExecutionMetricsRecorder } from "../../../../shared/workflow/execution-metrics.ts";
 import {
     buildAiReviewPrompt,

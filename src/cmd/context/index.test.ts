@@ -5,7 +5,7 @@ import { initRunWieldTheme } from "../../ui/theme/theme.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { getHomeDir } from "../../constants.ts";
-import type { SessionContextReport } from "../../shared/session/session-context-report.ts";
+import type { SessionContextReport } from "@runwield/session-runtime/transcript";
 import { formatContextReport, runContextCommand } from "./index.ts";
 
 initRunWieldTheme();

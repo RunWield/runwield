@@ -1,7 +1,11 @@
 import {
+    createSessionContextProjection,
+    estimateContextTextTokens,
     readNamedInvocationContextEntry,
+    type ContextProjectionItem,
     type NamedInvocationContextData,
     type NamedInvocationImageReference,
+    type SessionContextProjection,
 } from "@runwield/session-runtime/transcript";
 import type {
     PromptTemplateMeta,
@@ -19,13 +23,13 @@ import type { ModelPresetsMap, ModelPresetAgentOverride } from "../model-presets
 import {
     emitHostedSessionRuntimeEvent,
     emitSystemStatus,
+    recordExecutionWorkflowSnapshot,
     type DisposableLike,
     type HostedSession,
 } from "@runwield/session-runtime/host";
 import type { EarlySteeringSession } from "./early-steering.ts";
 import type { AgentDefinition, LoadSubAgentDefinitionOptions, SubAgentDefinitionId } from "@runwield/agents";
 import type { ResolvedResource } from "../package-resources.ts";
-import type { SessionContextProjection, ContextProjectionItem } from "./session-context-report.ts";
 import type {
     ToolDefinition,
     AgentSession,
@@ -89,7 +93,7 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { AGENTS, agentRegistry } from "./agent-registry.ts";
 import { getCwd, getHomeDir, PROMPT_TEMPLATES_DIR } from "../../constants.ts";
 import { normalizeRuntimeUsage } from "@runwield/session-runtime/host";
-import { RuntimeEventTypes } from "@runwield/session-runtime/events";
+import { describeRuntimeTool, RuntimeEventTypes } from "@runwield/session-runtime/events";
 import mnemotecaExtension from "../../extensions/mnemoteca/index.ts";
 import cymbalExtension from "../../extensions/cymbal/index.ts";
 import ketchExtension from "../../extensions/ketch/index.ts";
@@ -120,7 +124,6 @@ import {
 } from "./request-dispatch.ts";
 import { formatProviderModelReference, parseProviderModel } from "@runwield/pi-ai";
 import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "./pair-checkpoint-session.ts";
-import { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import { directoryExists, fileExists } from "../helpers.ts";
 import {
     getCustomSetting,
@@ -143,8 +146,6 @@ import { getPackagePromptTemplatePaths, resolveInstalledPackagePromptResources }
 import { getWldExtensionPaths, resolveInstalledWldExtensionResources } from "../extensions/wld-extension-manifest.ts";
 import { recordToolCallFinished, recordToolCallStarted, recordWorkflowMetric } from "../workflow/metrics.ts";
 import { ExecutionMetricsRecorder, SessionContextMetricsRecorder } from "../workflow/execution-metrics.ts";
-import { describeRuntimeTool } from "./tool-event-title.ts";
-import { createSessionContextProjection, estimateContextTextTokens } from "./session-context-report.ts";
 import { installEarlySteeringInterruption } from "./early-steering.ts";
 import { formatGitPromptState, readGitPromptState } from "@runwield/project-runtime/git-probe";
 import { toolRegistry } from "@runwield/tools";

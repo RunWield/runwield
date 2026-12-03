@@ -1,4 +1,4 @@
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals } from "../../src/testing/assertions.ts";
 import { test } from "node:test";
 import { buildSessionContextReport, createSessionContextProjection } from "./session-context-report.ts";
 

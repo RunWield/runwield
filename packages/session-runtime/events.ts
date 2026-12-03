@@ -2,9 +2,11 @@
  * @module @runwield/session-runtime/events
  * Adapter-neutral SessionRuntime event vocabulary.
  */
+
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { ActiveModelState } from "@runwield/pi-ai";
 import type { ToolResult } from "@runwield/pi-ai/turn";
+
 import type { DeliveryReport } from "../../src/shared/workflow/delivery-report.ts";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import type { RuntimeInteractionOutcome, RuntimeInteractionType } from "./interactions.ts";
@@ -13,6 +15,10 @@ import type { WorkflowProgressFact } from "@runwield/workflow/state";
 export { mergePlanAssociations } from "./plan-association.ts";
 export { TUTORIAL_CONTEXT_VERSION } from "./tutorial-context-session.ts";
 export type { TutorialContext, TutorialContextUpdate } from "./tutorial-context-session.ts";
+export { RuntimeUsageTotals } from "./runtime-usage-totals.ts";
+export type { MeasurementAvailability, UsageAvailability } from "./runtime-usage-totals.ts";
+export { describeRuntimeTool } from "./tool-event-title.ts";
+export type { RuntimeToolDescriptor, RuntimeToolTitleArgs } from "./tool-event-title.ts";
 
 /** An image carried by a user message or queued input, with optional persisted reference. */
 export type ImageAttachment = {

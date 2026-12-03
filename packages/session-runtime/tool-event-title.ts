@@ -1,10 +1,11 @@
-import type { RuntimeToolKind } from "@runwield/session-runtime/events";
 /**
- * @module shared/session/tool-event-title
+ * @module session-runtime/tool-event-title
  * Build the semantic tool title carried by both live and replayed Runtime
  * events. Consumers receive the same tool name and argument summary regardless
  * of whether the event came from an active turn or persisted history.
  */
+
+import type { RuntimeToolKind } from "./events.ts";
 
 interface CodeBatchOperation {
     op: string;

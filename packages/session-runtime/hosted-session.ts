@@ -9,7 +9,7 @@ import type {
 } from "@runwield/workflow/events";
 import type { SessionHostEventSink } from "./host.ts";
 import type { ThinkingLevel } from "./named-invocation-record.ts";
-import type { ContextUsageState } from "../../src/shared/session/session-context-report.ts";
+import type { ContextUsageState } from "./session-context-report.ts";
 import type { RuntimeContextModel, RuntimeContextSettingsManager } from "./runtime/types.ts";
 import type {
     ImageAttachment,
@@ -55,7 +55,7 @@ import {
 import { RuntimeEventTypes } from "./events.ts";
 import { emitHostedSessionRuntimeEvent } from "./event-publication.ts";
 import { clearPairCheckpoint } from "../../src/shared/session/pair-checkpoint-session.ts";
-import { recordExecutionWorkflowSnapshot } from "../../src/shared/session/execution-workflow-session.ts";
+import { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import { BackgroundTasks } from "../../src/shared/session/background-tasks.ts";
 import { clearBackgroundSteeringForCompletion } from "./runtime/background-steering.ts";
 import { PlanReviewConversationOwner } from "../../src/shared/session/plan-review-conversation.ts";

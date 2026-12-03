@@ -21,9 +21,9 @@ import type {
     RemotePlanReviewImageBlock,
     RemotePlanReviewImagePart,
 } from "../remote/session-protocol.ts";
-import { readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import {
     normalizePlanAssociation,
+    readExecutionWorkflowSnapshot,
     readPersistedTutorialContext,
     readPersistedWorkflowContext,
     type PlanAssociation,
