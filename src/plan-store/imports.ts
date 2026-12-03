@@ -1,6 +1,6 @@
 import { projects } from "@runwield/projects";
-import { withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
-import { managedPlanStoreActive, importManagedPlans } from "./managed.ts";
+import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
+import { importManagedPlans } from "./managed.ts";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inspectLocalHomeStore } from "./access.ts";

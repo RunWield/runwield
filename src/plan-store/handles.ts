@@ -4,16 +4,11 @@ import { projects, type ProjectId } from "@runwield/projects";
 import { checkoutPlanIdentity, PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
 import {
     managedPersonalStoreActive,
+    managedPlanStoreActive,
     managedRetainedExecutionActive,
     withManagedProjectConnection,
 } from "@runwield/plans/managed-project-connection";
-import {
-    managedPlanStoreActive,
-    selectManagedPlan,
-    withManagedPlan,
-    readManagedExecution,
-    readManagedRetainedExecution,
-} from "./managed.ts";
+import { selectManagedPlan, withManagedPlan, readManagedExecution, readManagedRetainedExecution } from "./managed.ts";
 /** Opaque request continuation. Its JSON representation remains the existing saved admission record. */
 import { selectLocalPlanWorkflow } from "./access.ts";
 import { withPackageWorkflow, withRecordedPlanAttempt } from "./workflows.ts";

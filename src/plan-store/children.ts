@@ -1,8 +1,9 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
-import { managedPlanStoreActive, authorManagedChildren } from "./managed.ts";
+import { authorManagedChildren } from "./managed.ts";
 import {
     retainChildAuthoringResult,
     type SavedChildFeaturePlan as SavedChildPlan,

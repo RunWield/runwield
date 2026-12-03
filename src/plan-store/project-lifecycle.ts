@@ -1,3 +1,4 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { plans, type PlanEvent, type PlanEventDetails, type PlanFrontMatter, type PlanId } from "@runwield/plans";
@@ -29,7 +30,7 @@ import {
     recordProjectPlanEvent,
     type RecordPlanEventRequest,
 } from "./events.ts";
-import { archiveManagedProjectPlan, managedPlanStoreActive, restoreManagedProjectPlan } from "./managed.ts";
+import { archiveManagedProjectPlan, restoreManagedProjectPlan } from "./managed.ts";
 import {
     applyProjectPlanReviewEvent,
     applyRetainedPlanReviewConversation,

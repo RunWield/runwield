@@ -1,8 +1,8 @@
 import { lstat } from "node:fs/promises";
 import { projects } from "@runwield/projects";
-import { managedExecutionRoot } from "@runwield/plans/managed-project-connection";
+import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
 
-import { managedPlanStoreActive, readManagedExecution } from "./managed.ts";
+import { readManagedExecution } from "./managed.ts";
 import { planDocumentsForCheckout } from "./project-plans.ts";
 import { restoreRecreatedPlanExecution } from "./recovery.ts";
 import {

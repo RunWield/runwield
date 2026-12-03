@@ -4,12 +4,16 @@ import {
     currentPackageSelection,
     type PackageWorkflowSelection,
 } from "@runwield/plans/project-workflow-scope";
-import { managedPersonalStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
+import {
+    managedPersonalStoreActive,
+    managedPlanStoreActive,
+    withManagedProjectConnection,
+} from "@runwield/plans/managed-project-connection";
 import { bindProjectPlanStore, PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
 import type { CreateProjectPlan, PlanAuthoringInput, ProjectPlanDocument } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
 import { authorManagedPlan } from "@runwield/plans/managed-plan-authoring";
-import { managedPlanStoreActive, selectManagedPlan, withManagedPlan } from "./managed.ts";
+import { selectManagedPlan, withManagedPlan } from "./managed.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { remoteProjectOwner } from "../shared/remote/personal-resources.ts";
 import {

@@ -1,3 +1,4 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { PlanListEntry } from "@runwield/plans/project-plan-catalog";
 import { StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
 import { join } from "node:path";
@@ -15,7 +16,6 @@ import {
     readManagedArchive,
     readManagedResourceCatalog,
 } from "@runwield/plans/managed-plan-catalog";
-import { managedPlanStoreActive } from "./managed.ts";
 import { inspectLocalHomeStore } from "./access.ts";
 import { packageDocumentContent, readPlanPackage } from "@runwield/plans/package-storage";
 export async function loadPlan(cwd: string, name: string) {

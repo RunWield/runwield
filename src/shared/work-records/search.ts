@@ -1,6 +1,7 @@
 import type {
     WorkRecordAccessMode,
     WorkRecordHydratedResult,
+    WorkRecordQueryOptions,
     WorkRecordSearchResult,
 } from "@runwield/plans/work-records";
 import {
@@ -27,11 +28,7 @@ import {
 import type { ProjectWorkRecord } from "@runwield/plans/store";
 import type { WorkRecordIndexOptions } from "./index-adapter.ts";
 
-export interface WorkRecordSearchOptions extends WorkRecordIndexOptions {
-    accessMode?: WorkRecordAccessMode;
-    includeAll?: boolean;
-    limit?: number;
-}
+export type WorkRecordSearchOptions = WorkRecordIndexOptions & WorkRecordQueryOptions;
 
 export interface WorkRecordReadOptions {
     accessMode?: WorkRecordAccessMode;

@@ -126,9 +126,53 @@ test("managed Plan authoring and retry helpers are available only to named adapt
         1,
     );
     const retry = `import { executeManagedMutation as execute } from "${client}";`;
-    equal(inspectPlanStoreImports("src/plan-store/managed.ts", retry).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/managed-work-records.ts", retry).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/managed.ts", retry).length, 1);
     equal(inspectPlanStoreImports(adapter, retry).length, 1);
     equal(inspectPlanStoreImports("src/tools/example.ts", `await import("${client}");`).length, 1);
+});
+
+test("project Work Record and publication operations are restricted to their named adapters", async () => {
+    const store = "src/plan-store/project-plans.ts";
+    const recording = "src/plan-store/recording.ts";
+    const publication = "src/plan-store/publication.ts";
+    const reads = "src/plan-store/work-record-readers.ts";
+    const managed = "@runwield/plans/managed-work-records";
+    const collections = "@runwield/plans/project-store-collections";
+    const copies = "@runwield/plans/managed-publication";
+    for (const [adapter, entry, member] of [
+        [store, collections, "bindProjectPlanStoreCollections"],
+        [reads, collections, "retainedCheckoutWorkRecords"],
+        [recording, managed, "listManagedWorkRecords"],
+        [recording, managed, "searchManagedWorkRecords"],
+        [publication, copies, "readManagedPublication"],
+    ]) {
+        const named = `import { ${member} as operation } from "${entry}";`;
+        const relative = entry.replace("@runwield/", "../../packages/") + ".ts";
+        equal(inspectPlanStoreImports(adapter, named).length, 0, named);
+        equal(inspectPlanStoreImports(adapter, named.replace(entry, relative)).length, 1, named);
+        equal(inspectPlanStoreImports(adapter, `await import("${entry}");`).length, 1, named);
+        equal(inspectPlanStoreImports(adapter, `import.meta.resolve("${entry}");`).length, 1, named);
+        equal(inspectPlanStoreImports(adapter, `import * as operations from "${entry}";`).length, 1, named);
+        equal(inspectPlanStoreImports("src/tools/example.ts", named).length, 1, named);
+        equal(
+            inspectPlanStoreImports("src/plan-store/index.ts", `export { ${member} } from "${entry}";`).length,
+            1,
+            named,
+        );
+    }
+    equal(inspectPlanStoreImports(store, `import { retainedCheckoutWorkRecords } from "${collections}";`).length, 1);
+    equal(
+        inspectPlanStoreImports(reads, `import { bindProjectPlanStoreCollections } from "${collections}";`).length,
+        1,
+    );
+    const create = `import { createManagedProjectWorkRecord } from "${managed}";`;
+    equal(inspectPlanStoreImports("packages/plans/project-store-collections.ts", create).length, 0);
+    equal(inspectPlanStoreImports(recording, create).length, 1);
+    equal(inspectPlanStoreImports(store, create).length, 1);
+    equal(inspectPlanStoreImports(store, `import { readManagedPublication } from "${copies}";`).length, 1);
+    const exported = Object.keys(await import("@runwield/plans/project-store-collections")).sort();
+    equal(exported.join(","), "bindProjectPlanStoreCollections,retainedCheckoutWorkRecords");
 });
 
 test("direct lifecycle writes cannot be reexported through the Plan store", () => {
@@ -362,7 +406,8 @@ test("Work Record authority and filesystem drivers are limited to named imports 
     equal(inspectPlanStoreImports("packages/plans/project-workflow-scope.ts", source).length, 0);
     equal(inspectPlanStoreImports("src/shared/work-records/package-store.test.ts", source).length, 1);
     const requireOwner = `import { requireOwnedWorkRecordFiles as getFiles } from "${entry}";`;
-    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", requireOwner).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/project-store-collections.ts", requireOwner).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", requireOwner).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/project-service.ts", requireOwner).length, 1);
     const driver = `import { workRecordFiles } from "${entry}";`;
     equal(inspectPlanStoreImports("src/plan-store/project-service.ts", driver).length, 0);
@@ -470,11 +515,27 @@ test("the managed Plan driver cannot access connection configuration", async () 
     equal(inspectPlanStoreImports("packages/plans/managed-store-host.ts", state).length, 0);
     equal(inspectPlanStoreImports("packages/plans/managed-operation.ts", state).length, 1);
     equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", state).length, 1);
+    const mixedState =
+        'import { managedPersonalStoreActive, configureManagedPlanStore } from "./managed-project-connection-state.ts";';
+    equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", mixedState).length, 1);
     const stateNamespace = 'export * from "./managed-project-connection-state.ts";';
     equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", stateNamespace).length, 1);
     equal(inspectPlanStoreImports("packages/plans/managed-store-host.ts", stateNamespace).length, 1);
     const driverReads = 'export { managedExecutionRoot } from "./managed-project-connection-state.ts";';
     equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", driverReads).length, 0);
+    const active = 'import { managedPersonalStoreActive } from "./managed-project-connection-state.ts";';
+    equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", active).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/managed-operation.ts", active).length, 1);
+});
+
+test("Plan adapters read managed routing directly from the Plans connection", () => {
+    const entry = "@runwield/plans/managed-project-connection";
+    const active = `import { managedPlanStoreActive } from "${entry}";`;
+    const personal = `import { managedPersonalStoreActive } from "${entry}";`;
+    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", active).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/recording.ts", personal).length, 0);
+    equal(inspectPlanStoreImports("src/tools/example.ts", active).length, 1);
+    equal(inspectPlanStoreImports("src/tools/example.ts", personal).length, 1);
 });
 
 test("only the managed Plan adapter can enter a managed selection", () => {

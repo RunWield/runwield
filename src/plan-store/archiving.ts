@@ -1,3 +1,4 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { isCanonicalPlanStatus } from "@runwield/plans/store-format";
 import { isChildFeaturePlan, compareChildPlansByOrder, planArtifactReference } from "@runwield/plans/format";
@@ -9,7 +10,6 @@ import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import { readManagedArchive } from "@runwield/plans/managed-plan-catalog";
 import {
-    managedPlanStoreActive,
     archiveManagedPlan,
     archiveManagedProjectPlan,
     restoreManagedPlan,

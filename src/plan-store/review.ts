@@ -1,7 +1,8 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { IndividualReviewSource, SharedPlanReviewEvidence } from "@runwield/plans/live-review";
-import { managedPlanStoreActive, applyManagedReview } from "./managed.ts";
+import { applyManagedReview } from "./managed.ts";
 import { withPlanAccess, type PlanAccess } from "./handles.ts";
 import { selectPlanAccess } from "./handles.ts";
 import {

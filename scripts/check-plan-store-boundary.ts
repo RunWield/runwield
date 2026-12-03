@@ -13,6 +13,7 @@ const projectStoreSurface = "packages/plans/store.ts";
 const projectStoreBinding = "packages/plans/project-store-binding.ts";
 const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
+const projectStoreCollections = "packages/plans/project-store-collections.ts";
 const planWorkflows = "src/plan-store/workflows.ts";
 const workRecordProcessFixture = "src/shared/work-records/test-fixtures/package-record-process.ts";
 const workflowScopeMembers = [
@@ -38,14 +39,9 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     [projectWorkflowScope]: ["withWorkRecordOwner", "withoutWorkRecordOwner"],
     "src/cmd/plans/prune.test.ts": ["workRecordOwnerLayout"],
     "src/cmd/wr/index.ts": ["workRecordOwnerLayout", "WorkRecordReadError"],
-    "src/plan-store/project-plans.ts": ["requireOwnedWorkRecordFiles"],
     "src/plan-store/project-service.ts": ["workRecordFiles"],
     "src/plan-store/project-work-records.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
-    "src/plan-store/project-work-records.ts": [
-        "ownedWorkRecordFiles",
-        "requireOwnedWorkRecordFiles",
-        "workRecordFiles",
-    ],
+    [projectStoreCollections]: ["ownedWorkRecordFiles", "requireOwnedWorkRecordFiles", "workRecordFiles"],
     "src/plan-store/prune-effects.ts": ["workRecordOwnerLayout"],
     "src/plan-store/remote-operations.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
     "src/plan-store/retained-recording.ts": ["withWorkRecordMutation"],
@@ -90,10 +86,12 @@ const managedPlanAuthoring = "packages/plans/managed-plan-authoring.ts";
 const managedPlanClient = "packages/plans/managed-plan-client.ts";
 const managedPlanCatalog = "packages/plans/managed-plan-catalog.ts";
 const managedPlanHistory = "packages/plans/managed-plan-history.ts";
+const managedPublication = "packages/plans/managed-publication.ts";
+const managedWorkRecords = "packages/plans/managed-work-records.ts";
 const managedPlanAdapter = "src/plan-store/managed.ts";
 const projectPlansAdapter = "src/plan-store/project-plans.ts";
 const planQueriesAdapter = "src/plan-store/queries.ts";
-const managedPlanImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
     [managedPlanAuthoring]: {
         "src/plan-store/access.ts": ["authorManagedPlan"],
         [projectPlansAdapter]: ["createManagedPlanDocument", "reviseManagedPlanDocument"],
@@ -109,8 +107,9 @@ const managedPlanImports: Readonly<Record<string, Readonly<Record<string, readon
         ],
         [managedPlanCatalog]: ["managedLocator", "managedPlanClient", "readManagedPlanResource"],
         [managedPlanHistory]: ["managedPlanClient", "mutateManagedPlan", "readPagedStoreText"],
+        [managedWorkRecords]: ["executeManagedMutation", "managedLocator", "managedPlanClient"],
+        [managedPublication]: ["managedPlanClient"],
         [managedPlanAdapter]: [
-            "executeManagedMutation",
             "managedLocator",
             "managedPlanClient",
             "managedPlanClientAccess",
@@ -142,6 +141,20 @@ const managedPlanImports: Readonly<Record<string, Readonly<Record<string, readon
             "readManagedArchive",
         ],
         "src/plan-store/archiving.ts": ["readManagedArchive"],
+    },
+    [managedWorkRecords]: {
+        [projectStoreCollections]: ["createManagedProjectWorkRecord", "listManagedWorkRecords"],
+        [managedPlanAdapter]: ["listManagedWorkRecords"],
+        "src/plan-store/recording.ts": ["listManagedWorkRecords", "searchManagedWorkRecords"],
+    },
+    [projectStoreCollections]: {
+        [projectPlansAdapter]: ["bindProjectPlanStoreCollections"],
+        "src/plan-store/work-record-readers.ts": ["retainedCheckoutWorkRecords"],
+    },
+    [managedPublication]: {
+        [projectStoreCollections]: ["readManagedPublication"],
+        "src/plan-store/publication.ts": ["readManagedPublication"],
+        "src/plan-store/published-source.ts": ["readManagedPublication"],
     },
     [managedPlanHistory]: {
         [projectPlansAdapter]: [
@@ -213,7 +226,7 @@ const privateMembers = new Set([
     managedPlanScope,
     managedRetainedExecution,
     "packages/plans/managed-operation.ts",
-    ...Object.keys(managedPlanImports),
+    ...Object.keys(storeOperationImports),
     "packages/plans/managed-store-host.ts",
     "packages/plans/managed-execution-adoption.ts",
     "packages/plans/project-plan-files.ts",
@@ -564,7 +577,9 @@ function isAllowedNamedTypeImport(specifier: ts.Node, allowed: readonly string[]
     );
 }
 
-function isManagedStateFacadeExport(file: string, specifier: ts.Node): boolean {
+function isManagedStateFacadeAccess(file: string, specifier: ts.Node): boolean {
+    if (file === managedConnectionDriver && isAllowedNamedImport(specifier, ["managedPersonalStoreActive"]))
+        return true;
     const statement = specifier.parent;
     if (!ts.isExportDeclaration(statement) || !statement.exportClause || !ts.isNamedExports(statement.exportClause))
         return false;
@@ -816,17 +831,17 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     message: "Direct transition writes and retained review data are private to the Plan lifecycle.",
                 });
         }
-        const managedImports = managedPlanImports[target];
-        if (managedImports) {
+        const operationImports = storeOperationImports[target];
+        if (operationImports) {
             const entry = target.replace(/^packages\/plans\//, "@runwield/plans/").replace(/\.ts$/, "");
             if (
                 (!file.startsWith("packages/plans/") && specifier !== entry) ||
-                !isAllowedNamedImport(node, managedImports[file])
+                !isAllowedNamedImport(node, operationImports[file])
             )
                 violations.push({
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
-                    message: "Managed Plan client operations are private to their named adapters.",
+                    message: "Plan store operations are private to their named adapters.",
                 });
             return;
         }
@@ -921,7 +936,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         if (
             ((target === managedConnectionState ||
                 /^@runwield\/plans\/managed-project-connection-state(?:\.[tj]s)?$/.test(specifier)) &&
-                !isManagedStateFacadeExport(file, node)) ||
+                !isManagedStateFacadeAccess(file, node)) ||
             (target === managedStoreHost && !isManagedHostImport(file, node)) ||
             (target === remoteBootstrap && !remoteBootstrapCallers.has(file))
         ) {

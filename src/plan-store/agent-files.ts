@@ -2,6 +2,7 @@ import { withPackageProject } from "@runwield/plans/project-workflow-scope";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { plans } from "@runwield/plans";
 import {
+    managedPlanStoreActive,
     withCurrentManagedProjectConnection,
     withManagedProjectConnection,
 } from "@runwield/plans/managed-project-connection";
@@ -9,13 +10,7 @@ import { fileURLToPath } from "node:url";
 import { getHomeDir } from "../constants.ts";
 import { mountedPersonalGlobalRoot, personalGlobalRoot } from "../shared/remote/personal-resources.ts";
 import { readManagedPlan } from "@runwield/plans/managed-plan-client";
-import {
-    managedPlanStoreActive,
-    managedDocumentRoot,
-    readManagedDocument,
-    saveManagedDocument,
-    saveManagedDocumentBatch,
-} from "./managed.ts";
+import { managedDocumentRoot, readManagedDocument, saveManagedDocument, saveManagedDocumentBatch } from "./managed.ts";
 import { mkdir, readFile, stat, realpath, lstat } from "node:fs/promises";
 import { dirname, basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inspectLocalHomeStore } from "./access.ts";
