@@ -1,9 +1,9 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { projects } from "@runwield/projects";
 import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { importManagedPlans } from "./managed.ts";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { inspectLocalHomeStore } from "./access.ts";
 import { withPlanPackageLocks, type PlanImportIssue, type PlanImportOptions } from "@runwield/plans/package-storage";
 import { importPlanPackages } from "./import-packages.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";

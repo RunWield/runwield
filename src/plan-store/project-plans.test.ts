@@ -1,5 +1,5 @@
 import { plans } from "@runwield/plans";
-import { StalePlanWriteError, type ProjectPlanDocument } from "@runwield/plans/store";
+import { PlanNotFoundError, StalePlanWriteError, type ProjectPlanDocument } from "@runwield/plans/store";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { execFileSync } from "node:child_process";
@@ -104,6 +104,10 @@ test("a project-bound store preserves Plan identity and guards each write across
         deepEqual(archived, { planId: savedArchive.planId, revision: savedArchive.revision });
         equal(savedArchive.planId, id);
         await rejects(first.read(id));
+        await rejects(
+            first.revise(id, { contextMarkdown: "# Cannot revise archive\n", expectedRevision: archived.revision }),
+            PlanNotFoundError,
+        );
         equal((await first.history.read(id, version))["context.md"], edited.body);
         await rejects(first.history.restore(id, version, archived.revision), /Restore the archived Plan/);
         await rejects(lifecycle().restore(id, approved.revision), StalePlanWriteError);
@@ -230,9 +234,38 @@ test("a checkout-bound Plan store repairs missing registration only on authoring
         equal((await store.list()).resources.length, 0);
         await rejects(lstat(registration), { code: "ENOENT" });
 
+        const contextMarkdown = "---\nstatus: draft\n---\n# Invalid typed authoring\n";
+        const invalidDraft = { planName: "proposal", contextMarkdown };
+        await rejects(store.create(invalidDraft), /Live Plan documents contain Markdown only/);
+        await rejects(lstat(registration), { code: "ENOENT" });
+
+        const missing = plans.identity.parse("missing-plan")!;
+        await rejects(store.revise(missing, { contextMarkdown, expectedRevision: "old" }), PlanNotFoundError);
+        await rejects(lstat(registration), { code: "ENOENT" });
+
         const created = await store.create({ planName: "proposal", contextMarkdown: "# Draft\n" });
         equal((await lstat(registration)).isFile(), true);
         equal((await store.read(created.planId)).body, "# Draft\n");
+        await unlink(registration);
+
+        await rejects(store.revise(created.planId, { contextMarkdown, expectedRevision: "old" }), {
+            name: "StalePlanWriteError",
+            expectedRevision: "old",
+            currentRevision: created.revision,
+        });
+        await rejects(
+            store.revise(created.planId, { contextMarkdown, expectedRevision: created.revision }),
+            /Live Plan documents contain Markdown only/,
+        );
+        await rejects(lstat(registration), { code: "ENOENT" });
+
+        const revised = await store.revise(created.planId, {
+            contextMarkdown: "# Revised\n",
+            expectedRevision: created.revision,
+        });
+        equal((await lstat(registration)).isFile(), true);
+        equal(revised.planId, created.planId);
+        equal(revised.body, "# Revised\n");
     } finally {
         await fixture.cleanup();
     }

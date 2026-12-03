@@ -1,3 +1,4 @@
+import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
@@ -12,7 +13,6 @@ import {
 } from "../plan-store.ts";
 import { isPlannedChangeClassification, isEpicPlan } from "@runwield/plans/format";
 import { recordPlanEvent } from "./events.ts";
-import { inspectLocalHomeStore, withLocalProjectAction } from "./access.ts";
 import { authorPackageChildren } from "./children.ts";
 import { runEpicDecompositionFinalizeTransition } from "./transitions.ts";
 interface PlanChildSnapshot {

@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { test } from "node:test";
@@ -8,7 +9,6 @@ import { spawn } from "node:child_process";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import {
-    authorLocalPlan,
     withLocalPlanWorkflow,
     savePlanProse,
     readPlanPublicationReference,
@@ -57,7 +57,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         setExactProjectCustomSetting("plans", { deliveryCopies: false }, root);
         setExactProjectCustomSetting("workRecords", { deliveryCopies: false }, root);
         setExactProjectCustomSetting("codereview", "none", root);
-        await authorLocalPlan(root, {
+        await authorCheckoutPlan(root, {
             planName: "delivery",
             contextMarkdown: "# Sealed sentinel scope\n",
             definition: {

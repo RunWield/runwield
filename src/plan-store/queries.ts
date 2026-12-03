@@ -1,3 +1,4 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { PlanListEntry } from "@runwield/plans/project-plan-catalog";
 import { StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
@@ -16,7 +17,6 @@ import {
     readManagedArchive,
     readManagedResourceCatalog,
 } from "@runwield/plans/managed-plan-catalog";
-import { inspectLocalHomeStore } from "./access.ts";
 import { packageDocumentContent, readPlanPackage } from "@runwield/plans/package-storage";
 export async function loadPlan(cwd: string, name: string) {
     return managedPlanStoreActive() ? await readManagedPlan(cwd, name) : await loadLocalPlan(cwd, name);

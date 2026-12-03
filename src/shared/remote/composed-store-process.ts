@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import type { CreateProjectPlan, ReviseProjectPlan } from "@runwield/plans/store";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
@@ -532,7 +533,6 @@ async function qualifyManagedPruneReconnect(): Promise<void> {
     const { checkedProjectRuntimeLayout } = await import("@runwield/project-runtime/layout");
     const { openNativeFileLock } = await import("../native-file-lock.ts");
     const { runPlansCommand } = await import("../../cmd/plans/index.ts");
-    const { authorLocalPlan } = await import("../../plan-store/index.ts");
     const lockWaiting = Promise.withResolvers<void>();
     let cleanupLock: string | undefined;
     mock.module("../native-file-lock.ts", () => ({
@@ -610,7 +610,7 @@ async function qualifyManagedPruneReconnect(): Promise<void> {
     });
     let held: ReturnType<typeof openNativeFileLock> | undefined;
     try {
-        await authorLocalPlan(input.cwd, { planName: "prune-admission", contextMarkdown: "# Admitted\n" });
+        await authorCheckoutPlan(input.cwd, { planName: "prune-admission", contextMarkdown: "# Admitted\n" });
         const runtime = await checkedProjectRuntimeLayout(input.cwd);
         const cleanupDirectory = join(runtime.selected.internalRoot, "prune-copies");
         await mkdir(cleanupDirectory, { recursive: true });
@@ -898,10 +898,10 @@ try {
         }
     } else if (command.startsWith("managed-artifact-")) {
         const { plans } = await import("@runwield/plans");
-        const { authorLocalPlan, openPlanStoreForCheckout, reservePlanExecution, saveChildFeaturePlans } =
+        const { openPlanStoreForCheckout, reservePlanExecution, saveChildFeaturePlans } =
             await import("../../plan-store/index.ts");
         if (command === "managed-artifact-seed") {
-            await authorLocalPlan(input.cwd, {
+            await authorCheckoutPlan(input.cwd, {
                 planName: "artifact-family",
                 contextMarkdown: "# Family\n",
                 definition: { classification: "PROJECT", type: "epic" },
@@ -948,9 +948,8 @@ try {
             console.log(JSON.stringify(await store.read(epicId)));
         }
     } else if (command.startsWith("managed-mixed-")) {
-        const { authorLocalPlan } = await import("../../plan-store/index.ts");
         if (command === "managed-mixed-seed") {
-            await authorLocalPlan(input.cwd, { planName: "mixed", contextMarkdown: "Original Plan" });
+            await authorCheckoutPlan(input.cwd, { planName: "mixed", contextMarkdown: "Original Plan" });
             await writeFile(join(input.cwd, "source.txt"), "Original source");
         } else if (command === "managed-mixed-legacy-journal" || command === "managed-mixed-checkpoint-offset") {
             const { enterProjectRuntime } = await import("@runwield/project-runtime/layout");
@@ -1053,11 +1052,10 @@ try {
         );
         console.log(created.attrs.recordId);
     } else if (command === "managed-edit-documents") {
-        const { authorLocalPlan, operatePlanFile, savePlanFileBatch, savePlanProse } =
-            await import("../../plan-store/index.ts");
+        const { operatePlanFile, savePlanFileBatch, savePlanProse } = await import("../../plan-store/index.ts");
         const prepared = [];
         for (const name of ["first", "second"]) {
-            await authorLocalPlan(input.cwd, { planName: name, contextMarkdown: "Original" });
+            await authorCheckoutPlan(input.cwd, { planName: name, contextMarkdown: "Original" });
             await recordPlanEvent({ cwd: input.cwd, planName: name, event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({
                 cwd: input.cwd,
@@ -1136,7 +1134,7 @@ try {
         }
     } else if (command.startsWith("managed-history-")) {
         const { runPlansCommand } = await import("../../cmd/plans/index.ts");
-        const { authorLocalPlan, openPlanStoreForCheckout } = await import("../../plan-store/index.ts");
+        const { openPlanStoreForCheckout } = await import("../../plan-store/index.ts");
         if (command === "managed-history-missing") {
             await rejects(runPlansCommand(["history", "missing"]), /requires an admitted Plan/);
             await rejects(
@@ -1144,7 +1142,7 @@ try {
                 /requires an admitted Plan/,
             );
         } else if (command === "managed-history-seed") {
-            await authorLocalPlan(input.cwd, { planName: "proposal", contextMarkdown: "# Original\n" });
+            await authorCheckoutPlan(input.cwd, { planName: "proposal", contextMarkdown: "# Original\n" });
             await recordPlanEvent({ cwd: input.cwd, planName: "proposal", event: "review_approved" });
             const store = openPlanStoreForCheckout(input.cwd);
             ok(store);
@@ -1158,11 +1156,11 @@ try {
             await runPlansCommand(["history", "show", "proposal", input.attemptId!]);
         }
     } else if (command === "managed-recovery-seed") {
-        const { authorLocalPlan, openProjectPlanStore } = await import("../../plan-store/index.ts");
+        const { openProjectPlanStore } = await import("../../plan-store/index.ts");
         const { plans } = await import("@runwield/plans");
         const { projects } = await import("@runwield/projects");
         const planName = "recovery";
-        await authorLocalPlan(input.cwd, { planName, contextMarkdown: "# Canonical recovery\n" });
+        await authorCheckoutPlan(input.cwd, { planName, contextMarkdown: "# Canonical recovery\n" });
         await recordPlanEvent({ cwd: input.cwd, planName, event: "review_approved", currentStatus: "draft" });
         await recordPlanEvent({ cwd: input.cwd, planName, event: "readiness_passed", currentStatus: "approved" });
         const { state } = await (

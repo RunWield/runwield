@@ -1,3 +1,4 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import { projects } from "@runwield/projects";
 import type { PlanFrontMatter } from "@runwield/plans";
@@ -523,7 +524,6 @@ export interface GoldenProviderOptions {
     tokensPerSecond?: number;
 }
 import { inspectPlanFixtureController, seedPlan } from "../../../shared/testing/plan-state-fixture.ts";
-import { inspectLocalHomeStore } from "../../../plan-store/access.ts";
 import { readGoldenPublishedPlan } from "./published-plan-fixture.ts";
 import { withRetainedPlanFixture } from "../../../shared/testing/retained-plan-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";

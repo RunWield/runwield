@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { authenticatedProjectStoreRequest } from "../shared/remote/project-store-request.ts";
 import { workRecords } from "@runwield/plans/work-records";
 import { plans, type PlanFrontMatter } from "@runwield/plans";
@@ -19,7 +20,7 @@ import { equal, deepEqual, ok, rejects, throws } from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { readFile, writeFile, unlink, mkdir, mkdtemp, rm, rename, symlink, stat, utimes } from "node:fs/promises";
-import { PreparedProjectStore, authorLocalPlan, saveChildFeaturePlans, savePlanProse } from "./index.ts";
+import { PreparedProjectStore, saveChildFeaturePlans, savePlanProse } from "./index.ts";
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import {
     HISTORY_PAGE_CHARS,
@@ -65,7 +66,7 @@ async function withOwnerPlanServer<Result>(serverUrl: string, run: () => Promise
 test("a lost receipt is reconciled before a later local edit and original retries preserve that edit", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
         const before = (await loadPlan(fixture.root, "proposal"))!;
         const service = new PreparedProjectStore(fixture.root);
         const command = {
@@ -145,7 +146,7 @@ test("child authoring replays its saved result after a lost reply and later chil
             equal(response.status, 200);
             return new Response(null, { status: 503 });
         }, owner.binding);
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "family",
             contextMarkdown: "# Family\n",
             definition: { classification: "PROJECT", type: "epic" },
@@ -247,7 +248,7 @@ for (const wire of ["current", "legacy", "no worktree", "prepare execution", "le
         const fixture = await packageFixture();
         try {
             const summary = wire === "current" ? "Detailed Plan requirements. ".repeat(40_000) : undefined;
-            await authorLocalPlan(fixture.root, {
+            await authorCheckoutPlan(fixture.root, {
                 planName: "proposal",
                 contextMarkdown: "# Before\n",
                 ...(summary && { definition: { summary } }),
@@ -441,7 +442,7 @@ for (const wire of ["current", "legacy", "no worktree", "prepare execution", "le
 test("a managed Sequence lookup confirms only a completed decision for the full displayed family", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "sequence",
             contextMarkdown: "# Sequence\n",
             definition: { classification: "PROJECT", type: "sequence", targetBranch: "main" },
@@ -705,7 +706,7 @@ for (const scenario of [
 test("concurrent duplicates have one outcome while a stale competing write is refused", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             contextMarkdown: "# Before\n",
             validationMarkdown: "# Initial validation\n",
@@ -741,7 +742,7 @@ test("service mutation waits for another process holding the native Plan lock", 
     const fixture = await packageFixture();
     let held: ReturnType<typeof startDriver> | undefined;
     try {
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
         const before = (await loadPlan(fixture.root, "proposal"))!;
         held = startDriver({ identity: fixture.identity, command: "hold", planId: before.attrs.planId! });
         await held.ready();
@@ -778,7 +779,7 @@ test("service mutation waits for another process holding the native Plan lock", 
 test("definition and lifecycle commands preserve owner policy and reject protected patches", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
         const service = new PreparedProjectStore(fixture.root);
         let plan = (await loadPlan(fixture.root, "proposal"))!;
         await service.execute({
@@ -993,7 +994,7 @@ test("a legacy lifecycle effect verifies its retained document before recovery a
 test("missing or corrupt receipts never turn a reserved identity into a new mutation", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
         const before = (await loadPlan(fixture.root, "proposal"))!;
         const service = new PreparedProjectStore(fixture.root);
         const command = {
@@ -1415,7 +1416,7 @@ test("family QA retries recover the child effect and finish the exact parent art
         const { saveChildFeaturePlans, withLocalPlanWorkflow, reservePlanExecution, readPlanResource } =
             await import("./index.ts");
         const { recordPlanEvent } = await import("../shared/testing/plan-state-fixture.ts");
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "family",
             contextMarkdown: "# Family\n",
             definition: { classification: "PROJECT", type: "epic" },
@@ -1606,7 +1607,7 @@ sys.exit(result.returncode)
 test("managed milestone replay returns the first committed revision after later edits", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Approved\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Approved\n" });
         const plan = (await loadPlan(fixture.root, "proposal"))!;
         const service = new PreparedProjectStore(fixture.root);
         const planId = plan.attrs.planId!;

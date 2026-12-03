@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { planFixtureJournalDirectory, planFixtureJournalPath } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -225,9 +226,9 @@ archiveTest(
 archiveTest(
     "renamed Epics retain readable archived versions and keep their new name after content restore",
     async ({ projectRoot }) => {
-        const { authorLocalPlan, renamePlan } = await import("../../plan-store/index.ts");
+        const { renamePlan } = await import("../../plan-store/index.ts");
         const { recordPlanEvent } = await import("../../shared/testing/plan-state-fixture.ts");
-        await authorLocalPlan(projectRoot, {
+        await authorCheckoutPlan(projectRoot, {
             planName: "original",
             contextMarkdown: "# Epic\n",
             definition: { classification: "PROJECT", type: "epic" },

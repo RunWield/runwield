@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { seedPlan } from "./testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { deepEqual, equal, rejects } from "node:assert/strict";
@@ -5,7 +6,7 @@ import fs from "node:fs/promises";
 import { join } from "node:path";
 import { listPlans, listPlanResources, loadPlan, readPlanResourceCatalog } from "./testing/plan-query-fixture.ts";
 
-import { importPlans, authorLocalPlan } from "../plan-store/index.ts";
+import { importPlans } from "../plan-store/index.ts";
 import { updateArchivedPlanFrontMatter } from "../plan-store.ts";
 import { packageFixture, tree } from "./testing/plan-package-fixture.ts";
 
@@ -46,16 +47,17 @@ test("ordinary catalogs ignore checkout Plans, then show only explicitly importe
 test("ordinary authoring creates a first canonical draft and preserves identity on revisioned edits", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, {
+        const result = await authorCheckoutPlan(fixture.root, {
             planName: "first",
             contextMarkdown: "# First\n",
             definition: { summary: "First Plan" },
         });
+        equal(result, undefined);
         equal((await loadPlan(fixture.root, "first"))!.path.includes("/.wld/projects/"), true);
         const first = await loadPlan(fixture.root, "first");
         equal(first?.attrs.status, "draft");
         equal(first?.markdown, "# First\n");
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "first",
             contextMarkdown: "# Updated\n",
             definition: { summary: "Updated Plan" },

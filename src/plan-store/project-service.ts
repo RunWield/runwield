@@ -1,3 +1,4 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import {
     HISTORY_PAGE_CHARS,
@@ -24,7 +25,7 @@ import { projects, type HomeProjectOwner } from "@runwield/projects";
 import { plans } from "@runwield/plans";
 import { isEpicArtifactName, normalizePlanServerUrl } from "@runwield/plans/format";
 import { openPlanStoreForCheckout, requirePlanId } from "./project-plans.ts";
-import { projectPlanAuthoring } from "@runwield/plans/project-plan-authoring";
+import { authorCheckoutPlan, projectPlanAuthoring } from "@runwield/plans/project-plan-authoring";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { archiveProjectCatalogPlan } from "./archiving.ts";
@@ -32,7 +33,6 @@ import { readPlanRecordingContext } from "./recording.ts";
 import type { ManagedProjectStoreLaunch } from "../shared/remote/project-store-launch.ts";
 import { confirmManagedPublication } from "./retained-proof.ts";
 import { loadPlan, listPlanDocuments, listPlans } from "../plan-store.ts";
-import { authorLocalPlan } from "./access.ts";
 import {
     getGlobalSecretStoreLocation,
     getProjectSecretStoreLocation,
@@ -83,7 +83,7 @@ import {
     withPlanPackageCatalogDiscovery,
     withPlanPackageCatalogRead,
 } from "@runwield/plans/package-storage";
-import { inspectLocalHomeStore, withLocalPlanWorkflow, readLocalHomeStore } from "./access.ts";
+import { withLocalPlanWorkflow, readLocalHomeStore } from "./access.ts";
 import { packageWorkflowLocks, selectedPackage } from "./workflows.ts";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 import { readPlanDocuments, savePlanProse } from "./documents.ts";
@@ -198,7 +198,7 @@ export class PreparedProjectStore {
     }
     async author(input: PlanAuthoringInput): Promise<ProjectStoreDocument> {
         const author = async () => {
-            await authorLocalPlan(this.cwd, input);
+            await authorCheckoutPlan(this.cwd, input);
             return await withLocalPlanWorkflow(this.cwd, input.planName, async () => {
                 const plan = await selectedPackage(input.planName);
                 const document = await readPlanDocuments(plan.metadata.planId);

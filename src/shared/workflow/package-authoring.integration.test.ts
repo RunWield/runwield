@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
@@ -99,8 +100,6 @@ test("a new Sequence can author draft children with forward relations without fi
     }
 });
 
-import { authorLocalPlan } from "../../plan-store/index.ts";
-
 test("restored Epics and draft children remain active for decomposition, regeneration and dependencies", async () => {
     const fixture = await packageFixture();
     try {
@@ -143,9 +142,9 @@ test("prose authoring preserves omitted typed facts and relationships while acce
     const fixture = await packageFixture();
     try {
         for (const name of ["parent", "other", "dependency"]) {
-            await authorLocalPlan(fixture.root, { planName: name, contextMarkdown: `# ${name}\n` });
+            await authorCheckoutPlan(fixture.root, { planName: name, contextMarkdown: `# ${name}\n` });
         }
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             contextMarkdown: "# Proposal\n",
             validationMarkdown: "Keep checks\n",
@@ -162,7 +161,7 @@ test("prose authoring preserves omitted typed facts and relationships while acce
         });
         const before = (await loadPlan(fixture.root, "proposal"))!;
         equal(before.attrs.summary, "Typed summary");
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             contextMarkdown: "# Revised prose\n",
             expectedRevision: before.revision,
@@ -183,7 +182,7 @@ test("prose authoring preserves omitted typed facts and relationships while acce
         }
         equal(after.markdown, "# Revised prose\n");
         await rejects(
-            authorLocalPlan(fixture.root, {
+            authorCheckoutPlan(fixture.root, {
                 planName: "proposal",
                 contextMarkdown: "# Stale\n",
                 expectedRevision: before.revision,
@@ -193,7 +192,7 @@ test("prose authoring preserves omitted typed facts and relationships while acce
             /changed|stale|revision/i,
         );
         equal((await loadPlan(fixture.root, "proposal"))?.revision, after.revision);
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             contextMarkdown: "# Explicit update\n",
             expectedRevision: after.revision,

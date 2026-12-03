@@ -1,3 +1,4 @@
+import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { isCanonicalPlanStatus } from "@runwield/plans/store-format";
@@ -21,7 +22,6 @@ import { archivePlan, restoreArchivedPlan, loadArchivedPlan, getPlanDocumentRoot
 import { loadPlan, listPlans } from "./queries.ts";
 import { runArchiveTransition, type TransitionResult } from "./transitions.ts";
 import { type ObservedCheckoutPlan } from "./project-lifecycle.ts";
-import { withLocalProjectAction } from "./access.ts";
 
 export interface ArchivePlanOptions {
     reason?: string;

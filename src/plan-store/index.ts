@@ -11,7 +11,6 @@ export {
     type PlanFileCommand,
     type PlanFileResult,
 } from "./agent-files.ts";
-export { authorLocalPlan } from "./access.ts";
 export { readPlanDocuments, savePlanDocument, readPlanDocumentLink, saveReviewedPlanDocument } from "./documents.ts";
 export { importPlans, importedPlanCopyChoice, PlanImportRefusedError } from "./imports.ts";
 export {
@@ -24,7 +23,7 @@ export {
 } from "../plan-store.ts";
 export type { PlanBodyResource, PlanWriteOptions } from "../plan-store.ts";
 export { authorPackageChildren, saveChildFeaturePlans, type SavedChildFeaturePlan } from "./children.ts";
-export { readLocalHomeStore, withLocalPlanWorkflow, withLocalProjectAction } from "./access.ts";
+export { readLocalHomeStore, withLocalPlanWorkflow } from "./access.ts";
 export { continueMissingPlanExecution } from "./access.ts";
 export { planDocumentReference } from "./access.ts";
 export { resolveCheckoutWorkflowReference, type CheckoutWorkflowReference } from "./checkout-workflow-reference.ts";

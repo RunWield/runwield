@@ -1,3 +1,4 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import {
     currentPackageProject,
     withPackageProject,
@@ -10,49 +11,9 @@ import {
     withManagedProjectConnection,
 } from "@runwield/plans/managed-project-connection";
 import { bindProjectPlanStore, PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
-import type { CreateProjectPlan, PlanAuthoringInput, ProjectPlanDocument } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
-import { authorManagedPlan } from "@runwield/plans/managed-plan-authoring";
 import { selectManagedPlan, withManagedPlan } from "./managed.ts";
-import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { remoteProjectOwner } from "../shared/remote/personal-resources.ts";
-import {
-    canonicalPlanAuthoring,
-    saveCanonicalPlan,
-    type CanonicalPlanWrite,
-} from "@runwield/plans/project-plan-authoring";
 import { withMissingImportedExecutionRecovery } from "./legacy.ts";
-
-interface LocalHomeStore {
-    kind: "local";
-    identity: ProjectIdentity;
-}
-interface EmptyHomeStore {
-    kind: "empty";
-}
-interface ManagedRemoteStore {
-    kind: "managed-remote";
-}
-interface RetainedCheckoutStore {
-    kind: "retained-checkout";
-}
-export type HomeStoreInspection = LocalHomeStore | EmptyHomeStore | ManagedRemoteStore | RetainedCheckoutStore;
-
-/** Inspect supported ownership without registering, migrating, repairing or importing a Project. */
-export function inspectLocalHomeStore(cwd: string): HomeStoreInspection {
-    const homeOwner = projects.home.current();
-    if (homeOwner) {
-        projects.home.assertStoreIdentity(homeOwner);
-        return { kind: "local", identity: homeOwner };
-    }
-    if (hasRetainedCheckoutSource(cwd)) return { kind: "retained-checkout" };
-    if (remoteProjectOwner()?.kind === "managed-remote") return { kind: "managed-remote" };
-    const inspected = projects.checkout.inspect(cwd);
-    if (inspected.kind === "invalid") throw new Error(inspected.message);
-    if (inspected.kind !== "existing") return { kind: "empty" };
-    if (inspected.identity.personalOwner.kind !== "execution-account") return { kind: "managed-remote" };
-    return { kind: "local", identity: inspected.identity };
-}
 
 /** Whether this request still needs an admitted Plan workflow, without exposing storage selection. */
 export function requiresPlanWorkflow(cwd: string): boolean {
@@ -93,12 +54,9 @@ export function missingHomePlan(path: string) {
     return { kind: "not_found" as const, path };
 }
 
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { listPlanPackages, readPlanPackage } from "@runwield/plans/package-storage";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
-import { enter } from "@runwield/project-runtime";
-import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { canonicalizeStoredPlanName } from "@runwield/plans/format";
 import { getStoredPlanPath } from "../plan-store.ts";
 
@@ -121,36 +79,6 @@ export async function planDocumentReference(cwd: string, reference: string): Pro
               name,
               "context.md",
           );
-}
-
-/** Prepare the local owner before writing canonical Markdown and definition fields. */
-async function prepareLocalPlanAuthoring(cwd: string): Promise<ProjectIdentity | null> {
-    if (remoteProjectOwner()?.kind === "managed-remote" || hasRetainedCheckoutSource(cwd)) return null;
-    if (!projects.home.current()) {
-        const bound = currentPackageProject();
-        // Checkout evidence can outlive its home registration. Explicit authoring can restore that binding.
-        if (
-            bound &&
-            !projects.home.isOwner(bound) &&
-            bound.checkoutRoot === cwd &&
-            projects.checkout.historicalRoots(bound)[0] === cwd
-        )
-            await enter(bound);
-        else await enterProjectRuntime(cwd);
-    }
-    const store = inspectLocalHomeStore(cwd);
-    if (store.kind !== "local") throw new Error("Local Plan authoring requires an admitted Project.");
-    return store.identity;
-}
-
-export async function saveLocalHomePlan(cwd: string, request: CanonicalPlanWrite): Promise<string | null> {
-    const identity = await prepareLocalPlanAuthoring(cwd);
-    if (!identity) return null;
-    return await withPackageProject(
-        cwd,
-        identity,
-        async () => (await saveCanonicalPlan(identity, request)).contextPath,
-    );
 }
 
 import { readSettledWorkflowCatalog, withPackageWorkflow } from "./workflows.ts";
@@ -271,48 +199,6 @@ export async function importLocalPlanReference(cwd: string, reference: string) {
         name: plan.metadata.name,
         selection: { identity: store.identity, planId: plan.metadata.planId, expectedRevision: plan.metadata.revision },
     };
-}
-
-/** Mutation admission is shared by Project actions that have no selected Plan. */
-export async function withLocalProjectAction<T>(cwd: string, action: () => Promise<T>): Promise<T> {
-    const before = inspectLocalHomeStore(cwd);
-    if (before.kind === "managed-remote" && managedPersonalStoreActive())
-        return await withManagedProjectConnection(action);
-    if (before.kind === "managed-remote" || before.kind === "retained-checkout") return await action();
-    if (!projects.home.current()) await enterProjectRuntime(cwd);
-    const admitted = inspectLocalHomeStore(cwd);
-    if (admitted.kind !== "local") throw new Error("Project action requires an admitted local owner.");
-    return await bindProjectPlanStore(admitted.identity.projectId, { admitted: admitted.identity })(action);
-}
-
-/** Agent-facing authoring accepts prose and typed definition facts, never protected JSON or YAML. */
-export async function authorLocalPlan(cwd: string, input: PlanAuthoringInput): Promise<void> {
-    if (managedPlanStoreActive()) return await authorManagedPlan(cwd, input);
-    await authorPackagePlan(cwd, input);
-}
-
-/** Keep absence and durable identity inside the driver's atomic create operation. */
-export async function createSavedPlan(cwd: string, input: CreateProjectPlan): Promise<ProjectPlanDocument> {
-    return await authorPackagePlan(cwd, { ...input, expectedRevision: undefined }, randomUUID());
-}
-
-export async function reviseSavedPlan(
-    cwd: string,
-    planId: string,
-    input: PlanAuthoringInput,
-): Promise<ProjectPlanDocument> {
-    return await authorPackagePlan(cwd, input, planId);
-}
-
-async function authorPackagePlan(
-    cwd: string,
-    input: PlanAuthoringInput,
-    planId?: string,
-): Promise<ProjectPlanDocument> {
-    const request = canonicalPlanAuthoring(input, planId);
-    const identity = await prepareLocalPlanAuthoring(cwd);
-    if (!identity) throw new Error("This launch owner does not support local package authoring.");
-    return await withPackageProject(cwd, identity, async () => (await saveCanonicalPlan(identity, request)).document);
 }
 
 /** Passive request context. Empty Projects remain empty and require no registration. */

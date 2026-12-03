@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import {
     type ProjectStoreBinding,
     ProjectStoreClient,
@@ -15,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { packageFixture } from "../testing/plan-package-fixture.ts";
-import { authorLocalPlan, PreparedProjectStore } from "../../plan-store/index.ts";
+import { PreparedProjectStore } from "../../plan-store/index.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
 const build = { buildId: "a".repeat(64), protocol: 1 };
@@ -116,7 +117,7 @@ test("separate client home and fresh owner connections retain a completed operat
     const home = await mkdtemp(join(tmpdir(), "project-store-client-"));
     let connection: Awaited<ReturnType<typeof owner>> | undefined;
     try {
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
         const before = (await loadPlan(fixture.root, "proposal"))!;
         connection = await owner(fixture.root);
         const command = {
@@ -153,7 +154,7 @@ test("registration, handshake, owner binding and revocation gate the real transp
     const fixture = await packageFixture();
     const service = startRemoteControlService(build);
     try {
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
         const plan = (await loadPlan(fixture.root, "proposal"))!;
         const endpoint = `http://127.0.0.1:${service.port}`;
         const headers = { Authorization: `Bearer ${service.credential}` };
@@ -192,7 +193,7 @@ test("shutdown before the final streamed byte prevents mutation admission", asyn
     const fixture = await packageFixture();
     const service = startRemoteControlService(build);
     try {
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
         const before = (await loadPlan(fixture.root, "proposal"))!;
         const binding = service.registerProjectStore(fixture.root);
         const endpoint = `http://127.0.0.1:${service.port}`;

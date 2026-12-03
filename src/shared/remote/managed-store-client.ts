@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
@@ -167,7 +168,6 @@ async function executeManagedFixture() {
     const clear = await activateRemoteProjectOwner(input);
     try {
         const {
-            authorLocalPlan,
             openPlanStoreForCheckout,
             withLocalPlanWorkflow,
             reservePlanExecution,
@@ -463,7 +463,7 @@ async function executeManagedFixture() {
             throw new Error(`Retained record retry lost identity: ${JSON.stringify(retriedRetained)}`);
         if ((await listPlans(input.cwd)).length)
             throw new Error("Retained execution became a canonical Plan implicitly.");
-        await authorLocalPlan(input.cwd, {
+        await authorCheckoutPlan(input.cwd, {
             planName: "public-tool",
             contextMarkdown: "# Public owner\n",
             validationMarkdown: "Initial validation\n",
@@ -760,7 +760,7 @@ async function executeManagedFixture() {
             restoredDocument.attrs.status !== delivered.attrs.status
         )
             throw new Error("Managed history replay changed the restore outcome or current lifecycle state.");
-        await authorLocalPlan(input.cwd, {
+        await authorCheckoutPlan(input.cwd, {
             planName: "managed-sequence",
             contextMarkdown: "# Sequence\n",
             definition: { classification: "PROJECT", type: "sequence", targetBranch: "main" },
@@ -827,7 +827,7 @@ async function executeManagedFixture() {
             (await findPlansByParent(input.cwd, "managed-sequence")).some((child) => child.attrs.worktreeId)
         )
             throw new Error("Sequence replay changed its decision or started a later child.");
-        await authorLocalPlan(input.cwd, {
+        await authorCheckoutPlan(input.cwd, {
             planName: "managed-epic",
             contextMarkdown: "# Epic\n\n## Objective\nDeliver the family.\n",
             definition: { classification: "PROJECT", type: "epic", targetBranch: "epic/managed" },
@@ -1138,7 +1138,7 @@ async function executeManagedFixture() {
         )
             throw new Error("The Plan sharing opener did not bind the managed Project's Plan owner.");
         await unsharePlan({ cwd: input.cwd, target: childId, force: true });
-        await authorLocalPlan(input.cwd, {
+        await authorCheckoutPlan(input.cwd, {
             planName: "recovery",
             contextMarkdown: "# Recover review\n",
             definition: { classification: "PLANNED_CHANGE", workKind: "FEATURE", targetBranch: "main" },

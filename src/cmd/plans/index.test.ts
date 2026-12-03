@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { seedPlanAttemptReference } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import process from "node:process";
@@ -383,9 +384,9 @@ plansTest("Plans list and read preserve unimported sources without live discover
 });
 
 plansTest("plans history lists and shows the approved documents and restores their prose", async ({ projectRoot }) => {
-    const { authorLocalPlan, savePlanProse } = await import("../../plan-store/index.ts");
+    const { savePlanProse } = await import("../../plan-store/index.ts");
     const { recordPlanEvent } = await import("../../shared/testing/plan-state-fixture.ts");
-    await authorLocalPlan(projectRoot, {
+    await authorCheckoutPlan(projectRoot, {
         planName: "proposal",
         contextMarkdown: "# Approved\n",
         validationMarkdown: "Check it\n",

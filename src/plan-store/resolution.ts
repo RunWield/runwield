@@ -1,3 +1,4 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
@@ -6,7 +7,7 @@ import { selectManagedPlan, withManagedPlan, readManagedRetainedExecution } from
 import { importPlans } from "./imports.ts";
 import { retainPlanAccess, withPlanAccess, type PlanAccess } from "./handles.ts";
 import { readPlanPackage, readPlanImportEvidence, listPlanPackages } from "@runwield/plans/package-storage";
-import { importLocalPlanReference, inspectLocalHomeStore } from "./access.ts";
+import { importLocalPlanReference } from "./access.ts";
 import { selectLocalPlanWorkflow } from "./access.ts";
 import { LegacyPackageContinuation } from "./workflows.ts";
 import { executionWorktreePathExists } from "../shared/workflow/execution-worktree-rescue.ts";

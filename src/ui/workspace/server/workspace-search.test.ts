@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
 import { seedPlan } from "../../../shared/testing/plan-state-fixture.ts";
@@ -24,7 +25,7 @@ import { platform, tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../../testing/assertions.ts";
 import { join } from "node:path";
 import { DatabaseSync } from "../../../shared/sqlite.ts";
-import { authorLocalPlan, savePlanProse } from "../../../plan-store/index.ts";
+import { savePlanProse } from "../../../plan-store/index.ts";
 import { loadPlan } from "../../../shared/testing/plan-query-fixture.ts";
 import { openOwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import { defineCommittedGitFixture, git } from "../../../shared/git-test-fixture.ts";
@@ -218,7 +219,7 @@ test("Workspace search reads the Project Plan Store when checkout delivery copie
         await fsWriteFile(join(outside, "decoy.md"), "# Escaped checkout needle\n");
         await fsMkdir(join(fixture.root, "docs"));
         await fsSymlink(outside, join(fixture.root, "docs", "plans"));
-        await authorLocalPlan(fixture.root, { planName: "authority", contextMarkdown: "# Canonical Plan needle\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "authority", contextMarkdown: "# Canonical Plan needle\n" });
         await fixture.search.refresh();
         const payload = await fixture.search.search({ query: "needle", contentType: "plan" });
         assertEquals(
@@ -399,7 +400,7 @@ test("nested and execution-worktree Plan writes refresh searchable content befor
     try {
         await fsCp(repository, fixture.root, { recursive: true });
         const name = "epic/child";
-        await authorLocalPlan(fixture.root, { planName: name, contextMarkdown: "# Fallow refresh\n" });
+        await authorCheckoutPlan(fixture.root, { planName: name, contextMarkdown: "# Fallow refresh\n" });
         assertEquals(await found("Fallow refresh"), true);
         const first = await loadPlan(fixture.root, name);
         if (!first) throw new Error("Missing authored child Plan.");
@@ -909,7 +910,7 @@ test("Workspace search uses current authoritative Plan evidence", async () => {
         });
         await fixture.search.refresh();
         const plan = (await loadPlan(fixture.root, "authority"))!;
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "authority",
             contextMarkdown: plan.markdown.replaceAll("Old authority", "Current authority"),
             definition: { title: "Current authority" },
@@ -926,7 +927,7 @@ test("Workspace search uses current authoritative Plan evidence", async () => {
 test("nested and execution-worktree Plan writes request refresh for the primary Project", async () => {
     const dir = await defineCommittedGitFixture().checkout();
     try {
-        await authorLocalPlan(dir, { planName: "epic/child", contextMarkdown: "# Child Plan\n" });
+        await authorCheckoutPlan(dir, { planName: "epic/child", contextMarkdown: "# Child Plan\n" });
         const marker = await getWorkspaceSearchRefreshMarker(dir);
         assertEquals((await fsStat(marker)).isFile(), true);
         await fsRm(marker);
@@ -937,7 +938,7 @@ test("nested and execution-worktree Plan writes request refresh for the primary 
         const executionRoot = join(dir, "execution-worktree");
         await git(dir, ["worktree", "add", "-b", "execution-refresh", executionRoot]);
         const updated = await loadPlan(dir, "epic/child");
-        await authorLocalPlan(executionRoot, {
+        await authorCheckoutPlan(executionRoot, {
             planName: "epic/child",
             contextMarkdown: "# Execution update\n",
             expectedRevision: updated!.revision,
