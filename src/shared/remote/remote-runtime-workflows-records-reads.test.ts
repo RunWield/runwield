@@ -278,11 +278,20 @@ test("remote Slicer reattachment reads the approved large image in its dispatch 
         await fresh.send({ kind: "load", sessionId: id, reviewImageTurn: "slicer", attachReview: true });
         const reattached = await fresh.read();
         assertEquals(reattached.ok, true, reattached.error);
-        const deadline = Date.now() + 12_000;
-        while (Date.now() < deadline && !f.saves.some(({ kind }) => kind === "plan-review-append"))
-            await new Promise((resolve) => setTimeout(resolve, 20));
-        const append = f.saves.findLast(({ kind }) => kind === "plan-review-append");
-        assert(append, JSON.stringify(f.saves.map(({ kind }) => kind)));
+        // Reattachment reports before Slicer dispatch. Wait for the large prompt, gateway
+        // error, and laptop checkpoint to settle before starting the fixture shutdown timer.
+        const deadline = Date.now() + 30_000;
+        const findSlicerAppend = () => f.saves.findLast(({ kind }) => kind === "plan-review-append");
+        const slicerCheckpoint = () => {
+            const operation = findSlicerAppend()?.operation;
+            return f.controls.find(({ request }) => request.kind === "checkpoint" && request.operation === operation);
+        };
+        while (Date.now() < deadline && !slicerCheckpoint()) await new Promise((resolve) => setTimeout(resolve, 20));
+        const append = findSlicerAppend();
+        assert(append, `Slicer did not append the approved image: ${f.saves.map(({ kind }) => kind).join(", ")}`);
+        const checkpoint = slicerCheckpoint();
+        assert(checkpoint, `Slicer did not checkpoint after appending the approved image (${append.operation})`);
+        assertEquals(checkpoint.response, "{}", "The laptop owner accepted the Slicer checkpoint");
         const imageRead = f.saves.findLast(({ kind }) => kind === "plan-review-attachment-read");
         assertEquals(imageRead?.operation, append.operation, "Image refs must be authorized by the Slicer writer");
         assert(append.contents.length < 16 * 1024);

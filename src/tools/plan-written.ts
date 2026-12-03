@@ -742,7 +742,11 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                                 ? "conversation"
                                 : "feedback",
                         planName: handoffPlanName,
-                        ...(approval && { approval: { ...approval, reviewOperationId: submission?.operationId } }),
+                        ...(approval && {
+                            approval: submission
+                                ? { ...approval, reviewOperationId: submission.operationId }
+                                : approval,
+                        }),
                         feedback: accepted.feedback,
                         ...(!saved &&
                             sequence && {

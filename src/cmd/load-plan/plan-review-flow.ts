@@ -317,7 +317,7 @@ export async function reviewLoadedPlanDirectly({
         if (!confirmed) return { keepPlanAgentActive: false };
         const approvalEvidence = await readApprovedExecutionEvidence(documentRoot, sequence.planName, {
             ...approval,
-            reviewOperationId: submission?.operationId,
+            ...(submission && { reviewOperationId: submission.operationId }),
         });
         if (!approvalEvidence) {
             uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
@@ -528,7 +528,7 @@ export async function reviewLoadedPlanDirectly({
                 (await readApprovedExecutionEvidence(projectRoot, plan.planName, {
                     planId,
                     revision: plan.revision,
-                    reviewOperationId: submission?.operationId,
+                    ...(submission && { reviewOperationId: submission.operationId }),
                     controllerEvidence: prepared?.controllerEvidence,
                 }));
             if (!approvalEvidence) {
