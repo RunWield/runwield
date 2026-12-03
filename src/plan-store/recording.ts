@@ -1,4 +1,5 @@
 import type { PlanRecordingContext } from "@runwield/plans/work-records";
+import { listManagedWorkRecords, searchManagedWorkRecords } from "@runwield/plans/managed-work-records";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
@@ -175,7 +176,6 @@ export async function listOwnedWorkRecords(
     cwd: string,
     options: import("@runwield/plans/work-record-files").ListWorkRecordsOptions = {},
 ) {
-    const { listManagedWorkRecords } = await import("./managed.ts");
     const { listLocalWorkRecords } = await import("../shared/work-records/store.ts");
     return managedPlanStoreActive() ? await listManagedWorkRecords(cwd) : await listLocalWorkRecords(cwd, options);
 }
@@ -184,7 +184,6 @@ export async function searchOwnedWorkRecords(
     query: string,
     options: import("../shared/work-records/search.ts").WorkRecordSearchOptions,
 ) {
-    const { searchManagedWorkRecords } = await import("./managed.ts");
     const { searchLocalWorkRecords } = await import("../shared/work-records/search.ts");
     return managedPlanStoreActive()
         ? await searchManagedWorkRecords(cwd, query, options)

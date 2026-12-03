@@ -62,6 +62,12 @@ export interface WorkRecordSource {
 
 export type WorkRecordAccessMode = "current" | "all";
 
+export interface WorkRecordQueryOptions {
+    accessMode?: WorkRecordAccessMode;
+    includeAll?: boolean;
+    limit?: number;
+}
+
 export interface WorkRecordHydratedResult {
     recordId: string;
     title: string;

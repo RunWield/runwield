@@ -457,7 +457,12 @@ Opening the Plan Store binds its `workRecords` collection to the same Project ID
 
 A document includes its typed front matter, title, summary, sections, body, original Markdown, and a relative document path. Absolute owner locations stay in the filesystem driver. Workspace applies its own visibility rules when displaying and indexing records. The agent memory tools retain their current-only policy and Mnemoteca search behavior.
 
-`@runwield/plans/work-records` owns the Markdown format, projects each record into its public document shape, and looks up records by ID. Both the filesystem driver and the managed host adapter use those document operations. `@runwield/plans/work-record-files` supplies the Project-bound filesystem collection and owns its creation receipts and durable files. The host admits the Project, routes managed reads and writes to its owner, and coordinates publication and secondary indexing. A future PostgreSQL driver can expose the same Project-bound collection.
+Plans implements the bound Work Record collection and its retained checkout reads. Its filesystem driver and
+managed client share the Markdown format and ID lookup. Plans stores creation receipts and replays interrupted
+managed creation with the original identity and result. Plans maps managed search results to execution-host
+paths. The application admits the Project, carries managed requests, runs the local search index, and
+coordinates recording and publication.
+[Collection](../../packages/plans/project-store-collections.ts) · [Filesystem driver](../../packages/plans/work-record-files.ts) · [Managed client](../../packages/plans/managed-work-records.ts)
 
 ### Plan milestone history
 
@@ -492,7 +497,10 @@ Epic prose before saving, and assembles the Workspace response and catalog.
 A batch commits only after every edit passes validation. For mixed Plan and source edits, the file tool keeps the
 source-file checkpoints on the host that owns the checkout.
 
-Use `store.publicationCopies.read(reference)` with the retained reference from a publication attempt. It returns the repository destinations and exact Markdown frozen for delivery. An attempt with both copy settings disabled can return an empty list. Later Plan edits and changes to repository settings leave the sealed payload intact. Plans owns the local manifest lookup, copy format, destination validation, and filesystem writes. The runtime routes managed requests and checks Git evidence for earlier deliveries. Workflow decides when to create the copies commit, advance the target, or retry publication. [Publication copy contract](../../packages/plans/publication-copies.ts)
+Use `store.publicationCopies.read(reference)` with the retained reference from a publication attempt. It returns the repository destinations and exact Markdown frozen for delivery. An attempt with both copy settings disabled can return an empty list. Later Plan edits and changes to repository settings leave the sealed payload intact. Plans checks that the reference belongs to the bound Project and reads the local or managed manifest. Plans owns
+the copy format, destination validation, and filesystem writes. The runtime checks Git evidence for earlier deliveries.
+Workflow decides when to create the copies commit, advance the target, or retry publication.
+[Publication copy contract](../../packages/plans/publication-copies.ts) · [Collection](../../packages/plans/project-store-collections.ts)
 
 ### Consumer coverage
 

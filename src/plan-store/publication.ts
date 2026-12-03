@@ -1,3 +1,4 @@
+import { readManagedPublication } from "@runwield/plans/managed-publication";
 import type { PublicationOwnerClaim } from "@runwield/plans/publication-copies";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
@@ -7,7 +8,6 @@ import { createHash } from "node:crypto";
 import { managedExecutionRoot } from "@runwield/plans/managed-project-connection";
 import {
     managedPlanStoreActive,
-    readManagedPublication,
     freezeManagedPublicationPolicy,
     sealManagedPublication,
     settleManagedPublication,

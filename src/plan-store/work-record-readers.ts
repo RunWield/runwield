@@ -6,22 +6,15 @@ import { openPlanStoreForCheckout, openProjectPlanStore } from "./project-plans.
 import { managedDocumentRoot, managedPlanStoreActive } from "./managed.ts";
 import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
 import { validatedRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { projectWorkRecordReads } from "./project-work-records.ts";
+import { retainedCheckoutWorkRecords } from "@runwield/plans/project-store-collections";
 
 /** Resolve passive Work Record evidence at a checkout entry point. */
 export function workRecordsForCheckout(root: string): Pick<ProjectWorkRecords, "list" | "read"> {
-    const retained = validatedRetainedCheckoutSource(root);
-    if (!retained) {
-        const store = openPlanStoreForCheckout(root);
-        if (store) return store.workRecords;
-        return { list: () => Promise.resolve([]), read: () => Promise.resolve(null) };
-    }
-    const access = () => {
-        if (validatedRetainedCheckoutSource(root) !== retained)
-            throw new Error("Work Record authority changed. Reopen the Project.");
-        return projectWorkRecordReads(root);
-    };
-    return { list: () => access().list(), read: async (id) => await access().read(id) };
+    const retained = retainedCheckoutWorkRecords(root);
+    if (retained) return retained;
+    const store = openPlanStoreForCheckout(root);
+    if (store) return store.workRecords;
+    return { list: () => Promise.resolve([]), read: () => Promise.resolve(null) };
 }
 
 /** Resolve Workspace Work Records through the active Project registration. */

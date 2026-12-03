@@ -1,3 +1,4 @@
+import { readManagedPublication } from "@runwield/plans/managed-publication";
 import type { PublishedDeliverySources } from "@runwield/plans/work-records";
 import { currentPackageSelection, currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { samePackagePublicationReference, type PackagePublicationReference } from "@runwield/plans/publication-copies";
@@ -8,7 +9,6 @@ import { readManagedPlan } from "@runwield/plans/managed-plan-client";
 import {
     managedPlanStoreActive,
     readManagedDeliverySources,
-    readManagedPublication,
     readManagedRecordingContext,
     settleManagedPublication,
 } from "./managed.ts";

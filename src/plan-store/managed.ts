@@ -15,7 +15,6 @@ import {
     type ManagedUnshareTarget,
 } from "@runwield/plans/managed-operation";
 import {
-    executeManagedMutation,
     managedPlanClientAccess as clientAccess,
     managedPlanClient as client,
     managedLocator,
@@ -30,16 +29,11 @@ import type { ArchiveProjectPlan, ProjectPlanLifecycleResult } from "@runwield/p
 import type { PlanDocumentView, PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import type { PlanImportOptions } from "@runwield/plans/package-storage";
-import type {
-    CreateProjectWorkRecord,
-    ManualQaSection,
-    PackageWorkflowInput,
-    ProjectWorkRecord,
-} from "@runwield/plans/store";
+import type { ManualQaSection, PackageWorkflowInput } from "@runwield/plans/store";
 import {
     managedExecutionRoot,
     managedPersonalStoreActive,
-    managedRetainedExecutionActive,
+    managedPlanStoreActive,
     withManagedProjectConnection,
 } from "@runwield/plans/managed-project-connection";
 import {
@@ -63,7 +57,7 @@ import {
     type ProjectStoreCommand,
 } from "@runwield/plans/project-store-wire";
 import type { PlanExecutionReservation, PlanWorkflowAttempt } from "@runwield/plans/execution";
-import { workRecords } from "@runwield/plans/work-records";
+import { listManagedWorkRecords } from "@runwield/plans/managed-work-records";
 import { projects } from "@runwield/projects";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -89,9 +83,7 @@ import {
     type EpicArtifactName,
 } from "@runwield/plans/format";
 
-export function managedPlanStoreActive(): boolean {
-    return managedPersonalStoreActive() && !managedRetainedExecutionActive();
-}
+export { managedPlanStoreActive };
 /** The trusted launcher admits its configured execution repository on the first deliberate write. */
 export async function admitManagedPlanCheckout(cwd: string): Promise<void> {
     await client(cwd, true);
@@ -257,16 +249,6 @@ export async function loadManagedWorkflowPlan(reference: string) {
     };
 }
 
-export async function readManagedPublication(
-    cwd: string,
-    reference: import("@runwield/plans/publication-copies").PackagePublicationReference,
-) {
-    const result = (
-        await (await client(cwd, true)).execute({ kind: "read-publication", planId: reference.planId, reference })
-    ).result;
-    if (!("manifest" in result)) throw new Error("Managed publication input is unavailable.");
-    return result.manifest;
-}
 export async function freezeManagedPublicationPolicy(
     planName: string,
     attemptId: string,
@@ -591,47 +573,6 @@ export async function verifyManagedRecording(
     ).result;
     if (!("manifest" in result)) throw new Error("Recording delivery proof is unavailable.");
     return result.manifest;
-}
-
-export async function createManagedProjectWorkRecord(
-    cwd: string,
-    input: CreateProjectWorkRecord,
-): Promise<ProjectWorkRecord> {
-    return await executeManagedMutation(
-        cwd,
-        { kind: "create-project-work-record", operationId: randomUUID(), input },
-        (result) => {
-            if (!("createdRecord" in result)) throw new Error("Managed owner returned another Work Record result.");
-            const { markdown, relativePath } = result.createdRecord;
-            return workRecords.documents.toProjectDocument(workRecords.documents.parse(markdown, { relativePath }));
-        },
-    );
-}
-
-export async function listManagedWorkRecords(
-    cwd: string,
-): Promise<import("@runwield/plans/work-records").WorkRecordResource[]> {
-    const owner = await client(cwd);
-    if (!owner) return [];
-    const result = (await owner.execute({ kind: "record-catalog" })).result;
-    if (!("recordResources" in result)) throw new Error("Managed owner returned another record result.");
-    return result.recordResources.map((record) => ({ ...record, path: managedLocator(cwd, record.path) }));
-}
-export async function searchManagedWorkRecords(
-    cwd: string,
-    query: string,
-    options: import("../shared/work-records/search.ts").WorkRecordSearchOptions,
-): Promise<import("@runwield/plans/work-records").WorkRecordSearchResult> {
-    const accessMode = options.includeAll ? "all" : options.accessMode || "current";
-    const owner = await client(cwd);
-    if (!owner) return { query, accessMode, records: [], staleRecordIds: [], bootstrapped: false, rebuild: null };
-    const result = (await owner.execute({ kind: "record-query", query, limit: options.limit || 20, accessMode }))
-        .result;
-    if (!("recordSearch" in result)) throw new Error("Managed owner returned another record result.");
-    return {
-        ...result.recordSearch,
-        records: result.recordSearch.records.map((record) => ({ ...record, path: managedLocator(cwd, record.path) })),
-    };
 }
 
 export async function captureManagedReview(

@@ -17,11 +17,8 @@ import type {
     ReviseProjectPlan,
 } from "@runwield/plans/store";
 import type { ProjectId } from "@runwield/projects";
-import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
-import { requireOwnedWorkRecordFiles } from "@runwield/plans/work-record-files";
-import { projectWorkRecordReads } from "./project-work-records.ts";
+import { bindProjectPlanStoreCollections } from "@runwield/plans/project-store-collections";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
-import { readPlanPackagePublicationForCheckout } from "@runwield/plans/package-storage";
 import {
     projectPlanCatalogFields,
     projectPlanDocumentFields,
@@ -46,12 +43,7 @@ import {
     resolveManagedHistoryPlan,
     restoreManagedPlanMilestone,
 } from "@runwield/plans/managed-plan-history";
-import {
-    admitManagedPlanCheckout,
-    createManagedProjectWorkRecord,
-    managedPlanStoreActive,
-    readManagedPublication,
-} from "./managed.ts";
+import { admitManagedPlanCheckout, managedPlanStoreActive } from "./managed.ts";
 import {
     findPlanById,
     listPlanDocuments,
@@ -150,10 +142,15 @@ async function authorProjectPlan(
 
 /** Open without admitting a fresh Project or exposing an owner locator. */
 export function openProjectPlanStore(projectId: ProjectId, options: ProjectPlanStoreOptions = {}): ProjectPlanStore {
-    return projectPlanStore(projectId, bindProjectPlanStore(projectId, options));
+    return projectPlanStore(bindProjectPlanStoreCollections(projectId, options));
 }
 
-function projectPlanStore(projectId: ProjectId, run: ReturnType<typeof bindProjectPlanStore>): ProjectPlanStore {
+function projectPlanStore({
+    projectId,
+    run,
+    workRecords,
+    publicationCopies,
+}: ReturnType<typeof bindProjectPlanStoreCollections>): ProjectPlanStore {
     return {
         projectId,
         artifacts: projectPlanArtifacts(run),
@@ -181,28 +178,8 @@ function projectPlanStore(projectId: ProjectId, run: ReturnType<typeof bindProje
                         : restoreLocalPlanMilestone(cwd, planId, version, expectedRevision);
                 }, "retained"),
         },
-        publicationCopies: {
-            read: (reference) =>
-                run(async (cwd) => {
-                    if (reference.projectId !== projectId)
-                        throw new Error("Publication reference belongs to another Project.");
-                    const manifest = managedPlanStoreActive()
-                        ? await readManagedPublication(cwd, reference)
-                        : await readPlanPackagePublicationForCheckout(cwd, reference);
-                    return manifest.copies;
-                }, "workflow-read"),
-        },
-        workRecords: {
-            create: (input) =>
-                run(async (cwd) => {
-                    if (managedPlanStoreActive()) return await createManagedProjectWorkRecord(cwd, input);
-                    const record = await requireOwnedWorkRecordFiles().workRecords.create(input);
-                    await requestWorkspaceSearchRefresh(cwd);
-                    return record;
-                }),
-            list: () => run((cwd) => projectWorkRecordReads(cwd).list(), "read"),
-            read: (id) => run((cwd) => projectWorkRecordReads(cwd).read(id), "read"),
-        },
+        publicationCopies,
+        workRecords,
         list: () => run(readProjectPlanDisplayCatalog, "read"),
         read: (planId) => run((cwd) => readActiveProjectPlan(cwd, requirePlanId(planId)), "read"),
         readArchived: (planId) => run((cwd) => readArchivedProjectPlan(cwd, requirePlanId(planId)), "read"),
@@ -242,8 +219,9 @@ function projectPlanStore(projectId: ProjectId, run: ReturnType<typeof bindProje
 export function openPlanStoreForCheckout(cwd: string): CoreProjectPlanStore | undefined {
     const identity = checkoutPlanIdentity(cwd);
     if (!identity) return undefined;
-    const run = bindProjectPlanStore(identity.projectId, { admitted: identity });
-    const store = projectPlanStore(identity.projectId, run);
+    const binding = bindProjectPlanStoreCollections(identity.projectId, { admitted: identity });
+    const { run } = binding;
+    const store = projectPlanStore(binding);
     return {
         ...store,
         editBodyWithHash: (id, input, expectedBodyHash) =>
