@@ -2,19 +2,38 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { test } from "node:test";
+import { seedHistoricalReviewInput } from "../../shared/testing/plan-state-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { getHomeDir } from "../../constants.ts";
 import { composedRemoteFixture } from "../../shared/remote/composed-store-fixture.ts";
-import type { ProjectStoreBinding, ProjectStoreRequest } from "@runwield/plans/project-store-wire";
+import type { ProjectStoreBinding, ProjectStoreReply, ProjectStoreRequest } from "@runwield/plans/project-store-wire";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 
-for (const scenario of ["individual", "committed sequence", "uncommitted sequence"] as const)
+for (const scenario of [
+    "individual",
+    "committed sequence",
+    "uncommitted sequence",
+    "legacy bookkeeping",
+    "legacy meaningful",
+] as const)
     test(
-        `Workspace retries the ${scenario} review answer after the live Session ends`,
+        scenario === "legacy bookkeeping"
+            ? "Workspace accepts an old review tab after controller bookkeeping and a reload"
+            : scenario === "legacy meaningful"
+              ? "Workspace requires a refresh after the Plan shown in an old review tab changes"
+              : `Workspace retries the ${scenario} review answer after the live Session ends`,
         async () => {
             await withProcessGlobalTestLock(async () => {
+                const legacy = scenario === "legacy bookkeeping" || scenario === "legacy meaningful";
+                const individual = scenario === "individual" || legacy;
                 const remote = await composedRemoteFixture();
+                let historicalCapture:
+                    | {
+                          binding: ProjectStoreBinding;
+                          command: Extract<ProjectStoreRequest["command"], { kind: "capture-review" }>;
+                      }
+                    | undefined;
                 const outgoing: string[] = [];
                 const reconnected: string[] = [];
                 let rejectFirstLookup = scenario === "individual";
@@ -24,19 +43,44 @@ for (const scenario of ["individual", "committed sequence", "uncommitted sequenc
                         hostname: "127.0.0.1",
                         async fetch(request) {
                             const path = new URL(request.url).pathname;
+                            if (path === "/fixture-review-update") {
+                                assert(historicalCapture);
+                                const { binding, command } = historicalCapture;
+                                const mutation: ProjectStoreRequest["command"] = {
+                                    planId: command.planId,
+                                    expectedRevision: command.expectedRevision,
+                                    operationId: randomUUID(),
+                                    ...(scenario === "legacy bookkeeping"
+                                        ? { kind: "record-event", event: "review_feedback" }
+                                        : { kind: "save-prose", body: "# Edited while the old tab was open\n" }),
+                                };
+                                return await fetch(new URL("/project-store", remote.endpoint), {
+                                    method: "POST",
+                                    headers: { ...remote.headers, "content-type": "application/json" },
+                                    body: JSON.stringify({ binding, command: mutation }),
+                                });
+                            }
                             const upstream = new Request(new URL(path, remote.endpoint), request);
                             if (path !== "/project-store") {
                                 requests.push(path);
                                 return await fetch(upstream);
                             }
-                            const { command }: ProjectStoreRequest = await request.clone().json();
+                            const { binding, command }: ProjectStoreRequest = await request.clone().json();
                             requests.push(command.kind);
                             if (!loseReviewReply && command.kind === "lookup-review-decision" && rejectFirstLookup) {
                                 rejectFirstLookup = false;
                                 return new Response(null, { status: 503 });
                             }
                             const response = await fetch(upstream);
-                            if (loseReviewReply && command.kind === "review-decision" && response.ok) {
+                            if (legacy && !historicalCapture && command.kind === "capture-review" && response.ok) {
+                                const reply: ProjectStoreReply = await response.clone().json();
+                                assert("reviewInput" in reply.result);
+                                const [input] = reply.result.reviewInput.inputs;
+                                assert(input);
+                                await seedHistoricalReviewInput(getHomeDir(), input);
+                                historicalCapture = { binding, command };
+                            }
+                            if (loseReviewReply && !legacy && command.kind === "review-decision" && response.ok) {
                                 await response.arrayBuffer();
                                 return new Response(null, { status: 503 });
                             }
@@ -48,8 +92,8 @@ for (const scenario of ["individual", "committed sequence", "uncommitted sequenc
                 const fixture = await makeManagedSessionFixture({ home: getHomeDir(), projectRoot: remote.root });
                 try {
                     const sessionBefore = await fixture.readCanonicalFacts();
-                    const planName = scenario === "individual" ? "repeatable" : "sequence";
-                    if (scenario === "individual") await remote.run("managed-author");
+                    const planName = individual ? "repeatable" : "sequence";
+                    if (individual) await remote.run("managed-author");
                     else {
                         const admission = await fetch(remote.endpoint + "/project-store/admit", {
                             method: "POST",
@@ -115,6 +159,11 @@ for (const scenario of ["individual", "committed sequence", "uncommitted sequenc
                     assert.deepEqual(sessionAfter.activation.generation, sessionBefore.activation.generation);
                     assert.deepEqual(sessionAfter.currentSegment, sessionBefore.currentSegment);
                     assert.deepEqual(sessionAfter.transcriptEvidence, sessionBefore.transcriptEvidence);
+                    if (legacy) {
+                        assert.equal(outgoing.filter((kind) => kind === "check-review-source").length, 1);
+                        assert.equal(outgoing.filter((kind) => kind === "review-decision").length, 1);
+                        return;
+                    }
                     assert.deepEqual(
                         outgoing.filter((kind) => kind === "review-decision" || kind === "sequence-decision"),
                         {

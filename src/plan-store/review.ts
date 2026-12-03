@@ -1,7 +1,12 @@
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
+import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
-import type { IndividualReviewSource, SharedPlanReviewEvidence } from "@runwield/plans/live-review";
+import {
+    sameReviewControllerEvidence,
+    type IndividualReviewSource,
+    type SharedPlanReviewEvidence,
+} from "@runwield/plans/live-review";
 import { applyManagedReview } from "./managed.ts";
 import { withPlanAccess, type PlanAccess } from "./handles.ts";
 import { selectPlanAccess } from "./handles.ts";
@@ -42,7 +47,7 @@ import {
     type SharedPlanReviewActionResult,
 } from "@runwield/plans/operation-receipts";
 import { PLAN_APPROVAL_ACTIONS } from "../shared/workflow/plan-approval.ts";
-import { pickControllerState, stripRuntimeFields } from "@runwield/plans/controller-state";
+import { pickControllerState, stripRuntimeFields, WORKTREE_CONTEXT_FIELDS } from "@runwield/plans/controller-state";
 import { controllerStatesEqual, readControllerRecord, writeControllerState } from "./controllers.ts";
 import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
 import { resolveWorkflowPlanLocation } from "./index.ts";
@@ -52,8 +57,6 @@ import type { PlanApprovalAction, PlanWorktreeExpectation } from "@runwield/plan
 export interface SharedPlanReviewActionOptions extends IndividualReviewSource {
     packageSelection?: PlanAccess;
     operationId?: string;
-    allowPackageTimestampChanges?: boolean;
-    requireExactPlanRevision?: boolean;
     decision: SharedPlanReviewDecision;
 }
 
@@ -99,6 +102,14 @@ function approvalActionAllowed(classification: "PROJECT" | "PLANNED_CHANGE", act
     if (action === PLAN_APPROVAL_ACTIONS.LATER) return true;
     if (classification === "PROJECT") return action === PLAN_APPROVAL_ACTIONS.DECOMPOSE;
     return action === PLAN_APPROVAL_ACTIONS.RUN;
+}
+
+function reviewedPlanStateStillMatches(current: PlanFrontMatter, reviewed: PlanFrontMatter): boolean {
+    return (
+        current.status === reviewed.status &&
+        WORKTREE_CONTEXT_FIELDS.every((field) => (current[field] ?? null) === (reviewed[field] ?? null)) &&
+        sameReviewControllerEvidence(current, reviewed)
+    );
 }
 
 function sameWorktreeEvidence(left: PlanWorktreeExpectation, right: PlanWorktreeExpectation): boolean {
@@ -235,15 +246,12 @@ async function applySharedPlanReviewDecisionInScope({
     planRevision,
     expectedControllerRevision,
     originalAttrs,
-    allowPackageTimestampChanges,
-    requireExactPlanRevision,
     trustedClassification,
     trustedWorkKind,
     expectedSessionId,
     reviewEvidence,
     decision,
 }: SharedPlanReviewActionOptions): Promise<SharedPlanReviewActionResult> {
-    const exactPlanRevision = requireExactPlanRevision ? planRevision : undefined;
     if (!currentPackageSelection()) await preparePlanWorkflow(cwd, planName);
     const location = currentPackageSelection()
         ? { plan: await loadPackageWorkflowPlan(planName), documentRoot: cwd }
@@ -254,7 +262,11 @@ async function applySharedPlanReviewDecisionInScope({
         const reviewedBody = currentPackageSelection()
             ? planWithFrontMatter
             : splitPlanMarkdownBody(planWithFrontMatter).body;
-        if (!reviewSourceStillMatches(location.plan, originalAttrs, reviewedBody)) {
+        if (
+            ((reviewEvidence || expectedControllerRevision !== undefined) &&
+                !reviewedPlanStateStillMatches(location.plan.attrs, originalAttrs)) ||
+            !reviewSourceStillMatches(location.plan, originalAttrs, reviewedBody)
+        ) {
             return reviewRejected(
                 "Review is out of date. The Plan changed while this review was open. Reload this review, then send your decision again.",
             );
@@ -296,7 +308,8 @@ async function applySharedPlanReviewDecisionInScope({
     const evidenceIssue = await validateReviewEvidence(cwd, planName, reviewEvidence);
     if (evidenceIssue) return evidenceIssue;
 
-    if (currentPackageSelection()) {
+    const selection = currentPackageSelection();
+    if (selection) {
         if (!packageInput) return reviewRejected("Package review requires the complete retained input.");
         const result = {
             approved,
@@ -311,19 +324,11 @@ async function applySharedPlanReviewDecisionInScope({
             decide: async ({ beforePlan }) => {
                 if (!beforePlan || beforePlan.attrs.status !== originalAttrs.status)
                     throw new Error("Plan Status changed after review opened.");
-                if (exactPlanRevision !== undefined && beforePlan.revision !== exactPlanRevision)
-                    throw new Error("Plan changed after review opened. Refresh the review before deciding.");
-                if (
-                    expectedControllerRevision !== undefined &&
-                    beforePlan.controllerRevision !== expectedControllerRevision &&
-                    !(
-                        allowPackageTimestampChanges &&
-                        controllerStatesEqual(
-                            { ...originalAttrs, updatedAt: undefined },
-                            { ...beforePlan.attrs, updatedAt: undefined },
-                        )
-                    )
-                )
+                const files = projectPlanFiles.forOwner(selection.identity);
+                const workflowMatches = packageInput.reviewWorkflowRevision
+                    ? packageInput.reviewWorkflowRevision === (await files.reviewWorkflowRevision(planName, selection))
+                    : !reviewEvidence || (await files.legacyReviewInputStillMatches(planName, selection, packageInput));
+                if (!reviewedPlanStateStillMatches(beforePlan.attrs, originalAttrs) || !workflowMatches)
                     throw new Error("Plan changed after review opened. Refresh the review before deciding.");
                 await assertPackageWorkflowInput(planName, packageInput, { kind: "markdown" });
                 const current = await selectedPackage(planName);
@@ -404,8 +409,7 @@ async function applySharedPlanReviewDecisionInScope({
         const current = await loadPlanFileStrict(planPath);
         if (
             current.kind !== "loaded" ||
-            (exactPlanRevision !== undefined && current.revision !== exactPlanRevision) ||
-            (expectedControllerRevision !== undefined && current.controllerRevision !== expectedControllerRevision) ||
+            !reviewedPlanStateStillMatches(current.attrs, originalAttrs) ||
             (current.revision !== planRevision &&
                 !reviewSourceStillMatches(current, originalAttrs, splitPlanMarkdownBody(planWithFrontMatter).body))
         )
@@ -463,9 +467,7 @@ async function applySharedPlanReviewDecisionInScope({
         )
             throw new StaleRetainedReviewWriteError("The reviewed Plan document is no longer the selected source.");
         if (
-            (exactPlanRevision !== undefined && beforePlan.revision !== exactPlanRevision) ||
-            (expectedControllerRevision !== undefined &&
-                beforePlan.controllerRevision !== expectedControllerRevision) ||
+            !reviewedPlanStateStillMatches(beforePlan.attrs, originalAttrs) ||
             (beforePlan.revision !== planRevision &&
                 !reviewSourceStillMatches(beforePlan, originalAttrs, reviewBaseBody))
         ) {

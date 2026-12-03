@@ -77,6 +77,21 @@ function approvedDecision(overrides: ReviewDecisionBody = {}): ReviewDecisionBod
     };
 }
 
+function submitDisplayedDecision(
+    url: string,
+    { documentRevision, reviewRevision }: Awaited<ReturnType<typeof readReviewPagePayload>>,
+    body: ReviewDecisionBody,
+): Promise<Response> {
+    const reviewUrl = new URL(url);
+    const token = reviewUrl.searchParams.get("token");
+    if (!token) throw new Error("Review URL did not contain a token.");
+    return fetch(new URL(`/api/review/decision?token=${encodeURIComponent(token)}`, reviewUrl.origin), {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-runwield-review-token": token },
+        body: JSON.stringify({ reviewRevision, documentRevision, ...body }),
+    });
+}
+
 function decisionBrowserAfter(
     beforeDecision: () => Promise<void>,
     body: ReviewDecisionBody,
@@ -86,18 +101,7 @@ function decisionBrowserAfter(
         async open(url: string): Promise<boolean> {
             const original = await readReviewPagePayload(url);
             await beforeDecision();
-            const reviewUrl = new URL(url);
-            const token = reviewUrl.searchParams.get("token");
-            if (!token) throw new Error("Review URL did not contain a token.");
-            const submit = ({ reviewRevision, documentRevision }: typeof original) =>
-                fetch(new URL(`/api/review/decision?token=${encodeURIComponent(token)}`, reviewUrl.origin), {
-                    method: "POST",
-                    headers: {
-                        "content-type": "application/json",
-                        "x-runwield-review-token": token,
-                    },
-                    body: JSON.stringify({ reviewRevision, documentRevision, ...body }),
-                });
+            const submit = (displayed: typeof original) => submitDisplayedDecision(url, displayed, body);
             assertEquals((await submit(original)).status, 409);
             const refreshed = await readReviewPagePayload(url);
             assertEquals(refreshed.documentRevision === original.documentRevision, false);
@@ -178,6 +182,26 @@ test("submitPlanForReview serves a real review and records approval metadata", a
     } finally {
         await fsRm(dir, { recursive: true });
     }
+});
+
+retainedReviewTest("a retained review accepts a historical inline controller timestamp update", async (root) => {
+    const { dir, planPath } = await makePlanFile(root);
+    const original = (await fsReadFile(planPath, "utf8")).replace(
+        'status: "draft"',
+        'status: "draft"\nupdatedAt: "2026-11-01T00:00:00.000Z"',
+    );
+    await fsWriteFile(planPath, original);
+    const browser: BrowserPort = {
+        async open(url) {
+            const before = await readReviewPagePayload(url);
+            await fsWriteFile(planPath, original.replace("2026-11-01", "2026-11-02"));
+            const response = await submitDisplayedDecision(url, before, approvedDecision());
+            assertEquals(response.status, 200, await response.text());
+            return true;
+        },
+    };
+    const result = await submitPlanForReview({ cwd: dir, planName: "plan", planPath, browser });
+    assertEquals(result.approved, true, result.feedback);
 });
 
 retainedReviewTest("submitPlanForReview can approve a refreshed front matter rewrite", async (root) => {

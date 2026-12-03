@@ -8,7 +8,15 @@ import { CONTROLLER_STATE_FIELDS, pickControllerState, type WorkflowControllerSt
 import type { PlanFrontMatter } from "./document.ts";
 import { currentExecutionRecoveryObservation } from "./execution-recovery.ts";
 import { packageDocumentText } from "./package-data.ts";
-import { buildPlanEventUpdates, reopensReviewOnEdit, type PlanEvent } from "./lifecycle.ts";
+import type { PackageInputReference } from "./file-snapshots.ts";
+import { operationDigest } from "./operation-receipts.ts";
+import { sameReviewedMarkdown } from "./review-markdown.ts";
+import {
+    buildPlanEventUpdates,
+    reopensReviewOnEdit,
+    type PlanEvent,
+    type PlanWorktreeExpectation,
+} from "./lifecycle.ts";
 import {
     assertReviewedDefinition,
     assertReviewedDocuments,
@@ -31,9 +39,15 @@ import {
     resolvePlanPackageReference,
     writePackageControllerEvidence,
     withPlanPackageLocks,
+    packageDocumentRevision,
     packageWorkflowRevision,
-    readPackageControllerEvidence,
+    preservePlanDefinitionOrder,
+    provesPlanReviewContinuity,
+    readPlanPackageControllerState,
+    reviewInputDocumentsRevision,
+    reviewPackageMetadataDigest,
     readPlanPackage,
+    readPlanPackageInput,
     readPlanPackagePublication,
     type LoadedPlanPackage,
     type PackageAttemptReference,
@@ -47,7 +61,7 @@ import {
     readRetainedExecutionPlan,
     type RetainedExecutionRead,
 } from "./retained-execution.ts";
-import { PlanNotFoundError } from "./store-errors.ts";
+import { PlanNotFoundError, ProjectStorePreconditionError, StalePlanWriteError } from "./store-errors.ts";
 import type {
     ProjectPlanCatalog,
     ProjectPlanCatalogEntry,
@@ -78,6 +92,24 @@ interface PackagePlanText extends PlanTextLoaded {
 interface PackageGenerationOptions {
     activeOnly?: boolean;
     requireSettledRelations?: boolean;
+}
+
+interface ManagedReviewSource {
+    revision: string;
+    controllerRevision: number | null;
+    status: PlanFrontMatter["status"];
+    markdown: string;
+    input: PackageWorkflowInput;
+    sourceWorktree?: PlanWorktreeExpectation;
+    currentWorktree: PlanWorktreeExpectation;
+}
+interface ManagedReviewCapture {
+    revision: string;
+    worktree: PlanWorktreeExpectation;
+}
+
+function reviewFamilyMetadataRevision(digests: readonly string[]): string {
+    return operationDigest(JSON.stringify(digests));
 }
 
 async function selectPackage(
@@ -113,15 +145,6 @@ async function selectPackage(
     const selected = catalog.packages.find((p) => p.metadata.name === planName);
     if (!selected) throw new Error(`No canonical package named ${planName}.`);
     return selected;
-}
-
-async function readController(
-    identity: ProjectStoreIdentity,
-    plan: LoadedPlanPackage,
-): Promise<WorkflowControllerState> {
-    const ref = plan.metadata.workflow?.controller;
-    const evidence = ref ? await readPackageControllerEvidence(identity, ref) : {};
-    return { ...evidence, ...plan.metadata.controller };
 }
 
 async function observeAttempt(
@@ -208,7 +231,10 @@ async function prepareWorkflowUpdate(
     };
     const definition: PackageDefinition = { ...current.metadata.definition };
     const controller: PackageControllerState = { ...current.metadata.controller };
-    const state = { ...(await readController(identity, current)), ...pickControllerState(updates) };
+    const state = {
+        ...(await readPlanPackageControllerState(identity, current.metadata)),
+        ...pickControllerState(updates),
+    };
     for (const [key, value] of Object.entries(updates)) {
         if (definitionFields.includes(key)) Object.assign(definition, { [key]: value ?? undefined });
         if (scalarFields.includes(key)) Object.assign(controller, { [key]: value });
@@ -218,7 +244,12 @@ async function prepareWorkflowUpdate(
         if (!scalarFields.includes(key) && state[key] !== undefined) Object.assign(evidence, { [key]: state[key] });
     }
     const ref = await writePackageControllerEvidence(identity, current.metadata.planId, evidence);
-    return { ...relations, definition, controller, workflow: { ...workflow, controller: ref } };
+    return {
+        ...relations,
+        definition: preservePlanDefinitionOrder(current.metadata.definition, definition),
+        controller,
+        workflow: { ...workflow, controller: ref },
+    };
 }
 
 async function projectPackage(
@@ -239,7 +270,7 @@ async function projectPackage(
     const attempt = await observeAttempt(identity, plan, plan.metadata.workflow?.attempt);
     const attrs = {
         ...plan.metadata.definition,
-        ...(await readController(identity, plan)),
+        ...(await readPlanPackageControllerState(identity, plan.metadata)),
         workRecord: plan.metadata.workflow?.workRecord,
         planId: plan.metadata.planId,
         createdAt: plan.metadata.createdAt,
@@ -379,6 +410,13 @@ function forOwner(identity: ProjectStoreIdentity) {
         return [plan, parent];
     }
 
+    async function reviewWorkflowRevision(target: PackagePlanTarget, selection: PackageReadSelection): Promise<string> {
+        const packages = await requiredReviewPackages(await select(target, selection));
+        return reviewFamilyMetadataRevision(
+            await Promise.all(packages.map((plan) => reviewPackageMetadataDigest(identity, plan.metadata))),
+        );
+    }
+
     async function assertInput(
         target: PackagePlanTarget,
         selection: PackageReadSelection,
@@ -397,28 +435,62 @@ function forOwner(identity: ProjectStoreIdentity) {
         selection: PackageReadSelection,
         nextDefinition?: PackageDefinition,
         reviewedContext?: string,
+        managed?: ManagedReviewCapture,
     ): Promise<PackageWorkflowInput> {
         const packages = await requiredReviewPackages(await select(target, selection));
         return await withPlanPackageLocks(
             identity,
             packages.map(({ metadata }) => metadata.planId),
             async () => {
-                const inputs = [];
                 const reviewedSource = packages[0];
-                for (const plan of packages) {
-                    inputs.push(
-                        await capturePlanPackageInput(
-                            identity,
-                            plan.metadata.planId,
-                            plan === reviewedSource ? reviewedContext : undefined,
-                        ),
+                const inputs: PackageInputReference[] = [];
+                let workflowRevision: string | undefined;
+                if (managed) {
+                    const current = await select(target, selection);
+                    const currentRevision = packageWorkflowRevision(current);
+                    if (currentRevision !== managed.revision)
+                        throw new StalePlanWriteError(managed.revision, currentRevision);
+                    const family = await requiredReviewPackages(current);
+                    const [, parent] = family;
+                    const [metadataDigest, parentMetadataDigest] = await Promise.all(
+                        family.map((plan) => reviewPackageMetadataDigest(identity, plan.metadata)),
                     );
+                    const parentInput =
+                        parent &&
+                        (await capturePlanPackageInput(identity, parent.metadata.planId, undefined, {
+                            metadataDigest: parentMetadataDigest,
+                        }));
+                    inputs.push(
+                        await capturePlanPackageInput(identity, current.metadata.planId, undefined, {
+                            metadataDigest,
+                            parentInput,
+                            worktree: managed.worktree,
+                        }),
+                    );
+                    if (parentInput) inputs.push(parentInput);
+                    workflowRevision = reviewFamilyMetadataRevision(
+                        parent ? [metadataDigest, parentMetadataDigest] : [metadataDigest],
+                    );
+                } else {
+                    for (const plan of packages) {
+                        inputs.push(
+                            await capturePlanPackageInput(
+                                identity,
+                                plan.metadata.planId,
+                                plan === reviewedSource ? reviewedContext : undefined,
+                            ),
+                        );
+                    }
                 }
                 const current = await requiredReviewPackages(await select(target, selection));
                 const digest = definitionHash(current);
                 if (digest !== definitionHash(packages))
                     throw new Error("Required Plan definition changed during capture.");
-                const input = { inputs, definitionHash: digest };
+                const input = {
+                    inputs,
+                    definitionHash: digest,
+                    ...(workflowRevision && { reviewWorkflowRevision: workflowRevision }),
+                };
                 await assertInput(
                     target,
                     selection,
@@ -435,6 +507,73 @@ function forOwner(identity: ProjectStoreIdentity) {
                 return nextDefinition ? reviewInputWithDefinition(input, current, nextDefinition) : input;
             },
         );
+    }
+
+    /** Authenticate the displayed generation and compare it to the live packages under their write locks. */
+    async function assertManagedReviewSource(
+        target: PackagePlanTarget,
+        selection: PackageReadSelection,
+        source: ManagedReviewSource,
+        documents: "exact" | "markdown" = "markdown",
+    ): Promise<void> {
+        const stale = () => new ProjectStorePreconditionError("Plan changed after review opened.");
+        try {
+            const packages = await requiredReviewPackages(await select(target, selection));
+            if (
+                packages[0].metadata.definition.status !== source.status ||
+                packages.length !== source.input.inputs.length
+            )
+                throw stale();
+            const retained = await Promise.all(
+                source.input.inputs.map((reference) => readPlanPackageInput(identity, reference)),
+            );
+            const [before, beforeParent] = retained;
+            if (
+                packageDocumentRevision(before.manifest.metadataRevision, before.documents) !== source.revision ||
+                (source.controllerRevision !== null &&
+                    before.manifest.metadataRevision !== source.controllerRevision) ||
+                !sameReviewedMarkdown(packageDocumentText(before.documents)["context.md"], source.markdown)
+            )
+                throw stale();
+            const managedReview = before.manifest.managedReview;
+            if (managedReview && managedReview.parentInput?.inputId !== beforeParent?.manifest.inputId) throw stale();
+            const currentWorktree = operationDigest(JSON.stringify(source.currentWorktree));
+            const originalWorktree = managedReview?.worktree ?? source.sourceWorktree ?? { kind: "none" };
+            if (
+                currentWorktree !== operationDigest(JSON.stringify(originalWorktree)) ||
+                (source.sourceWorktree !== undefined &&
+                    currentWorktree !== operationDigest(JSON.stringify(source.sourceWorktree)))
+            )
+                throw stale();
+            for (let index = 0; index < packages.length; index++) {
+                const current = packages[index];
+                const historical = retained[index].manifest;
+                if (historical.planId !== current.metadata.planId) throw stale();
+                if (
+                    documents === "exact" &&
+                    (historical.documents.length !== current.documents.length ||
+                        historical.documents.some(
+                            ({ name, hash }, index) =>
+                                name !== current.documents[index].name || hash !== current.documents[index].hash,
+                        ))
+                )
+                    throw stale();
+                if (historical.managedReview) {
+                    if (
+                        historical.managedReview.metadataDigest !==
+                        (await reviewPackageMetadataDigest(identity, current.metadata))
+                    )
+                        throw stale();
+                } else if (!(await provesPlanReviewContinuity(identity, current, historical.metadataRevision))) {
+                    // An older capture can cross only owner-proven bookkeeping generations.
+                    throw stale();
+                }
+            }
+            await assertInput(target, selection, source.input, { kind: "markdown" });
+        } catch (error) {
+            if (error instanceof ProjectStorePreconditionError) throw error;
+            throw stale();
+        }
     }
 
     async function readGeneration(
@@ -654,6 +793,28 @@ function forOwner(identity: ProjectStoreIdentity) {
             return await withPlanPackageLocks(identity, await planPackageFamilyIds(identity, plans), run);
         },
         captureReviewInput,
+        async legacyReviewInputStillMatches(
+            target: PackagePlanTarget,
+            selection: PackageReadSelection,
+            input: PackageWorkflowInput,
+        ): Promise<boolean> {
+            const packages = await requiredReviewPackages(await select(target, selection));
+            for (const plan of packages) {
+                const source = input.inputs.find(({ planId }) => planId === plan.metadata.planId);
+                if (!source) return false;
+                const { manifest } = await readPlanPackageInput(identity, source);
+                if (!(await provesPlanReviewContinuity(identity, plan, manifest.metadataRevision))) return false;
+            }
+            return true;
+        },
+        reviewInputDocumentsRevision: (input: PackageWorkflowInput) => reviewInputDocumentsRevision(identity, input),
+        reviewWorkflowRevision,
+        captureManagedReviewInput: (
+            target: PackagePlanTarget,
+            selection: PackageReadSelection,
+            source: ManagedReviewCapture,
+        ) => captureReviewInput(target, selection, undefined, undefined, source),
+        assertManagedReviewSource,
         async assertReviewInput(
             target: PackagePlanTarget,
             selection: PackageReadSelection,
@@ -678,7 +839,7 @@ function forOwner(identity: ProjectStoreIdentity) {
         },
         prepareReviewInvalidation,
         prepareLifecycleEvidence,
-        readController: (plan: LoadedPlanPackage) => readController(identity, plan),
+        readController: (plan: LoadedPlanPackage) => readPlanPackageControllerState(identity, plan.metadata),
         prepareWorkflowMetadataUpdate,
         prepareWorkflowUpdate: (
             plan: LoadedPlanPackage,

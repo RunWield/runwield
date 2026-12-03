@@ -517,11 +517,26 @@ export interface ProjectStoreReviewDecision extends PlanMutation {
     sourceStatus: PlanFrontMatter["status"];
     sourceMarkdown: string;
     controllerRevision: number | null;
+    reviewDocumentRevision?: string;
     sourceWorktree?: PlanWorktreeExpectation;
     input: PackageWorkflowInput;
     decision: SharedPlanReviewDecision;
     classification: PlanFrontMatter["classification"];
     workKind: PlanFrontMatter["workKind"] | null;
+}
+
+/** Check the exact displayed source of a retained review without admitting an answer. */
+export interface ProjectStoreReviewSourceCheck extends Pick<
+    ProjectStoreReviewDecision,
+    | "planId"
+    | "expectedRevision"
+    | "sourceStatus"
+    | "sourceMarkdown"
+    | "controllerRevision"
+    | "sourceWorktree"
+    | "input"
+> {
+    kind: "check-review-source";
 }
 
 /** Read proof for a saved managed review using only its identity and digests. */
@@ -675,6 +690,7 @@ export type ProjectStoreCommand =
     | ProjectStoreReviewCapture
     | ProjectStoreReviewDecision
     | ProjectStoreReviewDecisionLookup
+    | ProjectStoreReviewSourceCheck
     | ProjectStoreRecordCreate
     | ProjectStoreRecordCatalog
     | ProjectStoreRecordQuery
@@ -753,6 +769,7 @@ export interface ProjectStoreReply {
         | ProjectStoreReviewPresentation
         | ProjectStoreReviewInput
         | { reviewCommitted: boolean }
+        | { reviewSourceMatches: boolean }
         | ProjectStoreRecordCreated
         | ProjectStoreRecordResources
         | ProjectStoreRecordQueryResult

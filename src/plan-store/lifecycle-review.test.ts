@@ -1,14 +1,20 @@
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { test } from "node:test";
 import { createHash, randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { dirname, join } from "node:path";
 import { platform } from "node:process";
 import { getHomeDir } from "../constants.ts";
 import { readLiveSessionConnection } from "../shared/session/live-session-connection.ts";
 import { applySequencePlanReviewForWorkflow } from "./project-lifecycle.ts";
 import { create, packageFixture } from "../shared/testing/plan-package-fixture.ts";
-import { seedPlan, seedPlanController } from "../shared/testing/plan-state-fixture.ts";
+import {
+    reorderPlanFixtureDefinition,
+    seedPlan,
+    seedPlanController,
+    seedPlanPublicationPolicy,
+} from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import {
     openPlanLifecycleForCheckout,
@@ -21,6 +27,8 @@ import {
     withLocalPlanWorkflow,
 } from "./index.ts";
 import {
+    planReviewDocumentRevision,
+    refreshPlanReviewVersion,
     restoreLegacyPlanReviewVersion,
     restorePlanReviewVersion,
     serializePlanReviewVersion,
@@ -162,6 +170,197 @@ test("a transported review decision uses the sender's source and admitted Projec
     }
 });
 
+test("an older retained Markdown display can prove that a Sequence member changed only in bookkeeping", async () => {
+    const fixture = await packageFixture();
+    try {
+        await withRetainedPlanFixture(fixture.root, async () => {
+            await seedPlan(fixture.root, "sequence", "# Sequence\n", {
+                planId: "retained-sequence",
+                classification: "PROJECT",
+                type: "sequence",
+                status: "draft",
+            });
+            await seedPlan(fixture.root, "sequence/child", "# Child\n", {
+                planId: "retained-child",
+                classification: "PLANNED_CHANGE",
+                status: "draft",
+                parentPlan: "sequence",
+                order: 1,
+            });
+            const documents = await prepareSequenceReviewPresentation(fixture.root, "sequence");
+            const oldDisplay = documents.map(({ reviewRevision: _reviewRevision, ...doc }) => doc);
+            const [parent] = documents;
+            const bytes = await readFile(parent.planPath, "utf8");
+            await writeFile(parent.planPath, bytes.replace(/^---\n/, '---\nupdatedAt: "2026-12-02T15:00:00Z"\n'));
+            const current = await prepareSequenceReviewPresentation(fixture.root, "sequence");
+            ok(current[0].revision !== parent.revision);
+            const version = await prepareSequenceReviewVersion(fixture.root, "sequence", oldDisplay);
+            equal(
+                planReviewDocumentRevision(version),
+                planReviewDocumentRevision(await prepareSequenceReviewVersion(fixture.root, "sequence", current)),
+            );
+        });
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("a Sequence review survives member timestamps and JSON bookkeeping and keeps the reviewer's edit", async () => {
+    const fixture = await packageFixture();
+    try {
+        const store = openProjectPlanStore(fixture.identity.projectId, { admitted: fixture.identity });
+        const parent = await store.create({
+            planName: "sequence",
+            contextMarkdown: "# Sequence\n",
+            definition: { classification: "PROJECT", type: "sequence" },
+        });
+        const child = await store.create({
+            planName: "sequence/child",
+            contextMarkdown: "# Child\n",
+            parentPlan: parent.name,
+            definition: { classification: "PLANNED_CHANGE", order: 1 },
+        });
+        const shown = await prepareSequenceReviewPresentation(fixture.root, parent.name);
+        const sessionId = "timestamp-sequence";
+        const version = await prepareSequenceReviewVersion(fixture.root, parent.name, shown, sessionId);
+        const documentRevision = planReviewDocumentRevision(version);
+        ok(documentRevision);
+        const serialized = serializePlanReviewVersion(version);
+        ok(serialized?.source.kind === "sequence");
+        const legacy = restorePlanReviewVersion(
+            {
+                ...serialized,
+                source: {
+                    kind: "sequence",
+                    documents: serialized.source.documents.map(
+                        ({ reviewRevision: _revision, packageInput, ...document }) => {
+                            ok(packageInput);
+                            const { inputs, definitionHash } = packageInput;
+                            return { ...document, packageInput: { inputs, definitionHash } };
+                        },
+                    ),
+                },
+            },
+            sessionId,
+        );
+        ok(legacy);
+        const legacyRevision = planReviewDocumentRevision(legacy);
+        ok(legacyRevision && legacyRevision !== documentRevision);
+
+        for (const plan of [parent, child]) {
+            await withLocalPlanWorkflow(fixture.root, plan.name, () =>
+                seedPlanController(fixture.root, { planName: plan.name }, { updatedAt: "2026-12-02T15:00:00Z" }),
+            );
+        }
+        const legacyRefresh = await refreshPlanReviewVersion(fixture.root, legacy, {
+            legacyDocumentRevision: legacyRevision,
+        });
+        equal(legacyRefresh.documentRevision, legacyRevision);
+        equal(legacyRefresh.displayedVersion, legacy);
+        equal((await refreshPlanReviewVersion(fixture.root, legacy)).documentRevision, documentRevision);
+        const shownChild = shown.find(({ planId }) => planId === child.planId);
+        ok(shownChild);
+        await writeFile(shownChild.planPath, `${shownChild.plan}\n`);
+        const formatted = await refreshPlanReviewVersion(fixture.root, legacy, {
+            legacyDocumentRevision: legacyRevision,
+        });
+        ok(formatted.documentRevision !== legacyRevision);
+        await writeFile(shownChild.planPath, shownChild.plan);
+        const validation = join(dirname(shownChild.planPath), "validation.md");
+        const validationBefore = await readFile(validation, "utf8");
+        await writeFile(validation, "# New validation requirements\n");
+        const changed = await refreshPlanReviewVersion(fixture.root, legacy, {
+            legacyDocumentRevision: legacyRevision,
+        });
+        ok(changed.documentRevision !== legacyRevision);
+        await writeFile(validation, validationBefore);
+
+        for (const plan of [parent, child]) {
+            const member = shown.find(({ planId }) => planId === plan.planId);
+            ok(member);
+            await reorderPlanFixtureDefinition(member.planPath);
+            const current = await store.read(plan.planId);
+            ok(current.revision !== member.revision);
+        }
+
+        const openedAfterBookkeeping = await prepareSequenceReviewVersion(fixture.root, parent.name, shown, sessionId);
+        equal(planReviewDocumentRevision(openedAfterBookkeeping), documentRevision);
+        const restored = restorePlanReviewVersion(JSON.parse(JSON.stringify(serialized)), sessionId);
+        ok(restored);
+        const refreshed = await refreshPlanReviewVersion(fixture.root, restored);
+        equal(refreshed.documentRevision, documentRevision);
+
+        const decision = {
+            approved: true,
+            approvalAction: "later" as const,
+            documents: shown.map(({ planId, plan }) => ({
+                planId,
+                plan: planId === child.planId ? `${plan}\nReviewer's edit.\n` : plan,
+            })),
+        };
+        const result = await applySequencePlanReviewForWorkflow(fixture.root, restored, decision, documentRevision);
+        ok(result.approved, result.feedback ?? "Sequence approval was rejected");
+        equal((await store.read(child.planId)).body, "# Child\n\nReviewer's edit.\n");
+        deepEqual(await applySequencePlanReviewForWorkflow(fixture.root, restored, decision, documentRevision), result);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("a Sequence review only applies entered edits after refreshing changed workflow evidence", async () => {
+    const fixture = await packageFixture();
+    try {
+        const store = openProjectPlanStore(fixture.identity.projectId, { admitted: fixture.identity });
+        const parent = await store.create({
+            planName: "sequence",
+            contextMarkdown: "# Sequence\n",
+            definition: { classification: "PROJECT", type: "sequence" },
+        });
+        const child = await store.create({
+            planName: "sequence/child",
+            contextMarkdown: "# Child\n",
+            parentPlan: parent.name,
+            definition: { classification: "PLANNED_CHANGE", order: 1 },
+        });
+        const shown = await prepareSequenceReviewPresentation(fixture.root, parent.name);
+        const version = await prepareSequenceReviewVersion(fixture.root, parent.name, shown);
+        const oldRevision = planReviewDocumentRevision(version);
+        ok(oldRevision);
+        await withLocalPlanWorkflow(fixture.root, child.name, () =>
+            seedPlanController(
+                fixture.root,
+                { planName: child.name },
+                { updatedAt: "2026-12-02T15:00:00Z", failureReason: "New controller evidence." },
+            ),
+        );
+
+        const decision = {
+            approved: true,
+            approvalAction: "later" as const,
+            documents: shown.map(({ planId, plan }) => ({
+                planId,
+                plan: planId === child.planId ? `${plan}\nReviewer's edit.\n` : plan,
+            })),
+        };
+        const stale = await applySequencePlanReviewForWorkflow(fixture.root, version, decision, oldRevision);
+        equal(stale.cancellationReason, "stale_plan_review");
+        equal((await store.read(child.planId)).body, child.body);
+        equal((await store.read(parent.planId)).attrs.status, "draft");
+        const refreshed = await refreshPlanReviewVersion(fixture.root, version);
+        ok(refreshed.documentRevision !== oldRevision);
+        const saved = await applySequencePlanReviewForWorkflow(
+            fixture.root,
+            version,
+            decision,
+            refreshed.documentRevision,
+        );
+        ok(saved.approved, saved.feedback ?? "Refreshed Sequence approval was rejected");
+        equal((await store.read(child.planId)).body, "# Child\n\nReviewer's edit.\n");
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 test("independent Sequence reviews with the same parent revision retain different child content", async () => {
     const fixture = await packageFixture();
     try {
@@ -180,7 +379,13 @@ test("independent Sequence reviews with the same parent revision retain differen
         });
         const before = await prepareSequenceReviewPresentation(fixture.root, parent.name);
         const beforeVersion = await prepareSequenceReviewVersion(fixture.root, parent.name, before);
-        await store.editBody(child.planId, { body: "# Revised Child\n", expectedRevision: child.revision });
+        const formatting = await store.editBody(child.planId, {
+            body: "# Child\n\n",
+            expectedRevision: child.revision,
+        });
+        const formatted = await refreshPlanReviewVersion(fixture.root, beforeVersion);
+        ok(formatted.documentRevision !== planReviewDocumentRevision(beforeVersion));
+        await store.editBody(child.planId, { body: "# Revised Child\n", expectedRevision: formatting.revision });
         const after = await prepareSequenceReviewPresentation(fixture.root, parent.name);
         const afterVersion = await prepareSequenceReviewVersion(fixture.root, parent.name, after);
         equal(afterVersion.revision, beforeVersion.revision);
@@ -206,14 +411,174 @@ test("independent Sequence reviews with the same parent revision retain differen
     }
 });
 
+for (const changed of ["timestamp", "workflow policy"] as const) {
+    test(`a historical private root review verifies the selected Plan after a ${changed} change`, async () => {
+        const fixture = await packageFixture();
+        try {
+            const store = openProjectPlanStore(fixture.identity.projectId, { admitted: fixture.identity });
+            const lifecycle = openProjectPlanLifecycle(fixture.identity.projectId, { admitted: fixture.identity });
+            const plan = await store.create({
+                planName: "old-root-review",
+                contextMarkdown: "# Original Plan\n",
+                definition: { classification: "PLANNED_CHANGE" },
+            });
+            const document = await planDocumentsForCheckout(fixture.root).load(plan.name);
+            ok(document);
+            const session = "historical-root-review";
+            const { displayedVersion } = await preparePlanReviewVersion(fixture.root, plan.name, document.path, {
+                runwieldSessionId: session,
+            });
+            const version = serializePlanReviewVersion(displayedVersion);
+            ok(version?.source.kind === "individual" && version.source.review.packageInput);
+            delete version.source.review.reviewDocumentRevision;
+            delete version.source.review.packageInput.reviewWorkflowRevision;
+            delete version.source.review.packageInput.reviewDocumentsRevision;
+            const restored = restorePlanReviewVersion(version, session);
+            ok(restored);
+            const shown = planReviewDocumentRevision(restored);
+            ok(shown);
+
+            await withLocalPlanWorkflow(fixture.root, plan.name, () =>
+                seedPlanController(fixture.root, { planName: plan.name }, { updatedAt: "2026-11-01T00:00:00.000Z" }),
+            );
+            const afterTimestamp = await store.read(plan.planId);
+            ok(afterTimestamp.revision !== plan.revision);
+            if (changed === "workflow policy") {
+                await seedPlanPublicationPolicy(fixture.root, plan.name, {
+                    attemptId: randomUUID(),
+                    plans: true,
+                    workRecords: false,
+                    autoGenerateRecords: false,
+                });
+                const afterPolicy = await store.read(plan.planId);
+                ok(afterPolicy.revision !== afterTimestamp.revision);
+                equal(afterPolicy.body, afterTimestamp.body);
+                deepEqual(afterPolicy.attrs, afterTimestamp.attrs);
+            }
+
+            const echoed = await refreshPlanReviewVersion(fixture.root, restored, { legacyDocumentRevision: shown });
+            const decision = { event: "review_approved" as const, approvalAction: "later" as const };
+            const applied = await lifecycle.applyEvent(plan.planId, { ...decision, displayedVersion: restored });
+            if (changed === "timestamp") {
+                equal(echoed.documentRevision, shown);
+                ok(applied.approved, applied.feedback || "The historical review was rejected");
+            } else {
+                ok(echoed.documentRevision !== shown);
+                equal(applied.cancellationReason, "stale_plan_review");
+                equal((await store.read(plan.planId)).attrs.status, "draft");
+                const refreshed = await refreshPlanReviewVersion(fixture.root, restored);
+                equal(refreshed.documentRevision, echoed.documentRevision);
+                const approved = await lifecycle.applyEvent(plan.planId, {
+                    ...decision,
+                    displayedVersion: refreshed.displayedVersion,
+                });
+                ok(approved.approved, approved.feedback || "The refreshed review was rejected");
+            }
+        } finally {
+            await fixture.cleanup();
+        }
+    });
+}
+
+for (const parentChange of ["none", "validation document", "workflow policy"] as const) {
+    test(`a historical alternate review token requires proof for ${parentChange === "none" ? "a standalone Plan" : `the parent's ${parentChange}`}`, async () => {
+        const fixture = await packageFixture();
+        try {
+            const store = openProjectPlanStore(fixture.identity.projectId, { admitted: fixture.identity });
+            const lifecycle = openProjectPlanLifecycle(fixture.identity.projectId, { admitted: fixture.identity });
+            const parent =
+                parentChange === "none"
+                    ? undefined
+                    : await store.create({
+                          planName: "parent",
+                          contextMarkdown: "# Parent\n",
+                          definition: { classification: "PROJECT" },
+                      });
+            const plan = await store.create({
+                planName: "reviewed-plan",
+                contextMarkdown: "# Original Plan\n",
+                parentPlan: parent?.name,
+                definition: { classification: "PLANNED_CHANGE" },
+            });
+            const documents = planDocumentsForCheckout(fixture.root);
+            const document = await documents.load(plan.name);
+            ok(document);
+            const session = "historical-alternate-review";
+            const original = await preparePlanReviewVersion(fixture.root, plan.name, document.path, {
+                runwieldSessionId: session,
+            });
+            const historicalSource = serializePlanReviewVersion(original.displayedVersion);
+            ok(historicalSource?.source.kind === "individual" && historicalSource.source.review.packageInput);
+            delete historicalSource.source.review.reviewDocumentRevision;
+            delete historicalSource.source.review.packageInput.reviewWorkflowRevision;
+            delete historicalSource.source.review.packageInput.reviewDocumentsRevision;
+            const historical = restorePlanReviewVersion(historicalSource, session);
+            ok(historical);
+
+            await store.editBody(plan.planId, { body: "# Revised Plan\n", expectedRevision: plan.revision });
+            const revised = await preparePlanReviewVersion(fixture.root, plan.name, document.path, {
+                runwieldSessionId: session,
+            });
+            const revisedSource = serializePlanReviewVersion(revised.displayedVersion);
+            ok(revisedSource?.source.kind === "individual");
+            const { planRevision } = revisedSource.source.review;
+            delete revisedSource.source.review.reviewDocumentRevision;
+            const revisedHistorical = restorePlanReviewVersion(revisedSource, session);
+            ok(revisedHistorical);
+            const oldHostRefreshed = planReviewDocumentRevision(revisedHistorical);
+            ok(oldHostRefreshed && oldHostRefreshed !== planReviewDocumentRevision(historical));
+
+            if (parentChange === "validation document") {
+                const parentDocument = await documents.load(parent!.name);
+                ok(parentDocument);
+                await writeFile(join(dirname(parentDocument.path), "validation.md"), "# New requirements\n");
+            } else if (parentChange === "workflow policy") {
+                await seedPlanPublicationPolicy(fixture.root, parent!.name, {
+                    attemptId: randomUUID(),
+                    plans: true,
+                    workRecords: false,
+                    autoGenerateRecords: false,
+                });
+            }
+            const echoed = await refreshPlanReviewVersion(fixture.root, historical, {
+                legacyDocumentRevision: oldHostRefreshed,
+            });
+            if (parent) {
+                equal((await store.read(plan.planId)).revision, planRevision);
+                ok(echoed.documentRevision !== oldHostRefreshed);
+                equal((await store.read(plan.planId)).attrs.status, "draft");
+            } else {
+                equal(echoed.documentRevision, oldHostRefreshed);
+            }
+            const accepted = parent ? await refreshPlanReviewVersion(fixture.root, historical) : echoed;
+            equal(accepted.documentRevision, echoed.documentRevision);
+            const result = await lifecycle.applyEvent(plan.planId, {
+                event: "review_approved",
+                approvalAction: "later",
+                displayedVersion: accepted.displayedVersion,
+            });
+            ok(result.approved, result.feedback || "The current reviewed source was rejected");
+            equal((await store.read(plan.planId)).body, "# Revised Plan\n");
+        } finally {
+            await fixture.cleanup();
+        }
+    });
+}
+
 for (const wire of ["current", "legacy"] as const) {
     test(`${wire} private review transport accepts the original source and recovers a lost reply`, async () => {
         const fixture = await packageFixture();
         try {
             const lifecycle = openProjectPlanLifecycle(fixture.identity.projectId, { admitted: fixture.identity });
             const store = openProjectPlanStore(fixture.identity.projectId, { admitted: fixture.identity });
+            const parent = await store.create({
+                planName: "transport-parent",
+                contextMarkdown: "# Parent Plan\n",
+                definition: { classification: "PROJECT" },
+            });
             const plan = await store.create({
                 planName: "transport-review",
+                parentPlan: parent.name,
                 contextMarkdown: "# Prepared review\n\nOriginal immutable prose.\n",
                 definition: {
                     classification: "PLANNED_CHANGE",
@@ -232,13 +597,19 @@ for (const wire of ["current", "legacy"] as const) {
             const retained = serializePlanReviewVersion(displayedVersion);
             ok(retained?.source.kind === "individual");
             const review = retained.source.review;
+            ok(review.packageInput);
+            const {
+                reviewDocumentsRevision: _documentsRevision,
+                reviewWorkflowRevision: _workflowRevision,
+                ...legacyPackageInput
+            } = review.packageInput;
             const oldMeta = {
                 cwd: fixture.root,
                 planId: plan.planId,
                 expectedStatus: review.reviewEvidence?.status,
                 expectedWorktree: review.reviewEvidence?.worktree,
                 expectedRevision: review.planRevision,
-                packageInput: review.packageInput,
+                packageInput: legacyPackageInput,
                 reviewedSource: {
                     planName: plan.name,
                     path: review.planPath,
@@ -279,6 +650,16 @@ for (const wire of ["current", "legacy"] as const) {
             };
             const original = await restore();
             ok(original);
+            for (const name of [parent.name, plan.name]) {
+                await withLocalPlanWorkflow(fixture.root, name, () =>
+                    seedPlanController(fixture.root, { planName: name }, { updatedAt: "2026-11-01T00:00:00.000Z" }),
+                );
+            }
+            const originallyShown = planReviewDocumentRevision(original);
+            const refreshed = await refreshPlanReviewVersion(fixture.root, original, {
+                legacyDocumentRevision: originallyShown,
+            });
+            equal(refreshed.documentRevision, originallyShown);
             const intent = {
                 event: "review_approved" as const,
                 approvalAction: "run" as const,

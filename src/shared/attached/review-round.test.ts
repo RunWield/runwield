@@ -15,7 +15,9 @@ test("opening and restoring a round pin the current Plan document without changi
         const submitted = await submitReview(projectRoot);
         const first = await openAttachedReviewRound(projectRoot, submitted.workflowId);
         assert(first.kind === "opened");
-        assertEquals(first.basis.review, submitted.review);
+        const { documentRevision, ...openedRound } = first.basis.review;
+        assert(documentRevision);
+        assertEquals(openedRound, submitted.review);
         assertStringIncludes(first.basis.markdown, "Add a toggle.");
         const path = (await loadPlan(projectRoot, "dark-mode-toggle"))!.path;
         await fsWriteFile(path, (await fsReadFile(path, "utf8")).replace("Add a toggle.", "Add a theme selector."));
@@ -26,6 +28,7 @@ test("opening and restoring a round pin the current Plan document without changi
         assertEquals(restored.basis.review.round, first.basis.review.round);
         assertEquals(restored.basis.review.actionId, first.basis.review.actionId);
         assertEquals(restored.basis.review.planRevision, actual.revision);
+        assert(restored.basis.review.documentRevision !== documentRevision);
         assertStringIncludes(restored.basis.markdown, "Add a theme selector.");
         assertEquals(restored.basis.attrs, actual.attrs);
         assertEquals(restored.basis.triageMeta, submitted.triageOutcome);

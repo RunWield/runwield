@@ -135,8 +135,12 @@ async function submitPlanForReviewInScope({
     const bindDecision = (version: PlanReviewVersion) => async (decision: ReviewDecision) => {
         if (!decision.exit) {
             if (sequenceVersion) await validatePlanReviewSequence(cwd, version, decision);
-            const current = await refreshPlanReviewVersion(cwd, version, preparation);
-            if (current.documentRevision !== planReviewDocumentRevision(version))
+            const documentRevision = planReviewDocumentRevision(version);
+            const current = await refreshPlanReviewVersion(cwd, version, {
+                ...preparation,
+                legacyDocumentRevision: documentRevision,
+            });
+            if (current.documentRevision !== documentRevision)
                 throw new Error("Plan documents changed. Refresh the review; your draft was kept.");
         }
         acceptedVersions.set(decision, version);

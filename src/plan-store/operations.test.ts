@@ -206,7 +206,7 @@ test("authoring and definition writes reopen readiness when the reviewed target 
     }
 });
 
-test("review capture preserves the persisted definition digest and accepts the legacy Epic completion digest", async () => {
+test("review capture uses a canonical definition digest and accepts previously persisted digests", async () => {
     const fixture = await packageFixture();
     try {
         const parentPlanId = "11111111-1111-4111-8111-111111111111";
@@ -237,7 +237,9 @@ test("review capture preserves the persisted definition digest and accepts the l
                 input.inputs.map(({ planId }) => planId),
                 [planId, parentPlanId],
             );
-            equal(input.definitionHash, "d424b5368fadb73a6531649d6c586c67daff92225ede6f9764ebe5e8b2b92948");
+            equal(input.definitionHash, "ed14534c2dd9d97434e9c255a9ff9d44ca407d666197ca8dcacc8daef6ad80f5");
+            const previousHash = "d424b5368fadb73a6531649d6c586c67daff92225ede6f9764ebe5e8b2b92948";
+            await assertPackageWorkflowInput("child", { ...input, definitionHash: previousHash });
             const legacyHash = "f2a1e790c0aacd973c261a8b3f34a94ed7bbdacf0b83556a853580f2a6c3ed18";
             await assertPackageWorkflowInput("child", { ...input, definitionHash: legacyHash });
             await rejects(

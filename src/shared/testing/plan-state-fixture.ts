@@ -54,7 +54,7 @@ export async function holdPlanFixtureCatalogLock<T>(cwd: string, action: () => P
 
 import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
 import { selectedPackage, capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
-import { updatePlanPackageMetadata } from "@runwield/plans/package-storage";
+import { updatePlanPackageMetadata, type FrozenExecutionPublicationPolicy } from "@runwield/plans/package-storage";
 /** Arrange an already delivered attempt for read-only catalog/progress scenarios. */
 export async function seedPlanAttemptReference(cwd: string, name: string, attemptId: string): Promise<void> {
     await withLocalPlanWorkflow(cwd, name, async () => {
@@ -75,10 +75,28 @@ export async function seedPlanAttemptReference(cwd: string, name: string, attemp
     });
 }
 
+/** Arrange a private publication policy change without changing the reviewed documents or their public attributes. */
+export async function seedPlanPublicationPolicy(
+    cwd: string,
+    name: string,
+    publicationPolicy: FrozenExecutionPublicationPolicy,
+): Promise<void> {
+    await withLocalPlanWorkflow(cwd, name, async () => {
+        const owner = currentPackageProject()!;
+        const { metadata } = await selectedPackage(name);
+        await updatePlanPackageMetadata(owner, metadata.planId, metadata.revision, {
+            workflow: { ...metadata.workflow, publicationPolicy },
+        });
+    });
+}
+
 import { inspectControllerView } from "../../plan-store/controllers.ts";
 import { assertPackageWorkflowInput } from "../../plan-store/workflows.ts";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import type { PlanPackageMetadata, readPlanPackageInput } from "@runwield/plans/package-storage";
+import type { PackageWorkflowInput } from "@runwield/plans/store";
 import { openNativeFileLock } from "../native-file-lock.ts";
 
 /** Open existing canonical locks for real contention tests, outside package reentrancy scopes. */
@@ -109,6 +127,45 @@ export function planFixtureEvidenceDirectory(identity: ProjectStoreIdentity) {
     return join(planFixturePackageRuntimeDirectory(identity), "controller-evidence");
 }
 
+/** Identify the exact owner bookkeeping file for a Plan write audit. */
+export function planFixtureReviewContinuityPath(identity: ProjectStoreIdentity, planId: string) {
+    return join(planFixturePackageRuntimeDirectory(identity), "review-continuity", `${planId}.json`);
+}
+
 function planFixturePackageRuntimeDirectory(identity: ProjectStoreIdentity): string {
     return join(identity.executionAccountHome, ".wld", "projects", identity.projectId, "internal", "plan-packages");
+}
+
+/** Arrange a retained input as written before managed review evidence was stored. */
+export async function seedHistoricalReviewInput(
+    home: string,
+    input: PackageWorkflowInput["inputs"][number],
+): Promise<void> {
+    const path = join(
+        home,
+        ".wld",
+        "projects",
+        input.projectId,
+        "internal",
+        "plan-packages",
+        "inputs",
+        input.inputId,
+        "input.wld.json",
+    );
+    const manifest: Awaited<ReturnType<typeof readPlanPackageInput>>["manifest"] = JSON.parse(
+        await readFile(path, "utf8"),
+    );
+    if (!manifest.managedReview) throw new Error("The fixture requires a managed review capture.");
+    delete manifest.managedReview;
+    await writeFile(path, JSON.stringify(manifest));
+}
+
+/** Rewrite only the order of definition fields in the saved package. */
+export async function reorderPlanFixtureDefinition(planPath: string): Promise<void> {
+    const path = join(dirname(planPath), "plan.wld.json");
+    const { definition, ...metadata }: PlanPackageMetadata = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(
+        path,
+        JSON.stringify({ ...metadata, definition: Object.fromEntries(Object.entries(definition).reverse()) }),
+    );
 }

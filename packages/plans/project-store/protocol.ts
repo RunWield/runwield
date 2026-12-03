@@ -114,6 +114,10 @@ function validateUnshareConfirmation(details: UnsharePlanConfirmation | undefine
     if (server.username || server.password) throw new Error("Invalid unshare confirmation server.");
 }
 
+function validOptionalReviewDigest(value?: string): boolean {
+    return value === undefined || (typeof value === "string" && /^[a-f0-9]{64}$/.test(value));
+}
+
 export function validateProjectStoreRequest(request: ProjectStoreRequest): void {
     fields(request, [
         "binding",
@@ -155,6 +159,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             command.kind === "read-authoring-result" ||
             command.kind === "plan-resource" ||
             command.kind === "lookup-review-decision" ||
+            command.kind === "check-review-source" ||
             command.kind === "read-documents" ||
             command.kind === "collaboration" ||
             command.kind === "recover-legacy-unshare" ||
@@ -265,6 +270,16 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         "record-human-review": [...common, "metadata"],
         "save-epic-review": [...common, "review"],
         "lookup-review-decision": ["kind", "planId", "reviewOperationId", "documentRevision", "decisionDigest"],
+        "check-review-source": [
+            "kind",
+            "planId",
+            "expectedRevision",
+            "input",
+            "sourceStatus",
+            "sourceMarkdown",
+            "controllerRevision",
+            ...(command.kind === "check-review-source" && "sourceWorktree" in command ? ["sourceWorktree"] : []),
+        ],
         "review-decision": [
             ...common,
             "input",
@@ -275,6 +290,9 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             "sourceMarkdown",
             "controllerRevision",
             ...(command.kind === "review-decision" && "sourceWorktree" in command ? ["sourceWorktree"] : []),
+            ...(command.kind === "review-decision" && "reviewDocumentRevision" in command
+                ? ["reviewDocumentRevision"]
+                : []),
         ],
         "create-project-work-record": ["kind", "operationId", "input"],
         "record-catalog": ["kind"],
@@ -484,19 +502,29 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
     )
         throw new Error("Invalid Plan review lookup.");
     if (
-        command.kind === "review-decision" &&
+        (command.kind === "review-decision" || command.kind === "check-review-source") &&
         (typeof command.sourceStatus !== "string" ||
             typeof command.sourceMarkdown !== "string" ||
             (command.controllerRevision !== null && !Number.isSafeInteger(command.controllerRevision)) ||
             !command.input ||
             !Array.isArray(command.input.inputs) ||
             typeof command.input.definitionHash !== "string" ||
+            !validOptionalReviewDigest(command.input.reviewDocumentsRevision) ||
+            !validOptionalReviewDigest(command.input.reviewWorkflowRevision))
+    )
+        throw new Error("Invalid review source.");
+    if (
+        command.kind === "review-decision" &&
+        (!validOptionalReviewDigest(command.reviewDocumentRevision) ||
             !command.decision ||
             typeof command.decision !== "object" ||
             Array.isArray(command.decision))
     )
         throw new Error("Invalid review decision.");
-    if (command.kind === "review-decision" && command.sourceWorktree !== undefined) {
+    if (
+        (command.kind === "review-decision" || command.kind === "check-review-source") &&
+        command.sourceWorktree !== undefined
+    ) {
         const worktree = command.sourceWorktree;
         if (
             !worktree ||
@@ -827,6 +855,7 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
     if ("presentation" in result) allowed = ["presentation"];
     if ("reviewInput" in result) allowed = ["reviewInput"];
     if ("reviewCommitted" in result) allowed = ["reviewCommitted"];
+    if ("reviewSourceMatches" in result) allowed = ["reviewSourceMatches"];
     if ("reviewResult" in result && request.command.kind === "review-decision" && "operationId" in result) {
         allowed.push("reviewResult");
         if (
@@ -905,6 +934,9 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
             typeof result.pushEffectStarted !== "boolean"
         )
             throw new Error("Invalid retained push identity.");
+    } else if (request.command.kind === "check-review-source") {
+        if (!("reviewSourceMatches" in result) || typeof result.reviewSourceMatches !== "boolean")
+            throw new Error("Invalid Plan review source check result.");
     } else if (request.command.kind === "lookup-review-decision") {
         if (!("reviewCommitted" in result) || typeof result.reviewCommitted !== "boolean")
             throw new Error("Invalid Plan review lookup result.");
@@ -1011,6 +1043,8 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
         if (
             !("reviewInput" in result) ||
             !Array.isArray(result.reviewInput.inputs) ||
+            !validOptionalReviewDigest(result.reviewInput.reviewDocumentsRevision) ||
+            !validOptionalReviewDigest(result.reviewInput.reviewWorkflowRevision) ||
             !/^[a-f0-9]{64}$/.test(result.reviewInput.definitionHash)
         )
             throw new Error("Invalid retained review input.");

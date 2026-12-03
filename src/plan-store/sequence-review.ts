@@ -1,9 +1,21 @@
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SequenceChildInput, SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
-import type { SequenceReviewDocument } from "@runwield/plans/live-review";
-import type { ReviewDocumentEquivalence } from "@runwield/plans/project-plan-files";
-import { prepareManagedSequence, snapshotManagedSequence, applyManagedSequenceDecision } from "./managed.ts";
+import {
+    retainedReviewTextRevision,
+    sequenceMemberStillMatches,
+    sequenceReviewBody,
+    sequenceReviewFreshness,
+    type SequenceReviewDocument,
+    type IndividualReviewSource,
+} from "@runwield/plans/live-review";
+import { projectPlanFiles, type ReviewDocumentEquivalence } from "@runwield/plans/project-plan-files";
+import {
+    prepareManagedSequence,
+    snapshotManagedSequence,
+    applyManagedSequenceDecision,
+    managedReviewSourceStillMatches,
+} from "./managed.ts";
 import {
     captureBatchOperation,
     retainSequenceOperationResult,
@@ -18,6 +30,7 @@ import {
     capturePackageWorkflowInput,
     assertPackageWorkflowInput,
     updatePackageWorkflowMetadata,
+    packageWorkflowLocks,
 } from "./workflows.ts";
 import { saveReviewedPlanDocument } from "./index.ts";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
@@ -172,12 +185,25 @@ export async function snapshotSequenceReview(cwd: string, planName: string): Pro
             }
             const policy = resolvePlanExecutionPolicy(member.attrs);
             if (documents.length && !policy.ok) throw new Error(`Invalid child policy: ${policy.error}`);
-            documents.push({
+            const selection = currentPackageSelection();
+            const packageInput = selection
+                ? await packageWorkflowLocks([member.name], async () => {
+                      const owner = projectPlanFiles.forOwner(selection.identity);
+                      const input = await capturePackageWorkflowInput(member.name);
+                      return {
+                          ...input,
+                          reviewDocumentsRevision: await owner.reviewInputDocumentsRevision(input),
+                          reviewWorkflowRevision: await owner.reviewWorkflowRevision(member.name, selection),
+                      };
+                  })
+                : undefined;
+            const plan = selection ? member.markdown : planDocumentMarkdown(member.markdown);
+            const document: SequenceReviewDocument = {
                 planId: evidence.evidence.planId,
                 planName: member.name,
                 planPath: member.path,
-                plan: currentPackageSelection() ? member.markdown : planDocumentMarkdown(member.markdown),
-                ...(currentPackageSelection() ? { packageInput: await capturePackageWorkflowInput(member.name) } : {}),
+                plan,
+                ...(packageInput && { packageInput }),
                 revision: member.revision,
                 frontmatter: member.attrs,
                 ...(policy.ok
@@ -186,10 +212,89 @@ export async function snapshotSequenceReview(cwd: string, planName: string): Pro
                           collaborationRecommendation: policy.policy.collaborationRecommendation,
                       }
                     : {}),
-            });
+            };
+            documents.push({ ...document, reviewRevision: sequenceReviewFreshness(document) });
         }
         return documents;
     });
+}
+
+function sequenceMemberReviewSource(cwd: string, document: SequenceReviewDocument): IndividualReviewSource {
+    return {
+        cwd,
+        packageInput: document.packageInput,
+        planName: document.planName,
+        planPath: document.planPath,
+        planWithFrontMatter: document.plan,
+        planRevision: document.revision,
+        originalAttrs: document.frontmatter,
+        reviewEvidence: {
+            planId: document.planId,
+            status: document.frontmatter.status,
+            worktree: { kind: "none" },
+        },
+    };
+}
+
+async function assertLegacyPackageSequenceMember(
+    document: SequenceReviewDocument,
+    comparison: "exact" | "markdown" = "markdown",
+): Promise<void> {
+    const selection = currentPackageSelection()!;
+    await projectPlanFiles.forOwner(selection.identity).assertManagedReviewSource(
+        document.planName,
+        selection,
+        {
+            revision: document.revision,
+            controllerRevision: null,
+            status: document.frontmatter.status,
+            markdown: document.plan,
+            input: document.packageInput!,
+            currentWorktree: { kind: "none" },
+        },
+        comparison,
+    );
+}
+
+/** Prove every legacy tab's displayed bytes and workflow before accepting its historical browser revision. */
+export async function legacySequenceReviewStillMatches(
+    cwd: string,
+    previous: SequenceReviewDocument[],
+    current: SequenceReviewDocument[],
+): Promise<boolean> {
+    if (!previous.length || current.length !== previous.length) return false;
+    if (!managedPlanStoreActive() && requiresPlanWorkflow(cwd))
+        return await withLocalPlanWorkflow(cwd, previous[0].planName, () =>
+            legacySequenceReviewStillMatches(cwd, previous, current),
+        );
+    try {
+        for (const [index, before] of previous.entries()) {
+            const latest = current[index];
+            if (!sequenceMemberStillMatches(latest, before)) return false;
+            if (before.reviewRevision && latest.reviewRevision) {
+                if (before.reviewRevision !== latest.reviewRevision) return false;
+                continue;
+            }
+            if (!before.packageInput || !latest.packageInput) {
+                if (
+                    before.packageInput ||
+                    latest.packageInput ||
+                    retainedReviewTextRevision(before.plan) !== retainedReviewTextRevision(latest.plan)
+                )
+                    return false;
+                continue;
+            }
+            if (managedPlanStoreActive()) {
+                if (!(await managedReviewSourceStillMatches(sequenceMemberReviewSource(cwd, before)))) return false;
+            } else {
+                if (!currentPackageSelection()) return false;
+                await assertLegacyPackageSequenceMember(before, "exact");
+            }
+        }
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 /** Validate trusted snapshots before a transport acknowledges a group decision; commit checks again under locks. */
@@ -220,21 +325,13 @@ export async function validateSequenceReviewDecision(
         const original = documents[index];
         if (currentPackageSelection()) {
             if (!original.packageInput) throw new Error("Sequence review requires complete package inputs.");
+            if (!original.packageInput.reviewWorkflowRevision) await assertLegacyPackageSequenceMember(original);
             await assertPackageWorkflowInput(doc.planName, original.packageInput, {
                 kind: "sequence",
                 frontMatter: original.frontmatter,
             });
         }
-        if (
-            !reviewSourceStillMatches(
-                {
-                    attrs: doc.frontmatter,
-                    body: currentPackageSelection() ? doc.plan : parsePlanFrontMatter(doc.plan).body,
-                },
-                original.frontmatter,
-                currentPackageSelection() ? original.plan : parsePlanFrontMatter(original.plan).body,
-            )
-        ) {
+        if (!sequenceMemberStillMatches(doc, original)) {
             throw new Error(`Plan ${doc.planName} changed while review was open. Refresh the Sequence review.`);
         }
         const edit = decision.documents.find((item) => item.planId === doc.planId);
@@ -334,37 +431,26 @@ export async function applySequenceReviewDecision({
             const writes = await Promise.all(
                 current.map(async (doc, index) => {
                     const original = documents[index];
-                    const currentBody = currentPackageSelection() ? doc.plan : parsePlanFrontMatter(doc.plan).body;
-                    if (
-                        !reviewSourceStillMatches(
-                            { attrs: doc.frontmatter, body: currentBody },
-                            original.frontmatter,
-                            currentPackageSelection() ? original.plan : parsePlanFrontMatter(original.plan).body,
-                        )
-                    ) {
+                    const packaged = Boolean(currentPackageSelection());
+                    const currentBody = sequenceReviewBody(doc.plan, packaged);
+                    if (!sequenceMemberStillMatches(doc, original)) {
                         throw new Error(
                             `Plan ${doc.planName} changed while review was open. Refresh the Sequence review.`,
                         );
                     }
                     const edit = edits.find((item) => item.planId === doc.planId)!;
-                    const edited = currentPackageSelection()
-                        ? {
-                              body: decision.approved
-                                  ? resolvePlanQuestions(
-                                        edit.plan === original.plan ? currentBody : edit.plan,
-                                        edit.questionAnswers,
-                                    )
-                                  : edit.plan,
-                              attrs: doc.frontmatter,
-                          }
-                        : parsePlanFrontMatter(
-                              decision.approved ? resolvePlanQuestions(edit.plan, edit.questionAnswers) : edit.plan,
-                          );
+                    const submittedPlan = edit.plan === original.plan ? doc.plan : edit.plan;
+                    const editedPlan = decision.approved
+                        ? resolvePlanQuestions(submittedPlan, edit.questionAnswers)
+                        : submittedPlan;
+                    const edited = packaged
+                        ? { body: editedPlan, attrs: doc.frontmatter }
+                        : parsePlanFrontMatter(editedPlan);
                     // Only document content and explicit execution-policy controls are editable here.
                     // Membership, type, lifecycle and identity always come from canonical storage.
                     let attrs = {
                         ...doc.frontmatter,
-                        ...(!currentPackageSelection() && /^---\r?\n/.test(edit.plan)
+                        ...(!packaged && edit.plan !== original.plan && /^---\r?\n/.test(edit.plan)
                             ? stripRuntimeFields(edited.attrs)
                             : {}),
                     };
@@ -429,7 +515,7 @@ export async function applySequenceReviewDecision({
                         }
                     }
                     const markdown =
-                        decision.conversationTurn && edit.plan === doc.plan
+                        decision.conversationTurn && submittedPlan === doc.plan
                             ? doc.plan
                             : currentPackageSelection()
                               ? edited.body

@@ -88,6 +88,22 @@ test("managed authoring replies require the exact operation, Plan identity and r
         );
 });
 
+test("review capture accepts older replies and verifies supplied document and workflow digests", () => {
+    const command = { kind: "capture-review" as const, planId: "plan-one", expectedRevision: "selected" };
+    const request = { binding, command };
+    const historical = { inputs: [], definitionHash: "a".repeat(64) };
+    const current = { ...historical, reviewDocumentsRevision: "b".repeat(64), reviewWorkflowRevision: "c".repeat(64) };
+    for (const reviewInput of [historical, current])
+        validateProjectStoreReply({ binding, result: { reviewInput } }, request);
+    for (const field of ["reviewDocumentsRevision", "reviewWorkflowRevision"]) {
+        const reviewInput = { ...current, [field]: "invalid" };
+        throws(
+            () => validateProjectStoreReply({ binding, result: { reviewInput } }, request),
+            /Invalid retained review input/,
+        );
+    }
+});
+
 test("history requires a version identifier and restore accepts only an observed package revision", () => {
     const command = {
         kind: "restore-history" as const,

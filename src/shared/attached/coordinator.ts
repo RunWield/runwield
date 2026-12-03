@@ -1,7 +1,7 @@
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions } from "@runwield/workflow";
 import { PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
-import { preparePlanReviewVersion } from "../../plan-store/index.ts";
+import { planReviewDocumentRevision, preparePlanReviewVersion } from "../../plan-store/index.ts";
 import { applyAttachedPlanReview } from "../../plan-store/project-lifecycle.ts";
 import { withPlanReadScope, readPlanResource } from "../../plan-store/index.ts";
 import { requiresPlanWorkflow } from "../../plan-store/index.ts";
@@ -566,6 +566,13 @@ async function viewOf(
     return await projectedViewOf(recovery ? record : await reconcilePlanPosition(record), recovery);
 }
 
+function presentAttachedReview({
+    documentRevision: _displayed,
+    ...round
+}: NonNullable<AttachedWorkflowRecord["review"]>) {
+    return round;
+}
+
 /** Render one projection without reopening reconciliation during the same status read. */
 async function projectedViewOf(
     record: AttachedWorkflowRecord,
@@ -580,7 +587,7 @@ async function projectedViewOf(
         nextAction: await nextActionFor(record),
         triageOutcome: record.triageOutcome,
         plan: record.plan,
-        review: record.review,
+        review: record.review ? presentAttachedReview(record.review) : null,
         execution: record.execution,
         pendingConsent: record.pendingConsent,
         closure: record.closure,
@@ -1336,6 +1343,17 @@ export interface AttachedReviewPayloadBasis {
 export type AttachedReviewOpenResult =
     { kind: "opened"; basis: AttachedReviewPayloadBasis } | { kind: "not_pending"; workflow: AttachedWorkflowView };
 
+async function prepareAttachedPlanReview(projectRoot: string, planName: string, triage: TriageOutcome | null) {
+    const { plan, documentRoot } = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+    if (!plan) return undefined;
+    const prepared = await preparePlanReviewVersion(documentRoot, planName, plan.path, {
+        expectedRevision: plan.revision,
+        triage: triage ?? undefined,
+        renderMarkdown: true,
+    });
+    return { ...prepared, plan, documentRoot };
+}
+
 /** Pin the actual document revision before any carrier opens or restores a review. */
 export async function openAttachedReviewRound(
     projectRoot: string,
@@ -1359,30 +1377,26 @@ export async function openAttachedReviewRound(
             if (current.state !== "awaiting_review" || current.review?.status !== "pending" || !current.plan) {
                 return { result: { kind: "not_pending", workflow: await viewOf(current) } };
             }
-            const { plan, documentRoot } = await resolveWorkflowPlanLocation(projectRoot, current.plan.planName, {
-                readOnly: true,
-            });
-            if (!plan) throw new Error(`Plan not found: ${current.plan.planName}`);
-            const { displayedVersion, markdown: displayedMarkdown } = await preparePlanReviewVersion(
-                documentRoot,
-                current.plan.planName,
-                plan.path,
-                {
-                    expectedRevision: plan.revision,
-                    triage: current.triageOutcome ?? undefined,
-                    renderMarkdown: true,
-                },
-            );
+            const prepared = await prepareAttachedPlanReview(projectRoot, current.plan.planName, current.triageOutcome);
+            if (!prepared) throw new Error(`Plan not found: ${current.plan.planName}`);
+            const { plan, documentRoot, displayedVersion, markdown: displayedMarkdown } = prepared;
+            const documentRevision = planReviewDocumentRevision(displayedVersion);
+            if (!documentRevision) throw new Error("The reviewed Plan is unavailable.");
             const review = {
                 ...current.review,
+                documentRevision,
                 planRevision: plan.revision,
                 controllerRevision: plan.controllerRevision,
             };
-            const changed =
-                review.planRevision !== current.review.planRevision ||
-                review.controllerRevision !== current.review.controllerRevision;
+            const changed = current.review.documentRevision
+                ? documentRevision !== current.review.documentRevision
+                : review.planRevision !== current.review.planRevision ||
+                  review.controllerRevision !== current.review.controllerRevision;
             if (changed) delete review.chat;
-            const next = changed ? { ...current, review, revision: current.revision + 1, updatedAt: now } : undefined;
+            // Capturing the first displayed version keeps the host's pending action revision valid.
+            let next: AttachedWorkflowRecord | undefined;
+            if (changed) next = { ...current, review, revision: current.revision + 1, updatedAt: now };
+            else if (!current.review.documentRevision) next = { ...current, review };
             return {
                 result: {
                     kind: "opened",
@@ -1422,13 +1436,7 @@ export async function applyAttachedReviewDecision(
             applyAttachedReviewDecision(projectRoot, workflowId, round, decision),
         );
     if (decision.conversationTurn) {
-        await saveAttachedReviewChat(
-            projectRoot,
-            workflowId,
-            round.review.actionId,
-            decision,
-            round.review.planRevision,
-        );
+        await saveAttachedReviewChat(projectRoot, workflowId, round.review.actionId, decision, round.displayedVersion);
         return { kind: "chat" };
     }
     const location = locateAttachedWorkflows(projectRoot);
@@ -1447,8 +1455,10 @@ export async function applyAttachedReviewDecision(
             if (saved.status === "applied" && saved.outcome) return { result: { outcome: saved.outcome } };
             if (
                 current.state !== "awaiting_review" ||
-                saved.planRevision !== round.review.planRevision ||
-                saved.controllerRevision !== round.review.controllerRevision
+                (saved.documentRevision
+                    ? saved.documentRevision !== planReviewDocumentRevision(round.displayedVersion)
+                    : saved.planRevision !== round.review.planRevision ||
+                      saved.controllerRevision !== round.review.controllerRevision)
             ) {
                 throw new Error("action_superseded: This reviewed document is no longer pending. Reopen the review.");
             }
@@ -1529,7 +1539,7 @@ export async function saveAttachedReviewChat(
     workflowId: string,
     actionId: string,
     decision: ReviewDecision,
-    planRevision?: string,
+    displayedVersion?: PlanReviewVersion,
 ): Promise<void> {
     const location = locateAttachedWorkflows(projectRoot);
     const transaction = await transactAttachedWorkflowRecord(location, workflowId, async (current) => {
@@ -1559,10 +1569,11 @@ export async function saveAttachedReviewChat(
         if (codeRound && current.validation?.holder)
             throw new Error("Core validation is running. Retry after it returns.");
         if (planRound && current.plan) {
-            const { plan } = await resolveWorkflowPlanLocation(projectRoot, current.plan.planName, {
-                readOnly: true,
-            });
-            if (!plan || plan.revision !== planRevision || current.review?.planRevision !== planRevision)
+            const shown = displayedVersion && planReviewDocumentRevision(displayedVersion);
+            if (!shown || shown !== current.review?.documentRevision)
+                throw new Error("The reviewed Plan changed. Reload the review.");
+            const latest = await prepareAttachedPlanReview(projectRoot, current.plan.planName, current.triageOutcome);
+            if (!latest || shown !== planReviewDocumentRevision(latest.displayedVersion))
                 throw new Error("The reviewed Plan changed. Reload the review.");
         }
         const message = decision.feedback?.trim();

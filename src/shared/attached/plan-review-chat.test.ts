@@ -1,4 +1,4 @@
-import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { readAttachedAction } from "./coordinator.ts";
 import { test } from "node:test";
 import type { AttachedJsonObject } from "./operations.ts";
@@ -19,6 +19,7 @@ import {
 import { conversation, pendingChat, reply, reviewApi, sendChat, status } from "./review-chat-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 test("Plan page chat queues in order, replies through the saved source, and still accepts a structured decision", async () => {
     await withProject(async (root) => {
@@ -101,6 +102,45 @@ test("Plan page chat queues in order, replies through the saved source, and stil
             ])
                 assertEquals(bytes.includes(text), false);
             assertEquals((await conversation(hosted.url)).events, []);
+        } finally {
+            await stopHostedAttachedReviews();
+        }
+    });
+});
+
+test("a refreshed Attached Plan tab can send chat after the saved work kind changes", async () => {
+    await withProject(async (root) => {
+        try {
+            const workflow = await submitReview(root);
+            const hosted = await ensureReviewHosted(root, workflow, NO_OPEN_BROWSER_PORT);
+            assert(hosted);
+            const oldView = await readReviewPagePayload(hosted.url);
+            const before = await loadPlan(root, "dark-mode-toggle");
+            assert(before);
+            await seedPlanState(
+                root,
+                "dark-mode-toggle",
+                { workKind: "REFACTOR" },
+                {},
+                { expectedRevision: before.revision },
+            );
+            assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.workKind, "REFACTOR");
+            const refreshed = await readReviewPagePayload(hosted.url);
+            assert(refreshed.documentRevision !== oldView.documentRevision);
+            const stale = await fetch(reviewApi(hosted.url, "deny"), {
+                method: "POST",
+                body: JSON.stringify({
+                    conversationTurn: true,
+                    documentRevision: oldView.documentRevision,
+                    feedback: "An outdated question",
+                    reviewRevision: oldView.reviewRevision,
+                }),
+            });
+            assertEquals(stale.status, 409);
+            await sendChat(hosted.url, "A question about the refreshed Plan", refreshed.reviewRevision);
+            const active = await status(root, workflow.workflowId);
+            assertEquals(pendingChat(active).message, "A question about the refreshed Plan");
+            assertEquals(active.review?.status, "pending");
         } finally {
             await stopHostedAttachedReviews();
         }
