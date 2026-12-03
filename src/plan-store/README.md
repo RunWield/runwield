@@ -58,7 +58,7 @@ For older attempts that kept publication copies in Git, Workflow opens
 finalizes the checkout's Plan and Work Record copies and can preserve unpublished edits while Workflow prepares
 the target. Workflow still chooses the publication target and controls when to publish.
 
-Use `store.artifacts` to read and save Epic documents, check a child's Manual QA section, or append it once. The caller supplies Plan IDs. The store resolves the admitted owner and file layout. Use `store.publicationCopies.read(reference)` to read the destinations and content retained for a publication attempt. Pass the reference returned by the sealing operation. [Artifact contract](../../packages/plans/store.ts) · [Copy contract](../../packages/plans/publication-copies.ts)
+Use `store.artifacts` to read and save Epic documents, check a child's Manual QA section, or append it once. The caller supplies Plan IDs. The store resolves the admitted owner and file layout. Use `store.publicationCopies.read(reference)` to read the destinations and content retained for a publication attempt. Pass the reference returned by the sealing operation. For verification and materialization in a checkout, open `publicationCopiesForCheckout(root)` from `@runwield/plans/publication-copies`. [Artifact contract](../../packages/plans/store.ts) · [Copy contract](../../packages/plans/publication-copies.ts)
 
 ## Supported operations
 

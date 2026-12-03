@@ -143,7 +143,7 @@ test("managed Plan authoring and retry helpers are available only to named adapt
 test("project Work Record and publication operations are restricted to their named adapters", async () => {
     const store = "src/plan-store/project-plans.ts";
     const recording = "src/plan-store/recording.ts";
-    const publication = "src/plan-store/publication.ts";
+    const publishedSource = "src/plan-store/published-source.ts";
     const reads = "src/plan-store/work-record-readers.ts";
     const managed = "@runwield/plans/managed-work-records";
     const collections = "@runwield/plans/project-store-collections";
@@ -152,7 +152,7 @@ test("project Work Record and publication operations are restricted to their nam
         [reads, collections, "retainedCheckoutWorkRecords"],
         [recording, managed, "listManagedWorkRecords"],
         [recording, managed, "searchManagedWorkRecords"],
-        [publication, copies, "readManagedPublication"],
+        [publishedSource, copies, "readManagedPublication"],
     ]) {
         const named = `import { ${member} as operation } from "${entry}";`;
         const relative = entry.replace("@runwield/", "../../packages/") + ".ts";
@@ -184,6 +184,14 @@ test("project Work Record and publication operations are restricted to their nam
     equal(inspectPlanStoreImports(recording, create).length, 1);
     equal(inspectPlanStoreImports(store, create).length, 1);
     equal(inspectPlanStoreImports(store, `import { readManagedPublication } from "${copies}";`).length, 1);
+    const managedRead = `import { readManagedPublication } from "./managed-publication.ts";`;
+    equal(inspectPlanStoreImports("packages/plans/publication-input.ts", managedRead).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/publication-copies.ts", managedRead).length, 1);
+    equal(
+        inspectPlanStoreImports("src/plan-store/publication.ts", `import { readManagedPublication } from "${copies}";`)
+            .length,
+        1,
+    );
     const exported = Object.keys(await import("@runwield/plans/project-store-collections")).sort();
     equal(exported.join(","), "bindProjectPlanStoreCollections,retainedCheckoutWorkRecords");
 });

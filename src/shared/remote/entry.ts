@@ -365,7 +365,7 @@ export async function runRemotePublicationProof(): Promise<void> {
                   requireCleanup: input.requireCleanup === true,
               });
         if (input.recordingSource && input.execution) {
-            const { publicationCopiesForCheckout, readPublishedDeliverySources } =
+            const { readPublishedDeliverySources, readPublishedRecordMarkdown } =
                 await import("../../plan-store/index.ts");
             const sources = await readPublishedDeliverySources(input.cwd, {
                 ...proof,
@@ -374,7 +374,7 @@ export async function runRemotePublicationProof(): Promise<void> {
             const recordPath = sources.workRecordOwner?.attrs.workRecord?.path;
             const text =
                 !input.candidateOnly && recordPath
-                    ? await publicationCopiesForCheckout(input.cwd).readPublishedWorkRecord(proof, recordPath)
+                    ? await readPublishedRecordMarkdown(input.cwd, proof, recordPath)
                     : null;
             const recordCopy = text && recordPath ? { kind: "work-record", path: recordPath, text } : null;
             console.log(JSON.stringify({ proof, sources, recordCopy }));

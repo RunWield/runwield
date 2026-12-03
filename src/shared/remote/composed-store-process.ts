@@ -684,7 +684,6 @@ try {
     const { openPublication } = await import("@runwield/workflow/publication-runtime");
     const publication = openPublication(input.cwd);
     const {
-        publicationCopiesForCheckout,
         selectedPublicationCopies,
         importPlans,
         savePlanProse,
@@ -693,6 +692,7 @@ try {
         settlePackagePublication,
         workRecordsForCheckout,
         readPublishedDeliverySources,
+        readPublishedRecordMarkdown,
     } = await import("../../plan-store/index.ts");
     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
     const { listPlans, loadPlan } = await import("../testing/plan-query-fixture.ts");
@@ -1445,18 +1445,9 @@ try {
                 const delivered = await readPublishedDeliverySources(input.cwd, cleanup.attempt);
                 const recordPath = delivered.workRecordOwner?.attrs.workRecord?.path;
                 ok(recordPath);
-                const record = await publicationCopiesForCheckout(input.cwd).readPublishedWorkRecord(
-                    cleanup.attempt,
-                    recordPath,
-                );
+                const record = await readPublishedRecordMarkdown(input.cwd, cleanup.attempt, recordPath);
                 ok(record?.includes(managed ? "Laptop composed delivery" : "Manual composed delivery"));
-                equal(
-                    await publicationCopiesForCheckout(input.cwd).readPublishedWorkRecord(
-                        cleanup.attempt,
-                        "../another-record.md",
-                    ),
-                    null,
-                );
+                equal(await readPublishedRecordMarkdown(input.cwd, cleanup.attempt, "../another-record.md"), null);
             });
             equal((await loadPlan(input.cwd, "family/first"))?.attrs.status, "verified");
             for (const [name, , , body] of originals)

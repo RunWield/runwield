@@ -1,3 +1,4 @@
+import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { equal, ok, rejects, deepEqual } from "node:assert/strict";
@@ -63,6 +64,11 @@ for (const plans of [false, true]) {
             const store = openProjectPlanStore(owner.projectId, { admitted: owner });
             const copies = await store.publicationCopies.read(reference);
             deepEqual(copies, manifest.copies);
+            await projects.home.withOwner(owner, async () => {
+                const checkoutCopies = publicationCopiesForCheckout(fixture.root);
+                deepEqual(await checkoutCopies.read(reference), copies);
+                await rejects(checkoutCopies.read({ ...reference, projectId: randomUUID() }), /another Project/);
+            });
             await rejects(store.publicationCopies.read({ ...reference, digest: "0".repeat(64) }), /missing or changed/);
             await rejects(
                 store.publicationCopies.read({ ...reference, personalOwner: "another-owner" }),

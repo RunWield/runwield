@@ -10,13 +10,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalizeStoredPlanName, isChildFeaturePlan, parsePlanFrontMatter } from "@runwield/plans/format";
 import {
+    publicationCopiesForCheckout,
     retainedPublicationCopiesForCheckout,
     samePackagePublicationReference,
 } from "@runwield/plans/publication-copies";
 import {
     hasCanonicalPlanAccess,
     hasRetainedPublicationReceipt,
-    publicationCopiesForCheckout,
     readPublishedDeliverySources,
     recordPublicationObservation,
     retainPublicationCompletion,

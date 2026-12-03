@@ -1,3 +1,4 @@
+import { readPublishedRecordMarkdown } from "../../plan-store/index.ts";
 import { workRecords } from "@runwield/plans/work-records";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -18,7 +19,6 @@ import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
-import { publicationCopiesForCheckout } from "../../plan-store/index.ts";
 import { syncWorkRecordToIndex } from "../work-records/index-adapter.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
@@ -182,10 +182,7 @@ test("remote delivery retains verification through index failure and recovers in
                 await git(root, ["rev-parse", `refs/runwield/deliveries/${encodeURIComponent(entry.id)}`]),
                 delivered.publicationCommit,
             );
-            const attached = await publicationCopiesForCheckout(root).readPublishedWorkRecord(
-                failed.attempt,
-                successorPath,
-            );
+            const attached = await readPublishedRecordMarkdown(root, failed.attempt, successorPath);
             assert(attached);
             const publishedRecord = workRecords.documents.parse(attached);
             const sealedRecord = workRecords.documents.parse(
@@ -222,10 +219,7 @@ test("remote delivery retains verification through index failure and recovers in
             const repeated = await openPublication(root).resume(recovered.attempt).cleanup(index);
             assertEquals(repeated.complete, true);
             assertEquals(index.snapshot().length, 2);
-            assertEquals(
-                await publicationCopiesForCheckout(root).readPublishedWorkRecord(repeated.attempt, successorPath),
-                attached,
-            );
+            assertEquals(await readPublishedRecordMarkdown(root, repeated.attempt, successorPath), attached);
         } finally {
             await fsRm(root, { recursive: true });
             await fsRm(temporary, { recursive: true });
