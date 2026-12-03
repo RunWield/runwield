@@ -5,6 +5,15 @@ import {
     type PackagePublicationReference,
 } from "@runwield/plan-storage-format";
 import { decodePackageMarkdown } from "./format.ts";
+import {
+    checkLocalPublicationMetadata,
+    finalizePublicationLifecycle,
+    hasFinalizedPublicationLifecycle,
+    readPublishedWorkRecordIndex,
+} from "./delivery-copies.ts";
+import { preserveUnpublishedPlanCopies, restoreUnpublishedPlanCopies } from "./delivery-backup.ts";
+
+export type { PlanDeliveryBackup } from "./delivery-backup.ts";
 
 export {
     assertPackagePublicationReference,
@@ -95,3 +104,21 @@ export type PublicationOwnerClaim = Pick<
     PublicationAttempt,
     "planName" | "planId" | "attemptId" | "packageInput" | "validatedCommit" | "publishedCommit" | "targetBranch"
 >;
+
+/** Older attempts retain their documents in Git instead of an owner publication snapshot. */
+export function retainedPublicationCopiesForCheckout(root: string) {
+    return {
+        /** Finalize the sealed Plan and Work Record copies in this checkout and return the paths written. */
+        finalize: finalizePublicationLifecycle.bind(undefined, root),
+        /** Check a Git commit for finalized retained copies from the delivery. */
+        isFinalized: hasFinalizedPublicationLifecycle.bind(undefined, root),
+        /** Check that a metadata refresh can safely update the checkout and return its changed paths. */
+        checkMetadata: checkLocalPublicationMetadata.bind(undefined, root),
+        /** Read published Work Records and Plan classifications linked to the retained delivery. */
+        readWorkRecordIndex: readPublishedWorkRecordIndex.bind(undefined, root),
+        /** Save exact bytes of local unpublished Plan copies before Git installs the delivered copies. */
+        preserve: preserveUnpublishedPlanCopies.bind(undefined, root),
+        /** Restore the saved Plan bytes in the checkout that created the backup. */
+        restore: restoreUnpublishedPlanCopies.bind(undefined, root),
+    };
+}

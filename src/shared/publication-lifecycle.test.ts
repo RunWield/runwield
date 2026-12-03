@@ -1,4 +1,4 @@
-import { retainedPublicationCopiesForCheckout } from "../plan-store/index.ts";
+import { retainedPublicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
 import { withWorkRecordOwner } from "@runwield/plans/work-record-files";

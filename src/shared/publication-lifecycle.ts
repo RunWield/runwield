@@ -1,4 +1,4 @@
-import { retainedPublicationCopiesForCheckout } from "../plan-store/index.ts";
+import { retainedPublicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";

@@ -1,8 +1,9 @@
-import { workRecords, type WorkRecordResource } from "@runwield/plans/work-records";
 import { opendir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { join } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { mergeFrontMatterText, parsePlanFrontMatter } from "@runwield/plans/format";
+import { mergeFrontMatterText, parsePlanFrontMatter } from "./format.ts";
+import { documents, type WorkRecordResource } from "./work-records/documents.ts";
+
 async function git(cwd: string, args: string[]): Promise<string> {
     const result = await captureForegroundProcess("git", { cwd, args });
     if (!result.success) throw new Error(new TextDecoder().decode(result.stderr));
@@ -15,7 +16,7 @@ async function publicationRecordCopies(cwd: string) {
         if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
         const relativePath = `docs/work-records/${entry.name}`;
         const markdown = await fsReadFile(join(cwd, relativePath), "utf8");
-        records.push({ ...workRecords.documents.parse(markdown), markdown, relativePath });
+        records.push({ ...documents.parse(markdown), markdown, relativePath });
     }
     return records;
 }
@@ -50,9 +51,9 @@ async function matchesGitDocument(
 
 /** Match only the exact wrapper emitted by older publishers; never write this form. */
 function legacyWrappedRecord(sealedRecord: string, sealedCommit: string, targetBranch?: string): string {
-    const original = workRecords.documents.parse(sealedRecord);
+    const original = documents.parse(sealedRecord);
     if (original.attrs.status !== "pending_verification") {
-        return workRecords.documents.format({ ...original.attrs, status: "approved" }, original.body);
+        return documents.format({ ...original.attrs, status: "approved" }, original.body);
     }
     const body = [
         `# ${original.title}`,
@@ -72,13 +73,13 @@ function legacyWrappedRecord(sealedRecord: string, sealedCommit: string, targetB
         "",
         ...original.body.split("\n").map((line) => `> ${line}`),
     ].join("\n");
-    return workRecords.documents.format({ ...original.attrs, status: "approved" }, body);
+    return documents.format({ ...original.attrs, status: "approved" }, body);
 }
 
 /** Publication approves the sealed content without changing its prose. */
 function finalizedRecord(sealedRecord: string): string {
-    const original = workRecords.documents.parse(sealedRecord);
-    return workRecords.documents.format({ ...original.attrs, status: "approved" }, original.body);
+    const original = documents.parse(sealedRecord);
+    return documents.format({ ...original.attrs, status: "approved" }, original.body);
 }
 
 /**
@@ -143,7 +144,7 @@ export async function finalizePublicationLifecycle(
             throw new Error("Invalid publication Work Record path.");
         }
         const recordText = await fsReadFile(join(cwd, recordPath), "utf8");
-        const record = workRecords.documents.parse(recordText);
+        const record = documents.parse(recordText);
         if (
             record.attrs.recordId !== expected.workRecord.recordId ||
             !record.attrs.provenance?.sourcePlans?.includes(expected.planId || "")
@@ -183,7 +184,7 @@ export async function finalizePublicationLifecycle(
                 ) {
                     throw new Error(`Supersession changed during publication: ${id}`);
                 }
-                const text = workRecords.documents.format(
+                const text = documents.format(
                     {
                         ...predecessor.attrs,
                         status: "superseded",
@@ -300,7 +301,7 @@ export async function readPublishedWorkRecordIndex(
     for (const path of paths) {
         const text = await sealedDocument(gitRoot, commit, path);
         if (!text) continue;
-        const record = workRecords.documents.parse(text, { path: join(projectRoot, path), relativePath: path });
+        const record = documents.parse(text, { path: join(projectRoot, path), relativePath: path });
         if (
             linkedIds.has(record.attrs.recordId) ||
             (record.attrs.supersededBy && linkedIds.has(record.attrs.supersededBy))

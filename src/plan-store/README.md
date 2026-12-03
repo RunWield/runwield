@@ -53,6 +53,11 @@ Use `store.history.list(planId)` to obtain the current revision and version cata
 
 ### Artifacts and publication copies
 
+For older attempts that kept publication copies in Git, Workflow opens
+`retainedPublicationCopiesForCheckout(root)` from `@runwield/plans/publication-copies`. Plans verifies and
+finalizes the checkout's Plan and Work Record copies and can preserve unpublished edits while Workflow prepares
+the target. Workflow still chooses the publication target and controls when to publish.
+
 Use `store.artifacts` to read and save Epic documents, check a child's Manual QA section, or append it once. The caller supplies Plan IDs. The store resolves the admitted owner and file layout. Use `store.publicationCopies.read(reference)` to read the destinations and content retained for a publication attempt. Pass the reference returned by the sealing operation. [Artifact contract](../../packages/plans/store.ts) · [Copy contract](../../packages/plans/publication-copies.ts)
 
 ## Supported operations
@@ -67,7 +72,7 @@ Use `store.artifacts` to read and save Epic documents, check a child's Manual QA
 | Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`       | Revalidated identity, original continuation, fixed recovery writes and compensation         |
 | Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                           | Explicit import, provenance, complete durable units and recoverable changes                 |
 | Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `settlePackagePublication`            | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
-| Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `preserveUnpublishedPlanCopies`                              | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
+| Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `retainedPublicationCopiesForCheckout(root).preserve`                              | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
 
 `openRegisteredPlanDocuments` binds Workspace document, progress, search, and review operations to a Project registration.
 The checkout query signatures used to arrange and inspect historical fixtures live in `src/shared/testing/plan-query-fixture.ts`.

@@ -3,6 +3,7 @@ import { dirname, resolve, relative, isAbsolute } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
 
 const backupToken = Symbol("Plan delivery backup");
+/** Opaque backup of unpublished Plan bytes, bound to its original checkout. */
 export interface PlanDeliveryBackup {
     readonly [backupToken]: true;
 }

@@ -212,12 +212,7 @@ export { withPlanPublication, restartPlanValidation, preparePlanGeneratedArtifac
 
 export { loadPlanningTargetForPreparation } from "./planning-source.ts";
 
-export {
-    publicationCopiesForCheckout,
-    retainedPublicationCopiesForCheckout,
-    selectedPublicationCopies,
-} from "./publication-copies.ts";
-export type { PlanDeliveryBackup } from "./delivery-backup.ts";
+export { publicationCopiesForCheckout, selectedPublicationCopies } from "./publication-copies.ts";
 
 export { renamePlan } from "./names.ts";
 
