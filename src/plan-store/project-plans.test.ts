@@ -1,5 +1,10 @@
 import { plans } from "@runwield/plans";
-import { PlanNotFoundError, StalePlanWriteError, type ProjectPlanDocument } from "@runwield/plans/store";
+import {
+    PlanNotFoundError,
+    StalePlanWriteError,
+    type ProjectPlanCatalogEntry,
+    type ProjectPlanDocument,
+} from "@runwield/plans/store";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { execFileSync } from "node:child_process";
@@ -146,27 +151,36 @@ for (const operation of ["create", "revise"] as const) {
                 const definition = { title: "Committed title", summary: "Saved at the write revision" };
                 const input = { contextMarkdown, definition, validationMarkdown: "# Committed validation\n" };
                 let settled = false;
-                const pending = (
-                    before
-                        ? store.revise(before.planId, { ...input, expectedRevision: before.revision })
-                        : store.create({ ...input, planName })
-                ).finally(() => {
+                const pending = before
+                    ? store.revise(before.planId, { ...input, expectedRevision: before.revision })
+                    : store.create({ ...input, planName });
+                const markSettled = () => {
                     settled = true;
-                });
+                };
+                void pending.then(markSettled, markSettled);
                 const deadline = Date.now() + 5_000;
                 const laterBody = "# Outside edit\n";
                 let expected: ProjectPlanDocument;
                 let acknowledged: ProjectPlanDocument;
                 try {
-                    const currentDocument = async () =>
-                        (await store.list()).resources.find(({ name }) => name === planName);
-                    let committed = await currentDocument();
-                    while (!settled && Date.now() < deadline && committed?.attrs.title !== definition.title) {
+                    let committed: ProjectPlanCatalogEntry | undefined;
+                    while (!settled && Date.now() < deadline) {
+                        try {
+                            const visible = (await store.list()).resources.find(({ name }) => name === planName);
+                            if (visible?.attrs.title === definition.title) {
+                                committed = visible;
+                                break;
+                            }
+                        } catch (error) {
+                            // The passive catalog can overlap the pending phase of this authoring transaction.
+                            if (!(error instanceof Error && "kind" in error && error.kind === "pending_recovery")) {
+                                throw error;
+                            }
+                        }
                         await delay(10);
-                        committed = await currentDocument();
                     }
                     ok(!settled, "The authoring response should wait for search invalidation.");
-                    ok(committed?.planId);
+                    ok(committed?.planId, "The authored generation should become visible before releasing the FIFO.");
                     expected = await store.read(committed.planId);
                     equal(expected.body, contextMarkdown);
                     equal(expected.revision, committed.revision);

@@ -416,6 +416,11 @@ document edits, and history restore use the same comparison and commit the revie
 Callers comparing a saved review source import `reviewSourceStillMatches` from `@runwield/plans/review-markdown`.
 PostgreSQL remains a future driver. [Store operations](../../src/plan-store/index.ts)
 
+Workflow opens retained Git publication copies through `retainedPublicationCopiesForCheckout(root)` in the
+[Plans publication-copies entry point](../../packages/plans/publication-copies.ts). Plans compares the sealed
+documents with the target, finalizes the delivered copies, and preserves pending checkout edits while Workflow
+prepares the publication. Workflow owns the publication decision and its retry state.
+
 ### Plan sharing
 
 Apps open one sharing handle for an admitted Project. These five operations cover the maintainer’s review cycle.

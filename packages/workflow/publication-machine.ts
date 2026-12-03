@@ -9,7 +9,10 @@ import { mkdtemp, realpath, rm as fsRm, stat as fsStat } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalizeStoredPlanName, isChildFeaturePlan, parsePlanFrontMatter } from "@runwield/plans/format";
-import { samePackagePublicationReference } from "@runwield/plans/publication-copies";
+import {
+    retainedPublicationCopiesForCheckout,
+    samePackagePublicationReference,
+} from "@runwield/plans/publication-copies";
 import {
     hasCanonicalPlanAccess,
     hasRetainedPublicationReceipt,
@@ -18,7 +21,6 @@ import {
     recordPublicationObservation,
     retainPublicationCompletion,
     type RetainedPublicationCompletion,
-    retainedPublicationCopiesForCheckout,
     selectedPublicationCopies,
     settlePackagePublication,
     settlePlanPublicationRecording,
@@ -291,13 +293,14 @@ async function publishedEvidence(
                 return null;
             if (
                 attempt.deliveryMetadataVersion &&
-                !(await retainedPublicationCopiesForCheckout(inspectionRoot).isFinalized(
+                !(await retainedPublicationCopiesForCheckout(projectRoot).isFinalized(
                     integrationCommit,
                     attempt.planName,
                     attempt.planId,
                     attempt.artifactCommit,
                     attempt.planPaths,
                     attempt.targetBranch,
+                    inspectionRoot,
                 ))
             )
                 return null;

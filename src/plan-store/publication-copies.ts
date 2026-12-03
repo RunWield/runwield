@@ -11,13 +11,6 @@ import {
     sealPackagePublication,
     uncommittedPackageCopyPaths,
 } from "./publication.ts";
-import {
-    checkLocalPublicationMetadata,
-    finalizePublicationLifecycle,
-    hasFinalizedPublicationLifecycle,
-    readPublishedWorkRecordIndex,
-} from "./delivery-copies.ts";
-import { preserveUnpublishedPlanCopies, restoreUnpublishedPlanCopies } from "./delivery-backup.ts";
 import { readPublishedRecordMarkdown } from "./published-source.ts";
 import { openPlanStoreForCheckout } from "./project-plans.ts";
 
@@ -43,17 +36,5 @@ export function publicationCopiesForCheckout(root: string) {
         assertTargetDestinations: assertPackageCopyTargets.bind(undefined, root),
         assertIntegratedCandidate: assertPackagePublicationCandidate.bind(undefined, root),
         uncommittedPaths: uncommittedPackageCopyPaths.bind(undefined, root),
-    };
-}
-
-/** Older attempts retain their documents in Git instead of an owner publication snapshot. */
-export function retainedPublicationCopiesForCheckout(root: string) {
-    return {
-        finalize: finalizePublicationLifecycle.bind(undefined, root),
-        isFinalized: hasFinalizedPublicationLifecycle.bind(undefined, root),
-        checkMetadata: checkLocalPublicationMetadata.bind(undefined, root),
-        readWorkRecordIndex: readPublishedWorkRecordIndex.bind(undefined, root),
-        preserve: preserveUnpublishedPlanCopies.bind(undefined, root),
-        restore: restoreUnpublishedPlanCopies.bind(undefined, root),
     };
 }

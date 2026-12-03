@@ -1,9 +1,9 @@
+import { publicationCopiesForCheckout } from "../plan-store/index.ts";
 import {
-    publicationCopiesForCheckout,
     retainedPublicationCopiesForCheckout,
+    type PackagePublicationReference,
     type PlanDeliveryBackup,
-} from "../plan-store/index.ts";
-import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
+} from "@runwield/plans/publication-copies";
 import { resolvePublicationUpstream as resolveUpstream } from "@runwield/project-runtime/git-upstream";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";

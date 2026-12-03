@@ -9,17 +9,18 @@ import { test } from "node:test";
 import { readFile as fsReadFile, mkdir as fsMkdir, writeFile as fsWriteFile, rm as fsRm } from "node:fs/promises";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { setCustomSetting } from "../settings.ts";
-import { findById } from "@runwield/project-runtime/test-fixtures";
+import { findById, updatePublication } from "@runwield/project-runtime/test-fixtures";
 
 import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import { UsageReporter } from "./usage-reporting.ts";
 import { workflowOutcomeEventId } from "./outcome-observations.ts";
 import { openPublication, type PublicationCleanupResult } from "@runwield/workflow/publication-runtime";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
+import { git } from "../git-test-fixture.ts";
 
 interface CleanupProcessResult {
     complete: boolean;
@@ -43,6 +44,68 @@ function runCleanupProcess(projectRoot: string, attempt: PublicationAttempt, bou
         ]),
         cwd: getCwd(),
         ...(boundary === "coverage-slow" ? { timeoutMs: 15_000 } : {}),
+    });
+}
+
+for (const tampered of [false, true]) {
+    test(`remote recovery proves a locally clean-filtered Work Record (tampered: ${tampered})`, async () => {
+        await withWorkflowMetricsFixture(async ({ homeDir, projectRoot }) => {
+            const fixture = await makePublicationOutcomeFixture(projectRoot, true, { filteredWorkRecord: true });
+            return await withRetainedPlanFixture(projectRoot, async () => {
+                try {
+                    const publicationConfig = join(homeDir, "publication.gitconfig");
+                    await git(projectRoot, [
+                        "config",
+                        "--file",
+                        publicationConfig,
+                        "filter.records.clean",
+                        `sed 's/^status: "approved"$/status: approved/'`,
+                    ]);
+                    // Only the original publisher gets the fixture's global driver.
+                    // Recovery has only the project checkout's relative driver.
+                    const previousConfig = process.env.GIT_CONFIG_GLOBAL;
+                    let attempt: PublicationAttempt;
+                    try {
+                        process.env.GIT_CONFIG_GLOBAL = publicationConfig;
+                        attempt = await fixture.confirm({ verify: false });
+                    } finally {
+                        if (previousConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+                        else process.env.GIT_CONFIG_GLOBAL = previousConfig;
+                    }
+                    assert(attempt.publishedCommit);
+                    await assertRejects(() => fsReadFile(join(attempt.publicationRoot, ".git", "clean-record.sh")));
+                    const upstream = await git(projectRoot, ["remote", "get-url", "origin"]);
+                    const recordPath = "docs/work-records/demo.md";
+                    const record = await git(upstream, ["show", `refs/heads/main:${recordPath}`]);
+                    assertStringIncludes(record, "\nstatus: approved\n");
+                    if (tampered) {
+                        await fsWriteFile(
+                            join(attempt.publicationRoot, recordPath),
+                            `${record}\n\nUnreviewed claim.\n`,
+                        );
+                        await git(attempt.publicationRoot, ["add", "--", recordPath]);
+                        await git(attempt.publicationRoot, ["commit", "-m", "Change the published Work Record"]);
+                        const forged = await git(attempt.publicationRoot, ["rev-parse", "HEAD"]);
+                        await git(attempt.publicationRoot, ["push", upstream, "HEAD:refs/heads/main"]);
+                        const reported = { ...attempt, integrationCommit: forged, publishedCommit: forged };
+                        await updatePublication(projectRoot, attempt.attemptId, attempt, reported);
+                        attempt = reported;
+                    }
+                    const publishedCommit = attempt.publishedCommit!;
+                    await fsRm(attempt.publicationRoot, { recursive: true, force: true });
+                    await assertRejects(() => git(projectRoot, ["cat-file", "-e", publishedCommit]));
+                    const recovery = openPublication(projectRoot).resume(attempt);
+                    if (tampered) {
+                        await assertRejects(() => recovery.verify(), Error, "Publication could not be verified");
+                    } else {
+                        assertEquals((await recovery.verify()).phase, "publication_verified");
+                    }
+                    await assertRejects(() => git(projectRoot, ["cat-file", "-e", publishedCommit]));
+                } finally {
+                    await fixture.dispose();
+                }
+            });
+        });
     });
 }
 
