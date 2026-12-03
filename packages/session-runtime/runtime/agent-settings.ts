@@ -27,7 +27,7 @@ import {
     readCurrentPairCheckpoint,
     recordPairCheckpointSnapshot,
 } from "../../../src/shared/session/pair-checkpoint-session.ts";
-import { recordExecutionWorkflowSnapshot } from "../../../src/shared/session/execution-workflow-session.ts";
+import { recordExecutionWorkflowSnapshot } from "../execution-workflow-session.ts";
 
 import { getRuntimeRootAgentSession, isRuntimeRootSessionManager } from "./support.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";

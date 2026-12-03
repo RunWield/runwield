@@ -1,26 +1,21 @@
+import type { CustomEntry } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import type { HostedSession, MinimalSessionManagerLike } from "@runwield/session-runtime/host";
+import type { HostedSession, MinimalSessionManagerLike } from "./hosted-session.ts";
 
 export interface ExecutionWorkflowSnapshot {
     version: 1;
     workflow: ActiveExecutionWorkflow | null;
 }
 
-interface ExecutionWorkflowEntry {
-    type: string;
-    customType?: string;
-    data?: ExecutionWorkflowSnapshot;
-}
-
 /** Durable execution ownership, including an explicit clear tombstone. */
-export const EXECUTION_WORKFLOW_CUSTOM_TYPE = "runwield.execution_workflow";
+const EXECUTION_WORKFLOW_CUSTOM_TYPE = "runwield.execution_workflow";
 
 export function readExecutionWorkflowSnapshot(
     manager: MinimalSessionManagerLike | null,
 ): ExecutionWorkflowSnapshot | undefined {
     const entries = manager?.getBranch?.() || manager?.getEntries?.() || [];
     for (let i = entries.length - 1; i >= 0; i--) {
-        const entry = entries[i] as ExecutionWorkflowEntry;
+        const entry = entries[i] as CustomEntry<ExecutionWorkflowSnapshot>;
         if (entry.type !== "custom" || entry.customType !== EXECUTION_WORKFLOW_CUSTOM_TYPE) continue;
         // A malformed marker also forbids legacy inference.
         const data = entry.data;

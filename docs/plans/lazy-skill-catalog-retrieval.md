@@ -6,7 +6,7 @@ summary: "Keep skill names and mandatory triggers resident while retrieving rele
 affectedPaths:
     - "src/shared/session/session.ts"
     - "src/shared/session/SYSTEM_PROMPT_TEMPLATE.md"
-    - "src/shared/session/session-context-report.js"
+    - "packages/session-runtime/session-context-report.ts"
     - "packages/tools/registry.ts"
     - "src/agent-definitions/"
 executionAgent: "engineer"

@@ -11,7 +11,7 @@ import type { RunWieldModel } from "@runwield/pi-ai/models";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { remotePersonalResourcesActive } from "../shared/remote/personal-resources.ts";
 import { readImageRef, resolveVisionFallbackModel } from "../shared/session/image-attachments.ts";
-import { RuntimeUsageTotals } from "../shared/session/runtime-usage-totals.ts";
+import { RuntimeUsageTotals } from "@runwield/session-runtime/events";
 import type { ExecutionOutcome, ModelUsageObservation } from "../shared/workflow/execution-metrics.ts";
 
 const seeImage = toolRegistry.get("see_image");

@@ -33,8 +33,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types";
 import { RUNWIELD_MCP_TOOL_TIMEOUT_MS } from "./tool-timeout.ts";
 import { emitHostedSessionRuntimeEvent, type HostedSession } from "@runwield/session-runtime/host";
-import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { describeRuntimeTool } from "../tool-event-title.ts";
+import { describeRuntimeTool, RuntimeEventTypes } from "@runwield/session-runtime/events";
 
 type ToolContent = ToolContentBlock[];
 

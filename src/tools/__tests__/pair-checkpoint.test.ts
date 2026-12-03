@@ -10,7 +10,7 @@ import { createPairCheckpointTool } from "../pair-checkpoint.ts";
 import { attachSessionEventSubscribers, buildAgentSession, runPrompt } from "../../shared/session/session.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { readFile, writeFile } from "node:fs/promises";
-import { readExecutionWorkflowSnapshot } from "../../shared/session/execution-workflow-session.ts";
+import { readExecutionWorkflowSnapshot } from "@runwield/session-runtime/transcript";
 import { readRequestAttemptEntries } from "../../shared/session/request-dispatch.ts";
 import { makeToolProjectFixture, withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 

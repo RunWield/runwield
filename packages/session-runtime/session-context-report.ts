@@ -1,5 +1,5 @@
 /**
- * @module shared/session/session-context-report
+ * @module session-runtime/session-context-report
  * Pure helpers for estimating and reporting active Agent Session context-window usage.
  */
 
@@ -127,8 +127,10 @@ export function buildSessionContextReport(input: RuntimeContextReportInput): Ses
 
     const usageTokens = typeof input.contextUsage?.tokens === "number" ? Math.max(0, input.contextUsage.tokens) : null;
     const usageExplicitlyUnknown = input.contextUsage && input.contextUsage.tokens === null;
-    const contextWindow = normalizePositiveNumber(input.contextUsage?.contextWindow) ??
-        normalizePositiveNumber(input.contextWindow) ?? null;
+    const contextWindow =
+        normalizePositiveNumber(input.contextUsage?.contextWindow) ??
+        normalizePositiveNumber(input.contextWindow) ??
+        null;
 
     let usageState: ContextReportUsageState = "estimated";
     let usedTokens: number | null = localEstimate;
@@ -147,27 +149,30 @@ export function buildSessionContextReport(input: RuntimeContextReportInput): Ses
 
     const overheadTokens = usedTokens === null ? 0 : Math.max(0, usedTokens - staticTokens - activeMessageTokens);
     const conversationTokens = activeMessageTokens + overheadTokens;
-    const overheadCategories: ContextProjectionCategory[] = conversationTokens > 0
-        ? [{
-            id: "conversation_overhead",
-            label: "Conversation & provider overhead",
-            tokens: conversationTokens,
-            items: [],
-        }]
-        : [];
-    const categories: ContextReportCategory[] = [
-        ...projection.categories,
-        ...overheadCategories,
-    ].map((category) => ({
+    const overheadCategories: ContextProjectionCategory[] =
+        conversationTokens > 0
+            ? [
+                  {
+                      id: "conversation_overhead",
+                      label: "Conversation & provider overhead",
+                      tokens: conversationTokens,
+                      items: [],
+                  },
+              ]
+            : [];
+    const categories: ContextReportCategory[] = [...projection.categories, ...overheadCategories].map((category) => ({
         ...category,
         percent: usedTokens && usedTokens > 0 ? (category.tokens / usedTokens) * 100 : null,
     }));
 
-    const percent = usedTokens === null || !contextWindow
-        ? null
-        : typeof input.contextUsage?.percent === "number" && usageState === "last_known" && usageTokens === usedTokens
-        ? input.contextUsage.percent
-        : (usedTokens / contextWindow) * 100;
+    const percent =
+        usedTokens === null || !contextWindow
+            ? null
+            : typeof input.contextUsage?.percent === "number" &&
+                usageState === "last_known" &&
+                usageTokens === usedTokens
+              ? input.contextUsage.percent
+              : (usedTokens / contextWindow) * 100;
     const freeTokens = usedTokens === null || !contextWindow ? null : Math.max(0, contextWindow - usedTokens);
 
     const provider = input.model?.provider || "";

@@ -10,8 +10,11 @@ import type { runCodeReview } from "../../ui/review/code-review.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import type { GitPort } from "../git-port.ts";
 import { HostedSession, type SessionRuntimeEventSink } from "@runwield/session-runtime/host";
-import type { RuntimeToolTitleArgs } from "../session/tool-event-title.ts";
-import { createSessionRuntimeEvent, type RuntimeSystemStatusEvent } from "@runwield/session-runtime/events";
+import {
+    createSessionRuntimeEvent,
+    type RuntimeSystemStatusEvent,
+    type RuntimeToolTitleArgs,
+} from "@runwield/session-runtime/events";
 import {
     runValidationLoop as runValidationLoopImpl,
     runValidationPhase as runValidationPhaseImpl,

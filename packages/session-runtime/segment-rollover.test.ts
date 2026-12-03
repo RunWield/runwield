@@ -21,7 +21,7 @@ import {
     recordPendingSegmentContinuation,
     recordSegmentLineageEvidence,
 } from "./workflow-context-session.ts";
-import { readExecutionWorkflowSnapshot } from "../../src/shared/session/execution-workflow-session.ts";
+import { readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { type TutorialContext, readPersistedTutorialContext } from "./tutorial-context-session.ts";
 

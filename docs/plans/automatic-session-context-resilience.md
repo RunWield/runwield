@@ -371,7 +371,7 @@ Existing functions, modules, or patterns to reuse:
   sibling consumers of one semantic contract.
 - `packages/session-runtime/hosted-session.ts` — reuse per-Session turn ownership and transient Agent registration to scope
   the arbiter and cancellation.
-- `src/shared/session/session-context-report.ts` — reuse existing context-window/usage normalization where applicable;
+- `packages/session-runtime/session-context-report.ts` — reuse existing context-window/usage normalization where applicable;
   adapters must not inspect Agent Session internals.
 
 ## Implementation Steps

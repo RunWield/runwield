@@ -12,7 +12,7 @@ import { readPersistedTutorialContext } from "./tutorial-context-session.ts";
 import { readPlanAssociations } from "./plan-association.ts";
 import { normalizeRuntimeUsage } from "./provider-usage.ts";
 import { RuntimeEventTypes } from "./events.ts";
-import { describeRuntimeTool } from "../../src/shared/session/tool-event-title.ts";
+import { describeRuntimeTool } from "./tool-event-title.ts";
 import { normalizeToolResult, formatProviderError, type ToolResult } from "@runwield/pi-ai/turn";
 import {
     formatTaskCompletedMarkdown,
@@ -25,7 +25,7 @@ import {
     namedInvocationImageReferences,
 } from "./named-invocation-record.ts";
 import { agentRegistry } from "../../src/shared/session/agent-registry.ts";
-import { RuntimeUsageTotals } from "../../src/shared/session/runtime-usage-totals.ts";
+import { RuntimeUsageTotals } from "./runtime-usage-totals.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 
 import type { SessionEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
@@ -45,10 +45,7 @@ import type {
     SessionRuntimeEvent,
     WorkflowContext,
 } from "./events.ts";
-import type {
-    ContextProjectionCategory,
-    SessionContextProjection,
-} from "../../src/shared/session/session-context-report.ts";
+import type { ContextProjectionCategory, SessionContextProjection } from "./session-context-report.ts";
 import type { TutorialContextCandidate } from "./tutorial-context-session.ts";
 import type { PlanAssociation } from "./plan-association.ts";
 

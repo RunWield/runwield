@@ -1,5 +1,5 @@
-import { normalizeRuntimeUsage } from "@runwield/session-runtime/host";
-import type { RuntimeUsage } from "@runwield/session-runtime/events";
+import { normalizeRuntimeUsage } from "./provider-usage.ts";
+import type { RuntimeUsage } from "./events.ts";
 
 export type UsageCategory = "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "costUsd";
 export type MeasurementAvailability = "complete" | "partial" | "unavailable";

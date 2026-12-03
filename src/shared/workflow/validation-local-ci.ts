@@ -27,8 +27,7 @@ import {
     emitSystemStatus,
     requestHostedSessionInteraction,
 } from "@runwield/session-runtime/host";
-import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { describeRuntimeTool } from "../session/tool-event-title.ts";
+import { describeRuntimeTool, RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import {
     buildValidationUserMessage,

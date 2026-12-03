@@ -33,8 +33,11 @@ import { Buffer } from "node:buffer";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { switchActiveAgent } from "../session/agent-switching.ts";
-import { recordNormalizedWorkflowContext, recordTutorialContext } from "@runwield/session-runtime/transcript";
-import { appendExecutionWorkflowSnapshot } from "../session/execution-workflow-session.ts";
+import {
+    appendExecutionWorkflowSnapshot,
+    recordNormalizedWorkflowContext,
+    recordTutorialContext,
+} from "@runwield/session-runtime/transcript";
 import { runResumeCommand } from "../../cmd/resume/index.ts";
 import { requestLocalReviewInteraction } from "../session/local-review-interactions.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";

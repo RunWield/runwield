@@ -47,7 +47,7 @@ import type { RequestAttemptEntry } from "./request-dispatch.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import { getRunWieldSessionDir } from "./root-session.ts";
 import { RunawayLoopGuardStoppedError } from "./runaway-loop-guard.ts";
-import { estimateContextTextTokens } from "./session-context-report.ts";
+import { estimateContextTextTokens } from "@runwield/session-runtime/transcript";
 import { createMnemotecaTools } from "../../extensions/mnemoteca/tools.ts";
 import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
