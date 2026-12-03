@@ -1,4 +1,4 @@
-import { assertEquals } from "../../testing/assertions.ts";
+import { deepStrictEqual as assertEquals } from "node:assert/strict";
 import { test } from "node:test";
 import {
     candidateIdentity,
@@ -8,7 +8,7 @@ import {
     shouldContinueParentEpicAfterValidation,
     shouldRunWorkflowValidation,
 } from "./validation-scope.ts";
-import type { TriageMeta } from "@runwield/workflow/state";
+import type { TriageMeta } from "./state.ts";
 
 const meta = (classification: TriageMeta["classification"], extra: Partial<TriageMeta> = {}): TriageMeta => ({
     classification,

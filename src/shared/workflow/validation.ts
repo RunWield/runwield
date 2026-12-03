@@ -31,13 +31,7 @@ import type { ValidationLoopArgs as EngineValidationLoopArgs } from "./validatio
 import type { LocalCIPort } from "./validation-local-ci.ts";
 import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
 
-export {
-    runLocalCI,
-    runManualQaChecklistPrompt,
-    shouldContinueParentEpicAfterValidation,
-    shouldRunWorkflowValidation,
-    unaccountedOpenItems,
-} from "./validation-helpers.ts";
+export { runLocalCI, runManualQaChecklistPrompt } from "./validation-helpers.ts";
 
 export { type SemanticReviewPort, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation-session-adapter.ts";
 

@@ -7,7 +7,7 @@ import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { semanticReviewMode } from "./validation-types.ts";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
 import { type ValidationCheckpoint } from "@runwield/plans/controller-state";
-import { readValidationReviewState } from "./validation-checkpoint.ts";
+import { readValidationReviewState, type TriageMeta } from "@runwield/workflow/state";
 import {
     sameHostIdentity,
     ValidationHostRejected,
@@ -15,7 +15,6 @@ import {
     type ValidationHostRequest,
     type ValidationHostResume,
 } from "@runwield/workflow/host-contract";
-import type { TriageMeta } from "@runwield/workflow/state";
 
 export async function saveHostCheckpoint(
     args: ValidationLoopArgs,

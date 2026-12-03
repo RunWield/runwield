@@ -24,7 +24,7 @@ import { resolveTargetedWorkRecordSource } from "../../src/shared/work-records/a
 import { gitStatusPaths } from "@runwield/project-runtime/git-runtime-safety";
 import { isRunWieldOwnedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { retirePublicationForRevalidation, updatePublication } from "@runwield/project-runtime/publication-registry";
-import { candidateIdentity } from "../../src/shared/workflow/validation-scope.ts";
+import { candidateIdentity } from "./validation-scope.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import type { PublicationAttempt } from "./publication-attempt.ts";
 import { reconcileStoredPublication } from "./publication-machine.ts";

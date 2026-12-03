@@ -33,8 +33,11 @@ import { getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { isInValidation } from "@runwield/plans/lifecycle";
-import { hasImplementationDiff, requiresImplementationDiff } from "./validation-scope.ts";
-import type { ValidationRecoveryNotice } from "@runwield/workflow/decisions";
+import {
+    hasImplementationDiff,
+    requiresImplementationDiff,
+    type ValidationRecoveryNotice,
+} from "@runwield/workflow/decisions";
 
 const VALIDATION_ELIGIBLE_WORKTREE_STATUSES = new Set(["active", "completed", "validation_failed", "validated"]);
 

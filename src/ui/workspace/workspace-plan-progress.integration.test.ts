@@ -15,7 +15,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { createPublicationAttempt, recordPublicationFailure } from "@runwield/workflow/publication";
-import { makeValidationCheckpoint } from "../../shared/workflow/validation-checkpoint.ts";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { loadOwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { makeManagedSessionFixture, readTranscriptEvidence } from "../../testing/managed-session-fixture.ts";

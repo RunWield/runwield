@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { assertEquals } from "../../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import type { TriageMeta } from "@runwield/workflow/state";
+import { type TriageMeta, createLedger } from "@runwield/workflow/state";
 import { setCustomSetting } from "../settings.ts";
 import { createGitPort } from "../git-port.ts";
 import { git as runGit, makeRepo } from "../worktree-test-helpers.ts";
@@ -13,7 +13,6 @@ import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/
 import { HostedSession } from "@runwield/session-runtime/host";
 import { LOOP_GUARD_MAX_MODEL_TURNS } from "../session/runaway-loop-guard.ts";
 import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "./metrics.ts";
-import { createLedger } from "./review-ledger.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { runReviewerRound } from "./validation-semantic.ts";

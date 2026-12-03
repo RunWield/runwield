@@ -19,7 +19,7 @@ import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
-import { normalizeLedger } from "./review-ledger.ts";
+import { normalizeLedger, readValidationReviewState } from "@runwield/workflow/state";
 import type { ValidationPhaseName } from "./validation-ports.ts";
 import type {
     PhaseContext,
@@ -35,7 +35,6 @@ import type {
 import type { ValidationWorkflowState } from "./validation-ports.ts";
 import { emitHalted } from "./validation-emit.ts";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
-import { readValidationReviewState } from "./validation-checkpoint.ts";
 
 export async function resolvePhaseContext(
     args: ValidationLoopArgs,

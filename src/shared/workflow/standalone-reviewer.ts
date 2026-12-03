@@ -10,7 +10,7 @@ import {
 } from "../session/session.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
-import { createLedger } from "./review-ledger.ts";
+import { createLedger } from "@runwield/workflow/state";
 import { systemLocalCIPort } from "./validation-local-ci.ts";
 import { runReviewerRound } from "./validation-semantic.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";

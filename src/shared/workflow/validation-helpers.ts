@@ -9,7 +9,6 @@
 
 import { dirname } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
-import { isPlannedChangeClassification } from "@runwield/plans/format";
 import { AGENTS, SUBAGENTS, agentRegistry } from "../session/agent-registry.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 
@@ -384,41 +383,6 @@ async function runCompletionGatedRepair({
     if (!event) return false;
     workflowEvents(hostedSession).settle(event);
     return true;
-}
-
-/**
- * Open ledger identities a review result failed to mention.
- *
- * The ledger only converges if every round returns a verdict on every open item.
- * An omission is not neutral: it would let an approval merge over a finding
- * nobody addressed, and it makes a re-reported issue arrive as a new identity
- * beside the original, so one defect becomes two and the count grows each round.
- *
- * @param {import('@runwield/plans/controller-state').ReviewLedger} ledger
- * @param {import("@runwield/tools").ReviewFinding[] | undefined} findings
- * @returns {string[]}
- */
-export { unaccountedOpenItems } from "./review-ledger.ts";
-
-/**
- * @param {import("@runwield/workflow/state").TriageMeta} triageMeta
- * @returns {boolean}
- */
-export function shouldRunWorkflowValidation(triageMeta: import("@runwield/workflow/state").TriageMeta) {
-    return isPlannedChangeClassification(triageMeta?.classification) || triageMeta?.classification === "PROJECT";
-}
-
-/**
- * @param {import("@runwield/workflow/state").TriageMeta} triageMeta
- * @returns {boolean}
- */
-export function shouldContinueParentEpicAfterValidation(triageMeta: import("@runwield/workflow/state").TriageMeta) {
-    const parentPlan = triageMeta?.parentPlan;
-    return (
-        isPlannedChangeClassification(triageMeta?.classification) &&
-        typeof parentPlan === "string" &&
-        parentPlan.trim().length > 0
-    );
 }
 
 interface RunMechanicalValidationOptions {

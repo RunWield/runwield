@@ -1,4 +1,11 @@
-import { validationCheckpointCanResume, validationPhaseForStatus } from "@runwield/workflow/state";
+import {
+    validationCheckpointCanResume,
+    validationPhaseForStatus,
+    makeValidationCheckpoint,
+    readValidationReviewState,
+    claimReviewFixes,
+    renderOpenItems,
+} from "@runwield/workflow/state";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
 import { planControllerRoot } from "../../plan-store/index.ts";
@@ -25,13 +32,11 @@ import {
     type ValidationCheckpoint,
     type ValidationHostReportReceipt,
 } from "@runwield/plans/controller-state";
-import { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";
 import { retryValidationLater } from "./validation-recovery.ts";
 import { logValidationFailure, ValidationStateError } from "./validation-state-errors.ts";
 import { validationUserMessage } from "@runwield/workflow/decisions";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
-import { claimReviewFixes, renderOpenItems } from "./review-ledger.ts";
 import { PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import {

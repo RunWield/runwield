@@ -255,9 +255,11 @@ writes get bounded reload/retry; other exceptions produce a pause, not an inferr
 
 Sources: [supervisor](../src/shared/workflow/validation-supervisor.ts),
 [engine](../src/shared/workflow/validation-engine.ts),
-[checkpoint format](../src/shared/workflow/validation-checkpoint.ts),
+[checkpoint construction and review-state recovery](../packages/workflow/validation-checkpoint.ts),
+[checkpoint format](../packages/plans/document-format/validation-checkpoint.ts),
 [context resolution](../src/shared/workflow/validation-context.ts),
-[execution identity validation](../src/shared/workflow/execution-context.ts).
+[execution identity validation](../src/shared/workflow/execution-context.ts),
+[validation scope and candidate identity](../packages/workflow/validation-scope.ts).
 
 ## V1 — Mechanical validation and CI repair
 
@@ -357,7 +359,7 @@ alone emits that event, and the Claude trust path can bypass it. See audit A5.
 
 Sources: [semantic phase and round runner](../src/shared/workflow/validation-semantic.ts),
 [review_complete](../src/tools/review-complete.ts), [diff tool](../src/shared/workflow/review-diff-tool.ts),
-[Review Issue ledger](../src/shared/workflow/review-ledger.ts),
+[review outcome](../packages/workflow/review-outcome.ts), [Review Issue ledger](../packages/workflow/review-ledger.ts),
 [managed repair continuation](../packages/session-runtime/runtime/workflows.ts),
 [repair receipt](../src/shared/workflow/validation-supervisor.ts).
 

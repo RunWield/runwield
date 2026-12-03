@@ -143,8 +143,7 @@ test("a Core round-limit pause keeps findings and resumes the same user decision
     const fixture = await attachedValidationFixture();
     try {
         const { seedPlanState } = await import("../testing/plan-state-fixture.ts");
-        const { makeValidationCheckpoint } = await import("../workflow/validation-checkpoint.ts");
-        const { createLedger, applyRoundFindings } = await import("../workflow/review-ledger.ts");
+        const { makeValidationCheckpoint, createLedger, applyRoundFindings } = await import("@runwield/workflow/state");
         const { SEMANTIC_REVIEW_CYCLES } = await import("../workflow/validation-types.ts");
         const { captureWorktreeTree } = await import("@runwield/project-runtime/git-snapshot");
         const plan = await fixture.plan();

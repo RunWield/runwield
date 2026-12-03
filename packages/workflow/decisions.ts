@@ -252,3 +252,12 @@ export {
     type ValidationOperationalFailure,
     type ValidationOperation,
 } from "./validation-operational-errors.ts";
+
+export { normalizeReviewOutcome, reviewCompletionMetricDetails } from "./review-outcome.ts";
+export {
+    candidateIdentity,
+    hasImplementationDiff,
+    requiresImplementationDiff,
+    shouldContinueParentEpicAfterValidation,
+    shouldRunWorkflowValidation,
+} from "./validation-scope.ts";

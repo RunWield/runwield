@@ -9,10 +9,9 @@ import { join } from "node:path";
 import { getExactProjectCustomSetting } from "../settings.ts";
 import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
-import { candidateIdentity } from "./validation-scope.ts";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
+import { candidateIdentity } from "@runwield/workflow/decisions";
+import { makeValidationCheckpoint, applyRoundFindings, createLedger } from "@runwield/workflow/state";
 import { CI_REPAIR_CYCLES, SEMANTIC_REVIEW_CYCLES } from "./validation-types.ts";
-import { applyRoundFindings, createLedger } from "./review-ledger.ts";
 import { complete, coverage, type HostFixture, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 import { sessionScript } from "../../testing/validation-session-script.ts";
 
