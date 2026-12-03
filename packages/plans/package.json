@@ -34,6 +34,7 @@
         "./managed-plan-scope": "./managed-plan-scope.ts",
         "./managed-retained-execution": "./managed-retained-execution.ts",
         "./project-plan-files": "./project-plan-files.ts",
+        "./local-plan-owner": "./local-plan-owner.ts",
         "./project-plan-authoring": "./project-plan-authoring.ts",
         "./project-plan-documents": "./project-plan-documents.ts",
         "./project-store-binding": "./project-store-binding.ts",

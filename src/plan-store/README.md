@@ -85,8 +85,8 @@ security token: the owner rechecks Project, personal owner, repository, Plan and
 admission rejects a stale revision. `capturePlanReadContext` refreshes the same admitted identity for a long-lived read
 surface, so a browser reload can see a newer title while an old approval is refused.
 
-`withLocalPlanWorkflow`, `withLocalProjectAction`, `readLocalHomeStore` and `withPlanReadScope` coordinate an operation
-without exposing storage objects or mutable metadata. The caller's callback may use public commands or genuine external
+`withLocalPlanWorkflow`, `readLocalHomeStore`, `withPlanReadScope`, and Plans’ `withLocalProjectAction` coordinate
+an operation without exposing storage objects or mutable metadata. The caller's callback may use public commands or genuine external
 effects. These scopes neither authorize arbitrary state patches nor replace the preconditions of named commands.
 
 Project Runtime migrations and retained Plan transfers share `recoverLegacyPlanControllers`.

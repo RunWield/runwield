@@ -1,3 +1,4 @@
+import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
@@ -19,7 +20,6 @@ import {
 } from "@runwield/plans/format";
 import { loadPlan, resolveChildPlanNames, type PlanWriteOptions } from "../plan-store.ts";
 import { authoredPackageDefinition } from "@runwield/plans/project-plan-authoring";
-import { withLocalProjectAction } from "./access.ts";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 import {
     packageWorkflowRevision,

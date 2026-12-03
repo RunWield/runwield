@@ -1,3 +1,4 @@
+import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type {
     ArchivedPlanDocument,
     ArchivedPlanEntry,
@@ -249,18 +250,12 @@ import {
     stripSequencePrefix,
 } from "@runwield/plans/store-format";
 
+import { saveLocalPlan, saveLocalPulledPlan } from "@runwield/plans/project-plan-authoring";
 import { requiresPlanWorkflow } from "./plan-store/index.ts";
 
 import { atomicWriteTextFile, atomicWriteTextFileIfAbsent, syncDirectory } from "./shared/atomic-text-file.ts";
 
-import {
-    readLocalHomeStore,
-    missingHomePlan,
-    saveLocalHomePlan,
-    withLocalPlanWorkflow,
-    inspectLocalHomeStore,
-    withLocalProjectAction,
-} from "./plan-store/access.ts";
+import { readLocalHomeStore, missingHomePlan, withLocalPlanWorkflow } from "./plan-store/access.ts";
 
 import {
     commitPulledPlanPackage,
@@ -1330,12 +1325,7 @@ export async function savePlan(
     fmOverrides: PlanFrontMatterInput = {},
     options: PlanWriteOptions = {},
 ): Promise<string> {
-    const localPath = await saveLocalHomePlan(cwd, {
-        name: planName,
-        markdown: content,
-        overrides: fmOverrides,
-        options,
-    });
+    const localPath = await saveLocalPlan(cwd, planName, content, fmOverrides, options);
     if (localPath !== null) return localPath;
     assertNotReservedEpicArtifactPlanName(planName);
     await prepareWorktreeRegistry(cwd);
@@ -1448,14 +1438,7 @@ export async function saveNewPulledCollaborationPlan(
     planName: string,
     options: Pick<CreatePulledCollaborationPlanOptions, "body" | "attrs">,
 ): Promise<CreatePulledCollaborationPlanResult> {
-    const planId = normalizePlanId(options.attrs.planId);
-    if (!planId) throw new Error("Pulled collaboration Plan requires a planId");
-    let path = await saveLocalHomePlan(cwd, {
-        name: planName,
-        markdown: options.body,
-        overrides: options.attrs,
-        options: { authoredPlanId: planId, pulledCollaboration: normalizeCollaborationFrontMatter(options.attrs) },
-    });
+    let path = await saveLocalPulledPlan(cwd, planName, options.body, options.attrs);
     if (path === null) {
         path = await savePlan(cwd, planName, options.body, options.attrs, {
             collaborationLockBypass: COLLABORATION_LOCK_BYPASS.pull,

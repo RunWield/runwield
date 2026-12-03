@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { equal } from "node:assert/strict";
+import { deepEqual, equal } from "node:assert/strict";
 import {
     inspectPlanStoreImports,
     inspectPlanFormatGraph,
@@ -111,7 +111,14 @@ test("managed Plan authoring and retry helpers are available only to named adapt
     const client = "@runwield/plans/managed-plan-client";
     const adapter = "src/plan-store/project-plans.ts";
     const create = `import { createManagedPlanDocument } from "${authoring}";`;
-    equal(inspectPlanStoreImports(adapter, create).length, 0);
+    equal(
+        inspectPlanStoreImports(
+            "packages/plans/project-plan-authoring.ts",
+            'import { createManagedPlanDocument } from "./managed-plan-authoring.ts";',
+        ).length,
+        0,
+    );
+    equal(inspectPlanStoreImports(adapter, create).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/access.ts", create).length, 1);
     equal(
         inspectPlanStoreImports(
@@ -141,7 +148,6 @@ test("project Work Record and publication operations are restricted to their nam
     const collections = "@runwield/plans/project-store-collections";
     const copies = "@runwield/plans/managed-publication";
     for (const [adapter, entry, member] of [
-        [store, collections, "bindProjectPlanStoreCollections"],
         [reads, collections, "retainedCheckoutWorkRecords"],
         [recording, managed, "listManagedWorkRecords"],
         [recording, managed, "searchManagedWorkRecords"],
@@ -161,11 +167,17 @@ test("project Work Record and publication operations are restricted to their nam
             named,
         );
     }
-    equal(inspectPlanStoreImports(store, `import { retainedCheckoutWorkRecords } from "${collections}";`).length, 1);
+    const collectionBinder = `import { bindProjectPlanStoreCollections } from "${collections}";`;
     equal(
-        inspectPlanStoreImports(reads, `import { bindProjectPlanStoreCollections } from "${collections}";`).length,
-        1,
+        inspectPlanStoreImports(
+            "packages/plans/project-plan-authoring.ts",
+            collectionBinder.replace(collections, "./project-store-collections.ts"),
+        ).length,
+        0,
     );
+    equal(inspectPlanStoreImports(store, collectionBinder).length, 1);
+    equal(inspectPlanStoreImports(reads, collectionBinder).length, 1);
+    equal(inspectPlanStoreImports(store, `import { retainedCheckoutWorkRecords } from "${collections}";`).length, 1);
     const create = `import { createManagedProjectWorkRecord } from "${managed}";`;
     equal(inspectPlanStoreImports("packages/plans/project-store-collections.ts", create).length, 0);
     equal(inspectPlanStoreImports(recording, create).length, 1);
@@ -267,19 +279,63 @@ test("only the designated Plan document adapters can import the canonical docume
     equal(inspectPlanStoreImports("src/plan-store/index.ts", driver.replace("import", "export")).length, 1);
 });
 
-test("SSH authoring is limited to its host and local adapters import only their named helpers", () => {
+test("Plan authoring adapters import only their named operations", async () => {
     const entry = "@runwield/plans/project-plan-authoring";
-    const host = 'import { projectPlanAuthoring as authoring } from "' + entry + '";';
+    const driver = `import { projectPlanAuthoring as authoring } from "${entry}";`;
+    const legacy = `import { saveLocalPlan, saveLocalPulledPlan } from "${entry}";`;
+    const checkout = `import { authorCheckoutPlan } from "${entry}";`;
+    const unbound = `import { saveCanonicalPlan, canonicalPlanAuthoring } from "${entry}";`;
+    const binder = `import { bindProjectPlanStoreOperations as bind } from "${entry}";`;
     const hostFile = "src/plan-store/project-service.ts";
-    const localFile = "src/plan-store/access.ts";
-    equal(inspectPlanStoreImports(hostFile, host).length, 0);
-    equal(inspectPlanStoreImports(localFile, host).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/documents.ts", host).length, 1);
-    const local = 'import { saveCanonicalPlan, type CanonicalPlanWrite } from "' + entry + '";';
-    equal(inspectPlanStoreImports(localFile, local).length, 0);
-    equal(inspectPlanStoreImports(hostFile, local).length, 1);
-    equal(inspectPlanStoreImports(hostFile, 'await import("' + entry + '");').length, 1);
+    const storeFile = "src/plan-store/project-plans.ts";
+    equal(inspectPlanStoreImports(hostFile, driver).length, 0);
+    equal(inspectPlanStoreImports(hostFile, binder).length, 1);
+    equal(inspectPlanStoreImports(storeFile, binder).length, 0);
+    equal(
+        inspectPlanStoreImports(storeFile, binder.replace(entry, "../../packages/plans/project-plan-authoring.ts"))
+            .length,
+        1,
+    );
+    equal(inspectPlanStoreImports(storeFile, driver).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store.ts", legacy).length, 0);
+    equal(inspectPlanStoreImports("src/tools/plan-written.test.ts", checkout).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/access.ts", driver).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/project-service.ts", legacy).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store.ts", unbound).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/project-service.ts", `await import("${entry}");`).length, 1);
     equal(inspectPlanStoreImports("packages/plans/index.ts", 'export * from "./project-plan-authoring.ts";').length, 1);
+    const { projectPlanAuthoring: ssh, ...exports } = await import("@runwield/plans/project-plan-authoring");
+    deepEqual(Object.keys(ssh), ["forOwner"]);
+    deepEqual(Object.keys(exports).sort(), [
+        "authorCheckoutPlan",
+        "authoredPackageDefinition",
+        "bindProjectPlanStoreOperations",
+        "saveLocalPlan",
+        "saveLocalPulledPlan",
+    ]);
+});
+
+test("local Plan owner operations are limited to their named adapters", () => {
+    const entry = "@runwield/plans/local-plan-owner";
+    const inspection = `import { inspectLocalHomeStore as inspect } from "${entry}";`;
+    const mutation = `import { withLocalProjectAction as act } from "${entry}";`;
+    const queries = "src/plan-store/queries.ts";
+    const store = "src/plan-store/project-plans.ts";
+    for (const file of ["src/plan-store/access.ts", queries, "packages/plans/project-plan-authoring.ts"])
+        equal(inspectPlanStoreImports(file, inspection).length, 0, file);
+    equal(inspectPlanStoreImports(store, mutation).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/archiving.ts", mutation).length, 0);
+    equal(inspectPlanStoreImports("src/shared/work-records/store.ts", mutation).length, 0);
+    equal(inspectPlanStoreImports(queries, mutation).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/access.ts", mutation).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/index.ts", mutation.replace("import", "export")).length, 1);
+    equal(
+        inspectPlanStoreImports(queries, inspection.replace(entry, "../../packages/plans/local-plan-owner.ts")).length,
+        1,
+    );
+    equal(inspectPlanStoreImports("src/tools/plan-written.ts", inspection).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/access.ts", `await import("${entry}");`).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/index.ts", 'export * from "./local-plan-owner.ts";').length, 1);
 });
 
 test("the retained execution reader stays private to the Plan owner and independent of the application", () => {

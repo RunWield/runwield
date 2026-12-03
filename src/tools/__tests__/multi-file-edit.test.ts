@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import type { MultiFileEditParams } from "@runwield/tools";
 import { validateToolArguments, type JsonObject } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../testing/assertions.ts";
@@ -120,15 +121,14 @@ test("multi_file_edit applies legacy edits and rejects incomplete edits without 
     }
 });
 
-import { authorLocalPlan } from "../../plan-store/index.ts";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 import { packageFixture } from "../../shared/testing/plan-package-fixture.ts";
 
 test("multi_file_edit uses canonical Plan operations and rolls back an earlier edit after a later mismatch", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, { planName: "first", contextMarkdown: "# First\n\noriginal\n" });
-        await authorLocalPlan(fixture.root, { planName: "second", contextMarkdown: "# Second\n\noriginal\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "first", contextMarkdown: "# First\n\noriginal\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "second", contextMarkdown: "# Second\n\noriginal\n" });
         const { recordPlanEvent } = await import("../../shared/testing/plan-state-fixture.ts");
         await recordPlanEvent({
             cwd: fixture.root,

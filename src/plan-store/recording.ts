@@ -1,3 +1,4 @@
+import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type { PlanRecordingContext } from "@runwield/plans/work-records";
 import { listManagedWorkRecords, searchManagedWorkRecords } from "@runwield/plans/managed-work-records";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
@@ -94,7 +95,6 @@ export async function recordPlanWorkRecord(
 ): Promise<void> {
     const { recordRetainedRecordingBacklink } = await import("./retained-recording.ts");
     if (await recordRetainedRecordingBacklink(source, workRecord)) return;
-    const { withLocalProjectAction } = await import("./access.ts");
     const { withPlanLock, loadPlan, loadArchivedPlan, updateArchivedPlanFrontMatter } =
         await import("../plan-store.ts");
     const { runPlanFrontMatterTransition } = await import("./transitions.ts");

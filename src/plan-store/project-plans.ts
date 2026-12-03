@@ -14,10 +14,8 @@ import type {
     ProjectPlanStore,
     ProjectPlanStoreOptions,
     PlanAuthoringInput,
-    ReviseProjectPlan,
 } from "@runwield/plans/store";
 import type { ProjectId } from "@runwield/projects";
-import { bindProjectPlanStoreCollections } from "@runwield/plans/project-store-collections";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import {
     projectPlanCatalogFields,
@@ -26,8 +24,9 @@ import {
 } from "@runwield/plans/project-plan-files";
 import { editBoundLocalPlanBody } from "../plan-store.ts";
 export { editBoundLocalPlanBody } from "../plan-store.ts";
-import { createSavedPlan, reviseSavedPlan, withLocalProjectAction, withLocalPlanWorkflow } from "./access.ts";
-import { canonicalizeStoredPlanName, hashPlanBody, planArtifactReference } from "@runwield/plans/format";
+import { withLocalPlanWorkflow } from "./access.ts";
+import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
+import { hashPlanBody, planArtifactReference } from "@runwield/plans/format";
 import {
     listLocalPlanHistory,
     readLocalPlanMilestone,
@@ -39,7 +38,7 @@ import {
     managedPlanStoreActive,
     managedRetainedExecutionActive,
 } from "@runwield/plans/managed-project-connection";
-import { createManagedPlanDocument, reviseManagedPlanDocument } from "@runwield/plans/managed-plan-authoring";
+import { bindProjectPlanStoreOperations } from "@runwield/plans/project-plan-authoring";
 import { readManagedActivePlanDocument } from "@runwield/plans/managed-plan-client";
 import {
     readManagedPlanHistory,
@@ -110,43 +109,9 @@ interface CoreProjectPlanStore extends ProjectPlanStore {
     withWorkflow<Result>(planId: PlanId, name: string, run: (cwd: string) => Promise<Result>): Promise<Result>;
 }
 
-/** Resolve an agent-facing name within the admitted Project's active catalog. */
-async function resolveProjectPlan(
-    store: ProjectPlanStore,
-    reference: string,
-    expectedPlanId?: string,
-): Promise<ProjectPlanDocument | undefined> {
-    const { name } = canonicalizeStoredPlanName(reference);
-    if (expectedPlanId !== undefined) {
-        const plan = await store.read(requirePlanId(expectedPlanId));
-        if (plan.name !== name) throw new Error("The bound Plan identity changed.");
-        return plan;
-    }
-    const catalog = await store.list();
-    const entry = catalog.resources.find((plan) => plan.name === name);
-    if (!entry?.planId) return undefined;
-    return { ...entry, planId: entry.planId };
-}
-
-/** Select the observed identity before passing authoring to the owner's guarded write. */
-async function authorProjectPlan(
-    store: ProjectPlanStore,
-    input: PlanAuthoringInput,
-    expectedPlanId?: string,
-): Promise<ProjectPlanDocument> {
-    const { planName: reference, expectedRevision, ...draft } = input;
-    if (expectedRevision === undefined && expectedPlanId === undefined) {
-        return await store.create({ ...draft, planName: canonicalizeStoredPlanName(reference).name });
-    }
-    const current = await resolveProjectPlan(store, reference, expectedPlanId);
-    if (!current) throw new StalePlanWriteError(expectedRevision || "required", "missing");
-    if (!expectedRevision) throw new StalePlanWriteError("required", current.revision);
-    return await store.revise(current.planId, { ...draft, expectedRevision });
-}
-
 /** Open without admitting a fresh Project or exposing an owner locator. */
 export function openProjectPlanStore(projectId: ProjectId, options: ProjectPlanStoreOptions = {}): ProjectPlanStore {
-    return projectPlanStore(bindProjectPlanStoreCollections(projectId, options));
+    return projectPlanStore(bindProjectPlanStoreOperations(projectId, options));
 }
 
 function projectPlanStore({
@@ -154,7 +119,9 @@ function projectPlanStore({
     run,
     workRecords,
     publicationCopies,
-}: ReturnType<typeof bindProjectPlanStoreCollections>): ProjectPlanStore {
+    create,
+    revise,
+}: ReturnType<typeof bindProjectPlanStoreOperations>): ProjectPlanStore {
     return {
         projectId,
         artifacts: projectPlanArtifacts(run),
@@ -187,20 +154,8 @@ function projectPlanStore({
         list: () => run(readProjectPlanDisplayCatalog, "read"),
         read: (planId) => run((cwd) => readActiveProjectPlan(cwd, requirePlanId(planId)), "read"),
         readArchived: (planId) => run((cwd) => readArchivedProjectPlan(cwd, requirePlanId(planId)), "read"),
-        create: (input) =>
-            run(async (cwd) => {
-                if (managedPlanStoreActive()) return await createManagedPlanDocument(cwd, input);
-                return await createSavedPlan(cwd, input);
-            }),
-        revise: (id, input: ReviseProjectPlan) =>
-            run(async (cwd) => {
-                const planId = requirePlanId(id);
-                requireRevision(input.expectedRevision);
-                if (managedPlanStoreActive()) return await reviseManagedPlanDocument(cwd, planId, input);
-                const current = await readActiveProjectPlan(cwd, planId);
-                checkRevision(input.expectedRevision, current.revision);
-                return await reviseSavedPlan(cwd, planId, { ...input, planName: current.name });
-            }),
+        create,
+        revise,
         editBody: (id, { body, expectedRevision }) =>
             run(async (cwd) => {
                 const planId = requirePlanId(id);
@@ -223,8 +178,8 @@ function projectPlanStore({
 export function openPlanStoreForCheckout(cwd: string): CoreProjectPlanStore | undefined {
     const identity = checkoutPlanIdentity(cwd);
     if (!identity) return undefined;
-    const binding = bindProjectPlanStoreCollections(identity.projectId, { admitted: identity });
-    const { run } = binding;
+    const binding = bindProjectPlanStoreOperations(identity.projectId, { admitted: identity });
+    const { run, author, resolveAuthoredPlan } = binding;
     const store = projectPlanStore(binding);
     return {
         ...store,
@@ -247,8 +202,8 @@ export function openPlanStoreForCheckout(cwd: string): CoreProjectPlanStore | un
                         : resolveLocalHistoryPlan(cwd, reference),
                 "retained",
             ),
-        author: (input, id) => authorProjectPlan(store, input, id),
-        resolveAuthoredPlan: (reference, id) => resolveProjectPlan(store, reference, id),
+        author,
+        resolveAuthoredPlan,
         withWorkflow: (id, name, operation) =>
             run(async (cwd) => {
                 const planId = requirePlanId(id);

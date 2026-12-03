@@ -1,7 +1,8 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection, type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { selectManagedPlan } from "./managed.ts";
-import { selectLocalPlanWorkflow, inspectLocalHomeStore, withLocalPlanWorkflow } from "./access.ts";
+import { selectLocalPlanWorkflow, withLocalPlanWorkflow } from "./access.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { healSettledTransitionRecords } from "../shared/workflow/transition-recovery.ts";
 import {

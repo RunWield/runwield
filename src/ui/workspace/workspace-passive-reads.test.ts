@@ -1,7 +1,8 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { recordAttrs, recordBody } from "../../shared/work-records/test-fixtures/package-records.ts";
 import { projects } from "@runwield/projects";
 import { seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
-import { authorLocalPlan, importPlans, openProjectPlanStore } from "../../plan-store/index.ts";
+import { importPlans, openProjectPlanStore } from "../../plan-store/index.ts";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 import { withRetainedPlanReadFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -134,7 +135,7 @@ test("the owner Plan Board follows the registered Project ID across checkout mov
         deepStrictEqual(await tree(emptyStore), emptyBefore);
         deepStrictEqual(await snapshot(emptyRoot), emptyCheckoutBefore);
 
-        await authorLocalPlan(root, { planName: "proposal", contextMarkdown: "# Registered proposal\n" });
+        await authorCheckoutPlan(root, { planName: "proposal", contextMarkdown: "# Registered proposal\n" });
         const planId = (await loadPlan(root, "proposal"))?.attrs.planId;
         ok(planId);
         const route = `/api/owner/projects/${project.projectId}/plans`;

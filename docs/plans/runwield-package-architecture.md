@@ -344,7 +344,7 @@ Import the `ProjectPlanStore` contract, `StalePlanWriteError`, and the retained 
 | `editBody`             | Plan ID, new body, observed revision                                                       | Updated prose and revision.                                                                       |
 | `revise`               | Plan ID, observed revision, authored prose, validation instructions, and definition fields | An authored revision of the same Plan. The store checks identity, revision, and review locks.     |
 
-The Plans package binds each handle to its canonical local or configured SSH owner and rechecks Project and owner identity on each use. It also owns local Plan and Work Record scopes and access to admitted retained checkouts. The application assembles store operations and routes imported or retained execution through its workflow adapters. The Plans filesystem driver owns canonical reads and writes, catalog and Plan locks, revision checks, immutable workflow inputs and controller evidence, and recovery of package writes and operation receipts. For explicit import, the application observes and revalidates the checkout or SSH source while the Plans driver holds the existing locks and commits the resulting import evidence. [Store binding](../../packages/plans/project-store-binding.ts)
+The Plans package binds each handle to its canonical local or configured SSH owner and rechecks Project and owner identity on each use. The same binding serves Plan authoring, Work Records, and publication copies. Plans also owns local Plan and Work Record scopes and access to admitted retained checkouts. The application assembles store operations and routes imported or retained execution through its workflow adapters. The Plans filesystem driver owns canonical reads and writes, catalog and Plan locks, revision checks, immutable workflow inputs and controller evidence, and recovery of package writes and operation receipts. For explicit import, the application observes and revalidates the checkout or SSH source while the Plans driver holds the existing locks and commits the resulting import evidence. [Store binding](../../packages/plans/project-store-binding.ts)
 
 Desktop, TUI, ACP and worker callers read a Plan by its stable ID with `store.read(planId)`. For a Plan imported
 during an active local run, the private Plans reader verifies the original attempt, repository, branch and checkout
@@ -377,8 +377,12 @@ expected revision. The driver hashes the original command with its bound Project
 and its durable receipt under the existing locks. A retained `author-plan` request keeps both recorded IDs and
 its original payload. New authoring receipts retain the document the operation committed. A retry returns that document even after a
 later revision, rename or archive. Receipts written before document retention keep their original replay behavior.
-The public store and `plan_written` keep their create and revise methods. Local authoring and the legacy local
-save path use the same canonical write. [Authoring filesystem driver](../../packages/plans/project-plan-authoring.ts)
+The public store and `plan_written` keep their create and revise methods. Plans inspects the local owner and admits
+the checkout for authoring, including restoring a missing home registration from its recorded checkout. It resolves
+active Plans by stable ID before a revision and checks the expected revision again under the write locks. Typed
+authoring, legacy saves, and new shared Plan pulls use the same canonical write. A save through a retained checkout
+can still use its recorded legacy document. [Authoring filesystem driver](../../packages/plans/project-plan-authoring.ts)
+· [Local owner inspection](../../packages/plans/local-plan-owner.ts)
 
 Plans owns the canonical operation receipt files and validates the retained operation identity before completion.
 The Plans filesystem driver stores individual review outcomes and the evidence used to resume interrupted writes in a

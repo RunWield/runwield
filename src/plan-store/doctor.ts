@@ -1,3 +1,4 @@
+import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { DoctorIssue } from "@runwield/plans/maintenance";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
@@ -5,7 +6,7 @@ import { inspectWorktreeRegistryAtPath } from "@runwield/project-runtime/registr
 import { readControllerRecordAtPath, TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
 import { resolveExistingTargetSnapshot, prepareExistingTargetSnapshot } from "../shared/workflow/planning-target.ts";
 import { inspectManagedOwner, readManagedRetainedExecution } from "./managed.ts";
-import { readLocalHomeStore, withLocalProjectAction } from "./index.ts";
+import { readLocalHomeStore } from "./index.ts";
 import { listPlanPackages, recoverPlanPackages } from "@runwield/plans/package-storage";
 import { listArchivedPlans } from "./queries.ts";
 import { inspectControllerDocumentWorktrees } from "./controllers.ts";

@@ -1,9 +1,9 @@
+import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import {
     previewRecordRetention,
     pendingPruneRequest,
     confirmPruneRequest,
     readLocalHomeStore,
-    withLocalProjectAction,
     workRecordDisplayPath,
     workRecordsForCheckout,
 } from "../../plan-store/index.ts";

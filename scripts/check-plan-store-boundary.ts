@@ -82,6 +82,8 @@ const projectBindingImports: Readonly<Record<string, readonly string[]>> = {
     "src/cmd/load-plan/index.integration.test.ts": ["PlanAccessMismatchError"],
     "src/shared/attached/coordinator.ts": ["PlanAccessMismatchError"],
 };
+const projectPlanAuthoring = "packages/plans/project-plan-authoring.ts";
+const localPlanOwner = "packages/plans/local-plan-owner.ts";
 const managedPlanAuthoring = "packages/plans/managed-plan-authoring.ts";
 const managedPlanClient = "packages/plans/managed-plan-client.ts";
 const managedPlanCatalog = "packages/plans/managed-plan-catalog.ts";
@@ -93,8 +95,7 @@ const projectPlansAdapter = "src/plan-store/project-plans.ts";
 const planQueriesAdapter = "src/plan-store/queries.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
     [managedPlanAuthoring]: {
-        "src/plan-store/access.ts": ["authorManagedPlan"],
-        [projectPlansAdapter]: ["createManagedPlanDocument", "reviseManagedPlanDocument"],
+        [projectPlanAuthoring]: ["authorManagedPlan", "createManagedPlanDocument", "reviseManagedPlanDocument"],
     },
     [managedPlanClient]: {
         [managedPlanAuthoring]: [
@@ -119,6 +120,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "readManagedRetentionPreviewText",
         ],
         [projectPlansAdapter]: ["readManagedActivePlanDocument"],
+        [projectPlanAuthoring]: ["readManagedActivePlanDocument"],
         [planQueriesAdapter]: ["readManagedPlan", "readManagedPlanResource"],
         "src/plan-store/agent-files.ts": ["readManagedPlan"],
         "src/plan-store/artifacts.ts": ["readManagedActivePlanById"],
@@ -134,6 +136,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     },
     [managedPlanCatalog]: {
         [managedPlanAdapter]: ["listManagedPlans", "readManagedArchive"],
+        [projectPlanAuthoring]: ["readManagedResourceCatalog"],
         [planQueriesAdapter]: [
             "listManagedPlans",
             "readManagedResourceCatalog",
@@ -148,7 +151,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/recording.ts": ["listManagedWorkRecords", "searchManagedWorkRecords"],
     },
     [projectStoreCollections]: {
-        [projectPlansAdapter]: ["bindProjectPlanStoreCollections"],
+        [projectPlanAuthoring]: ["bindProjectPlanStoreCollections"],
         "src/plan-store/work-record-readers.ts": ["retainedCheckoutWorkRecords"],
     },
     [managedPublication]: {
@@ -193,7 +196,6 @@ const managedRetainedExecutionTypeConsumers = new Set([
     "src/shared/remote/project-store-launch.ts",
 ]);
 const collaborationLock = "packages/plans/collaboration-lock.ts";
-const projectPlanAuthoring = "packages/plans/project-plan-authoring.ts";
 const projectPlanDocuments = "packages/plans/project-plan-documents.ts";
 const packageStorage = "packages/plans/package-storage.ts";
 const receiptDrivers = new Set([
@@ -230,6 +232,7 @@ const privateMembers = new Set([
     "packages/plans/managed-store-host.ts",
     "packages/plans/managed-execution-adoption.ts",
     "packages/plans/project-plan-files.ts",
+    localPlanOwner,
     projectPlanAuthoring,
     projectPlanDocuments,
     "packages/plans/execution-recovery.ts",
@@ -293,9 +296,54 @@ const ownerTypeImports: Readonly<Record<string, NamedTypeImports>> = {
     },
 };
 const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
-    [projectStoreService]: ["projectPlanAuthoring"],
-    "src/plan-store/access.ts": ["canonicalPlanAuthoring", "saveCanonicalPlan", "CanonicalPlanWrite"],
+    [projectStoreService]: ["projectPlanAuthoring", "authorCheckoutPlan"],
+    [projectPlansAdapter]: ["bindProjectPlanStoreOperations"],
+    "src/plan-store.ts": ["saveLocalPlan", "saveLocalPulledPlan"],
     "src/plan-store/children.ts": ["authoredPackageDefinition"],
+    "src/shared/remote/composed-store-process.ts": ["authorCheckoutPlan"],
+    "src/shared/remote/managed-store-client.ts": ["authorCheckoutPlan"],
+    "src/cmd/load-plan/reopen-plan-review-live.test.ts": ["authorCheckoutPlan"],
+    "src/cmd/plans/archive.test.ts": ["authorCheckoutPlan"],
+    "src/cmd/plans/index.test.ts": ["authorCheckoutPlan"],
+    "src/plan-store/operations.test.ts": ["authorCheckoutPlan"],
+    "src/plan-store/remote-operations.test.ts": ["authorCheckoutPlan"],
+    "src/shared/local-home-store.integration.test.ts": ["authorCheckoutPlan"],
+    "src/shared/remote/project-store.integration.test.ts": ["authorCheckoutPlan"],
+    "src/shared/workflow/composed-store-recording.test.ts": ["authorCheckoutPlan"],
+    "src/shared/workflow/package-authoring.integration.test.ts": ["authorCheckoutPlan"],
+    "src/tools/__tests__/multi-file-edit.test.ts": ["authorCheckoutPlan"],
+    "src/tools/plan-written.test.ts": ["authorCheckoutPlan"],
+    "src/ui/workspace/server/workspace-search.test.ts": ["authorCheckoutPlan"],
+    "src/ui/workspace/workspace-passive-reads.test.ts": ["authorCheckoutPlan"],
+};
+const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
+    [projectPlanAuthoring]: ["inspectLocalHomeStore"],
+    [projectPlansAdapter]: ["withLocalProjectAction"],
+    "src/cmd/wr/index.test.ts": ["withLocalProjectAction"],
+    "src/cmd/wr/index.ts": ["withLocalProjectAction"],
+    "src/plan-store/access.ts": ["inspectLocalHomeStore"],
+    "src/plan-store/agent-files.ts": ["inspectLocalHomeStore"],
+    "src/plan-store/archiving.ts": ["withLocalProjectAction"],
+    "src/plan-store/artifacts.ts": ["inspectLocalHomeStore"],
+    "src/plan-store/children.ts": ["withLocalProjectAction"],
+    "src/plan-store/continuation.ts": ["inspectLocalHomeStore"],
+    "src/plan-store/decomposition.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
+    "src/plan-store/doctor.ts": ["withLocalProjectAction"],
+    "src/plan-store/imports.ts": ["inspectLocalHomeStore"],
+    "src/plan-store/location.ts": ["inspectLocalHomeStore"],
+    "src/plan-store/preparation.ts": ["inspectLocalHomeStore"],
+    "src/plan-store/project-service.ts": ["inspectLocalHomeStore"],
+    "src/plan-store/queries.ts": ["inspectLocalHomeStore"],
+    "src/plan-store/recording.ts": ["withLocalProjectAction"],
+    "src/plan-store/resolution.ts": ["inspectLocalHomeStore"],
+    "src/plan-store/transitions.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
+    "src/plan-store/workflows.ts": ["inspectLocalHomeStore"],
+    "src/plan-store.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
+    "src/shared/testing/plan-controller-fixture.ts": ["inspectLocalHomeStore"],
+    "src/shared/work-records/store.ts": ["withLocalProjectAction"],
+    "src/ui/tui/testing/published-plan-fixture.ts": ["inspectLocalHomeStore"],
+    "src/ui/tui/testing/scenario-runner.ts": ["inspectLocalHomeStore"],
+    "src/ui/workspace/package-review-links.test.ts": ["withLocalProjectAction"],
 };
 const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
     [projectStoreService]: ["projectPlanDocuments", "PlanDocumentView", "PreparedPlanDocumentEdit"],
@@ -884,12 +932,28 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             });
             return;
         }
-        if (target === projectPlanAuthoring && !isAllowedNamedImport(node, planAuthoringImports[file])) {
-            violations.push({
-                file,
-                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
-                message: "Only the SSH store and local Plan authoring adapters can import canonical Plan authoring.",
-            });
+        if (target === localPlanOwner) {
+            if (
+                (!file.startsWith("packages/plans/") && specifier !== "@runwield/plans/local-plan-owner") ||
+                !isAllowedNamedImport(node, localPlanOwnerImports[file])
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Local Plan owner operations are private to their named adapters.",
+                });
+            return;
+        }
+        if (target === projectPlanAuthoring) {
+            if (
+                (!file.startsWith("packages/plans/") && specifier !== "@runwield/plans/project-plan-authoring") ||
+                !isAllowedNamedImport(node, planAuthoringImports[file])
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Only the named Plan authoring adapters can import canonical Plan authoring.",
+                });
             return;
         }
         if (

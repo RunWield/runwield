@@ -1,3 +1,4 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { withPackageProject } from "@runwield/plans/project-workflow-scope";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { plans } from "@runwield/plans";
@@ -13,7 +14,6 @@ import { readManagedPlan } from "@runwield/plans/managed-plan-client";
 import { managedDocumentRoot, readManagedDocument, saveManagedDocument, saveManagedDocumentBatch } from "./managed.ts";
 import { mkdir, readFile, stat, realpath, lstat } from "node:fs/promises";
 import { dirname, basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { inspectLocalHomeStore } from "./access.ts";
 import { readPlanPackage } from "@runwield/plans/package-storage";
 import { projectPlanDocuments, type PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
 import { currentRetainedCheckoutSource } from "@runwield/plans/retained-checkout";

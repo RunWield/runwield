@@ -1,3 +1,4 @@
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { projects } from "@runwield/projects";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { recordPlanEvent, seedPlan } from "../shared/testing/plan-state-fixture.ts";
@@ -367,7 +368,7 @@ test("submitting plain Plan text assigns identity before review", async () => {
     });
 });
 
-import { authorLocalPlan, renamePlan } from "../plan-store/index.ts";
+import { renamePlan } from "../plan-store/index.ts";
 
 test("plan_written persists policy in the original checkout selected for an unfinished import", async () => {
     const root = await LINKED_REVIEW_GIT.checkout();
@@ -406,13 +407,13 @@ test("plan_written reopens the changed approved child during Sequence review", a
         const childName = "sequence/first";
         const siblingName = "sequence/second";
         const names = [parentName, childName, siblingName];
-        await authorLocalPlan(projectRoot, {
+        await authorCheckoutPlan(projectRoot, {
             planName: parentName,
             contextMarkdown: "# Sequence\n",
             definition: { classification: "PROJECT", type: "sequence" },
         });
         for (const [index, name] of [childName, siblingName].entries()) {
-            await authorLocalPlan(projectRoot, {
+            await authorCheckoutPlan(projectRoot, {
                 planName: name,
                 parentPlan: parentName,
                 contextMarkdown: `# Child ${index + 1}\n`,
@@ -453,7 +454,7 @@ test("plan_written reopens the changed approved child during Sequence review", a
 
 test("plan_written prose revision preserves PROJECT metadata without planType or triage defaults", async () => {
     await withRuntimeCommandFixture("prose-plan-review-", async ({ projectRoot }) => {
-        await authorLocalPlan(projectRoot, {
+        await authorCheckoutPlan(projectRoot, {
             planName: "epic",
             contextMarkdown: "# Epic\n",
             definition: {
@@ -502,13 +503,13 @@ test("plan_written prose revision preserves PROJECT metadata without planType or
 test("plan_written cannot revise a replacement for the Session's bound Plan", async () => {
     await withRuntimeCommandFixture("bound-plan-review-", async ({ projectRoot }) => {
         const draft = "# Original Plan\n";
-        await authorLocalPlan(projectRoot, { planName: "proposal", contextMarkdown: draft });
+        await authorCheckoutPlan(projectRoot, { planName: "proposal", contextMarkdown: draft });
         const original = (await loadPlan(projectRoot, "proposal"))!;
         const session = new HostedSession({ id: "bound-plan-review", cwd: projectRoot });
         try {
             session.setWorkflowExecutionContext({ planName: "proposal", triageMeta: original.attrs });
             await renamePlan(projectRoot, original.attrs.planId!, "renamed", original.revision);
-            await authorLocalPlan(projectRoot, { planName: "proposal", contextMarkdown: draft });
+            await authorCheckoutPlan(projectRoot, { planName: "proposal", contextMarkdown: draft });
             const replacement = (await loadPlan(projectRoot, "proposal"))!;
             assertEquals(replacement.revision, original.revision);
             await rejects(

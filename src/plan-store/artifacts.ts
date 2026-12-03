@@ -1,8 +1,9 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { join, dirname, relative } from "node:path";
-import { inspectLocalHomeStore, withLocalPlanWorkflow } from "./access.ts";
+import { withLocalPlanWorkflow } from "./access.ts";
 import { plans, type PlanId } from "@runwield/plans";
 import {
     EPIC_MANUAL_QA_FILE_NAME,

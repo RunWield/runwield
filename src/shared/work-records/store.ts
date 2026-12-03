@@ -1,3 +1,4 @@
+import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type { HostRecorderState } from "@runwield/plans/controller-state";
 import {
     workRecordFiles,
@@ -12,7 +13,6 @@ import {
     readOwnedWorkRecord as readWorkRecord,
     listOwnedWorkRecords as listWorkRecords,
     readLocalHomeStore,
-    withLocalProjectAction,
 } from "../../plan-store/index.ts";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
 
