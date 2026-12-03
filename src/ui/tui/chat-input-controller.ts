@@ -11,7 +11,7 @@ import { createGenerationGuard } from "./generation-guard.ts";
 import { type ChatView, createPastedImagePreview } from "./chat-view.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { UiAPI } from "./api.ts";
-import type { TutorialContext } from "../../shared/session/tutorial-context-session.ts";
+import type { TutorialContext } from "@runwield/session-runtime/events";
 import { AGENTS } from "../../shared/session/agent-registry.ts";
 import { ClaudeCliBackendError } from "../../shared/session/backends/claude-cli/failure.ts";
 import { resourceExhaustionMessage } from "../../shared/resource-exhaustion.ts";

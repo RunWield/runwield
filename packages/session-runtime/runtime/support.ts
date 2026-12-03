@@ -7,7 +7,7 @@ import { parseProviderModel } from "@runwield/pi-ai";
 import { getSettingsManager } from "../../../src/shared/settings.ts";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { preparePlanController } from "../../../src/plan-store/index.ts";
-import { readPersistedWorkflowContext } from "../../../src/shared/session/workflow-context-session.ts";
+import { readPersistedWorkflowContext } from "../workflow-context-session.ts";
 import { planDocumentsForCheckout } from "../../../src/plan-store/index.ts";
 import { prepareWorktreeRegistry } from "../../../src/plan-store/index.ts";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
@@ -41,10 +41,6 @@ export async function restorePublishedSessionProjectRoot(
     session.rebindProjectRoot(projectRoot);
 }
 
-/**
- * @param {import("../events.ts").ImageAttachment[]} images
- * @returns {import('../../../src/shared/session/named-invocation.ts').ImageReference[]}
- */
 export type RuntimeRootSessionManager = import("@earendil-works/pi-coding-agent").SessionManager & {
     dispose?(): void;
 };
@@ -109,7 +105,9 @@ export function getRuntimeRootAgentSession(session: import("../host.ts").HostedS
     return isRuntimeAgentSession(root) ? root : null;
 }
 
-export function imageReferencesForNamedInvocation(images: import("../events.ts").ImageAttachment[]) {
+export function imageReferencesForNamedInvocation(
+    images: import("../events.ts").ImageAttachment[],
+): import("../events.ts").RuntimeMessageImage[] {
     return images.map((image) => ({
         ...(image.ref ? { ref: image.ref } : {}),
         ...(image.path ? { path: image.path } : {}),
@@ -378,5 +376,5 @@ export function workflowProgressFactsFromActiveMeta(
 export interface ManagedOperationContext {
     runtime: import("./managed-operations.ts").RuntimeManagedOperations;
     sessionId: string;
-    capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability;
+    capability: import("../managed-operation.ts").ManagedOperationCapability;
 }

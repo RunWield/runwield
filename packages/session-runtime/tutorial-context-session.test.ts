@@ -1,7 +1,7 @@
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals } from "../../src/testing/assertions.ts";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { getCwd } from "../../constants.ts";
+import { getCwd } from "../../src/constants.ts";
 import {
     applyTutorialContextUpdate,
     normalizeTutorialContext,

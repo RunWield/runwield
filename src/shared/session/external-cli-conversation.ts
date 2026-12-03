@@ -1,3 +1,4 @@
+import { readNamedInvocationText } from "@runwield/session-runtime/transcript";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { getRootSessionBranchEntries } from "./root-session.ts";
 
@@ -42,8 +43,6 @@ interface TranscriptMessage {
 
 interface TranscriptEntry {
     type?: string;
-    customType?: string;
-    data?: { version?: number; compactInvocation?: string; expandedRequest?: string };
     message?: TranscriptMessage;
 }
 
@@ -57,10 +56,10 @@ export function readExternalCliConversation(sessionManager: SessionManager): Ext
     let skipNextCompactInvocation = "";
     for (const entry of getRootSessionBranchEntries(sessionManager)) {
         const transcriptEntry = entry as TranscriptEntry;
-        const expanded = readNamedInvocationExpandedText(transcriptEntry);
-        if (expanded) {
-            messages.push({ role: "user", text: expanded });
-            skipNextCompactInvocation = transcriptEntry.data?.compactInvocation || "";
+        const invocation = readNamedInvocationText(entry);
+        if (invocation?.expandedRequest) {
+            messages.push({ role: "user", text: invocation.expandedRequest });
+            skipNextCompactInvocation = invocation.compactInvocation;
             continue;
         }
         for (const message of normalizeTranscriptEntry(transcriptEntry)) {
@@ -77,12 +76,6 @@ export function readExternalCliConversation(sessionManager: SessionManager): Ext
 
 export function serializeExternalCliConversation(messages: ExternalCliConversationMessage[]): string {
     return messages.map((message) => `${message.role.toUpperCase()}: ${message.text}`).join("\n\n");
-}
-
-function readNamedInvocationExpandedText(entry: TranscriptEntry): string {
-    if (entry.type !== "custom" || entry.customType !== "runwield.named_invocation") return "";
-    if (entry.data?.version !== 1 || typeof entry.data.expandedRequest !== "string") return "";
-    return entry.data.expandedRequest;
 }
 
 function normalizeTranscriptEntry(entry: TranscriptEntry): ExternalCliConversationMessage[] {

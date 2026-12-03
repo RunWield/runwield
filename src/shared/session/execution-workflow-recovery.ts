@@ -7,8 +7,11 @@ import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { isAcceptedRootTaskCompletionEntry } from "@runwield/workflow/completion-outbox";
 import { readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import { readPersistedActiveAgentName } from "./active-agent-session.ts";
-import { readPersistedWorkflowContext } from "./workflow-context-session.ts";
-import { readPlanAssociations } from "./plan-association.ts";
+import {
+    findExecutionPlanAssociationIndex,
+    readPersistedWorkflowContext,
+    readPlanAssociations,
+} from "@runwield/session-runtime/transcript";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { resolveActiveWorkflowRuntimeAgent, resolvePlanExecutionRuntimeAgent } from "../workflow/execution-agent.ts";
@@ -23,7 +26,7 @@ import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
 interface LifecycleEntry {
     type: string;
     customType?: string;
-    data?: { state?: string; reason?: string; decision?: string; planId?: string; purpose?: string };
+    data?: { state?: string; reason?: string; decision?: string };
 }
 
 /** Restore only while the caller holds the managed Session writer lock. */
@@ -76,13 +79,7 @@ export async function restoreExecutionWorkflow(
     // A new typed execution association starts a new attempt. Older terminal
     // events do not release that attempt; later events must never be inferred away.
     const lifecycleEntries = entries as LifecycleEntry[];
-    const associationIndex = lifecycleEntries.findLastIndex(
-        (entry) =>
-            entry.type === "custom" &&
-            entry.customType === "runwield.plan_association" &&
-            entry.data?.planId === association.planId &&
-            entry.data.purpose === "execution",
-    );
+    const associationIndex = findExecutionPlanAssociationIndex(entries, association.planId);
     for (const entry of lifecycleEntries.slice(associationIndex + 1)) {
         if (entry.type !== "custom") continue;
         if (isAcceptedRootTaskCompletionEntry(entry)) return;

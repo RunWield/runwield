@@ -1,7 +1,7 @@
+import type { ManifestPlanAssociation } from "@runwield/session-runtime/transcript";
 /** Adapter-neutral, lossless export of one committed Session. */
 import type {
     SessionArtifactReference,
-    ManifestPlanAssociation,
     FileSessionManifest,
 } from "./file-session-store-types.ts";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";

@@ -1,3 +1,14 @@
+import type { AgentSession, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type {
+    LastPlanReviewReference,
+    PlanReviewImages,
+    RegisterSessionArtifactOptions,
+    SessionArtifactReference,
+} from "../../src/shared/session/file-session-store-types.ts";
+import type { ImageAttachment } from "./events.ts";
+import type { ManifestPlanAssociation, PlanAssociation } from "./plan-association.ts";
+import type { TutorialContext } from "./tutorial-context-session.ts";
+
 type ManagedTurnStarted = (context: { turnId: string }) => void | (() => void);
 
 export type ManagedOperationName =
@@ -19,12 +30,12 @@ export type ManagedOperationDescriptor = {
         expectedGeneration?: number | null;
         initialRequest?: string;
         generatedTaskId?: string;
-        initialImages?: import("@runwield/session-runtime/events").ImageAttachment[];
-        initialTutorialContext?: import("./tutorial-context-session.ts").TutorialContext;
+        initialImages?: ImageAttachment[];
+        initialTutorialContext?: TutorialContext;
         turnId?: string;
         agentName?: string;
         toolNames?: string[];
-        customTools?: import("@earendil-works/pi-coding-agent").ToolDefinition[];
+        customTools?: ToolDefinition[];
         includeEditFallback?: boolean;
         onTurnStarted?: ManagedTurnStarted;
         emitBusyEvents?: boolean;
@@ -36,8 +47,8 @@ export type ManagedOperationDescriptor = {
 
 export type ManagedOperationInternalFacade = {
     readonly capability: ManagedOperationCapability;
-    getRootSessionManager(): import("@earendil-works/pi-coding-agent").SessionManager | null;
-    getRootAgentSession(): import("@earendil-works/pi-coding-agent").AgentSession | null;
+    getRootSessionManager(): SessionManager | null;
+    getRootAgentSession(): AgentSession | null;
 };
 
 export type ManagedOperationResult<T> =
@@ -56,12 +67,10 @@ export type ManagedOperationCapability = {
     readonly operationId: string;
     readonly settled: boolean;
     readonly signal?: AbortSignal;
-    registerArtifact(
-        options: import("./file-session-store-types.ts").RegisterSessionArtifactOptions,
-    ): import("./file-session-store-types.ts").SessionArtifactReference;
+    registerArtifact(options: RegisterSessionArtifactOptions): SessionArtifactReference;
     recordLastPlanReview?(
         review: Pick<
-            import("./file-session-store-types.ts").LastPlanReviewReference,
+            LastPlanReviewReference,
             | "planId"
             | "planName"
             | "planningAgentName"
@@ -70,14 +79,10 @@ export type ManagedOperationCapability = {
             | "workspaceSubmission"
             | "approvalImages"
         >,
-    ): import("./file-session-store-types.ts").LastPlanReviewReference;
-    getLastPlanReview?(): import("./file-session-store-types.ts").LastPlanReviewReference | null;
-    readPlanReviewImages?(
-        source: import("./file-session-store-types.ts").PlanReviewImages,
-    ): Promise<import("@runwield/session-runtime/events").ImageAttachment[]>;
-    stagePlanAssociation?(
-        entry: import("./file-session-store-types.ts").PlanAssociation,
-    ): import("./file-session-store-types.ts").ManifestPlanAssociation;
+    ): LastPlanReviewReference;
+    getLastPlanReview?(): LastPlanReviewReference | null;
+    readPlanReviewImages?(source: PlanReviewImages): Promise<ImageAttachment[]>;
+    stagePlanAssociation?(entry: PlanAssociation): ManifestPlanAssociation;
     getCurrentSegmentKind?(): string;
     cancel?(): void;
     assertLive(): void;

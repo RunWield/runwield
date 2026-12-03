@@ -12,7 +12,6 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
-import { PLAN_ASSOCIATION_CUSTOM_TYPE } from "../session/plan-association.ts";
 import { getRunWieldSessionsBaseDir } from "../session/root-session.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 
@@ -69,7 +68,7 @@ test("outcomes use only the committed Plan association in their observation time
                     transcriptPath,
                     JSON.stringify({
                         type: "custom",
-                        customType: PLAN_ASSOCIATION_CUSTOM_TYPE,
+                        customType: "runwield.plan_association",
                         id: `association-${planName}`,
                         timestamp: data.recordedAt,
                         data,

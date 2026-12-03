@@ -1,21 +1,30 @@
-import type { WorkflowContext, RuntimeValidationProgress } from "@runwield/session-runtime/events";
+import type { WorkflowContext, RuntimeValidationProgress } from "./events.ts";
 /**
- * @module shared/session/workflow-context-session
+ * @module session-runtime/workflow-context-session
  *
  * Persists RunWield workflow footer context in Pi's append-only session stream.
  */
 
 import { toolRegistry } from "@runwield/tools";
 
-import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import type { SegmentHandoffPayload } from "../workflow/execution-segment-handoff.ts";
+import type { SessionEntry, SessionHeader, SessionManager } from "@earendil-works/pi-coding-agent";
+import type { JsonValue } from "@runwield/parsing/jsonc";
+import type { SegmentHandoffPayload } from "../../src/shared/workflow/execution-segment-handoff.ts";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
-import type { SessionSegmentLineageEvidence } from "./file-session-store-types.ts";
+
+export interface SessionSegmentLineageEvidence {
+    segmentId: string;
+    runwieldSessionId: string;
+    parentSegmentId?: string | null;
+    parentPiSessionId?: string | null;
+    lineageGroupKey?: string | null;
+    kind?: "planning" | "execution" | "semantic_repair";
+}
 
 export interface LineageSessionManager {
     appendCustomEntry?: (customType: string, data: SessionSegmentLineageEvidence) => string | void;
-    getBranch?: () => unknown[];
-    getEntries?: () => unknown[];
+    getBranch?: () => WorkflowTranscriptEntry[];
+    getEntries?: () => WorkflowTranscriptEntry[];
 }
 
 interface WorkflowContextStore extends Pick<LineageSessionManager, "getBranch" | "getEntries"> {
@@ -29,8 +38,8 @@ export interface WorkflowContextTriageMeta {
     parentPlan?: string;
     planId?: string;
     status?: string;
-    validationCheckpoint?: unknown;
-    publication?: unknown;
+    validationCheckpoint?: RawWorkflowValidationCheckpoint | JsonValue;
+    publication?: RawWorkflowPublication | JsonValue;
     worktreeStatus?: string | null;
 }
 
@@ -40,9 +49,9 @@ export interface WorkflowContextInput {
 }
 
 export interface WorkflowTriageContextDetails {
-    routingIntent: unknown;
-    complexity: unknown;
-    summary?: unknown;
+    routingIntent: JsonValue;
+    complexity: JsonValue;
+    summary?: JsonValue;
 }
 
 export interface PersistedSessionEntrySummary {
@@ -58,37 +67,41 @@ export interface PendingSegmentContinuationEntry {
 }
 
 interface RawWorkflowContext {
-    routingIntent?: unknown;
-    complexity?: unknown;
-    planName?: unknown;
-    parentPlan?: unknown;
-    summary?: unknown;
-    planId?: unknown;
-    status?: unknown;
-    classification?: unknown;
-    progressFacts?: unknown;
-    validationProgress?: unknown;
-    canRun?: unknown;
-    canResume?: unknown;
-    canRecover?: unknown;
+    routingIntent?: JsonValue;
+    complexity?: JsonValue;
+    planName?: JsonValue;
+    parentPlan?: JsonValue;
+    summary?: JsonValue;
+    planId?: JsonValue;
+    status?: JsonValue;
+    classification?: JsonValue;
+    progressFacts?: WorkflowProgressFact[] | JsonValue;
+    validationProgress?: RuntimeValidationProgress | JsonValue;
+    canRun?: JsonValue;
+    canResume?: JsonValue;
+    canRecover?: JsonValue;
 }
 
 interface RawWorkflowValidationCheckpoint {
-    nextPhase?: unknown;
-    state?: unknown;
-    repairKind?: unknown;
-    updatedAt?: unknown;
+    nextPhase?: JsonValue;
+    state?: JsonValue;
+    repairKind?: JsonValue;
+    updatedAt?: JsonValue;
 }
 
 interface RawWorkflowPublication {
-    phase?: unknown;
-    failure?: unknown;
-    updatedAt?: unknown;
+    phase?: JsonValue;
+    failure?: JsonValue;
+    updatedAt?: JsonValue;
 }
 
+type WorkflowContextData = WorkflowContext | RawWorkflowContext | JsonValue | undefined;
+
 interface PersistedCustomSessionEntry extends PersistedSessionEntrySummary {
-    data?: unknown;
+    data?: WorkflowContextData | SessionSegmentLineageEvidence | SegmentHandoffPayload;
 }
+
+type WorkflowTranscriptEntry = SessionEntry | SessionHeader | PersistedCustomSessionEntry;
 
 interface PersistedLineageEntry extends PersistedCustomSessionEntry {
     data?: SessionSegmentLineageEvidence;
@@ -109,13 +122,13 @@ export function normalizeWorkflowRoutingIntent(value: string | null | undefined)
     return normalizeRoutingIntent(value.trim().toUpperCase()) ?? "";
 }
 
-export function normalizeWorkflowComplexity(value: unknown): string {
+export function normalizeWorkflowComplexity(value: JsonValue | undefined): string {
     if (typeof value !== "string") return "";
     const normalized = value.trim().toUpperCase();
     return complexities.find((complexity) => complexity === normalized) ?? "";
 }
 
-export function normalizeWorkflowPlanName(value: unknown): string {
+export function normalizeWorkflowPlanName(value: string | null | undefined): string {
     if (typeof value !== "string") return "";
     return value
         .trim()
@@ -155,7 +168,7 @@ function progressFactsFromTriageMeta(triageMeta: WorkflowContextTriageMeta | nul
     return facts;
 }
 
-export function normalizeWorkflowContext(value: unknown): WorkflowContext | null {
+export function normalizeWorkflowContext(value: WorkflowContextData): WorkflowContext | null {
     if (!value || typeof value !== "object") return null;
     const data = value as RawWorkflowContext;
     const routingValue = typeof data.routingIntent === "string" ? data.routingIntent.trim().toUpperCase() : undefined;
@@ -163,8 +176,8 @@ export function normalizeWorkflowContext(value: unknown): WorkflowContext | null
     const routingIntent = normalizeRoutingIntent(routingValue);
     const retiredClassification = hasRetiredRoutingIntent(undefined, classification?.toUpperCase());
     const complexity = normalizeWorkflowComplexity(data.complexity);
-    const planName = normalizeWorkflowPlanName(data.planName);
-    const parentPlan = normalizeWorkflowPlanName(data.parentPlan);
+    const planName = typeof data.planName === "string" ? normalizeWorkflowPlanName(data.planName) : "";
+    const parentPlan = typeof data.parentPlan === "string" ? normalizeWorkflowPlanName(data.parentPlan) : "";
 
     const context: WorkflowContext = {};
     if (routingIntent && complexity && !retiredClassification) {
@@ -179,7 +192,7 @@ export function normalizeWorkflowContext(value: unknown): WorkflowContext | null
     if (classification && !retiredClassification) context.classification = classification;
     if (Array.isArray(data.progressFacts)) {
         context.progressFacts = data.progressFacts
-            .filter((fact) => fact && typeof fact === "object")
+            .filter((fact): fact is WorkflowProgressFact => fact !== null && typeof fact === "object")
             .map((fact) => ({ ...fact }));
     }
     if (data.validationProgress && typeof data.validationProgress === "object") {
@@ -209,7 +222,7 @@ export function recordWorkflowTriageContext(
 
 export function recordWorkflowPlanName(
     sessionManager: WorkflowContextStore | undefined | null,
-    planName: unknown,
+    planName: string | null | undefined,
 ): WorkflowContext | null {
     const normalizedPlanName = normalizeWorkflowPlanName(planName);
     if (!normalizedPlanName) return readPersistedWorkflowContext(sessionManager);
@@ -226,7 +239,7 @@ export function recordWorkflowPlanName(
 
 export function deriveWorkflowContextFromExecutionWorkflow(
     workflow: WorkflowContextInput | null | undefined,
-    planName?: unknown,
+    planName?: string | null,
 ): WorkflowContext | null {
     const triageMeta = workflow?.triageMeta && typeof workflow.triageMeta === "object" ? workflow.triageMeta : null;
     const routingValue =
@@ -429,22 +442,22 @@ export function workflowContextsEqual(left: WorkflowContext | null, right: Workf
     );
 }
 
-function getSessionEntries(sessionManager: LineageSessionManager | undefined | null): unknown[] {
+function getSessionEntries(sessionManager: LineageSessionManager | undefined | null): WorkflowTranscriptEntry[] {
     const entries = sessionManager?.getBranch?.() || sessionManager?.getEntries?.() || [];
     return Array.isArray(entries) ? entries : [];
 }
 
-function readWorkflowContextFromEntry(entry: unknown): WorkflowContext | null {
+function readWorkflowContextFromEntry(entry: WorkflowTranscriptEntry): WorkflowContext | null {
     if (!entry || typeof entry !== "object") return null;
     if ((entry as PersistedCustomSessionEntry).type !== "custom") return null;
     const customType = (entry as PersistedCustomSessionEntry).customType;
     if (customType !== WORKFLOW_CONTEXT_CUSTOM_TYPE) return null;
 
-    const data = (entry as PersistedCustomSessionEntry).data;
+    const data = (entry as PersistedCustomSessionEntry).data as WorkflowContextData;
     return normalizeWorkflowContext(data);
 }
 
-function readSegmentLineageFromEntry(entry: unknown): SessionSegmentLineageEvidence | null {
+function readSegmentLineageFromEntry(entry: WorkflowTranscriptEntry): SessionSegmentLineageEvidence | null {
     if (!entry || typeof entry !== "object") return null;
     if ((entry as PersistedCustomSessionEntry).type !== "custom") return null;
     const customType = (entry as PersistedCustomSessionEntry).customType;
@@ -453,7 +466,7 @@ function readSegmentLineageFromEntry(entry: unknown): SessionSegmentLineageEvide
     return normalizeSegmentLineageEvidence(data);
 }
 
-function readPendingSegmentContinuationFromEntry(entry: unknown) {
+function readPendingSegmentContinuationFromEntry(entry: WorkflowTranscriptEntry) {
     if (!entry || typeof entry !== "object") return undefined;
     if ((entry as PersistedCustomSessionEntry).type !== "custom") return undefined;
     const customType = (entry as PersistedCustomSessionEntry).customType;

@@ -29,7 +29,7 @@ import type {
 } from "../browser/session-commands.ts";
 import type { SessionTabNotificationController } from "../browser/session-tab-notifications.ts";
 import { submitWorkflowAction } from "../browser/workflow-action.ts";
-import { mergePlanAssociations } from "../../../shared/session/plan-association.ts";
+import { mergePlanAssociations } from "@runwield/session-runtime/events";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { animateSidebarUpdate } from "../../design-system/components/react/sidebar-motion.ts";
 

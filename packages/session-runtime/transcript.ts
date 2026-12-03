@@ -21,3 +21,30 @@ export {
     readVerifiedTranscriptSegments,
 } from "./session-transcript-manifest.ts";
 export type { ProjectedSessionSnapshot, VerifiedTranscriptSegment } from "./session-transcript-manifest.ts";
+
+export {
+    findExecutionPlanAssociationIndex,
+    normalizePlanAssociation,
+    planAssociationAtTime,
+    readPlanAssociations,
+} from "./plan-association.ts";
+export { readNamedInvocationContextEntry, readNamedInvocationText } from "./named-invocation-record.ts";
+export type { NamedInvocationContextData, NamedInvocationImageReference } from "./named-invocation-record.ts";
+export type {
+    AssociationPurpose,
+    AssociationTimeScope,
+    ManifestPlanAssociation,
+    PlanAssociation,
+} from "./plan-association.ts";
+export { readPersistedTutorialContext, recordTutorialContext } from "./tutorial-context-session.ts";
+export {
+    normalizeSegmentLineageEvidence,
+    normalizeWorkflowPlanName,
+    PENDING_SEGMENT_CONTINUATION_CUSTOM_TYPE,
+    readPersistedWorkflowContext,
+    recordNormalizedWorkflowContext,
+    recordPendingSegmentContinuation,
+    recordSegmentLineageEvidence,
+    SEGMENT_LINEAGE_CUSTOM_TYPE,
+} from "./workflow-context-session.ts";
+export type { SessionSegmentLineageEvidence } from "./workflow-context-session.ts";

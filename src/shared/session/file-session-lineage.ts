@@ -8,9 +8,9 @@ import { createHash } from "node:crypto";
 import {
     normalizeSegmentLineageEvidence,
     PENDING_SEGMENT_CONTINUATION_CUSTOM_TYPE,
+    readPlanAssociations,
     SEGMENT_LINEAGE_CUSTOM_TYPE,
-} from "./workflow-context-session.ts";
-import { readPlanAssociations } from "./plan-association.ts";
+} from "@runwield/session-runtime/transcript";
 import { FILE_SESSION_STORE_VERSION, isoNow } from "./file-session-storage.ts";
 import type {
     FileSessionManifest,

@@ -1,3 +1,4 @@
+import type { ManifestPlanAssociation } from "@runwield/session-runtime/transcript";
 /**
  * @module shared/session/file-session-control
  * Operation-scoped writer locks, generation publication, and explicit recovery.
@@ -42,7 +43,6 @@ import type {
     FileSessionManifest,
     FileSessionStore,
     HeldFileLock,
-    ManifestPlanAssociation,
     SessionArtifactReference,
 } from "./file-session-store-types.ts";
 

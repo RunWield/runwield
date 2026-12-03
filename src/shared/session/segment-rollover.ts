@@ -8,14 +8,15 @@ import { REMOTE_SESSION_IDENTITY_ENTRY } from "../remote/session-protocol.ts";
 import type { ManagedSessionMetadata } from "@runwield/session-runtime/host";
 import type { FileActivationProof } from "./file-session-store-types.ts";
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "./root-session.ts";
-import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import {
+    captureTranscriptEvidence,
     recordNormalizedWorkflowContext,
     recordPendingSegmentContinuation,
     recordSegmentLineageEvidence,
-} from "./workflow-context-session.ts";
+    recordTutorialContext,
+} from "@runwield/session-runtime/transcript";
+import type { TutorialContext } from "@runwield/session-runtime/events";
 import { appendExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
-import { recordTutorialContext } from "./tutorial-context-session.ts";
 import type { SegmentHandoffPayload } from "../workflow/execution-segment-handoff.ts";
 
 type RolloverKind = "execution" | "semantic_repair";
@@ -25,7 +26,7 @@ type HostedManagedSession = {
     cwd: string;
     getManagedMetadata: () => ManagedSessionMetadata | null;
     getActiveExecutionWorkflow: () => import("@runwield/workflow/state").ActiveExecutionWorkflow | null;
-    getTutorialContext: () => import("./tutorial-context-session.ts").TutorialContext | null;
+    getTutorialContext: () => TutorialContext | null;
     getRootSessionManager: () => RuntimeSessionManager | null;
     dehydrateManagedSession: () => void;
     replaceManagedTranscriptSegment: (segment: {

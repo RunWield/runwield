@@ -10,7 +10,7 @@ import { assertEquals, assertStringIncludes } from "../../../testing/assertions.
 import { assertEventIncludes, assertScreenIncludes } from "../testing/scenario-runner.ts";
 import { assertRuntimeEvent, assertsGoldenCoverage } from "../testing/portfolio-assertions.ts";
 import { type PlanFrontMatter } from "@runwield/plans/format";
-import type { TutorialContext } from "../../../shared/session/tutorial-context-session.ts";
+import type { TutorialContext } from "@runwield/session-runtime/events";
 import type { WorkflowControllerState } from "@runwield/plans/controller-state";
 import type {
     ConsumedScriptedInteraction,

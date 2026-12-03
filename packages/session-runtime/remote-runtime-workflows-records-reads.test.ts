@@ -1,40 +1,40 @@
 import { Buffer } from "node:buffer";
-import { savePlanReviewImages } from "../session/image-attachments.ts";
-import { seedPlan as saveOwnedPlan } from "../testing/plan-state-fixture.ts";
+import { savePlanReviewImages } from "../../src/shared/session/image-attachments.ts";
+import { seedPlan as saveOwnedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { appendFile, readFile } from "node:fs/promises";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { assertEquals } from "../../testing/assertions.ts";
-import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
+import { assertEquals } from "../../src/testing/assertions.ts";
+import { loadPlanActionEvidence } from "../../src/shared/workflow/plan-actions.ts";
 import {
     buildExecutionSegmentContinuation,
     resolvePendingSegmentHandoff,
-} from "../workflow/execution-segment-handoff.ts";
+} from "../../src/shared/workflow/execution-segment-handoff.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 
-import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
 
 // Seed the checkout contract still owned by the managed remote runtime.
 const savePlan: typeof saveOwnedPlan = (root, ...args) =>
     withRetainedPlanFixture(root, () => saveOwnedPlan(root, ...args));
-import { getRemoteSessionOwner } from "../session/file-session-store.ts";
+import { getRemoteSessionOwner } from "../../src/shared/session/file-session-store.ts";
 import {
     readPersistedPendingSegmentContinuationEntry,
     recordPendingSegmentContinuation,
     recordNormalizedWorkflowContext,
-} from "../session/workflow-context-session.ts";
-import { recordTutorialContext } from "../session/tutorial-context-session.ts";
-import { appendExecutionWorkflowSnapshot } from "../session/execution-workflow-session.ts";
-import { parseRemoteSessionTranscript, sessionDigest } from "./session-protocol.ts";
+} from "./workflow-context-session.ts";
+import { recordTutorialContext } from "./tutorial-context-session.ts";
+import { appendExecutionWorkflowSnapshot } from "../../src/shared/session/execution-workflow-session.ts";
+import { parseRemoteSessionTranscript, sessionDigest } from "../../src/shared/remote/session-protocol.ts";
 import {
     assertRemoteStorageAbsent,
     largeReviewPng,
     withRemoteRuntimeFixture,
     withRetainedRemoteRuntimeFixture,
     type RuntimeFixture,
-} from "./remote-runtime-test-fixture.ts";
+} from "../../src/shared/remote/remote-runtime-test-fixture.ts";
 
 /** Trusted laptop producer. These records never pass through the remote process or its save Worker. */
 async function seedLaptopRecords(

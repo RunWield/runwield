@@ -7,7 +7,8 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { createPayload, resolveNamedInvocation } from "./named-invocation.ts";
+import { createNamedInvocationPayload } from "@runwield/session-runtime/host";
+import { resolveNamedInvocation } from "./named-invocation.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession, runRootTurn } from "./session.ts";
 
@@ -66,14 +67,11 @@ test("resolveNamedInvocation does not resolve Prompt Template names outside reso
 
 test("legacy Named Invocation repair preserves branch edits and omits summarized entries", async () => {
     await withRuntimeCommandFixture("named-invocation-pi-repair-rules-", async ({ projectRoot }) => {
-        const payload = await createPayload({
-            kind: "prompt_template",
-            compactInvocation: "/legacy saved request",
+        const payload = {
+            version: 1,
             expandedRequest: "Expanded legacy request",
-            images: [{ base64: "aW1hZ2U=", mimeType: "image/png", ref: "legacy-image.png" }],
-            source: { layer: "local", name: "legacy" },
-            profile: { agentName: "operator" },
-        });
+            imageReferences: [null, { ref: "missing-mime-type" }, { mimeType: "image/png", ref: "legacy-image.png" }],
+        };
         const manager = SessionManager.inMemory(projectRoot);
 
         const replacementMetadataId = manager.appendCustomEntry("runwield.named_invocation", payload);
@@ -140,6 +138,7 @@ test("legacy Named Invocation repair preserves branch edits and omits summarized
         assertStringIncludes(activeContext, "Existing replacement wins");
         assertStringIncludes(activeContext, "Expanded legacy request");
         assertStringIncludes(activeContext, "[Image attached: legacy-image.png image/png]");
+        assertEquals(activeContext.includes("missing-mime-type"), false);
         assertEquals(activeContext.includes("Sibling-only replacement"), false);
         assertEquals(activeContext.includes(`\"id\":\"${replacementMetadataId}\"`), false);
 
@@ -181,7 +180,7 @@ test("Prompt Template expansion is restored for kept pre-compaction Pi entries",
         "named-invocation-pi-restore-kept-",
         async ({ projectRoot, setModelResponseFactories }) => {
             const manager = SessionManager.inMemory(projectRoot);
-            const payload = await createPayload({
+            const payload = await createNamedInvocationPayload({
                 kind: "prompt_template",
                 compactInvocation: "/kept-template saved request",
                 expandedRequest: "Expanded kept request",

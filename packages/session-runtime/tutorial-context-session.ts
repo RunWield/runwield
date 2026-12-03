@@ -28,7 +28,7 @@ type TutorialSessionEntry = {
 };
 
 type TutorialSessionManager = Pick<
-    import("@runwield/session-runtime/host").MinimalSessionManagerLike,
+    import("./host.ts").MinimalSessionManagerLike,
     "getBranch" | "getEntries" | "appendCustomEntry"
 >;
 

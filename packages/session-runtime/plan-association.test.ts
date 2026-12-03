@@ -1,13 +1,14 @@
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals } from "../../src/testing/assertions.ts";
 import { test } from "node:test";
 import {
+    findExecutionPlanAssociationIndex,
     normalizePlanAssociation,
     PLAN_ASSOCIATION_CUSTOM_TYPE,
     readPlanAssociations,
     planAssociationAtTime,
     type ManifestPlanAssociation,
 } from "./plan-association.ts";
-import type { SessionTranscriptSegment } from "./file-session-store-types.ts";
+import type { SessionTranscriptSegment } from "../../src/shared/session/file-session-store-types.ts";
 
 test("normalizes valid Plan Association evidence", () => {
     assertEquals(
@@ -48,6 +49,9 @@ test("reads Plan Associations in transcript order without deduplication", () => 
     const second = { ...first, purpose: "review", recordedAt: "2026-01-01T00:01:00.000Z" };
     assertEquals(
         readPlanAssociations([
+            null,
+            { type: "custom", customType: PLAN_ASSOCIATION_CUSTOM_TYPE, data: 12 },
+            { type: "custom", customType: PLAN_ASSOCIATION_CUSTOM_TYPE, data: { ...first, planId: ["plan-1"] } },
             { type: "custom", customType: PLAN_ASSOCIATION_CUSTOM_TYPE, data: first },
             { type: "custom", customType: "runwield.workflow_context", data: { planName: "example" } },
             { type: "custom", customType: PLAN_ASSOCIATION_CUSTOM_TYPE, data: second },
@@ -103,4 +107,21 @@ test("time scopes reject uncommitted, ambiguous, sealed, and wrong-scope associa
     assertEquals(planAssociationAtTime([association], [segment], { ...scope, segmentId: "other" }), undefined);
     assertEquals(planAssociationAtTime([association], [segment], { ...scope, planName: "beta" }), undefined);
     assertEquals(planAssociationAtTime([association], [segment], { ...scope, planName: undefined }), undefined);
+});
+
+test("finds the last exact execution marker even without segment evidence", () => {
+    const markers = [
+        { type: "custom", customType: PLAN_ASSOCIATION_CUSTOM_TYPE, data: { planId: "plan-1", purpose: "execution" } },
+        { type: "message" },
+        { type: "custom", customType: PLAN_ASSOCIATION_CUSTOM_TYPE, data: { planId: "plan-1", purpose: "execution" } },
+        {
+            type: "custom",
+            customType: PLAN_ASSOCIATION_CUSTOM_TYPE,
+            data: { planId: " plan-1 ", purpose: "execution" },
+        },
+        { type: "custom", customType: PLAN_ASSOCIATION_CUSTOM_TYPE, data: { planId: "plan-1", purpose: "planning" } },
+        { type: "custom", customType: "runwield.other_marker", data: { planId: "plan-1", purpose: "execution" } },
+    ];
+    assertEquals(findExecutionPlanAssociationIndex(markers, "plan-1"), 2);
+    assertEquals(findExecutionPlanAssociationIndex(markers, "other-plan"), -1);
 });

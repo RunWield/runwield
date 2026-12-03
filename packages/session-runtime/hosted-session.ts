@@ -8,7 +8,7 @@ import type {
     WorkflowEventJournalWriter,
 } from "@runwield/workflow/events";
 import type { SessionHostEventSink } from "./host.ts";
-import type { ThinkingLevel } from "../../src/shared/session/named-invocation.ts";
+import type { ThinkingLevel } from "./named-invocation-record.ts";
 import type { ContextUsageState } from "../../src/shared/session/session-context-report.ts";
 import type { RuntimeContextModel, RuntimeContextSettingsManager } from "./runtime/types.ts";
 import type {
@@ -25,15 +25,12 @@ import type {
     RuntimeInteractionResponse,
 } from "./interactions.ts";
 import type { RemoteSessionRecords } from "../../src/shared/remote/session-protocol.ts";
-import type {
-    WorkflowContextInput,
-    WorkflowTriageContextDetails,
-} from "../../src/shared/session/workflow-context-session.ts";
-import type { TutorialContext, TutorialContextUpdate } from "../../src/shared/session/tutorial-context-session.ts";
-import type { ManagedOperationCapability } from "../../src/shared/session/managed-operation.ts";
+import type { WorkflowContextInput, WorkflowTriageContextDetails } from "./workflow-context-session.ts";
+import type { TutorialContext, TutorialContextUpdate } from "./tutorial-context-session.ts";
+import type { ManagedOperationCapability } from "./managed-operation.ts";
 import type { McpServerDefinition } from "../../src/shared/mcp/config.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
-import type { ManifestPlanAssociation, PlanAssociation } from "../../src/shared/session/plan-association.ts";
+import type { ManifestPlanAssociation, PlanAssociation } from "./plan-association.ts";
 import type { AgentHandler } from "../../src/shared/session/agent-handler.ts";
 import type { ProjectedSessionSnapshot } from "./session-transcript-manifest.ts";
 import type { TranscriptRecord } from "./session-transcript-projection.ts";
@@ -41,12 +38,12 @@ import type { TranscriptRecord } from "./session-transcript-projection.ts";
 import { setCurrentValidationProgress } from "../../src/shared/workflow/validation-progress.ts";
 import { isAbsolute } from "node:path";
 import { MAX_DELEGATED_READERS } from "../../src/constants.ts";
-import { normalizePlanAssociation, PLAN_ASSOCIATION_CUSTOM_TYPE } from "../../src/shared/session/plan-association.ts";
+import { normalizePlanAssociation, PLAN_ASSOCIATION_CUSTOM_TYPE } from "./plan-association.ts";
 import {
     applyTutorialContextUpdate,
     readPersistedTutorialContext,
     recordTutorialContext,
-} from "../../src/shared/session/tutorial-context-session.ts";
+} from "./tutorial-context-session.ts";
 import {
     deriveWorkflowContextFromExecutionWorkflow,
     readPersistedWorkflowContext,
@@ -54,7 +51,7 @@ import {
     recordWorkflowPlanName,
     recordWorkflowTriageContext,
     workflowContextsEqual,
-} from "../../src/shared/session/workflow-context-session.ts";
+} from "./workflow-context-session.ts";
 import { RuntimeEventTypes } from "./events.ts";
 import { emitHostedSessionRuntimeEvent } from "./event-publication.ts";
 import { clearPairCheckpoint } from "../../src/shared/session/pair-checkpoint-session.ts";

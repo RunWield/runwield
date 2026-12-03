@@ -52,7 +52,7 @@ interface RuntimeMutationResult {
 interface TutorialContextMutationResult {
     ok: boolean;
     error?: string;
-    tutorialContext?: import("../../../src/shared/session/tutorial-context-session.ts").TutorialContext | null;
+    tutorialContext?: import("../tutorial-context-session.ts").TutorialContext | null;
 }
 
 interface RuntimeThinkingResult {
@@ -252,7 +252,7 @@ export class RuntimeAgentSettings {
 
     async updateTutorialContext(
         sessionId: string,
-        update: import("../../../src/shared/session/tutorial-context-session.ts").TutorialContextUpdate,
+        update: import("../tutorial-context-session.ts").TutorialContextUpdate,
     ): Promise<TutorialContextMutationResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         const managed = session?.getManagedMetadata?.() || null;

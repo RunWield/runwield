@@ -1,9 +1,32 @@
 /**
- * @module shared/session/plan-association
+ * @module session-runtime/plan-association
  * Durable Plan association evidence recorded in Session transcripts.
  */
 
-import type { SessionTranscriptSegment } from "./file-session-store-types.ts";
+import type { SessionEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
+import type { JsonValue } from "@runwield/parsing/jsonc";
+
+interface PersistedPlanAssociation {
+    planId?: JsonValue;
+    planName?: JsonValue;
+    purpose?: JsonValue;
+    segmentId?: JsonValue;
+    segmentKind?: JsonValue;
+    recordedAt?: JsonValue;
+    reviewOperationId?: JsonValue;
+    reviewAttemptId?: JsonValue;
+    committedGeneration?: JsonValue;
+}
+
+type PlanAssociationData = PersistedPlanAssociation | JsonValue | undefined;
+
+interface PlanAssociationTranscriptEntry {
+    type?: string;
+    customType?: JsonValue;
+    data?: PlanAssociationData;
+}
+
+type PlanAssociationTranscriptRecord = SessionEntry | SessionHeader | PlanAssociationTranscriptEntry | JsonValue;
 
 export const PLAN_ASSOCIATION_CUSTOM_TYPE = "runwield.plan_association";
 
@@ -14,7 +37,7 @@ export interface PlanAssociation {
     planName: string;
     purpose: AssociationPurpose;
     segmentId: string;
-    segmentKind: SessionTranscriptSegment["kind"];
+    segmentKind: string;
     recordedAt: string;
     reviewOperationId?: string;
     reviewAttemptId?: string;
@@ -34,24 +57,24 @@ export interface ManifestPlanAssociation extends PlanAssociation {
 
 const PURPOSES = new Set<AssociationPurpose>(["planning", "review", "execution", "recovery"]);
 
-function normalizeString(value: unknown): string {
+function normalizeString(value: JsonValue | undefined): string {
     return typeof value === "string" ? value.trim() : "";
 }
 
-function normalizePurpose(value: unknown): AssociationPurpose | null {
+function normalizePurpose(value: JsonValue | undefined): AssociationPurpose | null {
     const purpose = normalizeString(value);
     return PURPOSES.has(purpose as AssociationPurpose) ? (purpose as AssociationPurpose) : null;
 }
 
-function normalizeSegmentKind(value: unknown): SessionTranscriptSegment["kind"] {
+function normalizeSegmentKind(value: JsonValue | undefined): string {
     const kind = normalizeString(value);
     if (kind === "planning" || kind === "execution" || kind === "semantic_repair") return kind;
     return "session";
 }
 
-export function normalizePlanAssociation(value: unknown): PlanAssociation | null {
-    if (!value || typeof value !== "object") return null;
-    const data = value as Record<string, unknown>;
+export function normalizePlanAssociation(value: PlanAssociationData): PlanAssociation | null {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const data = value;
     const planId = normalizeString(data.planId);
     const planName = normalizeString(data.planName);
     const purpose = normalizePurpose(data.purpose);
@@ -75,16 +98,43 @@ export function normalizePlanAssociation(value: unknown): PlanAssociation | null
     };
 }
 
-export function readPlanAssociations(entries: unknown[]): PlanAssociation[] {
+export function readPlanAssociations(entries: readonly PlanAssociationTranscriptRecord[]): PlanAssociation[] {
     const associations: PlanAssociation[] = [];
     for (const entry of entries) {
         if (!entry || typeof entry !== "object") continue;
-        const record = entry as Record<string, unknown>;
+        const record = entry as PlanAssociationTranscriptEntry;
         if (record.type !== "custom" || record.customType !== PLAN_ASSOCIATION_CUSTOM_TYPE) continue;
         const association = normalizePlanAssociation(record.data);
         if (association) associations.push(association);
     }
     return associations;
+}
+
+interface PlanAssociationMarker {
+    type: string;
+    customType?: string;
+    data?: { planId?: string; purpose?: string };
+}
+
+/** Locate the last matching execution marker, including older markers without segment evidence. */
+export function findExecutionPlanAssociationIndex(
+    entries: readonly Pick<PlanAssociationMarker, "type">[],
+    planId: string,
+): number {
+    return entries.findLastIndex((entry) => {
+        const marker = entry as PlanAssociationMarker;
+        return (
+            marker.type === "custom" &&
+            marker.customType === PLAN_ASSOCIATION_CUSTOM_TYPE &&
+            marker.data?.planId === planId &&
+            marker.data.purpose === "execution"
+        );
+    });
+}
+
+interface AssociationSegment {
+    segmentId: string;
+    sealedAt: string | null;
 }
 
 export interface AssociationTimeScope {
@@ -98,7 +148,7 @@ export interface AssociationTimeScope {
  */
 export function planAssociationAtTime(
     associations: ManifestPlanAssociation[],
-    segments: SessionTranscriptSegment[],
+    segments: AssociationSegment[],
     scope: AssociationTimeScope,
 ): ManifestPlanAssociation | undefined {
     if (!scope.planName) return undefined;
@@ -123,12 +173,15 @@ export function planAssociationAtTime(
     return latest;
 }
 
-export function normalizeManifestPlanAssociation(value: unknown): ManifestPlanAssociation | null {
+export function normalizeManifestPlanAssociation(value: PlanAssociationData): ManifestPlanAssociation | null {
     const association = normalizePlanAssociation(value);
-    if (!association || !value || typeof value !== "object") return null;
-    const committedGeneration = (value as Record<string, unknown>).committedGeneration;
+    if (!association || !value || typeof value !== "object" || Array.isArray(value)) return null;
+    const committedGeneration = value.committedGeneration;
     return {
         ...association,
-        committedGeneration: Number.isInteger(committedGeneration) ? (committedGeneration as number) : null,
+        committedGeneration:
+            typeof committedGeneration === "number" && Number.isInteger(committedGeneration)
+                ? committedGeneration
+                : null,
     };
 }

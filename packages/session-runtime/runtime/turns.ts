@@ -7,10 +7,8 @@ import {
 } from "../../../src/shared/session/session.ts";
 import { formatBackgroundTaskCompletion } from "../../../src/shared/session/background-tasks.ts";
 import type { BackgroundTaskStatus } from "../../../src/shared/session/background-tasks.ts";
-import {
-    resolveNamedInvocation,
-    withNamedInvocationDisplayMessage,
-} from "../../../src/shared/session/named-invocation.ts";
+import { resolveNamedInvocation } from "../../../src/shared/session/named-invocation.ts";
+import { withNamedInvocationDisplayMessage } from "../named-invocation-record.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { rollSessionTranscriptSegment } from "../../../src/shared/session/segment-rollover.ts";
 import {
@@ -795,7 +793,7 @@ export class RuntimeTurns {
     async promptSession(
         sessionId: string,
         options: PromptSessionOptions,
-        capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability | null = null,
+        capability: import("../managed-operation.ts").ManagedOperationCapability | null = null,
     ): Promise<PromptSessionResult> {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) throw new Error("SessionRuntime.promptSession: session not found");

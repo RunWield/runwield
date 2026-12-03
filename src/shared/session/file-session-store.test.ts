@@ -14,9 +14,8 @@ import { classifyRootSessionLocator } from "./root-session.ts";
 import {
     openFileSessionStore,
     type FileSessionStore,
-    type SessionSegmentLineageEvidence,
 } from "./file-session-store.ts";
-import type { PlanAssociation } from "./plan-association.ts";
+import type { PlanAssociation, SessionSegmentLineageEvidence } from "@runwield/session-runtime/transcript";
 import { catalogLockPath, lockPath, manifestPath, sessionDirForRoot } from "./file-session-storage.ts";
 
 const TIMESTAMP = "2026-01-01T00:00:00.000Z";

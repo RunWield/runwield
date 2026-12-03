@@ -4,7 +4,8 @@
  */
 
 import { dirname } from "node:path";
-import type { FileSessionStore, ManifestPlanAssociation } from "./file-session-store-types.ts";
+import type { ManifestPlanAssociation } from "@runwield/session-runtime/transcript";
+import type { FileSessionStore } from "./file-session-store-types.ts";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 
 export interface PlanAssociatedSession {

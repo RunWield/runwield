@@ -1,23 +1,27 @@
-import { syncTranscriptFileAndParent } from "./file-session-storage.ts";
+import { syncTranscriptFileAndParent } from "../../src/shared/session/file-session-storage.ts";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../../testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../src/testing/assertions.ts";
 import { join } from "node:path";
-import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
-import { type SessionManagerExtensions, HostedSession } from "@runwield/session-runtime/host";
-import { createRootSessionManager, openPersistedRootSession, resolveCreatedRootSessionPath } from "./root-session.ts";
-import { rollSessionTranscriptSegment } from "./segment-rollover.ts";
-import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
-import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
+import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
+import { openOwnerCoordinationStore } from "../../src/shared/owner-coordination/index.ts";
+import { type SessionManagerExtensions, HostedSession } from "./host.ts";
+import {
+    createRootSessionManager,
+    openPersistedRootSession,
+    resolveCreatedRootSessionPath,
+} from "../../src/shared/session/root-session.ts";
+import { rollSessionTranscriptSegment } from "../../src/shared/session/segment-rollover.ts";
+import { projectAggregateTranscript } from "./transcript.ts";
+import { captureTranscriptEvidence } from "./transcript.ts";
 import {
     readPersistedPendingSegmentContinuation,
     recordPendingSegmentContinuation,
     recordSegmentLineageEvidence,
 } from "./workflow-context-session.ts";
-import { readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
+import { readExecutionWorkflowSnapshot } from "../../src/shared/session/execution-workflow-session.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { type TutorialContext, readPersistedTutorialContext } from "./tutorial-context-session.ts";
 

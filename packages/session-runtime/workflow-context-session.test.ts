@@ -1,7 +1,7 @@
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals } from "../../src/testing/assertions.ts";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import type { WorkflowContext } from "@runwield/session-runtime/events";
+import type { WorkflowContext } from "./events.ts";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
 import {
     deriveWorkflowContextFromExecutionWorkflow,

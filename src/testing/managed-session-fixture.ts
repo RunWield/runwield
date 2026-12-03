@@ -4,7 +4,6 @@ import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWr
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { join } from "node:path";
 import { AGENTS } from "../shared/session/agent-registry.ts";
-import { WORKFLOW_CONTEXT_CUSTOM_TYPE } from "../shared/session/workflow-context-session.ts";
 import { type WorkflowContext } from "@runwield/session-runtime/events";
 import { ACTIVE_AGENT_CUSTOM_TYPE } from "../shared/session/active-agent-session.ts";
 import { openOwnerCoordinationStore } from "../shared/owner-coordination/index.ts";
@@ -99,7 +98,7 @@ async function writeManagedTranscript(
                       type: "custom",
                       id: "entry-workflow",
                       timestamp,
-                      customType: WORKFLOW_CONTEXT_CUSTOM_TYPE,
+                      customType: "runwield.workflow_context",
                       data: workflowContext,
                   },
               ]

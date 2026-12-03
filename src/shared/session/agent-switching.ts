@@ -24,7 +24,7 @@ import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { McpServerDefinition } from "../mcp/config.ts";
-import type { ManagedOperationCapability } from "./managed-operation.ts";
+import type { ManagedOperationCapability } from "@runwield/session-runtime/host";
 import type { RequestDispatchKind } from "./request-dispatch.ts";
 
 export interface AgentSwitchOptions {

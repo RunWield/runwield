@@ -8,43 +8,13 @@ import { assertPersonalResourcePath, PersonalResourcePathError } from "../remote
 import { agentRegistry } from "./agent-registry.ts";
 import { getPromptTemplatePaths } from "./session.ts";
 import { expandSkillRecord, findSkill } from "./skill-catalog.ts";
-import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-
-export const NAMED_INVOCATION_CUSTOM_TYPE = "runwield.named_invocation";
-export const NAMED_INVOCATION_VERSION = 1;
-
-export type NamedInvocationKind = "prompt_template" | "skill";
-export type NamedInvocationSource = "local" | "home" | "bundled" | "package" | "external";
-export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-
-export interface ImageReference {
-    ref?: string;
-    path?: string;
-    base64?: string;
-    mimeType?: string;
-}
-
-export interface NamedInvocationProfile {
-    agentName?: string;
-    model?: string;
-    thinkingLevel?: ThinkingLevel;
-}
-
-export interface NamedInvocationPayload {
-    version: 1;
-    kind: NamedInvocationKind;
-    compactInvocation: string;
-    expandedRequest: string;
-    imageReferences: ImageReference[];
-    source: {
-        layer: NamedInvocationSource;
-        name: string;
-        packageSource?: string;
-    };
-    expansionDigest: string;
-    profile: NamedInvocationProfile;
-}
+import {
+    createNamedInvocationPayload,
+    type NamedInvocationPayload,
+    type NamedInvocationSource,
+    type ThinkingLevel,
+} from "@runwield/session-runtime/host";
+import type { RuntimeMessageImage } from "@runwield/session-runtime/events";
 
 export interface OrdinaryInvocation {
     kind: "ordinary";
@@ -101,7 +71,7 @@ export function extractInvocationCommand(text: string): { command: string; instr
     };
 }
 
-export async function resolveNamedInvocation(options: { cwd: string; text: string; images?: ImageReference[] }) {
+export async function resolveNamedInvocation(options: { cwd: string; text: string; images?: RuntimeMessageImage[] }) {
     const parsedCommand = extractInvocationCommand(options.text);
     if (!parsedCommand) return { kind: "ordinary", text: options.text } satisfies OrdinaryInvocation;
 
@@ -112,7 +82,7 @@ export async function resolveNamedInvocation(options: { cwd: string; text: strin
         const skill = await findSkill(skillName, { cwd: options.cwd });
         if (!skill) return { kind: "ordinary", text: options.text } satisfies OrdinaryInvocation;
         const expandedRequest = await expandSkillRecord(skill, instructions || undefined);
-        const payload = await createPayload({
+        const payload = await createNamedInvocationPayload({
             kind: "skill",
             compactInvocation: options.text,
             expandedRequest,
@@ -139,7 +109,7 @@ export async function resolveNamedInvocation(options: { cwd: string; text: strin
     const thinkingLevel = resolveThinkingLevel(parsedTemplate.thinkingLevel, command);
     const model = resolvePromptTemplateModel(parsedTemplate.model, command);
     const expandedRequest = expandPromptTemplateBody(parsedTemplate.body, instructions || undefined);
-    const payload = await createPayload({
+    const payload = await createNamedInvocationPayload({
         kind: "prompt_template",
         compactInvocation: options.text,
         expandedRequest,
@@ -165,118 +135,6 @@ export async function resolveNamedInvocation(options: { cwd: string; text: strin
         ...(thinkingLevel ? { thinkingLevel } : {}),
         payload,
     } satisfies PromptTemplateInvocation;
-}
-
-export function isNamedInvocationEntry(entry: { type?: string; customType?: string }): boolean {
-    return entry.type === "custom" && entry.customType === NAMED_INVOCATION_CUSTOM_TYPE;
-}
-
-export function readNamedInvocationPayload(entry: {
-    type?: string;
-    customType?: string;
-    data?: NamedInvocationPayload;
-}): NamedInvocationPayload | null {
-    if (!isNamedInvocationEntry(entry)) return null;
-    if (!entry.data || entry.data.version !== NAMED_INVOCATION_VERSION) return null;
-    return entry.data;
-}
-
-export function namedInvocationDisplayText(entry: {
-    type?: string;
-    customType?: string;
-    data?: NamedInvocationPayload;
-}) {
-    const payload = readNamedInvocationPayload(entry);
-    if (!payload) return "";
-    if (payload.kind === "prompt_template") return payload.expandedRequest || payload.compactInvocation || "";
-    return payload.compactInvocation || "";
-}
-
-export function namedInvocationCompactText(entry: {
-    type?: string;
-    customType?: string;
-    data?: NamedInvocationPayload;
-}) {
-    return readNamedInvocationPayload(entry)?.compactInvocation || "";
-}
-
-export function namedInvocationExpandedText(entry: {
-    type?: string;
-    customType?: string;
-    data?: NamedInvocationPayload;
-}) {
-    return readNamedInvocationPayload(entry)?.expandedRequest || "";
-}
-
-export function namedInvocationImageReferences(entry: {
-    type?: string;
-    customType?: string;
-    data?: NamedInvocationPayload;
-}): ImageReference[] {
-    return readNamedInvocationPayload(entry)?.imageReferences.map((image) => ({ ...image })) || [];
-}
-
-export async function createPayload(options: {
-    kind: NamedInvocationKind;
-    compactInvocation: string;
-    expandedRequest: string;
-    images: ImageReference[];
-    source: { layer: NamedInvocationSource; name: string; packageSource?: string };
-    profile: NamedInvocationProfile;
-}): Promise<NamedInvocationPayload> {
-    return {
-        version: NAMED_INVOCATION_VERSION,
-        kind: options.kind,
-        compactInvocation: options.compactInvocation,
-        expandedRequest: options.expandedRequest,
-        imageReferences: options.images.map((image) => ({
-            ...(image.ref ? { ref: image.ref } : {}),
-            ...(image.path ? { path: image.path } : {}),
-            ...(image.base64 ? { base64: image.base64 } : {}),
-            ...(image.mimeType ? { mimeType: image.mimeType } : {}),
-        })),
-        source: options.source,
-        expansionDigest: await sha256Hex(options.expandedRequest),
-        profile: options.profile,
-    };
-}
-
-export function appendNamedInvocationEntry(sessionManager: SessionManager, payload: NamedInvocationPayload): void {
-    sessionManager.appendCustomEntry(NAMED_INVOCATION_CUSTOM_TYPE, payload);
-}
-
-export async function withNamedInvocationDisplayMessage<T>(
-    sessionManager: SessionManager,
-    payload: NamedInvocationPayload,
-    body: () => Promise<T>,
-    options: { persistModelChange?: boolean } = {},
-): Promise<T> {
-    const originalAppendMessage = sessionManager.appendMessage.bind(sessionManager);
-    const modelWritableManager = sessionManager as SessionManager & {
-        appendModelChange: (provider: string, modelId: string) => string;
-    };
-    const originalAppendModelChange = modelWritableManager.appendModelChange.bind(modelWritableManager);
-    if (options.persistModelChange === false) {
-        modelWritableManager.appendModelChange = () => "";
-    }
-    let captured = false;
-    sessionManager.appendMessage = ((message: Parameters<SessionManager["appendMessage"]>[0]) => {
-        if (!captured && isUserMessage(message)) {
-            captured = true;
-            const expandedContent = structuredClone(message.content);
-            appendNamedInvocationEntry(sessionManager, payload);
-            const userEntryId = originalAppendMessage(toCompactUserMessage(message, payload.compactInvocation));
-            sessionManager.appendContextEdit(userEntryId, { content: expandedContent });
-            return userEntryId;
-        }
-        return originalAppendMessage(message);
-    }) as SessionManager["appendMessage"];
-    try {
-        return await body();
-    } finally {
-        sessionManager.appendMessage = originalAppendMessage;
-        modelWritableManager.appendModelChange = originalAppendModelChange;
-    }
 }
 
 async function findPromptTemplateResource(cwd: string, name: string): Promise<PromptTemplateResource | null> {
@@ -403,28 +261,4 @@ function expandPromptTemplateBody(body: string, additionalInstructions: string |
     const trimmed = body.trim();
     if (additionalInstructions) return `${trimmed}\n\n${additionalInstructions}`;
     return trimmed;
-}
-
-async function sha256Hex(text: string) {
-    const bytes = new TextEncoder().encode(text);
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    return Array.from(new Uint8Array(digest))
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join("");
-}
-
-type AppendableMessage = Parameters<SessionManager["appendMessage"]>[0];
-type AppendableUserMessage = Extract<AppendableMessage, { role: "user" }>;
-
-function isUserMessage(message: AppendableMessage): message is AppendableUserMessage {
-    return typeof message === "object" && message !== null && "role" in message && message.role === "user";
-}
-
-function toCompactUserMessage(message: AppendableUserMessage, text: string): AppendableUserMessage {
-    const cloned = structuredClone(message);
-    const content = Array.isArray(cloned.content) ? cloned.content : [];
-    const nonTextContent = content.filter((block): block is ImageContent => block.type !== "text");
-    const textContent: TextContent = { type: "text", text };
-    cloned.content = [textContent, ...nonTextContent];
-    return cloned;
 }

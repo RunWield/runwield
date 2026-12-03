@@ -2,8 +2,8 @@ import { RuntimeEventTypes } from "../events.ts";
 import { captureTranscriptEvidence, toProjectionFailure } from "../session-transcript-projection.ts";
 import { projectAggregateTranscript } from "../session-transcript-manifest.ts";
 import { dirname } from "node:path";
-import { normalizeTutorialContext } from "../../../src/shared/session/tutorial-context-session.ts";
-import { normalizeWorkflowContext } from "../../../src/shared/session/workflow-context-session.ts";
+import { normalizeTutorialContext } from "../tutorial-context-session.ts";
+import { normalizeWorkflowContext } from "../workflow-context-session.ts";
 import { reconcileLegacyCompletion } from "../../../src/shared/session/workflow-context-recovery.ts";
 
 import { isSameManagedSyncState, restorePublishedSessionProjectRoot } from "./support.ts";

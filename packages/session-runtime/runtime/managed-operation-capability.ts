@@ -1,3 +1,5 @@
+import type { PlanAssociation } from "../plan-association.ts";
+
 type ActivationProof = import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof;
 type FileSessionStore = import("../../../src/shared/session/file-session-store-types.ts").FileSessionStore;
 interface ManagedOperationCapabilityOptions {
@@ -82,7 +84,7 @@ export class ManagedOperationCapability {
         });
     }
 
-    stagePlanAssociation(entry: import("../../../src/shared/session/file-session-store-types.ts").PlanAssociation) {
+    stagePlanAssociation(entry: PlanAssociation) {
         this.assertLive();
         return this.#sessionStore.stagePlanAssociation(this.#proof, entry);
     }

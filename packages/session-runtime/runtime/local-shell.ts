@@ -96,7 +96,7 @@ export class RuntimeLocalShell {
     async runLocalShellCommandInSession(
         session: import("../host.ts").HostedSession,
         options: { command: string; userRequest?: string; persist?: boolean },
-        capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability | null,
+        capability: import("../managed-operation.ts").ManagedOperationCapability | null,
     ) {
         const sessionId = session.id;
         const command = String(options?.command || "").trim();

@@ -9,8 +9,8 @@ import {
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { formatProviderModelReference } from "@runwield/pi-ai";
 import { resolveActiveWorkflowRuntimeAgent } from "../workflow/execution-agent.ts";
-import type { HostedSession } from "@runwield/session-runtime/host";
-import type { PromptTemplateInvocation, ThinkingLevel } from "./named-invocation.ts";
+import type { HostedSession, ThinkingLevel } from "@runwield/session-runtime/host";
+import type { PromptTemplateInvocation } from "./named-invocation.ts";
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
 
 /** Template omissions inherit the conversation; an untouched new session starts with Operator. */

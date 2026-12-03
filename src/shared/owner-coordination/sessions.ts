@@ -19,7 +19,8 @@ import {
     normalizeSegmentLineageEvidence,
     PENDING_SEGMENT_CONTINUATION_CUSTOM_TYPE,
     SEGMENT_LINEAGE_CUSTOM_TYPE,
-} from "../session/workflow-context-session.ts";
+    type SessionSegmentLineageEvidence,
+} from "@runwield/session-runtime/transcript";
 import { bindProjectRegistry } from "@runwield/projects/owner-coordination";
 
 import type { SQLOutputValue } from "node:sqlite";
@@ -37,7 +38,6 @@ import type {
     SessionCatalogResult,
     SessionLineageDiagnostic,
     SessionLocator,
-    SessionSegmentLineageEvidence,
     SessionTranscriptSegment,
     SuccessorLocator,
     TranscriptEvidence,
