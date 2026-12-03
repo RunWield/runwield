@@ -4,7 +4,8 @@ import { currentPackageProject, currentPackageSelection } from "@runwield/plans/
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
 import { readManagedPlan } from "@runwield/plans/managed-plan-client";
-import { readManagedReviewPresentation, readManagedDocument } from "./managed.ts";
+import { readManagedDocument } from "@runwield/plans/managed-plan-documents";
+import { readManagedReviewPresentation } from "./managed.ts";
 import { hashPlanBody, normalizePlanId, planDocumentMarkdown, injectFrontMatter } from "@runwield/plans/format";
 import { isSharedPlanLocked } from "@runwield/plans/collaboration-lock";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";

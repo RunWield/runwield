@@ -1,13 +1,7 @@
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { FrozenPlanExecutionDocuments, PlanExecutionReservation } from "@runwield/plans/execution";
-import type { ManualQaSection, PackageWorkflowInput } from "@runwield/plans/store";
-import {
-    assertEpicPackageFamily,
-    prepareManualQaSection,
-    readActiveArtifactPackage,
-} from "@runwield/plans/artifact-files";
-import { EPIC_MANUAL_QA_FILE_NAME } from "@runwield/plans/format";
+import type { PackageWorkflowInput } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
 import { reserveManagedExecution, captureManagedExecution, readManagedExecutionDocuments } from "./managed.ts";
 import {
@@ -33,12 +27,9 @@ import {
     updatePackageWorkflowMetadata,
 } from "@runwield/plans/lifecycle-metadata";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import {
-    packageDocumentContent,
     packageWorkflowRevision,
-    savePlanPackageDocument,
     readPlanPackage,
     readPlanPackageInput,
     updatePlanPackageMetadata,
@@ -47,7 +38,6 @@ import {
     type PackageDefinition,
 } from "@runwield/plans/package-storage";
 import type { WorkflowControllerState } from "@runwield/plans/controller-state";
-import type { PlanId } from "@runwield/plans";
 
 export interface PlanExecutionHost {
     projectId: string;
@@ -126,9 +116,6 @@ export async function withPackageWorkflow<T>(
     return await continueImportedPackage(selection.identity, selected, run, canonical);
 }
 
-function hash(value: string): string {
-    return createHash("sha256").update(value).digest("hex");
-}
 export async function capturePackageWorkflowInput(
     planName: PackagePlanTarget,
     nextDefinition?: PackageDefinition,
@@ -388,91 +375,6 @@ export function capturePackageWorkflowAccess({ preserveSelection = true } = {}) 
             run,
         );
     };
-}
-
-/** Prepare the Epic document and retain the child's attempt evidence under the same family locks. */
-export async function appendGeneratedManualQaSection(epicId: PlanId, childId: PlanId, section: ManualQaSection) {
-    const identity = currentPackageProject();
-    if (!identity) throw new Error("Generated checklist requires the recorded child attempt.");
-    const epicTarget = { planId: epicId };
-    const childTarget = { planId: childId };
-    return await packageWorkflowLocks([epicTarget, childTarget], async () => {
-        const epic = await readActiveArtifactPackage(identity, epicId);
-        const child = await readActiveArtifactPackage(identity, childId);
-        assertEpicPackageFamily(epic, child);
-        const existing = packageDocumentContent(epic, EPIC_MANUAL_QA_FILE_NAME);
-        const body = prepareManualQaSection(
-            existing?.body ?? null,
-            epic.metadata.name,
-            child.metadata.name,
-            childId,
-            section,
-        );
-        if (body === null) return "already_present";
-        await saveGeneratedManualQaArtifact(childTarget, epicTarget, existing?.packageHash ?? null, body);
-        return "recorded";
-    });
-}
-
-/** Durably record Core's generated checklist separately from the exact reviewed input. */
-export async function saveGeneratedManualQaArtifact(
-    childName: PackagePlanTarget,
-    parentName: PackagePlanTarget,
-    beforeHash: string | null,
-    text: string,
-): Promise<void> {
-    await packageWorkflowLocks([childName, parentName], async () => {
-        const child = await selectedPackage(childName);
-        const parent = await selectedPackage(parentName);
-        const attempt = child.metadata.workflow?.attempt;
-        if (!attempt || child.metadata.parentPlanId !== parent.metadata.planId)
-            throw new Error("Generated checklist requires the recorded child attempt.");
-        await assertPackageWorkflowInput(childName, attempt.input);
-        const artifact = child.metadata.workflow?.generatedArtifact;
-        if (artifact && (artifact.reusedByAttemptId ?? artifact.attemptId) !== attempt.attemptId)
-            throw new Error("Generated checklist belongs to another attempt.");
-        if (!artifact)
-            await updatePackageWorkflowMetadata(childName, {}, undefined, {
-                ...child.metadata.workflow,
-                generatedArtifact: {
-                    attemptId: attempt.attemptId,
-                    operationId: (await import("@runwield/plans/operation-receipts")).captureBatchOperation()
-                        ?.operationId,
-                    planId: parent.metadata.planId,
-                    name: "manual-qa.md",
-                    beforeHash,
-                    text,
-                    hash: hash(text),
-                },
-            });
-        await recoverGeneratedManualQaArtifact(childName);
-    });
-}
-
-/** Replay only the recorded before/after bytes; ordinary concurrent edits still fail. */
-export async function recoverGeneratedManualQaArtifact(childName: PackagePlanTarget): Promise<void> {
-    const child = await selectedPackage(childName);
-    const artifact = child.metadata.workflow?.generatedArtifact;
-    if (!artifact) return;
-    const attempt = child.metadata.workflow?.attempt;
-    if (
-        !attempt ||
-        (artifact.reusedByAttemptId ?? artifact.attemptId) !== attempt.attemptId ||
-        artifact.planId !== child.metadata.parentPlanId
-    )
-        throw new Error("Generated checklist owner changed.");
-    const parent = await selectedPackage({ planId: artifact.planId });
-    const current = parent.documents.find((doc) => doc.name === artifact.name)?.hash ?? null;
-    if (current === artifact.hash) return;
-    if (artifact.reusedByAttemptId || current !== artifact.beforeHash)
-        throw new Error("Generated checklist document changed; review the current input.");
-    await savePlanPackageDocument(
-        currentPackageSelection()!.identity,
-        artifact.planId,
-        artifact.name,
-        artifact.beforeHash,
-        artifact.text,
-    );
 }
 
 /** Hold the admitted execution owner through preparation and recover its journal on failure. */

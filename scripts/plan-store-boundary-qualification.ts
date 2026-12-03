@@ -257,7 +257,11 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/package-generated-artifact.test.ts": {
         reason: "Owner generated-artifact qualification inspects immutable input and generated QA recovery without source fallback.",
-        modules: ["packages/plans/lifecycle-metadata.ts", "src/plan-store/workflows.ts"],
+        modules: [
+            "packages/plans/artifact-files.ts",
+            "packages/plans/lifecycle-metadata.ts",
+            "src/plan-store/workflows.ts",
+        ],
     },
     "src/shared/workflow/package-lifecycle-recovery.test.ts": {
         reason: "Poison/recover lifecycle journals and qualify the private retained-source continuation boundary.",

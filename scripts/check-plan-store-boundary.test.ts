@@ -102,7 +102,8 @@ test("managed catalog reads and history restores stay behind their store adapter
     const restore = 'import { restoreManagedPlanMilestone } from "@runwield/plans/managed-plan-history";';
     equal(inspectPlanStoreImports("src/plan-store/queries.ts", catalog).length, 0);
     equal(inspectPlanStoreImports("src/cmd/plan/list.ts", catalog).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", restore).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/local-history.ts", restore).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", restore).length, 1);
     equal(inspectPlanStoreImports("src/cmd/plan/restore.ts", restore).length, 1);
 });
 
@@ -289,17 +290,43 @@ test("the application facade keeps child receipts private and exposes the child 
 test("only the designated Plan document adapters can import the canonical document driver", () => {
     const entry = "@runwield/plans/project-plan-documents";
     const driver = `import { projectPlanDocuments as documents } from "${entry}";`;
-    for (const file of ["agent-files.ts", "documents.ts", "project-plans.ts", "project-service.ts"])
+    for (const file of ["agent-files.ts", "documents.ts", "registered-documents.ts", "project-service.ts"])
         equal(inspectPlanStoreImports(`src/plan-store/${file}`, driver).length, 0, file);
     equal(inspectPlanStoreImports("src/plan-store/managed.ts", driver).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", `await import("${entry}");`).length, 1);
-    const managed = "src/plan-store/managed.ts";
-    equal(inspectPlanStoreImports(managed, `await import("${entry}");`).length, 1);
-    equal(
-        inspectPlanStoreImports(managed, `import type { PreparedPlanDocumentEdit as Edit } from "${entry}";`).length,
-        0,
-    );
+    const documentEdit = `import type { PreparedPlanDocumentEdit as Edit } from "${entry}";`;
+    equal(inspectPlanStoreImports("src/plan-store/managed.ts", documentEdit).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/managed-plan-documents.ts", documentEdit).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/managed-plan-documents.ts", driver).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/project-plan-authoring.ts", driver).length, 0);
     equal(inspectPlanStoreImports("src/plan-store/index.ts", driver.replace("import", "export")).length, 1);
+});
+
+test("managed Plan document operations are restricted to named adapters", () => {
+    const entry = "@runwield/plans/managed-plan-documents";
+    const read = `import { readManagedDocument } from "${entry}";`;
+    const save = `import { saveManagedPlanBody } from "${entry}";`;
+    equal(inspectPlanStoreImports("src/plan-store/documents.ts", read).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/resources.ts", read).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/resources.ts", save).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/queries.ts", save).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/project-plan-authoring.ts", save).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", save).length, 1);
+    equal(inspectPlanStoreImports("src/ui/workspace/example.ts", read).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/index.ts", save.replace("import", "export")).length, 1);
+});
+
+test("only the checkout artifact adapter can import the scoped artifact operations", () => {
+    const entry = "@runwield/plans/project-plan-artifacts";
+    const adapter = "src/plan-store/checkout-artifacts.ts";
+    const named = `import {
+        appendProjectManualQaSection, findProjectManualQaSection, readProjectPlanArtifact, saveProjectPlanArtifact
+    } from "${entry}";`;
+    equal(inspectPlanStoreImports(adapter, named).length, 0);
+    equal(inspectPlanStoreImports(adapter, `import * as artifacts from "${entry}";`).length, 1);
+    equal(inspectPlanStoreImports(adapter, `import { appendManagedQa } from "${entry}";`).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", named).length, 1);
+    equal(inspectPlanStoreImports("src/ui/workspace/example.ts", named).length, 1);
 });
 
 test("Plan authoring adapters import only their named operations", async () => {
@@ -463,10 +490,11 @@ test("only the Plan store can bind a Project's Plan owner", async () => {
     equal(inspectPlanStoreImports("src/tools/example.ts", rawManagedBinding).length, 1);
 });
 
-test("only the workflow adapter can prepare or clear a package workflow scope", () => {
+test("only named Plan adapters can prepare or clear a package workflow scope", () => {
     const entry = "@runwield/plans/project-workflow-scope";
     const workflow = "src/plan-store/workflows.ts";
     const store = "src/plan-store/project-plans.ts";
+    const journal = "packages/plans/transition-journal.ts";
     const readers = `import { currentPackageProject } from "${entry}";`;
     equal(inspectPlanStoreImports(store, readers).length, 0);
     equal(inspectPlanStoreImports("src/tools/example.ts", readers).length, 1);
@@ -474,6 +502,7 @@ test("only the workflow adapter can prepare or clear a package workflow scope", 
         const source = `import { ${name} as admission } from "${entry}";`;
         equal(inspectPlanStoreImports(workflow, source).length, 0);
         equal(inspectPlanStoreImports(store, source).length, 1);
+        equal(inspectPlanStoreImports(journal, source).length, name === "preparePackageWorkflow" ? 0 : 1);
     }
     equal(inspectPlanStoreImports(workflow, `await import("${entry}");`).length, 1);
     equal(inspectPlanStoreImports(store, `import * as scope from "${entry}";`).length, 1);

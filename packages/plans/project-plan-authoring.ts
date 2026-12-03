@@ -9,6 +9,8 @@ import { assertSharedPlanWriteAllowed } from "./collaboration-lock.ts";
 import type { PlanFrontMatter, PlanFrontMatterInput } from "./document.ts";
 import {
     canonicalizeStoredPlanName,
+    hashPlanBody,
+    type PlanId,
     injectFrontMatter,
     normalizeCollaborationFrontMatter,
     parsePlanFrontMatter,
@@ -23,10 +25,12 @@ import {
     runReceiptedPlanAuthoring,
     type OperationOutcome,
 } from "./operation-receipts.ts";
+import { bindProjectPlanHistory } from "./local-history.ts";
 import { inspectLocalHomeStore } from "./local-plan-owner.ts";
 import { authorManagedPlan, createManagedPlanDocument, reviseManagedPlanDocument } from "./managed-plan-authoring.ts";
 import { readManagedResourceCatalog } from "./managed-plan-catalog.ts";
 import { readManagedActivePlanDocument } from "./managed-plan-client.ts";
+import { readManagedPlanBody, saveManagedPlanBody } from "./managed-plan-documents.ts";
 import { managedPlanStoreActive } from "./managed-project-connection.ts";
 import { packageDocumentText } from "./package-data.ts";
 import {
@@ -44,7 +48,8 @@ import {
     type PackageDefinition,
     type PlanPackageBatchWrite,
 } from "./package-storage.ts";
-import { projectPlanCatalogFields, projectPlanFiles } from "./project-plan-files.ts";
+import { projectPlanDocuments } from "./project-plan-documents.ts";
+import { projectPlanCatalogFields, projectPlanDocumentFields, projectPlanFiles } from "./project-plan-files.ts";
 import type {
     LegacyManagedPlanAuthoring,
     ManagedPlanCreation,
@@ -54,9 +59,10 @@ import type {
 import { bindProjectPlanStoreCollections } from "./project-store-collections.ts";
 import { currentPackageProject, withPackageProject } from "./project-workflow-scope.ts";
 import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
-import { PlanNotFoundError, StalePlanWriteError } from "./store-errors.ts";
+import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";
 import type {
     CreateProjectPlan,
+    EditProjectPlanBody,
     PlanAuthoringDefinition,
     PlanAuthoringInput,
     ProjectPlanDocument,
@@ -383,7 +389,13 @@ function boundLocalPlanFiles() {
     return projectPlanFiles.forOwner(owner);
 }
 
-/** Bind Plan authoring, Work Records, and publication copies to the same admitted owner. */
+function boundLocalPlanDocuments() {
+    const owner = currentPackageProject();
+    if (!owner) throw new Error("Plan editing requires an admitted Project.");
+    return projectPlanDocuments.forOwner(owner);
+}
+
+/** Bind Plan authoring, document editing, Work Records, and publication copies to the same admitted owner. */
 export function bindProjectPlanStoreOperations(projectId: ProjectId, options: ProjectPlanStoreOptions) {
     const binding = bindProjectPlanStoreCollections(projectId, options);
     const { run } = binding;
@@ -405,6 +417,39 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
             if (expectedRevision !== current.revision)
                 throw new StalePlanWriteError(expectedRevision, current.revision);
             return await authorPackagePlan(cwd, { ...input, planName: current.name }, planId);
+        });
+    }
+
+    function editBody(id: string, { body, expectedRevision }: EditProjectPlanBody): Promise<ProjectPlanDocument> {
+        return run(async (cwd) => {
+            const planId = requireAuthoringPlanId(id);
+            if (!expectedRevision) throw new Error("Plan mutation requires an expected revision.");
+            if (!managedPlanStoreActive())
+                return (await boundLocalPlanDocuments().editBody(planId, { body, expectedRevision })).plan;
+            await readManagedActivePlanDocument(cwd, planId);
+            const current = await readManagedPlanBody(cwd, planId);
+            if (expectedRevision !== current.revision)
+                throw new StalePlanWriteError(expectedRevision, current.revision);
+            const saved = await saveManagedPlanBody(cwd, planId, body, current.bodyHash, expectedRevision);
+            if (saved.planId !== planId) throw new PlanNotFoundError(planId);
+            return { ...projectPlanDocumentFields(saved), planId };
+        });
+    }
+
+    function editBodyWithHash(
+        planId: PlanId,
+        input: EditProjectPlanBody,
+        expectedBodyHash: string,
+    ): Promise<ProjectPlanDocument> {
+        return run(async (cwd) => {
+            if (!managedPlanStoreActive())
+                return (await boundLocalPlanDocuments().editBody(planId, input, expectedBodyHash)).plan;
+            const current = await readManagedActivePlanDocument(cwd, planId);
+            if (input.expectedRevision !== current.revision)
+                throw new StalePlanWriteError(input.expectedRevision, current.revision);
+            const actual = await hashPlanBody(current.body);
+            if (actual !== expectedBodyHash) throw new StalePlanBodyError(expectedBodyHash, actual);
+            return await editBody(planId, input);
         });
     }
 
@@ -441,7 +486,16 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
         return await revise(current.planId, { ...draft, expectedRevision });
     }
 
-    return { ...binding, create, revise, resolveAuthoredPlan, author };
+    return {
+        ...binding,
+        ...bindProjectPlanHistory(run),
+        create,
+        revise,
+        editBody,
+        editBodyWithHash,
+        resolveAuthoredPlan,
+        author,
+    };
 }
 
 function assertCheckoutRegistration(owner: ProjectIdentity, registrationPath: string): void {

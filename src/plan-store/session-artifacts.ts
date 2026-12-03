@@ -12,7 +12,7 @@ import {
 } from "@runwield/plans/format";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import { loadArchivedPlan, readPlanResourceCatalog } from "./queries.ts";
-import { readManagedDocument } from "./managed.ts";
+import { readManagedDocument } from "@runwield/plans/managed-plan-documents";
 import { readPlanDocuments, readPlanResource } from "./documents.ts";
 import { readLocalHomeStore } from "./access.ts";
 import { openPlanStoreForCheckout } from "./project-plans.ts";

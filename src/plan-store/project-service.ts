@@ -945,15 +945,16 @@ export class PreparedProjectStore {
                     };
                 }
                 if (command.kind === "list-history" || command.kind === "show-history") {
-                    const { listLocalPlanHistory, readLocalPlanMilestone, resolveLocalHistoryPlan } =
-                        await import("./history.ts");
+                    const { localPlanHistory } = await import("@runwield/plans/local-history");
+                    if (!identity) throw new Error("Plan history requires an admitted Plan.");
+                    const history = localPlanHistory.forOwner(identity, this.cwd);
                     // Existing clients can still send a name. Bound callers send only a durable ID.
-                    const planId = command.planId ?? (await resolveLocalHistoryPlan(this.cwd, command.reference));
+                    const planId = command.planId ?? (await history.resolve(command.reference));
                     if (!plans.identity.isValid(planId)) throw new Error("Invalid Plan identity.");
                     const serialized = JSON.stringify(
                         command.kind === "list-history"
-                            ? await listLocalPlanHistory(this.cwd, planId)
-                            : await readLocalPlanMilestone(this.cwd, planId, command.version),
+                            ? await history.list(planId)
+                            : await history.read(planId, command.version),
                     );
                     return { historyPage: pageStoreText(serialized, command) };
                 }
@@ -966,16 +967,14 @@ export class PreparedProjectStore {
                             command.operationId,
                             operationDigest(JSON.stringify({ binding: this.binding, command })),
                             command.planId,
-                            async () => ({
-                                revision: await (
-                                    await import("./history.ts")
-                                ).restoreLocalPlanMilestone(
-                                    this.cwd,
-                                    planId,
-                                    command.version,
-                                    command.expectedRevision,
-                                ),
-                            }),
+                            async () => {
+                                const { localPlanHistory } = await import("@runwield/plans/local-history");
+                                if (!identity) throw new Error("Plan history requires an admitted Plan.");
+                                const revision = await localPlanHistory
+                                    .forOwner(identity, this.cwd)
+                                    .restore(planId, command.version, command.expectedRevision);
+                                return { revision };
+                            },
                         ),
                     );
                 }
@@ -1460,8 +1459,9 @@ export class PreparedProjectStore {
                                         child.metadata.workflow?.generatedArtifact?.operationId === command.operationId
                                     ) {
                                         await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                                            import("./workflows.ts").then(({ recoverGeneratedManualQaArtifact }) =>
-                                                recoverGeneratedManualQaArtifact({ planId: childId }),
+                                            import("@runwield/plans/artifact-files").then(
+                                                ({ recoverGeneratedManualQaArtifact }) =>
+                                                    recoverGeneratedManualQaArtifact({ planId: childId }),
                                             ),
                                         );
                                         return {
