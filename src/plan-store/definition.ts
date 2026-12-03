@@ -1,10 +1,10 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { PLAN_DEFINITION_FIELDS } from "@runwield/plans/format";
 import type { PlanDefinitionChanges } from "@runwield/plans/format";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import {
-    managedPlanStoreActive,
     recordManagedDeviation,
     saveManagedDefinition,
     saveManagedValidationCheckpoint,

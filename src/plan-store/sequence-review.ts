@@ -1,13 +1,9 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SequenceChildInput, SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { SequenceReviewDocument } from "@runwield/plans/live-review";
 import type { ReviewDocumentEquivalence } from "@runwield/plans/project-plan-files";
-import {
-    managedPlanStoreActive,
-    prepareManagedSequence,
-    snapshotManagedSequence,
-    applyManagedSequenceDecision,
-} from "./managed.ts";
+import { prepareManagedSequence, snapshotManagedSequence, applyManagedSequenceDecision } from "./managed.ts";
 import {
     captureBatchOperation,
     retainSequenceOperationResult,

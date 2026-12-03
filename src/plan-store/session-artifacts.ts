@@ -1,3 +1,4 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { dirname, posix, resolve } from "node:path";
 import { plans } from "@runwield/plans";
@@ -11,7 +12,7 @@ import {
 } from "@runwield/plans/format";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import { loadArchivedPlan, readPlanResourceCatalog } from "./queries.ts";
-import { managedPlanStoreActive, readManagedDocument } from "./managed.ts";
+import { readManagedDocument } from "./managed.ts";
 import { readPlanDocuments, readPlanResource } from "./documents.ts";
 import { readLocalHomeStore } from "./access.ts";
 import { openPlanStoreForCheckout } from "./project-plans.ts";

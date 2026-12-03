@@ -1,6 +1,6 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
-import { managedPlanStoreActive } from "./managed.ts";
 import { loadPlan, findPlansByParent } from "./queries.ts";
 import { saveChildFeaturePlans } from "./children.ts";
 import { rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";

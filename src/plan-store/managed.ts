@@ -33,7 +33,6 @@ import type { ManualQaSection, PackageWorkflowInput } from "@runwield/plans/stor
 import {
     managedExecutionRoot,
     managedPersonalStoreActive,
-    managedPlanStoreActive,
     withManagedProjectConnection,
 } from "@runwield/plans/managed-project-connection";
 import {
@@ -83,7 +82,6 @@ import {
     type EpicArtifactName,
 } from "@runwield/plans/format";
 
-export { managedPlanStoreActive };
 /** The trusted launcher admits its configured execution repository on the first deliberate write. */
 export async function admitManagedPlanCheckout(cwd: string): Promise<void> {
     await client(cwd, true);

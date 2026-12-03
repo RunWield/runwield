@@ -3,10 +3,7 @@ import { listManagedWorkRecords, searchManagedWorkRecords } from "@runwield/plan
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
-import {
-    managedPersonalStoreActive as managedPlanStoreActive,
-    managedExecutionRoot,
-} from "@runwield/plans/managed-project-connection";
+import { managedPersonalStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
 import {
     readManagedRecordingContext,
     selectManagedPlan,
@@ -31,7 +28,7 @@ export async function readPlanRecordingContext(
     automatic: boolean,
     pendingPublication?: boolean,
 ): Promise<PlanRecordingContext | undefined> {
-    if (managedPlanStoreActive()) return await readManagedRecordingContext(planName, automatic, pendingPublication);
+    if (managedPersonalStoreActive()) return await readManagedRecordingContext(planName, automatic, pendingPublication);
     const selection = currentPackageSelection();
     if (!selection) return undefined;
     const selected = await selectedPackage(planName);
@@ -49,7 +46,7 @@ export async function readPlanRecordingContext(
 
 /** Verify receipt and retained source before exposing the publication manifest to the Recorder. */
 export async function readRecordingPublication(cwd: string, planName: string, reference: PackagePublicationReference) {
-    if (managedPlanStoreActive()) {
+    if (managedPersonalStoreActive()) {
         return await verifyManagedRecording(cwd, reference);
     }
     const selection = currentPackageSelection();
@@ -60,14 +57,14 @@ export async function readRecordingPublication(cwd: string, planName: string, re
 }
 
 export function planRecordingSourceRoot(sourcePath: string): string {
-    if (managedPlanStoreActive()) return managedExecutionRoot();
+    if (managedPersonalStoreActive()) return managedExecutionRoot();
     const owner = currentPackageSelection()?.identity;
     return owner ? projects.home.storeLocation(owner) : getPlanDocumentRoot(sourcePath);
 }
 
 /** A Recorder may target a parent; the owner admits that Plan using its current revision. */
 export async function withRecordingPlan<T>(cwd: string, planId: string, run: () => Promise<T>): Promise<T> {
-    if (managedPlanStoreActive()) return await withManagedPlan(cwd, await selectManagedPlan(cwd, planId), run);
+    if (managedPersonalStoreActive()) return await withManagedPlan(cwd, await selectManagedPlan(cwd, planId), run);
     const selection = currentPackageSelection();
     if (!selection) return await run();
     const plan = await readPlanPackage(selection.identity, { planId });
@@ -150,14 +147,14 @@ export async function generatePlanPreparedRecord(
     ...args: PreparedRecordArguments
 ): ReturnType<typeof generateLocalPreparedRecord> {
     const [cwd, source, attemptId, options, reference] = args;
-    return managedPlanStoreActive()
+    return managedPersonalStoreActive()
         ? await generateManagedPreparedRecord(cwd, source, attemptId, options, reference)
         : await generateLocalPreparedRecord(cwd, source, attemptId, options);
 }
 export async function settlePlanPreparedRecord(
     ...args: Parameters<typeof settleLocalPreparedRecord>
 ): ReturnType<typeof settleLocalPreparedRecord> {
-    if (managedPlanStoreActive()) {
+    if (managedPersonalStoreActive()) {
         const reference = (
             await readManagedRecordingContext(
                 args[1].members.find((member) => member.metadata.planId === args[1].planId)!.metadata.name,
@@ -177,7 +174,7 @@ export async function listOwnedWorkRecords(
     options: import("@runwield/plans/work-record-files").ListWorkRecordsOptions = {},
 ) {
     const { listLocalWorkRecords } = await import("../shared/work-records/store.ts");
-    return managedPlanStoreActive() ? await listManagedWorkRecords(cwd) : await listLocalWorkRecords(cwd, options);
+    return managedPersonalStoreActive() ? await listManagedWorkRecords(cwd) : await listLocalWorkRecords(cwd, options);
 }
 export async function searchOwnedWorkRecords(
     cwd: string,
@@ -185,7 +182,7 @@ export async function searchOwnedWorkRecords(
     options: import("../shared/work-records/search.ts").WorkRecordSearchOptions,
 ) {
     const { searchLocalWorkRecords } = await import("../shared/work-records/search.ts");
-    return managedPlanStoreActive()
+    return managedPersonalStoreActive()
         ? await searchManagedWorkRecords(cwd, query, options)
         : await searchLocalWorkRecords(cwd, query, options);
 }
@@ -195,7 +192,7 @@ export async function readOwnedWorkRecord(
     fileName: string,
 ): Promise<import("@runwield/plans/work-records").WorkRecordResource> {
     const { readLocalWorkRecord } = await import("../shared/work-records/store.ts");
-    if (!managedPlanStoreActive()) return await readLocalWorkRecord(cwd, fileName);
+    if (!managedPersonalStoreActive()) return await readLocalWorkRecord(cwd, fileName);
     const { basename } = await import("node:path");
     if (basename(fileName) !== fileName || !fileName.endsWith(".md"))
         throw new Error("Work Record requires a flat Markdown filename.");

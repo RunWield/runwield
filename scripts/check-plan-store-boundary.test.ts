@@ -515,6 +515,9 @@ test("the managed Plan driver cannot access connection configuration", async () 
     equal(inspectPlanStoreImports("packages/plans/managed-store-host.ts", state).length, 0);
     equal(inspectPlanStoreImports("packages/plans/managed-operation.ts", state).length, 1);
     equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", state).length, 1);
+    const mixedState =
+        'import { managedPersonalStoreActive, configureManagedPlanStore } from "./managed-project-connection-state.ts";';
+    equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", mixedState).length, 1);
     const stateNamespace = 'export * from "./managed-project-connection-state.ts";';
     equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", stateNamespace).length, 1);
     equal(inspectPlanStoreImports("packages/plans/managed-store-host.ts", stateNamespace).length, 1);
@@ -523,6 +526,16 @@ test("the managed Plan driver cannot access connection configuration", async () 
     const active = 'import { managedPersonalStoreActive } from "./managed-project-connection-state.ts";';
     equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", active).length, 0);
     equal(inspectPlanStoreImports("packages/plans/managed-operation.ts", active).length, 1);
+});
+
+test("Plan adapters read managed routing directly from the Plans connection", () => {
+    const entry = "@runwield/plans/managed-project-connection";
+    const active = `import { managedPlanStoreActive } from "${entry}";`;
+    const personal = `import { managedPersonalStoreActive } from "${entry}";`;
+    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", active).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/recording.ts", personal).length, 0);
+    equal(inspectPlanStoreImports("src/tools/example.ts", active).length, 1);
+    equal(inspectPlanStoreImports("src/tools/example.ts", personal).length, 1);
 });
 
 test("only the managed Plan adapter can enter a managed selection", () => {

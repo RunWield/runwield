@@ -1,3 +1,4 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SequenceChildInput, SequenceReviewDecision, SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { join, resolve } from "node:path";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
@@ -45,12 +46,7 @@ import { withLocalPlanWorkflow } from "./access.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { renderPlanReviewMarkdown } from "./resources.ts";
-import {
-    applyManagedSequenceReview,
-    hasManagedReviewAnswer,
-    managedPlanStoreActive,
-    readManagedSequenceHandoff,
-} from "./managed.ts";
+import { applyManagedSequenceReview, hasManagedReviewAnswer, readManagedSequenceHandoff } from "./managed.ts";
 import {
     applyPlanReviewForExecution,
     applySharedPlanReviewDecision,

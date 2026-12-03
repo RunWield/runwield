@@ -2,16 +2,11 @@ import { MANAGED_LIFECYCLE_DECISIONS } from "@runwield/plans/lifecycle";
 import type { ManagedExecutionCheckpoint, ManagedLifecycleDecision } from "@runwield/plans/lifecycle";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
-import { withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
+import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { samePackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
 import { mutateManagedPlan, readManagedActivePlanById, readManagedPlan } from "@runwield/plans/managed-plan-client";
-import {
-    managedPlanStoreActive,
-    managedCommittedLifecycleResult,
-    readManagedExecution,
-    mutateManagedExecutionCheckpoint,
-} from "./managed.ts";
+import { managedCommittedLifecycleResult, readManagedExecution, mutateManagedExecutionCheckpoint } from "./managed.ts";
 import { packageWorkflowLocks } from "./workflows.ts";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";

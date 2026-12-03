@@ -5,9 +5,8 @@ import type { PackagePublicationManifest } from "@runwield/plans/store";
 import { decodePackageMarkdown } from "@runwield/plans/format";
 import { projects } from "@runwield/projects";
 import { createHash } from "node:crypto";
-import { managedExecutionRoot } from "@runwield/plans/managed-project-connection";
+import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
 import {
-    managedPlanStoreActive,
     freezeManagedPublicationPolicy,
     sealManagedPublication,
     settleManagedPublication,

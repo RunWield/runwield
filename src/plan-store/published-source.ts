@@ -1,3 +1,4 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { readManagedPublication } from "@runwield/plans/managed-publication";
 import type { PublishedDeliverySources } from "@runwield/plans/work-records";
 import { currentPackageSelection, currentPackageProject } from "@runwield/plans/project-workflow-scope";
@@ -6,12 +7,7 @@ import { decodePackageMarkdown } from "@runwield/plans/format";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
 import { readManagedPlan } from "@runwield/plans/managed-plan-client";
-import {
-    managedPlanStoreActive,
-    readManagedDeliverySources,
-    readManagedRecordingContext,
-    settleManagedPublication,
-} from "./managed.ts";
+import { readManagedDeliverySources, readManagedRecordingContext, settleManagedPublication } from "./managed.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
     readPlanPackage,

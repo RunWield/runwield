@@ -1,3 +1,4 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { PlanWorkflowAttempt } from "@runwield/plans/execution";
 import {
     currentManagedRetainedExecution,
@@ -16,7 +17,7 @@ import { validatedRetainedCheckoutSource, withRetainedCheckoutSource } from "@ru
 import { PlanNotFoundError, type ProjectPlanReadAvailability } from "@runwield/plans/store";
 import { readRetainedManagedExecutionBatch } from "./retained-managed-execution.ts";
 import { readManagedActivePlanDocument } from "@runwield/plans/managed-plan-client";
-import { inspectManagedWorkflowAttempts, managedPlanStoreActive, readManagedRetainedExecution } from "./managed.ts";
+import { inspectManagedWorkflowAttempts, readManagedRetainedExecution } from "./managed.ts";
 import { readCheckoutWorktreeForPlan } from "@runwield/project-runtime/retained-worktrees";
 import { findPlanById, listPlanDocuments } from "./queries.ts";
 import { planDocumentsForCheckout } from "./project-plans.ts";

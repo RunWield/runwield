@@ -1,3 +1,4 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { FrozenPlanExecutionDocuments, PlanExecutionReservation } from "@runwield/plans/execution";
 import type { ManualQaSection, PackageWorkflowInput } from "@runwield/plans/store";
 import {
@@ -9,7 +10,6 @@ import { EPIC_MANUAL_QA_FILE_NAME } from "@runwield/plans/format";
 import { planHistoryFiles } from "@runwield/plans/history-files";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
 import {
-    managedPlanStoreActive,
     loadManagedWorkflowPlan,
     reserveManagedExecution,
     captureManagedExecution,

@@ -1,10 +1,9 @@
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
+import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { currentExecutionRecoveryObservation } from "@runwield/plans/project-plan-files";
 import type { ExecutionRecoveryAction } from "@runwield/plans/execution";
 import { projects } from "@runwield/projects";
 import {
-    managedPlanStoreActive,
     reopenManagedPlanReview,
     recoverManagedExecution,
     recreateManagedExecution,

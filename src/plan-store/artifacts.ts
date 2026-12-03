@@ -1,3 +1,4 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { join, dirname, relative } from "node:path";
@@ -24,12 +25,7 @@ import {
 } from "@runwield/plans/artifact-files";
 import type { ManualQaSection, ProjectPlanArtifacts } from "@runwield/plans/store";
 import { readManagedActivePlanById } from "@runwield/plans/managed-plan-client";
-import {
-    appendManagedEpicQa,
-    managedPlanStoreActive,
-    readManagedDocument,
-    saveManagedEpicArtifact,
-} from "./managed.ts";
+import { appendManagedEpicQa, readManagedDocument, saveManagedEpicArtifact } from "./managed.ts";
 import { appendGeneratedManualQaSection } from "./workflows.ts";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { findPlanById, loadPlan } from "./queries.ts";

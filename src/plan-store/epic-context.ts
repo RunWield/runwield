@@ -1,5 +1,6 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { projects } from "@runwield/projects";
-import { managedPlanStoreActive, projectManagedEpic } from "./managed.ts";
+import { projectManagedEpic } from "./managed.ts";
 /**
  * @module shared/workflow/epic-review-context
  * What a child's Semantic Review needs from its Epic, and where its notes go.

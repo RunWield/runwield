@@ -1,9 +1,10 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { dirname, join } from "node:path";
 import type { ProjectWorkRecord, ProjectWorkRecords } from "@runwield/plans/store";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import { readLocalHomeStore } from "./access.ts";
 import { openPlanStoreForCheckout, openProjectPlanStore } from "./project-plans.ts";
-import { managedDocumentRoot, managedPlanStoreActive } from "./managed.ts";
+import { managedDocumentRoot } from "./managed.ts";
 import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
 import { validatedRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { retainedCheckoutWorkRecords } from "@runwield/plans/project-store-collections";

@@ -1,5 +1,6 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { readManagedPlan } from "@runwield/plans/managed-plan-client";
-import { managedPlanStoreActive, recoverManagedExecution } from "./managed.ts";
+import { recoverManagedExecution } from "./managed.ts";
 /** Repairs bind execution evidence through the same Plan owner that persists normal transitions. */
 import { loadPlan, updatePlanFrontMatter, withPlanLock } from "../plan-store.ts";
 import { withLocalPlanWorkflow } from "./access.ts";

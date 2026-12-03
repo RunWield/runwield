@@ -1,6 +1,7 @@
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
-import { managedPlanStoreActive, renameManagedPlan } from "./managed.ts";
+import { renameManagedPlan } from "./managed.ts";
 import { loadPlan } from "../plan-store.ts";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { packageWorkflowLocks, selectedPackage } from "./workflows.ts";

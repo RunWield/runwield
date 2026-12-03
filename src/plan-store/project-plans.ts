@@ -34,7 +34,11 @@ import {
     resolveLocalHistoryPlan,
     restoreLocalPlanMilestone,
 } from "./history.ts";
-import { managedPersonalStoreActive, managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
+import {
+    managedPersonalStoreActive,
+    managedPlanStoreActive,
+    managedRetainedExecutionActive,
+} from "@runwield/plans/managed-project-connection";
 import { createManagedPlanDocument, reviseManagedPlanDocument } from "@runwield/plans/managed-plan-authoring";
 import { readManagedActivePlanDocument } from "@runwield/plans/managed-plan-client";
 import {
@@ -43,7 +47,7 @@ import {
     resolveManagedHistoryPlan,
     restoreManagedPlanMilestone,
 } from "@runwield/plans/managed-plan-history";
-import { admitManagedPlanCheckout, managedPlanStoreActive } from "./managed.ts";
+import { admitManagedPlanCheckout } from "./managed.ts";
 import {
     findPlanById,
     listPlanDocuments,
