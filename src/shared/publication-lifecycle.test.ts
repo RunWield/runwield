@@ -43,6 +43,17 @@ const fixture = defineGitFixture(async (root) => {
     await git(root, ["commit", "-m", "Reviewed candidate with pending record"]);
 });
 
+async function configureWorkRecordCleanFilter(root: string): Promise<void> {
+    await git(root, [
+        "config",
+        "filter.records.clean",
+        `sed -e 's/^status: "approved"$/status: approved/' -e "s/^status: 'approved'$/status: approved/" -e 's/^status: "superseded"$/status: superseded/'`,
+    ]);
+    await fsWriteFile(join(root, "docs/work-records/.gitattributes"), "*.md filter=records\n");
+    await git(root, ["add", "docs/work-records/.gitattributes"]);
+    await git(root, ["commit", "-m", "Normalize approved and superseded Work Record statuses"]);
+}
+
 for (const autocrlf of [false, true]) {
     for (const checkedOut of [true, false]) {
         test(`local delivery finalizes exactly its target branch (checked out: ${checkedOut}, autocrlf: ${autocrlf})`, async () => {
@@ -259,10 +270,160 @@ test("already published legacy metadata still proves delivery without rewriting 
     }
 });
 
-for (const edited of [false, true]) {
-    test(`publication retry preserves an exact legacy wrapper (edited: ${edited})`, async () => {
+test("publication recovery rejects exact approval of a Work Record with the wrong sealed identity", async () => {
+    const root = await fixture.checkout();
+    try {
+        const plan = await fsReadFile(join(root, planPath), "utf8");
+        await fsWriteFile(join(root, planPath), plan.replace(recordId, "33333333-3333-4333-8333-333333333333"));
+        await git(root, ["add", "--", planPath]);
+        await git(root, ["commit", "-m", "Seal a Plan that points at a different Work Record identity"]);
+        const candidate = await git(root, ["rev-parse", "HEAD"]);
+        await fsWriteFile(
+            join(root, planPath),
+            (await fsReadFile(join(root, planPath), "utf8")).replace("status: reviewed", "status: verified"),
+        );
+        const record = workRecords.documents.parse(await fsReadFile(join(root, recordPath), "utf8"));
+        await fsWriteFile(
+            join(root, recordPath),
+            workRecords.documents.format({ ...record.attrs, status: "approved" }, record.body),
+        );
+        await git(root, ["add", "--", planPath, recordPath]);
+        await git(root, ["commit", "-m", "Approve the wrong Work Record"]);
+        assertEquals(
+            await retainedPublicationCopiesForCheckout(root).isFinalized(
+                await git(root, ["rev-parse", "HEAD"]),
+                "feature",
+                planId,
+                candidate,
+                [planPath],
+                "main",
+            ),
+            false,
+        );
+    } finally {
+        await fsRm(root, { recursive: true });
+    }
+});
+
+for (const field of ["identity", "source Plan"] as const) {
+    for (const correction of [true, false]) {
+        test(`publication recovery rejects a clean filter that ${correction ? "fixes" : "corrupts"} the Work Record's ${field}`, async () => {
+            const root = await fixture.checkout();
+            try {
+                await configureWorkRecordCleanFilter(root);
+                const expectedId = field === "identity" ? recordId : planId;
+                const wrongId = "33333333-3333-4333-8333-333333333333";
+                const sealedId = correction ? wrongId : expectedId;
+                const targetId = correction ? expectedId : wrongId;
+                await git(root, [
+                    "config",
+                    "filter.records.clean",
+                    `sed -e ':a' -e 'N' -e '$!ba' -e '/status: "approved"/s/${sealedId}/${targetId}/g'`,
+                ]);
+                if (correction) {
+                    const record = await fsReadFile(join(root, recordPath), "utf8");
+                    await fsWriteFile(join(root, recordPath), record.replace(expectedId, sealedId));
+                    await git(root, ["add", "--", recordPath]);
+                    await git(root, ["commit", "-m", "Seal a mismatched Work Record"]);
+                }
+                const candidate = await git(root, ["rev-parse", "HEAD"]);
+                const sealed = workRecords.documents.parse(await git(root, ["show", `${candidate}:${recordPath}`]));
+                assertEquals(sealed.attrs.recordId, field === "identity" ? sealedId : recordId);
+                assertEquals(sealed.attrs.provenance?.sourcePlans, [field === "source Plan" ? sealedId : planId]);
+
+                const plan = await fsReadFile(join(root, planPath), "utf8");
+                await fsWriteFile(join(root, planPath), plan.replace("status: reviewed", "status: verified"));
+                await fsWriteFile(
+                    join(root, recordPath),
+                    workRecords.documents.format({ ...sealed.attrs, status: "approved" }, sealed.body),
+                );
+                const expectedBlob = await git(root, ["hash-object", `--path=${recordPath}`, recordPath]);
+                await git(root, ["add", "--", planPath, recordPath]);
+                await git(root, ["commit", "-m", "Commit the filtered approval"]);
+                const target = await git(root, ["rev-parse", "HEAD"]);
+                assertEquals(await git(root, ["rev-parse", `${target}:${recordPath}`]), expectedBlob);
+                const approved = workRecords.documents.parse(await git(root, ["show", `${target}:${recordPath}`]));
+                assertEquals(approved.attrs.recordId, field === "identity" ? targetId : recordId);
+                assertEquals(approved.attrs.provenance?.sourcePlans, [field === "source Plan" ? targetId : planId]);
+                assertEquals(
+                    await retainedPublicationCopiesForCheckout(root).isFinalized(
+                        target,
+                        "feature",
+                        planId,
+                        candidate,
+                        [planPath],
+                        "main",
+                    ),
+                    false,
+                );
+            } finally {
+                await fsRm(root, { recursive: true });
+            }
+        });
+    }
+}
+
+test("publication recovery checks the committed blob against the clean-filtered sealed Work Record", async () => {
+    const root = await fixture.checkout();
+    try {
+        await configureWorkRecordCleanFilter(root);
+        const candidate = await git(root, ["rev-parse", "HEAD"]);
+        const published = await finalizeLocalPublicationLifecycle(root, "main", "feature", candidate, [planPath]);
+        const blob = await git(root, ["show", `${published}:${recordPath}`]);
+        assertStringIncludes(blob, "\nstatus: approved\n");
+        assertEquals(
+            await finalizeLocalPublicationLifecycle(root, "main", "feature", candidate, [planPath]),
+            published,
+        );
+
+        const check = (commit: string) =>
+            retainedPublicationCopiesForCheckout(root).isFinalized(
+                commit,
+                "feature",
+                planId,
+                candidate,
+                [planPath],
+                "main",
+            );
+        const attributePath = "docs/work-records/.gitattributes";
+        await fsWriteFile(join(root, attributePath), "*.md -filter\n");
+        await git(root, ["add", attributePath]);
+        assertEquals(await check(published), true);
+        await git(root, ["restore", "--source=HEAD", "--staged", "--worktree", "--", attributePath]);
+
+        const cleanFilter = await git(root, ["config", "--get", "filter.records.clean"]);
+        await git(root, ["config", "--unset", "filter.records.clean"]);
+        assertEquals(await check(published), false);
+        await git(root, ["config", "filter.records.clean", cleanFilter]);
+
+        // Staging with the filter disabled can commit a valid record whose bytes
+        // only appear to match if the verifier runs the filter on the stored blob too.
+        await fsWriteFile(
+            join(root, recordPath),
+            `${blob.replace("\nstatus: approved\n", "\nstatus: 'approved'\n")}\n`,
+        );
+        await git(root, ["-c", "filter.records.clean=", "add", "--", recordPath]);
+        await git(root, ["commit", "-m", "Store an alternate unfiltered Work Record encoding"]);
+        assertEquals(await check(await git(root, ["rev-parse", "HEAD"])), false);
+
+        await fsWriteFile(join(root, recordPath), `${blob}\n\nUnreviewed claim.\n`);
+        await git(root, ["add", "--", recordPath]);
+        await git(root, ["commit", "-m", "Alter the Work Record prose"]);
+        assertEquals(await check(await git(root, ["rev-parse", "HEAD"])), false);
+    } finally {
+        await fsRm(root, { recursive: true });
+    }
+});
+
+for (const { edited, cleanFilter } of [
+    { edited: false, cleanFilter: false },
+    { edited: false, cleanFilter: true },
+    { edited: true, cleanFilter: false },
+]) {
+    test(`publication retry preserves an exact legacy wrapper (edited: ${edited}, clean filter: ${cleanFilter})`, async () => {
         const root = await fixture.checkout();
         try {
+            if (cleanFilter) await configureWorkRecordCleanFilter(root);
             const candidate = await git(root, ["rev-parse", "HEAD"]);
             const original = workRecords.documents.parse(await fsReadFile(join(root, recordPath), "utf8"));
             const legacyBody = [
@@ -330,6 +491,7 @@ for (const edited of [false, true]) {
 test("publication supersession reads sealed checkout copies without touching the personal owner", async () => {
     const root = await fixture.checkout();
     try {
+        await configureWorkRecordCleanFilter(root);
         const admitted = await projects.checkout.admit(root);
         assert(admitted.kind === "existing");
         const predecessorId = "33333333-3333-4333-8333-333333333333";
@@ -357,7 +519,22 @@ test("publication supersession reads sealed checkout copies without touching the
                 { fileName: "prior.md" },
             );
             const before = await fsReadFile(personal.path, "utf8");
-            await retainedPublicationCopiesForCheckout(root).finalize("feature", candidate, [planPath]);
+            const published = await finalizeLocalPublicationLifecycle(root, "main", "feature", candidate, [planPath]);
+            assertEquals(
+                await finalizeLocalPublicationLifecycle(root, "main", "feature", candidate, [planPath]),
+                published,
+            );
+            assertEquals(
+                await retainedPublicationCopiesForCheckout(root).isFinalized(
+                    published,
+                    "feature",
+                    planId,
+                    candidate,
+                    [planPath],
+                    "main",
+                ),
+                true,
+            );
             assertEquals(await fsReadFile(personal.path, "utf8"), before);
         });
         const predecessor = workRecords.documents.parse(

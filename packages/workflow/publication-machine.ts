@@ -293,13 +293,14 @@ async function publishedEvidence(
                 return null;
             if (
                 attempt.deliveryMetadataVersion &&
-                !(await retainedPublicationCopiesForCheckout(inspectionRoot).isFinalized(
+                !(await retainedPublicationCopiesForCheckout(projectRoot).isFinalized(
                     integrationCommit,
                     attempt.planName,
                     attempt.planId,
                     attempt.artifactCommit,
                     attempt.planPaths,
                     attempt.targetBranch,
+                    inspectionRoot,
                 ))
             )
                 return null;

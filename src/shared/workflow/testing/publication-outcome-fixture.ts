@@ -14,6 +14,7 @@ import { join } from "node:path";
 
 import { projects } from "@runwield/projects";
 import { mergeFrontMatterText } from "@runwield/plans/format";
+import { workRecords } from "@runwield/plans/work-records";
 
 import { publishExecutionWorktreeIsolated } from "../../isolated-publication.ts";
 import { defineGitFixture, git } from "../../git-test-fixture.ts";
@@ -23,6 +24,7 @@ import { openPublication } from "@runwield/workflow/publication-runtime";
 
 const repository = defineGitFixture((root) =>
     withRetainedPlanFixture(root, async () => {
+        await fsMkdir(join(root, ".git", "info"), { recursive: true });
         await fsWriteFile(join(root, ".git", "info", "exclude"), "\n.wld/settings.json\n", { flag: "a" });
         await seedPlan(root, "demo", "# Demo\n", {
             planId: "plan-demo",
@@ -35,7 +37,11 @@ const repository = defineGitFixture((root) =>
     }),
 );
 
-export async function makePublicationOutcomeFixture(projectRoot: string, remote = false) {
+export async function makePublicationOutcomeFixture(
+    projectRoot: string,
+    remote = false,
+    { filteredWorkRecord = false }: { filteredWorkRecord?: boolean } = {},
+) {
     const copy = await repository.checkout();
     async function moveContents(source: string, target: string): Promise<void> {
         await fsMkdir(target, { recursive: true });
@@ -48,6 +54,19 @@ export async function makePublicationOutcomeFixture(projectRoot: string, remote 
     await moveContents(copy, projectRoot);
     const worktreeRoot = await fsMkdtemp(join(tmpdir(), "outcome-worktree-"));
     const executionCwd = join(worktreeRoot, "execution");
+    const recordPath = "docs/work-records/demo.md";
+    const recordId = "11111111-1111-4111-8111-111111111111";
+    if (filteredWorkRecord) {
+        await fsWriteFile(join(projectRoot, ".gitattributes"), `${recordPath} filter=records\n`);
+        await fsWriteFile(
+            join(projectRoot, ".git", "clean-record.sh"),
+            `sed 's/^status: "approved"$/status: approved/'\n`,
+        );
+        await git(projectRoot, ["config", "--local", "extensions.worktreeConfig", "true"]);
+        await git(projectRoot, ["config", "--worktree", "filter.records.clean", "sh ./.git/clean-record.sh"]);
+        await git(projectRoot, ["add", ".gitattributes"]);
+        await git(projectRoot, ["commit", "-m", "Configure Work Record cleanup"]);
+    }
     const baseCommit = await git(projectRoot, ["rev-parse", "HEAD"]);
     if (remote) {
         const upstream = join(worktreeRoot, "remote.git");
@@ -73,15 +92,35 @@ export async function makePublicationOutcomeFixture(projectRoot: string, remote 
     });
     return {
         executionCwd,
-        async confirm() {
+        async confirm({ verify = true }: { verify?: boolean } = {}) {
             const validatedCommit = await git(executionCwd, ["rev-parse", "HEAD"]);
             const planPath = join(executionCwd, "docs/plans/demo.md");
             await fsWriteFile(
                 planPath,
                 mergeFrontMatterText(await fsReadFile(planPath, "utf8"), {
                     status: "reviewed",
+                    ...(filteredWorkRecord ? { workRecord: { status: "generated", recordId, path: recordPath } } : {}),
                 }),
             );
+            if (filteredWorkRecord) {
+                await fsMkdir(join(executionCwd, "docs/work-records"), { recursive: true });
+                await fsWriteFile(
+                    join(executionCwd, recordPath),
+                    workRecords.documents.format(
+                        {
+                            kind: "work_record",
+                            recordId,
+                            status: "pending_verification",
+                            scope: "planned_change",
+                            origin: "internal",
+                            completionMode: "verified",
+                            createdAt: "2026-01-01T00:00:00.000Z",
+                            provenance: { sourcePlans: ["plan-demo"] },
+                        },
+                        "# Demo\n\n## Summary\n\nDelivered a feature.\n",
+                    ),
+                );
+            }
             await fsWriteFile(join(executionCwd, "feature.txt"), "delivered feature\n");
             await git(executionCwd, ["add", "."]);
             await git(executionCwd, ["commit", "-m", "Publication artifacts"]);
@@ -115,7 +154,7 @@ export async function makePublicationOutcomeFixture(projectRoot: string, remote 
                     attempt = await openPublication(projectRoot).resume(attempt).advance("target_published", evidence);
                 },
                 onVerified: async () => {
-                    attempt = await openPublication(projectRoot).resume(attempt).verify();
+                    if (verify) attempt = await openPublication(projectRoot).resume(attempt).verify();
                 },
             });
             return attempt;

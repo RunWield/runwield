@@ -1,11 +1,13 @@
-import { opendir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
-import { join } from "node:path";
+import { Buffer } from "node:buffer";
+import { mkdir, mkdtemp, opendir, readFile as fsReadFile, rm, writeFile as fsWriteFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mergeFrontMatterText, parsePlanFrontMatter } from "./format.ts";
 import { documents, type WorkRecordResource } from "./work-records/documents.ts";
 
-async function git(cwd: string, args: string[]): Promise<string> {
-    const result = await captureForegroundProcess("git", { cwd, args });
+async function git(cwd: string, args: string[], stdinText?: string): Promise<string> {
+    const result = await captureForegroundProcess("git", { cwd, args, stdinText });
     if (!result.success) throw new Error(new TextDecoder().decode(result.stderr));
     return new TextDecoder().decode(result.stdout).trim();
 }
@@ -21,9 +23,14 @@ async function publicationRecordCopies(cwd: string) {
     return records;
 }
 
-async function sealedDocument(cwd: string, commit: string, path: string): Promise<string | null> {
+async function sealedDocumentBytes(cwd: string, commit: string, path: string): Promise<Uint8Array | null> {
     const result = await captureForegroundProcess("git", { cwd, args: ["show", `${commit}:${path}`] });
-    return result.success ? new TextDecoder().decode(result.stdout) : null;
+    return result.success ? result.stdout : null;
+}
+
+async function sealedDocument(cwd: string, commit: string, path: string): Promise<string | null> {
+    const bytes = await sealedDocumentBytes(cwd, commit, path);
+    return bytes ? new TextDecoder().decode(bytes) : null;
 }
 
 /** Compare Git content, including the repository's configured clean filters and line endings. */
@@ -36,22 +43,13 @@ async function matchesGitDocument(
     if (actual === expected) return true;
     if (actual === null || expected === null) return false;
     const hashes = await Promise.all(
-        [actual, expected].map(async (stdinText) => {
-            const result = await captureForegroundProcess("git", {
-                cwd,
-                args: ["hash-object", `--path=${path}`, "--stdin"],
-                stdinText,
-            });
-            if (!result.success) throw new Error(new TextDecoder().decode(result.stderr));
-            return new TextDecoder().decode(result.stdout).trim();
-        }),
+        [actual, expected].map((text) => git(cwd, ["hash-object", `--path=${path}`, "--stdin"], text)),
     );
     return hashes[0] === hashes[1];
 }
 
 /** Match only the exact wrapper emitted by older publishers; never write this form. */
-function legacyWrappedRecord(sealedRecord: string, sealedCommit: string, targetBranch?: string): string {
-    const original = documents.parse(sealedRecord);
+function legacyWrappedRecord(original: WorkRecordResource, sealedCommit: string, targetBranch?: string): string {
     if (original.attrs.status !== "pending_verification") {
         return documents.format({ ...original.attrs, status: "approved" }, original.body);
     }
@@ -77,9 +75,20 @@ function legacyWrappedRecord(sealedRecord: string, sealedCommit: string, targetB
 }
 
 /** Publication approves the sealed content without changing its prose. */
-function finalizedRecord(sealedRecord: string): string {
-    const original = documents.parse(sealedRecord);
+function finalizedRecord(original: WorkRecordResource): string {
     return documents.format({ ...original.attrs, status: "approved" }, original.body);
+}
+
+function matchesWorkRecordIdentity(
+    record: WorkRecordResource,
+    planId: string | undefined,
+    recordId: string | undefined,
+): boolean {
+    return (
+        record.attrs.recordId === recordId &&
+        !!planId &&
+        record.attrs.provenance?.sourcePlans?.includes(planId) === true
+    );
 }
 
 /**
@@ -153,12 +162,13 @@ export async function finalizePublicationLifecycle(
         }
         const sealedRecord = await sealedDocument(cwd, sealedCommit, recordPath);
         if (!sealedRecord) throw new Error(`Work Record is absent from the sealed candidate: ${recordPath}`);
-        const approved = finalizedRecord(sealedRecord);
+        const original = documents.parse(sealedRecord);
+        const approved = finalizedRecord(original);
         const legacyWrapped = await matchesGitDocument(
             cwd,
             recordPath,
             recordText,
-            legacyWrappedRecord(sealedRecord, sealedCommit, targetBranch),
+            legacyWrappedRecord(original, sealedCommit, targetBranch),
         );
         if (
             !(await matchesGitDocument(cwd, recordPath, recordText, sealedRecord)) &&
@@ -192,13 +202,145 @@ export async function finalizePublicationLifecycle(
                     },
                     predecessor.body,
                 );
-                if (text !== predecessor.markdown) writes.set(predecessor.relativePath, text);
+                if (!(await matchesGitDocument(cwd, predecessor.relativePath, predecessor.markdown, text))) {
+                    writes.set(predecessor.relativePath, text);
+                }
             }
         }
     }
     // Validate the complete scope before any filesystem mutation.
     for (const [path, text] of writes) await fsWriteFile(join(cwd, path), text);
     return [...writes.keys()];
+}
+
+async function matchesCleanedWorkRecord(
+    cwd: string,
+    gitRoot: string,
+    commit: string,
+    path: string,
+    expectedForms: string[],
+): Promise<boolean> {
+    const blob = await captureForegroundProcess("git", {
+        cwd: gitRoot,
+        args: ["rev-parse", "--verify", `${commit}:${path}`],
+    });
+    if (!blob.success) return false;
+    const oid = new TextDecoder().decode(blob.stdout).trim();
+    // Remote evidence stays in the inspection repository. Run the clean
+    // filter in the project checkout so its config and relative commands work.
+    const env =
+        cwd === gitRoot
+            ? undefined
+            : {
+                  GIT_OBJECT_DIRECTORY: await git(gitRoot, [
+                      "rev-parse",
+                      "--path-format=absolute",
+                      "--git-path",
+                      "objects",
+                  ]),
+                  GIT_NO_REPLACE_OBJECTS: "1",
+                  GIT_NO_LAZY_FETCH: "1",
+              };
+    // Apply the target tree's attributes only to the expected worktree bytes.
+    // A second clean pass over the committed blob could hide an unexpected change.
+    for (const stdinText of expectedForms) {
+        const result = await captureForegroundProcess("git", {
+            cwd,
+            args: [`--attr-source=${commit}`, "hash-object", `--path=${path}`, "--stdin"],
+            env,
+            stdinText,
+        });
+        if (result.code === 129)
+            return matchesWorkRecordWithHistoricalAttributes(cwd, gitRoot, commit, path, oid, expectedForms);
+        if (!result.success) throw new Error(new TextDecoder().decode(result.stderr));
+        if (new TextDecoder().decode(result.stdout).trim() === oid) return true;
+    }
+    return false;
+}
+
+/** Older Git reads only live attributes. Recreate the target's attribute files without checking out its files. */
+async function matchesWorkRecordWithHistoricalAttributes(
+    cwd: string,
+    gitRoot: string,
+    commit: string,
+    path: string,
+    oid: string,
+    expectedForms: string[],
+): Promise<boolean> {
+    const temporary = await mkdtemp(join(tmpdir(), "runwield-publication-attributes-"));
+    try {
+        const format = await git(gitRoot, ["rev-parse", "--show-object-format"]);
+        await git(temporary, ["init", "--quiet", "--template=", `--object-format=${format}`]);
+        const attributePaths = [".gitattributes", "docs/.gitattributes", "docs/work-records/.gitattributes"];
+        const attributeEntries = await git(gitRoot, ["ls-tree", commit, "--", ...attributePaths]);
+        for (const entry of attributeEntries.split("\n")) {
+            const attributePath = entry.split("\t")[1];
+            if (!entry.startsWith("100") || !attributePaths.includes(attributePath)) continue;
+            const bytes = await sealedDocumentBytes(gitRoot, commit, attributePath);
+            if (!bytes) throw new Error(`Cannot read publication attributes: ${attributePath}`);
+            await mkdir(join(temporary, dirname(attributePath)), { recursive: true });
+            await fsWriteFile(join(temporary, attributePath), bytes);
+        }
+        const localAttributes = await git(cwd, [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/attributes",
+        ]);
+        const localBytes = await fsReadFile(localAttributes).catch((error) => {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+            throw error;
+        });
+        if (localBytes) {
+            await mkdir(join(temporary, ".git", "info"), { recursive: true });
+            await fsWriteFile(join(temporary, ".git", "info", "attributes"), localBytes);
+        }
+        const config = await captureForegroundProcess("git", {
+            cwd,
+            args: [
+                "config",
+                "--null",
+                "--get-regexp",
+                "^(filter\\..*\\.(clean|process|required)|core\\.(autocrlf|eol|safecrlf|checkroundtripencoding))$",
+            ],
+        });
+        if (!config.success && config.code !== 1) throw new Error(new TextDecoder().decode(config.stderr));
+        const args: string[] = [];
+        for (const entry of new TextDecoder().decode(config.stdout).split("\0").filter(Boolean)) {
+            const separator = entry.indexOf("\n");
+            const key = separator < 0 ? entry : entry.slice(0, separator);
+            let value = separator < 0 ? "true" : entry.slice(separator + 1);
+            if (value && /^filter\..*\.(clean|process)$/.test(key)) {
+                // Only commands configured in the project can run. Their
+                // relative paths must resolve in that checkout, never here.
+                value = `cd -- "$RUNWIELD_PUBLICATION_FILTER_CWD" && ${value}`;
+            }
+            args.push("-c", `${key}=${value}`);
+        }
+        const globalAttributes = await captureForegroundProcess("git", {
+            cwd,
+            args: ["config", "--path", "--get", "core.attributesFile"],
+        });
+        if (globalAttributes.success) {
+            const attributeFile = new TextDecoder().decode(globalAttributes.stdout).trimEnd();
+            args.push("-c", `core.attributesFile=${attributeFile ? resolve(cwd, attributeFile) : attributeFile}`);
+        } else if (globalAttributes.code !== 1) {
+            throw new Error(new TextDecoder().decode(globalAttributes.stderr));
+        }
+        for (const stdinText of expectedForms) {
+            const result = await captureForegroundProcess("git", {
+                cwd: temporary,
+                args: [...args, "hash-object", `--path=${path}`, "--stdin"],
+                env: { RUNWIELD_PUBLICATION_FILTER_CWD: cwd },
+                stdinText,
+            });
+            if (!result.success) throw new Error(new TextDecoder().decode(result.stderr));
+            if (new TextDecoder().decode(result.stdout).trim() === oid) return true;
+        }
+        return false;
+    } finally {
+        await rm(temporary, { recursive: true, force: true });
+    }
 }
 
 /** Recovery must see the finalized Plan in the commit, not only candidate ancestry. */
@@ -210,28 +352,42 @@ export async function hasFinalizedPublicationLifecycle(
     sealedCommit?: string,
     planPaths: string[] = [`docs/plans/${planName}.md`],
     targetBranch?: string,
+    gitRoot = cwd,
 ): Promise<boolean> {
-    const text = await sealedDocument(cwd, commit, `docs/plans/${planName}.md`);
+    const text = await sealedDocument(gitRoot, commit, `docs/plans/${planName}.md`);
     if (!text) return false;
     const attrs = parsePlanFrontMatter(text).attrs;
     if (attrs.planId !== planId || attrs.status !== "verified") return false;
     if (!sealedCommit) return true;
     for (const path of planPaths) {
-        const sourceText = await sealedDocument(cwd, sealedCommit, path);
-        const targetText = await sealedDocument(cwd, commit, path);
+        const sourceText = await sealedDocument(gitRoot, sealedCommit, path);
+        const targetText = await sealedDocument(gitRoot, commit, path);
         if (!sourceText || !targetText) return false;
         const source = parsePlanFrontMatter(sourceText).attrs;
         const target = parsePlanFrontMatter(targetText).attrs;
         if (source.planId !== target.planId || target.status !== "verified") return false;
         if (source.workRecord?.status === "generated" && source.workRecord.path) {
-            const originalText = await sealedDocument(cwd, sealedCommit, source.workRecord.path);
-            const finalText = await sealedDocument(cwd, commit, source.workRecord.path);
-            if (!originalText || !finalText) return false;
+            const recordPath = source.workRecord.path;
+            if (!/^docs\/work-records\/[^/]+\.md$/.test(recordPath)) return false;
+            const originalText = await sealedDocument(gitRoot, sealedCommit, recordPath);
+            const committedBytes = await sealedDocumentBytes(gitRoot, commit, recordPath);
+            if (!originalText || !committedBytes) return false;
+            const original = documents.parse(originalText);
+            const recordId = source.workRecord.recordId;
+            if (!matchesWorkRecordIdentity(original, source.planId, recordId)) return false;
             // Both historical wrapper publication and status-only approval remain valid proof.
+            const expectedForms = [
+                finalizedRecord(original),
+                legacyWrappedRecord(original, sealedCommit, targetBranch),
+            ];
             if (
-                finalText !== finalizedRecord(originalText) &&
-                finalText !== legacyWrappedRecord(originalText, sealedCommit, targetBranch)
+                !expectedForms.some((text) => Buffer.from(text).equals(committedBytes)) &&
+                !(await matchesCleanedWorkRecord(cwd, gitRoot, commit, recordPath, expectedForms))
             ) {
+                return false;
+            }
+            const record = documents.parse(new TextDecoder().decode(committedBytes));
+            if (record.attrs.status !== "approved" || !matchesWorkRecordIdentity(record, source.planId, recordId)) {
                 return false;
             }
         }

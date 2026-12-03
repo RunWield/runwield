@@ -1592,6 +1592,12 @@ configured target and confirms the outcome before it reports delivery. The execu
 every validation phase and to publication. The committed Plan records the validated commit and the actual target
 branch, so delivery stays recognizable from Git. In non-Git projects, the completed status is enough.
 
+When recovering a legacy publication, RunWield recognizes the sealed Work Record's approved form in the target commit,
+including the stored bytes produced by the target path's Git clean filter. For upstream delivery, it reads the
+target commit from the upstream repository and uses the project's Git filter configuration. Both the sealed
+Work Record and the published copy must match the sealed Plan's record identity and source Plan link.
+Unexpected published content leaves publication unconfirmed.
+
 **Requirement: Keep standalone Plan delivery separate from the onward merge.** `plans.autoMergeIntoTargetBranch` is off
 by default; project settings take precedence, and users choose Off or On in `wld settings`. For standalone
 PLANNED_CHANGE Plans, `targetBranch` is the source and intended destination; an untargeted Plan records the repository
@@ -1640,6 +1646,9 @@ after publication is an explicit user choice.
   target ref, lists the blocking paths, and keeps the index and files unchanged.
 - Given the target branch checked out in another worktree, metadata publication refreshes that worktree's index and
   files to the new commit without creating staged reversions.
+- Given a Git clean filter that changes the approved status's YAML formatting, recovery recognizes the matching
+  Work Record in the target commit and retries leave that commit intact. A changed record whose stored bytes do not
+  match the expected form leaves publication unconfirmed.
 - Given an execution Plan edited to target `release/next` after the Session loaded it, validation and publication use
   `release/next`.
 - Given a Plan targeting `main` while Git config points `main` at another upstream, publication updates and verifies
