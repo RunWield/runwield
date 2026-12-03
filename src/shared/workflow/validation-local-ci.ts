@@ -30,8 +30,11 @@ import {
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { describeRuntimeTool } from "../session/tool-event-title.ts";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
-import { classifyValidationOperationalError } from "./validation-operational-errors.ts";
+import {
+    buildValidationUserMessage,
+    classifyValidationOperationalError,
+    type ValidationOperationalFailure,
+} from "@runwield/workflow/decisions";
 
 export type ValidationCommandSettingsPolicy = "ordinary-project" | "exact-project";
 
@@ -118,7 +121,7 @@ export type LocalCIResult =
     | { kind: "canceled"; output: string }
     | {
           kind: "operational_failure";
-          failure: import("./validation-operational-errors.ts").ValidationOperationalFailure;
+          failure: ValidationOperationalFailure;
           output: string;
       };
 

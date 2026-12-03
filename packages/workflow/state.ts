@@ -101,3 +101,10 @@ export function validationCheckpointCanResume(
     const currentIndex = VALIDATION_PHASE_ORDER.indexOf(currentPhase);
     return rememberedIndex <= currentIndex;
 }
+
+export {
+    ReviewInspection,
+    type ReviewDiffScope,
+    type ReviewDiffSize,
+    type ReviewDiffSpan,
+} from "./review-inspection.ts";

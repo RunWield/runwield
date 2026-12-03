@@ -33,7 +33,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 
-import { classifyValidationOperationalError, type GitPublicationErrorKind } from "./validation-operational-errors.ts";
+import { classifyValidationOperationalError, type GitPublicationErrorKind } from "@runwield/workflow/decisions";
 import { decideValidationRecovery, DEFAULT_VALIDATION_RETRY_POLICY } from "./validation-recovery.ts";
 import {
     annotatePublicationStage,
@@ -41,7 +41,7 @@ import {
     publicationFailureNeedsUserAction,
 } from "./validation-merge-repair.ts";
 import { publicationFailureKindFromMergeKind } from "./validation-publication.ts";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
+import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
 function decidePublicationFailure(kind: GitPublicationErrorKind) {
     return decideValidationRecovery({

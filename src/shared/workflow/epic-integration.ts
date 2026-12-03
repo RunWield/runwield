@@ -45,7 +45,7 @@ import { findTargetBranchPlansByParent, prepareTargetBranchPlansByParent } from 
 import { defaultEpicBranchName, ensureEpicBranch } from "./epic-branch.ts";
 import type { LocalCIPort, LocalCIResult } from "./validation-local-ci.ts";
 import { createValidationSessionPort, type SemanticReviewPort } from "./validation-session-adapter.ts";
-import { ReviewInspection } from "./review-inspection.ts";
+import { ReviewInspection } from "@runwield/workflow/state";
 import type { ReviewLedger, EpicIntegrationReviewState } from "@runwield/plans/controller-state";
 import {
     applyRoundFindings,

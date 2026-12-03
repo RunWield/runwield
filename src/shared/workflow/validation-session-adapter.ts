@@ -28,7 +28,7 @@ import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
 import { renderOpenItems } from "./review-ledger.ts";
 import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
 import { createReviewDiffTool } from "./review-diff-tool.ts";
-import { type ReviewInspection } from "./review-inspection.ts";
+import type { ReviewInspection } from "@runwield/workflow/state";
 import { createReviewCompletedTool } from "../../tools/review-complete.ts";
 import { createQaChecklistGeneratedTool } from "../../tools/qa-checklist-generated.ts";
 import { workflowEvents } from "@runwield/workflow/events";
@@ -46,7 +46,7 @@ import {
     type ProviderErrorKind,
     type ValidationOperation,
     type ValidationOperationalFailure,
-} from "./validation-operational-errors.ts";
+} from "@runwield/workflow/decisions";
 import process from "node:process";
 /**
  * @module shared/workflow/validation-session-adapter

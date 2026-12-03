@@ -21,7 +21,7 @@ import { clampCycle, emitProgress, emitStatus, repairBlockedReason } from "./val
 import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
 import { ValidationInteractionTypes } from "./validation-ports.ts";
 import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
+import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 import {
     decideValidationRecovery,
     readValidationRetryPolicy,

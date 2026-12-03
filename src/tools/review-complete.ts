@@ -13,7 +13,7 @@ import { emitReviewResultMessage } from "../shared/session/workflow-messages.ts"
 import { recordWorkflowOutcome, workflowOutcomeEventId } from "../shared/workflow/outcome-observations.ts";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { ReviewLedger } from "@runwield/plans/controller-state";
-import type { ReviewInspection } from "../shared/workflow/review-inspection.ts";
+import type { ReviewInspection } from "@runwield/workflow/state";
 
 import { normalizeReviewOutcome } from "../shared/workflow/review-outcome.ts";
 

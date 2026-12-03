@@ -19,7 +19,7 @@ import {
     buildPlanRecoveryUserMessage,
     buildValidationUserMessage,
     validationUserMessage,
-} from "../../shared/workflow/validation-user-messages.ts";
+} from "@runwield/workflow/decisions";
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
 import { healSettledTransitionRecords } from "../../shared/workflow/transition-recovery.ts";

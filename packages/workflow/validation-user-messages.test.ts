@@ -1,7 +1,7 @@
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
+import { buildValidationUserMessage } from "./decisions.ts";
 
 test("publication messages name the selected target branch", () => {
     const targetBranch = "release/next";

@@ -93,10 +93,7 @@ import {
 } from "../../plan-store/index.ts";
 import type { CommandContext } from "../registry.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";
-import {
-    buildPlanRecoveryUserMessage,
-    buildValidationRecoveryNotice,
-} from "../../shared/workflow/validation-user-messages.ts";
+import { buildPlanRecoveryUserMessage, buildValidationRecoveryNotice } from "@runwield/workflow/decisions";
 import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
 import { findPlanAssociatedSessions, verifyPlanAssociatedSession } from "../../shared/session/plan-session-lookup.ts";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";

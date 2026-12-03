@@ -10,7 +10,8 @@ import {
 import { assertEquals, assertStringIncludes, assertThrows } from "../../testing/assertions.ts";
 
 import "../settings.ts";
-import { ReviewInspection } from "./review-inspection.ts";
+import { getDiffCoverage, getFileDiff } from "./review-diff.ts";
+import { type ReviewDiffSpan, ReviewInspection } from "@runwield/workflow/state";
 
 interface FixtureDiffParams {
     command: string;
@@ -248,3 +249,34 @@ for (const text of [
         assertEquals(parseDiffFiles(text), []);
     });
 }
+
+test("recorded inspection matches live pages for unread bytes and correction text", () => {
+    const entries = parseDiffFiles("diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+😀\n");
+    const files = [{ scope: "repair" as const, path: "a", byteLength: 40 }];
+    const live = new ReviewInspection(files);
+    const spans: ReviewDiffSpan[] = [];
+    // Out-of-order and repeated reads must merge just as they do live.
+    for (const options of [{ offsetBytes: 37, maxBytes: 1 }, { offsetBytes: 37, maxBytes: 1 }, { maxBytes: 10 }]) {
+        const page = getFileDiff(entries, "a", options);
+        if (!page.found) throw new Error(page.message);
+        const span = getDiffCoverage(page, "repair");
+        if (!span) throw new Error("Expected coverage");
+        spans.push(span);
+        live.record(span.scope, span.path, span.start, span.end);
+    }
+    const rebuilt = ReviewInspection.fromRecorded(files, "repair", spans);
+    const expectedUnread = [
+        { scope: "repair", path: "a", byteLength: 40, start: 10, end: 35 },
+        { scope: "repair", path: "a", byteLength: 40, start: 39, end: 40 },
+    ];
+    assertEquals(rebuilt.unread(), expectedUnread);
+    assertEquals(rebuilt.unread(), live.unread());
+    assertEquals(rebuilt.feedback(), live.feedback());
+    assertEquals(
+        rebuilt.feedback(),
+        "Review is incomplete. Read every remaining diff chunk before approving or rejecting. Keep findings already collected.\n" +
+            'a (repair), unread bytes 10–34: review_diff({"command":"show","scope":"repair","path":"a","offsetBytes":10,"maxBytes":256})\n' +
+            'a (repair), unread bytes 39–39: review_diff({"command":"show","scope":"repair","path":"a","offsetBytes":39,"maxBytes":256})\n' +
+            "After reading these chunks, call review_complete again. Listing files does not count as reading them.",
+    );
+});

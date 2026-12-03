@@ -5,7 +5,7 @@ import { planDocumentsForCheckout, resolveWorkflowPlanLocation } from "../../pla
 
 import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
-import { buildPlanRecoveryUserMessage, planRecoveryMessage } from "../../shared/workflow/validation-user-messages.ts";
+import { buildPlanRecoveryUserMessage, planRecoveryMessage } from "@runwield/workflow/decisions";
 import { restoreRetainedCheckout, retireLostCheckout } from "@runwield/project-runtime/retained-recovery";
 import { restoreWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { formatGitRequiredMessage, isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";

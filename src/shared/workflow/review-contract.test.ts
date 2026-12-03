@@ -4,7 +4,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { makeToolProjectFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { createReviewCompletedTool } from "../../tools/review-complete.ts";
 import { createReviewDiffTool, parseDiffFiles } from "./review-diff-tool.ts";
-import { ReviewInspection } from "./review-inspection.ts";
+import { ReviewInspection } from "@runwield/workflow/state";
 import { applyRoundFindings, claimReviewFixes, createLedger, normalizeLedger, openItems } from "./review-ledger.ts";
 import { buildSemanticReviewAttempt, reviewFindingMetrics } from "./validation-semantic.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";

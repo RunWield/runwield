@@ -77,12 +77,13 @@ import {
 import { recordLifecycleEvent } from "./validation-context.ts";
 import { completeProgressRecord, emitProgress, emitStatus, updateProgressRecord } from "./validation-emit.ts";
 import { pauseForUserAction } from "@runwield/workflow/interactions";
-import { buildValidationUserMessage, validationUserMessage } from "./validation-user-messages.ts";
 import {
+    buildValidationUserMessage,
     classifyValidationOperationalError,
+    validationUserMessage,
     type GitPublicationErrorKind,
     type ValidationOperationalFailure,
-} from "./validation-operational-errors.ts";
+} from "@runwield/workflow/decisions";
 import {
     decideValidationRecovery,
     readValidationRetryPolicy,

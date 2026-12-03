@@ -16,7 +16,7 @@ import { runReviewerRound } from "./validation-semantic.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import type { ValidationReviewOutcome } from "./validation-ports.ts";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
+import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
 /** Model selection is resolved against the caller's project, not the review project. */
 export interface ReviewerConfigurationOptions {

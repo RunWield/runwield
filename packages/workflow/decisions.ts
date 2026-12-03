@@ -227,3 +227,28 @@ export function decidePostExecution(
         error: executionResult.error,
     });
 }
+
+export {
+    buildPlanRecoveryUserMessage,
+    buildValidationRecoveryNotice,
+    buildValidationUserMessage,
+    planRecoveryMessage,
+    validationMergeRepairMessage,
+    validationPhasePauseMessage,
+    validationReviewerPauseMessage,
+    validationUserMessage,
+    type PlanRecoveryMessageKey,
+    type PlanRecoveryMessageRequest,
+    type ValidationMessageRequest,
+    type ValidationRecoveryNotice,
+    type ValidationUserMessageKey,
+} from "./validation-user-messages.ts";
+
+export {
+    classifyValidationOperationalError,
+    type GitPublicationErrorKind,
+    type ProviderErrorKind,
+    type ValidationOperationalErrorSource,
+    type ValidationOperationalFailure,
+    type ValidationOperation,
+} from "./validation-operational-errors.ts";

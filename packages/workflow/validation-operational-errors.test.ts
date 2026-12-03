@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import { strictEqual as assertStrictEquals } from "node:assert/strict";
-import { assertEquals, assertLessOrEqual } from "../../testing/assertions.ts";
+import { assertEquals, assertLessOrEqual } from "../../test-support/assertions.ts";
 
-import { classifyValidationOperationalError } from "./validation-operational-errors.ts";
+import { classifyValidationOperationalError } from "./decisions.ts";
 
 test("classifies typed provider failures without retrying unknown legacy text", () => {
     const rateLimit = classifyValidationOperationalError({

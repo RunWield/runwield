@@ -20,7 +20,7 @@ import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/reta
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { emitProgress, emitStatus } from "./validation-emit.ts";
 import { getCurrentValidationProgress } from "./validation-progress.ts";
-import { validationUserMessage } from "./validation-user-messages.ts";
+import { validationUserMessage } from "@runwield/workflow/decisions";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import type { ReviewerInput, SemanticReviewPort } from "./validation-session-adapter.ts";

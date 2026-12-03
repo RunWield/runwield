@@ -17,13 +17,13 @@
  */
 
 import type { ReviewAdvisory, ReviewFinding, ReviewIntegrationNote } from "@runwield/tools";
-import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
 import type {
     ReviewLedger,
     ValidationInteractionRequest as StoredInteractionRequest,
     ValidationInteractionResponse as StoredInteractionResponse,
 } from "@runwield/plans/controller-state";
-import type { ReviewDiffScope, ReviewInspection } from "./review-inspection.ts";
+import type { ReviewDiffScope, ReviewInspection } from "@runwield/workflow/state";
+import type { ValidationOperationalFailure } from "@runwield/workflow/decisions";
 
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 

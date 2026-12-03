@@ -21,11 +21,15 @@ import { VALIDATION_PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { getProjectRoot, resolvePhaseContext } from "./validation-context.ts";
 import { emitStatus } from "./validation-emit.ts";
 import { validationPhaseForStatus } from "@runwield/workflow/state";
-import { validationPhasePauseMessage, validationUserMessage } from "./validation-user-messages.ts";
+import {
+    classifyValidationOperationalError,
+    validationPhasePauseMessage,
+    validationUserMessage,
+    type ValidationOperationalErrorSource,
+} from "@runwield/workflow/decisions";
 import { runMechanicalValidationPhase } from "./validation-mechanical.ts";
 import { runSemanticReviewPhase, runValidatedReviewerPhase } from "./validation-semantic.ts";
 import type { ValidationPhaseName } from "./validation-ports.ts";
-import { classifyValidationOperationalError } from "./validation-operational-errors.ts";
 import { decideValidationRecovery, readValidationRetryPolicy } from "./validation-recovery.ts";
 import type { ValidationLoopArgs, ValidationPhaseResult, WorkflowValidationResult } from "./validation-types.ts";
 import { MAX_PHASES_PER_CALL, PHASE_STATUS, VALIDATION_STATUS_ORDER } from "./validation-types.ts";
@@ -204,7 +208,7 @@ export async function runValidationLoop(args: ValidationLoopArgs): Promise<Workf
 function canonicalOperationalResult(
     args: ValidationLoopArgs,
     projectRoot: string,
-    source: Parameters<typeof classifyValidationOperationalError>[0],
+    source: ValidationOperationalErrorSource,
 ): ValidationPhaseResult {
     const failure = classifyValidationOperationalError(source);
     const decision = decideValidationRecovery({

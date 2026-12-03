@@ -14,7 +14,7 @@ import type { ValidationLoopArgs } from "./validation-types.ts";
 import { SEMANTIC_REVIEW_CYCLES } from "./validation-types.ts";
 import { readCiAttempts, readSemanticRound } from "./validation-context.ts";
 import { AGENTS } from "../session/agent-registry.ts";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
+import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
 /**
  * The pause text for a repair turn that stopped on a blocker instead of

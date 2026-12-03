@@ -23,10 +23,7 @@ import {
 } from "../../shared/workflow/execution-context.ts";
 import { formatCommitHeadsUp } from "./plan-presentation.ts";
 import { reportInvalidRecoveryPolicy } from "./plan-recovery-worktree.ts";
-import {
-    buildValidationRecoveryNotice,
-    buildValidationUserMessage,
-} from "../../shared/workflow/validation-user-messages.ts";
+import { buildValidationRecoveryNotice, buildValidationUserMessage } from "@runwield/workflow/decisions";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import type { PlanSessionSurface, RecoveryWorktreeContext, ReviewImage } from "./plan-session-types.ts";

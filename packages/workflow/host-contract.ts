@@ -2,7 +2,8 @@ export type HostDeliveryMode = "publication" | "in_place";
 /** Typed process-independent waits. Outcomes are claims; the engine checks them. */
 import type { ReviewCompleteParams } from "@runwield/tools";
 import { canonicalJson } from "@runwield/resources/canonical-json";
-import type { ReviewDiffScope, ReviewDiffSpan } from "../../src/shared/workflow/review-inspection.ts";
+import type { ReviewDiffScope, ReviewDiffSpan } from "./review-inspection.ts";
+import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
 import type {
     PendingHostDecision,
     PendingHostRecorder,
@@ -45,7 +46,7 @@ export type ValidationHostResume =
           identity: ValidationReviewerIdentity;
           outcome: ReviewCompleteParams | null;
           coverage: ReviewDiffSpan[];
-          failure?: import("../../src/shared/workflow/validation-operational-errors.ts").ValidationOperationalFailure;
+          failure?: ValidationOperationalFailure;
       }
     | { kind: "decision"; identity: ValidationDecisionIdentity; answer: ValidationInteractionResponse }
     | { kind: "task_completed"; identity: ValidationRepairIdentity; report: string }

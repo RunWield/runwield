@@ -4,7 +4,7 @@ import type { JsonValue } from "@runwield/parsing/jsonc";
 import { getCustomSetting } from "../settings.ts";
 import { recordMetric } from "./validation-context.ts";
 import type { ValidationLoopArgs } from "./validation-types.ts";
-import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
+import type { ValidationOperationalFailure } from "@runwield/workflow/decisions";
 import type { ValidationRecoveryResult } from "@runwield/plans/controller-state";
 
 export type ValidationRetryPolicy = {
