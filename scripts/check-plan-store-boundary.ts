@@ -10,6 +10,8 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const configuration = ts.readConfigFile(resolve(root, "tsconfig.bun.json"), ts.sys.readFile);
 const compilerOptions = ts.parseJsonConfigFileContent(configuration.config, ts.sys, root).options;
 const projectStoreSurface = "packages/plans/store.ts";
+const publicationCopiesSurface = "packages/plans/publication-copies.ts";
+const publicationInput = "packages/plans/publication-input.ts";
 const projectStoreBinding = "packages/plans/project-store-binding.ts";
 const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
@@ -211,8 +213,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/work-record-readers.ts": ["retainedCheckoutWorkRecords"],
     },
     [managedPublication]: {
-        [projectStoreCollections]: ["readManagedPublication"],
-        "src/plan-store/publication.ts": ["readManagedPublication"],
+        [publicationInput]: ["readManagedPublication"],
         "src/plan-store/published-source.ts": ["readManagedPublication"],
     },
     [managedPlanHistory]: {
@@ -286,6 +287,8 @@ const privateMembers = new Set([
     "packages/plans/local-history.ts",
     "packages/plans/review-input.ts",
     "packages/plans/artifact-files.ts",
+    publicationCopiesSurface,
+    publicationInput,
     "packages/plans/publication-files.ts",
     "packages/plans/package-files.ts",
     packageStorage,
@@ -1127,6 +1130,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             !(ownerMember(file) && !isTestCaller(file)) &&
             target !== publicSurface &&
             target !== projectStoreSurface &&
+            target !== publicationCopiesSurface &&
             target !== pureSurface &&
             !(target === managedStoreHost && isManagedHostImport(file, node)) &&
             ownerMember(target) &&

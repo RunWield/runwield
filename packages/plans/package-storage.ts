@@ -1,12 +1,12 @@
 import type { FrontMatterRecord } from "@runwield/parsing/front-matter";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import {
-    assertDeliveryCopies,
     assertPackagePublicationReference,
-    type DeliveryCopy,
     type ExecutionPublicationPolicy,
     type PackagePublicationReference,
-} from "./publication-copies.ts";
+} from "@runwield/plan-storage-format";
+import type { DeliveryCopy } from "./publication-copies.ts";
+import { assertDeliveryCopies } from "./publication-files.ts";
 import { workRecords } from "./work-records.ts";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
 import {

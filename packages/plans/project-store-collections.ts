@@ -1,11 +1,8 @@
 import { projects, type ProjectId } from "@runwield/projects";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
 import { managedPlanStoreActive } from "./managed-project-connection.ts";
-import { readManagedPublication } from "./managed-publication.ts";
 import { createManagedProjectWorkRecord, listManagedWorkRecords } from "./managed-work-records.ts";
-import { readPlanPackagePublicationForCheckout } from "./package-storage.ts";
-import { bindProjectPlanStore } from "./project-store-binding.ts";
-import type { ProjectPublicationCopies } from "./publication-copies.ts";
+import { bindProjectPublicationCopies } from "./publication-input.ts";
 import { hasRetainedCheckoutSource, validatedRetainedCheckoutSource } from "./retained-checkout.ts";
 import type { ProjectPlanStoreOptions, ProjectWorkRecords } from "./store.ts";
 import { ownedWorkRecordFiles, requireOwnedWorkRecordFiles, workRecordFiles } from "./work-record-files.ts";
@@ -13,7 +10,7 @@ import { workRecords } from "./work-records.ts";
 
 /** Open the collection operations and their Project access together. */
 export function bindProjectPlanStoreCollections(projectId: ProjectId, options: ProjectPlanStoreOptions) {
-    const run = bindProjectPlanStore(projectId, options);
+    const { run, publicationCopies } = bindProjectPublicationCopies(projectId, options);
     const records: ProjectWorkRecords = {
         create: (input) =>
             run(async (cwd) => {
@@ -24,17 +21,6 @@ export function bindProjectPlanStoreCollections(projectId: ProjectId, options: P
             }),
         list: () => run((cwd) => projectWorkRecordReads(cwd).list(), "read"),
         read: (id) => run((cwd) => projectWorkRecordReads(cwd).read(id), "read"),
-    };
-    const publicationCopies: ProjectPublicationCopies = {
-        read: (reference) =>
-            run(async (cwd) => {
-                if (reference.projectId !== projectId)
-                    throw new Error("Publication reference belongs to another Project.");
-                const manifest = managedPlanStoreActive()
-                    ? await readManagedPublication(cwd, reference)
-                    : await readPlanPackagePublicationForCheckout(cwd, reference);
-                return manifest.copies;
-            }, "workflow-read"),
     };
     return { projectId, run, workRecords: records, publicationCopies };
 }

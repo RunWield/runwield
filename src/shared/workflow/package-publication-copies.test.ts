@@ -1,3 +1,4 @@
+import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects, throws } from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -202,7 +203,6 @@ test("publication input variants reject mixed formats, malformed references and 
     const { publicationFixture } = await import("./testing/package-publication-fixture.ts");
     const { assertPublicationAttempt } = await import("@runwield/workflow/publication");
     const { openPublication } = await import("@runwield/workflow/publication-runtime");
-    const { publicationCopiesForCheckout } = await import("../../plan-store/index.ts");
     const f = await publicationFixture(true);
     try {
         equal((await f.drive("artifact_receipt")).code, 86);
@@ -262,7 +262,6 @@ for (const scenario of ["changed", "unchanged", "externally-edited"] as const) {
                 await git(editor, ["commit", "-m", "edit prior delivery copy"]);
                 await git(editor, ["push", "origin", "main"]);
                 const target = await git(f.remote, ["rev-parse", "main"]);
-                const { publicationCopiesForCheckout } = await import("../../plan-store/index.ts");
                 await rejects(
                     publicationCopiesForCheckout(f.root).assertTargetDestinations(
                         editor,

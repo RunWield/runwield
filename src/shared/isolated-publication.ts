@@ -1,4 +1,4 @@
-import { publicationCopiesForCheckout } from "../plan-store/index.ts";
+import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import {
     retainedPublicationCopiesForCheckout,
     type PackagePublicationReference,

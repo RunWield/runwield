@@ -3,11 +3,7 @@ import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/wor
 import { preparePlanInPlacePublication } from "../../plan-store/index.ts";
 import { preparePlanGeneratedArtifacts } from "../../plan-store/index.ts";
 import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
-import {
-    settlePackageInPlace,
-    selectedPublicationCopies,
-    publicationCopiesForCheckout,
-} from "../../plan-store/index.ts";
+import { settlePackageInPlace, selectedPublicationCopies } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { stat as fsStat } from "node:fs/promises";
@@ -30,7 +26,11 @@ import {
     getDeliveryCopyPolicy,
     shouldAutoGenerateWorkRecordsOnPlanCompletion,
 } from "../settings.ts";
-import { readPublishedDeliverySources, retainPublishedWorkRecordSource } from "../../plan-store/index.ts";
+import {
+    readPublishedRecordMarkdown,
+    readPublishedDeliverySources,
+    retainPublishedWorkRecordSource,
+} from "../../plan-store/index.ts";
 /**
  * @module shared/workflow/validation-publication
  * The publication phase: merging the validated worktree into the target branch
@@ -1030,9 +1030,7 @@ export async function buildVerifiedResult(
     if (planArtifact) evidence.artifacts.push(planArtifact);
     const recordPath = recordingOwner?.attrs.workRecord?.path;
     const recordMarkdown =
-        publication && recordPath
-            ? await publicationCopiesForCheckout(projectRoot).readPublishedWorkRecord(publication, recordPath)
-            : null;
+        publication && recordPath ? await readPublishedRecordMarkdown(projectRoot, publication, recordPath) : null;
     const recordArtifact =
         publication && recordMarkdown
             ? await saveDeliveredWorkRecordEvidence(projectRoot, publication, recordMarkdown)

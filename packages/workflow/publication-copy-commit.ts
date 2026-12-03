@@ -1,5 +1,4 @@
-import type { PublicationCopyEvidence } from "@runwield/plans/publication-copies";
-import { publicationCopiesForCheckout } from "../../src/plan-store/index.ts";
+import { publicationCopiesForCheckout, type PublicationCopyEvidence } from "@runwield/plans/publication-copies";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import type { PublicationAttempt } from "./publication-attempt.ts";
 

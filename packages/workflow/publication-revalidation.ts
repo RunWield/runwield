@@ -9,9 +9,9 @@ import {
 } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
+import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import {
     planDocumentsForCheckout,
-    publicationCopiesForCheckout,
     readRetainedExecutionPlan,
     recoverSealedPlanFormatting,
     restartPlanValidation,
