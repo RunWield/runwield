@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
+import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 
 interface SavedReviewPayload {
+    agentLabel?: string;
     savedConversation?: boolean;
     conversationStatusUrl?: string;
     reviewRevision?: number;
@@ -27,6 +29,7 @@ export interface SavedReviewSnapshot {
     reviewRevision: number;
     revision: number;
     plan: string;
+    sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
     rawPatch: string;
     reviewStatus?: SavedReviewStatus;
 }
@@ -71,7 +74,10 @@ export function useSavedReviewConversation(
         const poll = async () => {
             try {
                 const response = await fetch(payload.conversationStatusUrl!, { signal: controller.signal });
-                if (!response.ok) throw new Error("The review host stopped. Reopen the review in Claude.");
+                if (!response.ok)
+                    throw new Error(
+                        `The review host stopped. Reopen the review in ${payload.agentLabel || "your session"}.`,
+                    );
                 const snapshot: SavedReviewSnapshot = await response.json();
                 if (controller.signal.aborted) return;
                 const advanced = snapshot.reviewRevision > revision;
@@ -88,5 +94,5 @@ export function useSavedReviewConversation(
             controller.abort();
             clearTimeout(timer);
         };
-    }, [payload.savedConversation, payload.conversationStatusUrl, payload.reviewRevision]);
+    }, [payload.agentLabel, payload.savedConversation, payload.conversationStatusUrl, payload.reviewRevision]);
 }

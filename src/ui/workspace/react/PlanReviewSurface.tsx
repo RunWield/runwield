@@ -172,6 +172,7 @@ function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
         interactionId: payload.interactionId,
         interactionAnswerUrl: payload.interactionAnswerUrl,
         documentRevision: payload.documentRevision,
+        reviewRevision: payload.reviewRevision,
     });
     const controls = useRef(new Map());
     const [busy, setBusy] = useState(false);
@@ -204,6 +205,10 @@ function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
                 const control = controls.current.get(document.planId);
                 return control?.hasOwnerRevision() || document.plan !== control?.basePlan();
             });
+            const nextIds = new Set(next.map((document) => document.planId));
+            for (const planId of controls.current.keys()) {
+                if (!nextIds.has(planId)) controls.current.delete(planId);
+            }
             setDocuments(next);
             setInteraction((prior) => ({
                 interactionId: options.interactionId,
@@ -211,8 +216,9 @@ function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
                     ? `${payload.interactionAnswerBaseUrl}/${encodeURIComponent(options.interactionId)}/answer`
                     : prior.interactionAnswerUrl,
                 documentRevision: options.documentRevision ?? prior.documentRevision,
+                reviewRevision: options.reviewRevision ?? prior.reviewRevision,
             }));
-            if (!next.some((doc) => doc.planId === active)) setActive(next[0].planId);
+            if (!nextIds.has(active)) setActive(next[0].planId);
             for (const document of next) {
                 controls.current.get(document.planId)?.revise({ ...options, groupRevised, revisedPlan: document.plan });
             }
@@ -481,31 +487,36 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     const primaryApprovalAction = reviewGroup
         ? PLAN_APPROVAL_ACTIONS.RUN
         : primaryPlanApprovalActionForClassification(planClassification, initialPayload.frontmatter?.type);
-    const outcomeCopy = initialPayload.reviewRevisionUrl
-        ? submitted === "feedback"
-            ? {
-                  title: "Feedback sent",
-                  subtitle: "Claude can retrieve your feedback. The next review round opens in this page.",
-              }
-            : submitted === "approved-later"
+    const attachedSequence = Boolean(reviewGroup && initialPayload.agentTurnOwner === "host");
+    const outcomeCopy = attachedSequence
+        ? attachedSequenceOutcomeCopy(submitted, agentLabel)
+        : initialPayload.reviewRevisionUrl
+          ? submitted === "feedback"
               ? {
-                    title: "Approved for later",
-                    subtitle: "The Plan is Ready For Work. /runwield:implement starts it.",
+                    title: "Feedback sent",
+                    subtitle: "Claude can retrieve your feedback. The next review round opens in this page.",
                 }
-              : {
-                    title: "Approved & Run",
-                    subtitle: "Claude starts implementation in a RunWield worktree.",
-                }
-        : reviewOutcomeCopy(
-              submitted,
-              planClassification,
-              initialPayload.reviewContext?.sessionLabel,
-              Boolean(reviewGroup),
-          );
+              : submitted === "approved-later"
+                ? {
+                      title: "Approved for later",
+                      subtitle: "The Plan is Ready For Work. /runwield:implement starts it.",
+                  }
+                : {
+                      title: "Approved & Run",
+                      subtitle: "Claude starts implementation in a RunWield worktree.",
+                  }
+          : reviewOutcomeCopy(
+                submitted,
+                planClassification,
+                initialPayload.reviewContext?.sessionLabel,
+                Boolean(reviewGroup),
+            );
     const [executionPolicy, setExecutionPolicy] = useState(trustedPolicy);
     const executionAgent = executionPolicy.executionAgent;
     const collaborationRecommendation = executionPolicy.collaborationRecommendation;
-    const waitingForRevision = Boolean(initialPayload.reviewRevisionUrl && submitted === "feedback");
+    const waitingForRevision = Boolean(
+        !attachedSequence && initialPayload.reviewRevisionUrl && submitted === "feedback",
+    );
     const { fields: reviewRevisionFields, update: updateReviewRevision } = useReviewRevision(
         initialPayload,
         waitingForRevision,
@@ -529,6 +540,18 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             }
             if (advanced) {
                 const event = snapshot.events.at(-1);
+                if (reviewGroup) {
+                    if (active && snapshot.sequenceDocuments?.length) {
+                        reviewGroup.revise(snapshot.sequenceDocuments, {
+                            interactionId: `conversation-${snapshot.revision}`,
+                            documentRevision: snapshot.documentRevision,
+                            reviewRevision: snapshot.reviewRevision,
+                            reply: event?.delta,
+                            agentMessageId: event ? `agent-${event.messageId}` : undefined,
+                        });
+                    }
+                    return;
+                }
                 applyPlannerRevision({
                     priorPlan: currentPlan(),
                     revisedPlan: snapshot.plan,
@@ -673,7 +696,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     async function submitApprove(approvalAction, confirmed = false) {
         if (reviewRecoveryPending || turnInFlight.current || submitting !== null || plannerWorking || reviewGroup?.busy)
             return;
-        if (!confirmed && (replyOnlySinceRevision || reviewGroup?.hasReplyOnly())) {
+        if (!attachedSequence && !confirmed && (replyOnlySinceRevision || reviewGroup?.hasReplyOnly())) {
             setPendingApproval(approvalAction);
             return;
         }
@@ -800,8 +823,10 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
 
             accepted = true;
             if (!answersOnly && fixedMessage === undefined) setConversationComposer("");
-            if (reviewGroup) reviewGroup.clear(sent);
-            else clearSent(sent[0]);
+            if (!attachedSequence) {
+                if (reviewGroup) reviewGroup.clear(sent);
+                else clearSent(sent[0]);
+            }
             setExcluded([]);
 
             if (initialPayload.mode === "dev") {
@@ -955,6 +980,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         if (options.reply) upsertPlannerReply(options.agentMessageId, options.reply);
         setActiveInteractionId(options.interactionId);
         if (options.documentRevision) setActiveDocumentRevision(options.documentRevision);
+        if (options.reviewRevision !== undefined) updateReviewRevision(options.reviewRevision);
         if (initialPayload.interactionAnswerBaseUrl) {
             setActiveInteractionAnswerUrl(
                 `${initialPayload.interactionAnswerBaseUrl}/${encodeURIComponent(options.interactionId)}/answer`,
@@ -1342,6 +1368,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                     }
                                     primaryApprovalAction={primaryApprovalAction}
                                     sequenceCount={reviewGroup?.count}
+                                    runFirstChildOnly={attachedSequence}
                                     onApprove={submitApprove}
                                     isLoading={submitting === "approve"}
                                 />
@@ -1379,6 +1406,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                 }
                                 primaryApprovalAction={primaryApprovalAction}
                                 sequenceCount={reviewGroup?.count}
+                                runFirstChildOnly={attachedSequence}
                                 onApprove={submitApprove}
                                 isLoading={submitting === "approve"}
                             />
@@ -1847,14 +1875,20 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                             waitingForRevision
                                                         }
                                                         isLoading={submitting === "feedback"}
-                                                        label="Send Annotations"
+                                                        label={
+                                                            attachedSequence
+                                                                ? "Save Sequence Feedback"
+                                                                : "Send Annotations"
+                                                        }
                                                         loadingLabel={
                                                             <RunWieldThinkingDots label="Sending Annotations" />
                                                         }
                                                         title={
-                                                            !hasReviewFeedback
+                                                            !hasGroupFeedback
                                                                 ? "Add a Plan or file annotation, attachment, or direct Plan edit before sending annotations"
-                                                                : "Send annotations"
+                                                                : attachedSequence
+                                                                  ? "Save edits and annotations for the whole Sequence"
+                                                                  : "Send annotations"
                                                         }
                                                     />
                                                 </div>
@@ -2153,6 +2187,7 @@ function PlanReviewHeaderActions({
     onApprove,
     isLoading,
     sequenceCount,
+    runFirstChildOnly,
 }) {
     const executionControls = (
         <ExecutionPolicyControls
@@ -2184,7 +2219,11 @@ function PlanReviewHeaderActions({
             }`}
         >
             {sequenceCount !== undefined && (
-                <span className="rw-sequence-review-scope">Sequence and {sequenceCount} Plans</span>
+                <span className="rw-sequence-review-scope">
+                    {runFirstChildOnly
+                        ? "Run starts the first eligible child only."
+                        : `Sequence and ${sequenceCount} Plans`}
+                </span>
             )}
             {showExecutionPolicyControls &&
                 (compactLayout ? (
@@ -2196,6 +2235,7 @@ function PlanReviewHeaderActions({
                 ))}
             <PlanApprovalSplitButton
                 sequence={sequenceCount !== undefined}
+                runFirstChildOnly={runFirstChildOnly}
                 primaryAction={primaryApprovalAction}
                 onApprove={onApprove}
                 disabled={disabled}
@@ -2205,10 +2245,18 @@ function PlanReviewHeaderActions({
     );
 }
 
-function PlanApprovalSplitButton({ primaryAction, onApprove, disabled, isLoading, sequence = false }) {
+function PlanApprovalSplitButton({
+    primaryAction,
+    onApprove,
+    disabled,
+    isLoading,
+    sequence = false,
+    runFirstChildOnly,
+}) {
     const isProject = primaryAction === PLAN_APPROVAL_ACTIONS.DECOMPOSE;
-    const primaryLabel = sequence ? "Approve & Execute" : isProject ? "Approve & Slice" : "Approve & Run";
-    const primaryMobileLabel = sequence ? "Execute" : isProject ? "Slice" : "Run";
+    const executeSequence = sequence && !runFirstChildOnly;
+    const primaryLabel = executeSequence ? "Approve & Execute" : isProject ? "Approve & Slice" : "Approve & Run";
+    const primaryMobileLabel = executeSequence ? "Execute" : isProject ? "Slice" : "Run";
     const loadingLabel = isProject ? "Approving…" : "Approving…";
 
     function submitPrimary() {
@@ -2529,6 +2577,25 @@ function SettingsIcon() {
             <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
         </svg>
     );
+}
+
+function attachedSequenceOutcomeCopy(submitted, agentLabel) {
+    if (submitted === "feedback") {
+        return {
+            title: "Feedback saved",
+            subtitle: `Reopen the saved Sequence in ${agentLabel} to review it again.`,
+        };
+    }
+    if (submitted === "approved-later") {
+        return {
+            title: "Sequence approved for later",
+            subtitle: `The Sequence and its Plans are saved. Reopen it in ${agentLabel} when you are ready to run the first child.`,
+        };
+    }
+    return {
+        title: "Sequence approved",
+        subtitle: `${agentLabel} starts the first eligible child. Each subsequent child requires separate authorization.`,
+    };
 }
 
 function reviewOutcomeCopy(submitted, classification, sessionLabel, sequence = false) {

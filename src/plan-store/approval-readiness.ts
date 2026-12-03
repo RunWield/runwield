@@ -17,6 +17,7 @@ import {
     verifyRetainedApprovalController,
 } from "@runwield/plans/individual-review";
 import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
+import { sameReviewControllerEvidence } from "@runwield/plans/live-review";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { retainedPlanReviewReceiptDirectory } from "@runwield/plans/sequence-review";
@@ -28,6 +29,22 @@ import { buildPlanEventUpdates, type PlanWorktreeExpectation } from "@runwield/p
 import { loadPlanActionEvidence, SAVED_APPROVAL_CHANGED } from "../shared/workflow/plan-actions.ts";
 import type { WorkflowControllerState } from "@runwield/plans/controller-state";
 import type { PlanFrontMatter } from "@runwield/plans";
+
+/** Match the accepted child generation and operational evidence retained by the Sequence receipt. */
+export function acceptedSequenceApprovalIsCurrent(
+    sequence: NonNullable<InternalProjectPlanReviewEventResult["sequence"]>,
+    plan: { attrs: PlanFrontMatter; revision: string },
+): boolean {
+    const { approval, planAttrs } = sequence;
+    return Boolean(
+        approval &&
+        planAttrs &&
+        plan.attrs.planId === approval.planId &&
+        plan.revision === approval.revision &&
+        plan.attrs.status === "ready_for_work" &&
+        sameReviewControllerEvidence(planAttrs, plan.attrs),
+    );
+}
 
 /** Read a durable proof only for Plans whose controller identifies the review or start. */
 export function retainedApprovalControllerEvidence(controller: WorkflowControllerState) {

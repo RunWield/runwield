@@ -133,3 +133,103 @@ test("Attached Plan approval for later saves the Plan without claiming execution
         { payload, conversation: () => ({ ...savedConversation(), pending: false, turns: [] }) },
     );
 });
+
+const sequenceDocuments = [
+    {
+        planId: "sequence",
+        plan: "# Sequence\n\nSequence overview text.\n",
+        frontmatter: { classification: "PROJECT", type: "sequence" },
+        reviewRevision: "sequence-freshness",
+    },
+    {
+        planId: "child",
+        plan: "# Child\n\nOriginal child text.\n",
+        frontmatter: { classification: "PLANNED_CHANGE" },
+        executionAgent: "engineer",
+        collaborationRecommendation: "autonomous",
+        reviewRevision: "child-freshness",
+    },
+];
+
+test("Attached Sequence submits the browser revision from a child tab", async () => {
+    await withReview(
+        async ({ submitted, button }) => {
+            await act(() => button("1. Child").focus());
+            await act(() => button("Approve & Run").click());
+            assertEquals(submitted.at(-1).reviewRevision, 0);
+            assertEquals(
+                submitted.at(-1).documents.map(({ planId }) => planId),
+                ["sequence", "child"],
+            );
+        },
+        sequenceDocuments[0].plan,
+        {
+            payload: {
+                ...payload,
+                agentTurnOwner: "host",
+                savedConversation: false,
+                conversationStatusUrl: undefined,
+                sequenceDocuments,
+            },
+        },
+    );
+});
+
+test("Attached Sequence chat refreshes each tab from its own document", async () => {
+    let snapshot = {
+        ...savedConversation(),
+        plan: sequenceDocuments[0].plan,
+        sequenceDocuments,
+        pending: false,
+        turns: [],
+    };
+    await withReview(
+        async ({ submitted, button, container }) => {
+            const child = { ...sequenceDocuments[1], plan: "# Child\n\nRevised child text.\n" };
+            snapshot = {
+                ...snapshot,
+                reviewRevision: 1,
+                revision: 1,
+                sequenceDocuments: [sequenceDocuments[0], child],
+            };
+            await poll();
+            await act(() => button("1. Child").focus());
+            assertStringIncludes(container.textContent, "Revised child text.");
+            await act(() => button("Approve & Run").click());
+            assertEquals(submitted.at(-1).reviewRevision, 1);
+            assertEquals(
+                submitted.at(-1).documents.map(({ plan }) => plan),
+                [sequenceDocuments[0].plan, child.plan],
+            );
+        },
+        sequenceDocuments[0].plan,
+        { payload: { ...payload, agentTurnOwner: "host", sequenceDocuments }, conversation: () => snapshot },
+    );
+});
+
+test("Attached Sequence keeps child annotations for final feedback after sending chat", async () => {
+    await withReview(
+        async ({ submitted, button, container, openChat, addNote, fill }) => {
+            await act(() => button("1. Child").focus());
+            await addNote("Add a rollback step here.");
+            await openChat();
+            const panel = container.querySelector('[role="tabpanel"]:not([hidden])');
+            await fill(panel.querySelector("textarea"), "Can we roll back this step?");
+            await act(() => panel.querySelector(".rw-review-action-button").click());
+            assertEquals(submitted.at(-1).conversationTurn, true);
+            assertStringIncludes(submitted.at(-1).documents[1].feedback, "Add a rollback step here.");
+
+            await act(() => panel.querySelector('button[role="tab"][title="Annotations"]').click());
+            await act(() => button("Save Sequence Feedback").click());
+            assertEquals(submitted.at(-1).conversationTurn, undefined);
+            assertEquals(submitted.at(-1).documents[0].feedback, "");
+            assertStringIncludes(submitted.at(-1).documents[1].feedback, "Add a rollback step here.");
+            assertStringIncludes(container.textContent, "Feedback saved");
+        },
+        sequenceDocuments[0].plan,
+        {
+            payload: { ...payload, agentTurnOwner: "host", sequenceDocuments },
+            conversation: () => ({ ...savedConversation(), pending: false, turns: [], sequenceDocuments }),
+        },
+    );
+});

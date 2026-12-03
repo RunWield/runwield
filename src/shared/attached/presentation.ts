@@ -79,7 +79,13 @@ function compactAction(action: AttachedNextAction, workflow: AttachedWorkflowVie
         };
     }
     if (action.kind === "validation_recovery") {
-        return { ...summary, guidance: action.guidance, resultKind: action.resultKind, recovery: action.recovery };
+        return {
+            ...summary,
+            guidance: action.guidance,
+            ...(action.retryWith && { retryWith: action.retryWith }),
+            resultKind: action.resultKind,
+            recovery: action.recovery,
+        };
     }
     if (action.kind === "code_review") return { ...summary, requestAvailable: true };
     if (action.kind !== "validation" && action.kind !== "recorder") return summary;
@@ -136,6 +142,7 @@ function compactWorkflow(workflow: AttachedWorkflowView) {
         revision: workflow.revision,
         state: workflow.state,
         plan: workflow.plan,
+        ...(workflow.sequence && { sequence: workflow.sequence }),
         ...(workflow.recovery && { recovery: workflow.recovery }),
         nextAction: compactAction(workflow.nextAction, workflow),
         review: workflow.review

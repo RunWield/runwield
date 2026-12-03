@@ -246,7 +246,11 @@ test("Codex keeps recovery, validation, recording, and publication under Core au
     ]);
     const validation = await readGuidance("references/validation.md");
     includesContracts(validation, [
-        "`implemented` or `validation_recovery`, call `start_validation`",
+        '`validation_recovery` with `retryWith: "status"`, publication is confirmed',
+        "Continue calling `status` with the workflow ID, current `waitForRevision`, and a bounded `timeoutMs`",
+        "until the next action changes. Handle the retry automatically.",
+        "`implemented` and other `validation_recovery` actions, call `start_validation` with a new operation ID",
+        "current workflow ID and revision, and `payload: {}`",
         "Core runs the configured checks",
         "do not start a second copy of the full command",
         "interrupted or timed-out call, read `status`",

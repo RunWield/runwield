@@ -304,6 +304,7 @@ export {
 } from "./lifecycle-review.ts";
 export {
     AcceptedPlanReviewSupersededError,
+    acceptedSequenceApprovalIsCurrent,
     finishAcceptedIndividualPlanReadiness,
     finishAcceptedRetainedExecutionStart,
     retainedApprovalControllerEvidence,

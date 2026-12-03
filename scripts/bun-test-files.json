@@ -313,6 +313,7 @@
     "src/shared/attached/review-decision.test.ts",
     "src/shared/attached/review-host.test.ts",
     "src/shared/attached/review-round.test.ts",
+    "src/shared/attached/sequence-review.test.ts",
     "src/shared/attached/review-write-recovery.test.ts",
     "src/shared/attached/reviewer-instructions.test.ts",
     "src/shared/attached/role-instructions.test.ts",

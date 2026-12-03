@@ -1,9 +1,13 @@
 # Validation and delivery
 
-For `implemented` or `validation_recovery`, call `start_validation` with a new operation ID, current workflow ID and
-revision, and `payload: {}`. Core runs the configured checks; do not start a second copy of the full command. Wait
-while Core sends progress. The installed plugin gives each tool up to 3600 seconds; it does not change Codex's normal
-permissions. After an interrupted or timed-out call, read `status` before continuing the saved validation attempt.
+For `validation_recovery` with `retryWith: "status"`, publication is confirmed and the Sequence catalog is temporarily
+unavailable. Continue calling `status` with the workflow ID, current `waitForRevision`, and a bounded `timeoutMs` until
+the next action changes. Handle the retry automatically.
+
+For `implemented` and other `validation_recovery` actions, call `start_validation` with a new operation ID, current
+workflow ID and revision, and `payload: {}`. Core runs the configured checks; do not start a second copy of the full
+command. Wait while Core sends progress. The installed plugin gives each tool up to 3600 seconds; it does not change
+Codex's normal permissions. After an interrupted or timed-out call, read `status` before continuing the saved validation attempt.
 
 For `validation_running`, keep waiting for the active operation. Inspect-only status reports its operation ID,
 start time, and latest available checkpoint phase without advancing it. A slow call is not proof of interruption;
@@ -72,5 +76,6 @@ allowed retry. Core alone decides when to record a failure and continue publicat
 Follow each returned action until Core returns `delivered`. Do not commit, push, merge, edit protected metadata, or
 announce Verified based on a worker's report. Core owns publication and its recovery. For `delivered`, report Core's
 proven delivery and Work Record outcome, then suggest relevant manual checks from the Plan in this conversation.
+If `workflow.sequence.nextChild` is present, name that child and wait for separate authorization to review or start it.
 Do not save those checks as a new document, memory, or Work Record. If Core reports a deferred supersession proposal,
 explain that it remains deferred; this plugin does not provide that capability.

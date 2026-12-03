@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
+import type { AttachedJsonObject } from "./operations.ts";
 import { NO_OPEN_BROWSER_PORT } from "../browser-port.ts";
 import { ensureReviewHosted, stopHostedAttachedReviews } from "./review-host.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows, writeAttachedWorkflowRecord } from "./record-store.ts";
@@ -24,6 +25,103 @@ import {
 } from "./attached-test-fixture.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
+
+test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes a changed child", async () => {
+    await withProject(async (root) => {
+        await seedPlan(root, "browser-sequence", "# Sequence overview\n", {
+            classification: "PROJECT",
+            type: "sequence",
+            status: "draft",
+            affectedPaths: [],
+        });
+        for (const [name, order] of [
+            ["second", 2],
+            ["first", 1],
+        ] as const) {
+            await seedPlan(root, `browser-sequence/${name}`, `# ${name}\n\nOriginal child text.\n`, {
+                classification: "PLANNED_CHANGE",
+                parentPlan: "browser-sequence",
+                order,
+                dependencies: [],
+                status: "draft",
+                affectedPaths: [],
+                executionAgent: "engineer",
+                collaborationRecommendation: "autonomous",
+            });
+        }
+        const parent = await loadPlan(root, "browser-sequence");
+        assert(parent?.attrs.planId);
+        const opened = await runOperation("open_sequence_review", root, {
+            operationId: "open-browser-sequence",
+            evidence: EVIDENCE,
+            payload: { planId: parent.attrs.planId },
+        });
+        assert(opened.ok && opened.workflow.nextAction.kind === "review", JSON.stringify(opened));
+        const workflowId = opened.workflow.workflowId;
+        try {
+            const hosted = await ensureReviewHosted(root, opened.workflow, NO_OPEN_BROWSER_PORT);
+            assert(hosted);
+            const url = new URL(hosted.url);
+            const endpoint = (path: string) => new URL(`/api/review/${path}${url.search}`, url);
+            const initial = await readReviewPagePayload(url);
+            assert(initial.sequenceDocuments);
+            assertEquals(
+                initial.sequenceDocuments.map(({ planName }) => planName),
+                ["browser-sequence", "browser-sequence/first", "browser-sequence/second"],
+            );
+            const submission = (page: Awaited<ReturnType<typeof readReviewPagePayload>>) => {
+                assert(page.documentRevision && page.reviewRevision !== undefined && page.sequenceDocuments);
+                return {
+                    documentRevision: page.documentRevision,
+                    reviewRevision: page.reviewRevision,
+                    documents: page.sequenceDocuments.map(({ plan, planId }) => ({ plan, planId })),
+                };
+            };
+            const post = (path: string, body: AttachedJsonObject) =>
+                fetch(endpoint(path), { method: "POST", body: JSON.stringify(body) });
+            const message = "Why does the first child come first?";
+            const chat = await post("deny", {
+                ...submission(initial),
+                feedback: message,
+                conversationTurn: true,
+            });
+            assertEquals(chat.status, 200, await chat.text());
+            const status = await runOperation("status", root, { workflowId });
+            assert(status.ok && status.workflow.nextAction.kind === "review" && status.workflow.nextAction.chat);
+            const replyText = "The second child uses the first child's output.";
+            const replied = await runOperation("review_reply", root, {
+                operationId: "sequence-chat-reply",
+                workflowId,
+                expectedRevision: status.workflow.revision,
+                evidence: EVIDENCE,
+                payload: { turnId: status.workflow.nextAction.chat.turnId, text: replyText },
+            });
+            assert(replied.ok && replied.workflow.nextAction.kind === "review", JSON.stringify(replied));
+            const polled = await fetch(endpoint("conversation"));
+            assertEquals(polled.status, 200);
+            assertStringIncludes(await polled.text(), replyText);
+
+            const changed = await loadPlan(root, "browser-sequence/second");
+            assert(changed);
+            await fsWriteFile(
+                changed.path,
+                changed.markdown.replace("Original child text.", "Revised outside the page."),
+            );
+            const stale = await post("decision", { ...submission(initial), approvalAction: "later" });
+            assertEquals(stale.status, 409, await stale.text());
+            const refreshed = await readReviewPagePayload(url);
+            assert(refreshed.documentRevision !== initial.documentRevision);
+            assertEquals(refreshed.reviewRevision, (initial.reviewRevision ?? 0) + 1);
+            assertStringIncludes(refreshed.sequenceDocuments?.[2]?.plan ?? "", "Revised outside the page.");
+            const saved = await post("decision", { ...submission(refreshed), approvalAction: "later" });
+            assertEquals(saved.status, 200, await saved.text());
+            const settled = await runOperation("status", root, { workflowId });
+            assert(settled.ok && settled.workflow.nextAction.kind === "plan_saved", JSON.stringify(settled));
+        } finally {
+            await stopHostedAttachedReviews();
+        }
+    });
+});
 
 test("Codex browser review and restored chat identify the coordinating host", async () => {
     await withProject(async (root) => {

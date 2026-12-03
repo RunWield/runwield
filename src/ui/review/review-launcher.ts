@@ -42,6 +42,7 @@ interface ReviewSurfaceServer<TDecision> {
 }
 
 interface PlanReviewPayload {
+    agentTurnOwner?: "host";
     sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
     plan: string;
     planPath?: string;
@@ -362,6 +363,7 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
     const resolvedAgentLabel = agentLabel || reviewConversation?.agentLabel || "Planner";
     const reviewPayload = {
         sequenceDocuments: sequenceDocuments?.map(({ body: _body, ...document }) => document),
+        ...(sequenceDocuments && reviewConversation?.turns && { agentTurnOwner: "host" as const }),
         plan,
         planPath,
         ...(previousPlan && { previousPlan }),
