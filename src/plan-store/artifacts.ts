@@ -23,10 +23,10 @@ import {
     writeCheckoutEpicArtifact,
 } from "@runwield/plans/artifact-files";
 import type { ManualQaSection, ProjectPlanArtifacts } from "@runwield/plans/store";
+import { readManagedActivePlanById } from "@runwield/plans/managed-plan-client";
 import {
     appendManagedEpicQa,
     managedPlanStoreActive,
-    readManagedActivePlanById,
     readManagedDocument,
     saveManagedEpicArtifact,
 } from "./managed.ts";

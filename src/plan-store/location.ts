@@ -6,7 +6,8 @@ import {
 } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
-import { managedPlanStoreActive, readManagedPlan, readManagedExecution } from "./managed.ts";
+import { readManagedPlan } from "@runwield/plans/managed-plan-client";
+import { managedPlanStoreActive, readManagedExecution } from "./managed.ts";
 import { inspectLocalHomeStore, lookupLocalPlanWorkflow } from "./access.ts";
 import {
     withPackageWorkflow,

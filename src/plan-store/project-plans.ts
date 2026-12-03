@@ -38,18 +38,19 @@ import {
     restoreLocalPlanMilestone,
 } from "./history.ts";
 import { managedPersonalStoreActive, managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
+import { createManagedPlanDocument, reviseManagedPlanDocument } from "@runwield/plans/managed-plan-authoring";
+import { readManagedActivePlanDocument } from "@runwield/plans/managed-plan-client";
 import {
-    admitManagedPlanCheckout,
-    createManagedPlanDocument,
-    createManagedProjectWorkRecord,
-    managedPlanStoreActive,
-    readManagedActivePlanDocument,
     readManagedPlanHistory,
-    readManagedPublication,
     readManagedPlanMilestone,
     resolveManagedHistoryPlan,
     restoreManagedPlanMilestone,
-    reviseManagedPlanDocument,
+} from "@runwield/plans/managed-plan-history";
+import {
+    admitManagedPlanCheckout,
+    createManagedProjectWorkRecord,
+    managedPlanStoreActive,
+    readManagedPublication,
 } from "./managed.ts";
 import {
     findPlanById,

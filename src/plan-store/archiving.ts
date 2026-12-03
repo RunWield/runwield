@@ -7,13 +7,13 @@ import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { packageWorkflowRevision, readPlanImportEvidence, withPlanPackageLocks } from "@runwield/plans/package-storage";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
+import { readManagedArchive } from "@runwield/plans/managed-plan-catalog";
 import {
     managedPlanStoreActive,
     archiveManagedPlan,
     archiveManagedProjectPlan,
     restoreManagedPlan,
     restoreManagedProjectPlan,
-    readManagedArchive,
 } from "./managed.ts";
 import { rmdir } from "node:fs/promises";
 import { relative } from "node:path";

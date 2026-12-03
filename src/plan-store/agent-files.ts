@@ -8,10 +8,10 @@ import {
 import { fileURLToPath } from "node:url";
 import { getHomeDir } from "../constants.ts";
 import { mountedPersonalGlobalRoot, personalGlobalRoot } from "../shared/remote/personal-resources.ts";
+import { readManagedPlan } from "@runwield/plans/managed-plan-client";
 import {
     managedPlanStoreActive,
     managedDocumentRoot,
-    readManagedPlan,
     readManagedDocument,
     saveManagedDocument,
     saveManagedDocumentBatch,

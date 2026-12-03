@@ -1,12 +1,7 @@
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
-import {
-    managedPlanStoreActive,
-    selectManagedPlan,
-    withManagedPlan,
-    readManagedRetainedExecution,
-    readManagedPlan,
-} from "./managed.ts";
+import { readManagedPlan } from "@runwield/plans/managed-plan-client";
+import { managedPlanStoreActive, selectManagedPlan, withManagedPlan, readManagedRetainedExecution } from "./managed.ts";
 import { importPlans } from "./imports.ts";
 import { retainPlanAccess, withPlanAccess, type PlanAccess } from "./handles.ts";
 import { readPlanPackage, readPlanImportEvidence, listPlanPackages } from "@runwield/plans/package-storage";
