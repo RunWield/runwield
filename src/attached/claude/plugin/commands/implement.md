@@ -18,7 +18,9 @@ Core owns host and version compatibility.
    confirmation. Preserve its Plan, action, revision, and execution directory; do not import the other host's transcript.
    Only after showing this summary, call ordinary `status` with that `workflowId` to continue. Do not fetch role
    instructions, start checks, or dispatch a worker before the summary. Status is compact by default.
-2. For `plan_ready`, immediately call `start_execution`. For `plan_saved`, this user command also starts execution:
+2. For `plan_saved` with `workflow.sequence`, tell the user to reopen the parent Plan ID with
+   `/runwield:plan-review` and choose Approve & Run. For `plan_ready`, immediately call `start_execution`.
+   For an individual `plan_saved` Plan, this user command also starts execution:
    call `start_execution`. For either action, use a new operation ID, the current workflow ID and revision,
    and `payload: {}`. For `consent`, ask the disclosure question in plain text and resubmit `start_execution` with
    `actionId` and `consent: "proceed"` or `"decline"`. After decline, stop; do not automatically restart.

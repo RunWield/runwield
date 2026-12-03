@@ -851,7 +851,7 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                                     pending: reviewConversation.pending,
                                 }),
                                 error: reviewConversation.error,
-                                sequenceDocuments: reviewPayload.sequenceDocuments,
+                                sequenceDocuments: reviewSequenceDocuments(cwd, reviewPayload.sequenceDocuments),
                                 plan: typeof reviewPayload.plan === "string" ? reviewPayload.plan : "",
                                 rawPatch: typeof reviewPayload.rawPatch === "string" ? reviewPayload.rawPatch : "",
                                 gitRef: typeof reviewPayload.gitRef === "string" ? reviewPayload.gitRef : "",
@@ -967,20 +967,23 @@ async function currentReviewPagePayload({
     }
     const payload: WorkspaceReviewPayload = { ...reviewPayload, token, mode: "workflow" };
     if (reviewType === "plan") {
-        const relativePlanPath = (path: string | undefined) =>
-            typeof path === "string" ? relative(cwd, resolve(cwd, path)).replaceAll("\\", "/") : path;
-        payload.planPath = relativePlanPath(payload.planPath);
-        if (Array.isArray(payload.sequenceDocuments)) {
-            payload.sequenceDocuments = payload.sequenceDocuments.map((document) => ({
-                ...document,
-                planPath: relativePlanPath(document.planPath)!,
-            }));
-        }
+        if (typeof payload.planPath === "string") payload.planPath = relativeReviewPlanPath(cwd, payload.planPath);
+        payload.sequenceDocuments = reviewSequenceDocuments(cwd, payload.sequenceDocuments);
     }
     delete payload.targetBranch;
     delete payload.targetBaseRef;
     delete payload.agentCwd;
     return payload;
+}
+
+function relativeReviewPlanPath(cwd: string, path: string): string {
+    return relative(cwd, resolve(cwd, path)).replaceAll("\\", "/");
+}
+
+function reviewSequenceDocuments(cwd: string, documents: WorkspaceReviewPayload["sequenceDocuments"]) {
+    return Array.isArray(documents)
+        ? documents.map((document) => ({ ...document, planPath: relativeReviewPlanPath(cwd, document.planPath) }))
+        : undefined;
 }
 
 function hasReviewAssetToken(request: Request, token: string) {

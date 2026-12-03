@@ -144,6 +144,7 @@ for (const adapterContract of [undefined, -1, 1.5, "1"]) {
 
 const payloads: Record<AttachedLifecycleOperationName, AttachedJsonObject> = {
     activate: { requestText: "Add value", hostRequestId: "host-request" },
+    open_sequence_review: { planId: "sequence" },
     triage_report: {
         actionId: "pending",
         outcome: { routingIntent: "PLANNED_CHANGE", complexity: "LOW", summary: "Add value", workKind: "FEATURE" },

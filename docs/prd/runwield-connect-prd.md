@@ -544,6 +544,30 @@ the [Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle).
 - **Concurrent review:** After Core records a newer decision, the older Attached round is rejected without changing
   the Plan or its pending Attached outcome.
 
+<a id="saved-sequence-review"></a>
+
+**Requirement: Review a saved Sequence in the external host.**
+
+When the user supplies a saved Sequence's parent Plan ID, Connect opens the shared grouped Plan Review for that
+Project through Core. The browser shows the overview and the child Plans in execution order. The reviewer can chat
+with the coordinating host, edit or annotate individual Plans, and refresh the group when any member changes. Core
+owns the [Plan Lifecycle](runwield-core-prd.md#plan-lifecycle), review freshness, and durable decisions. An ordinary
+Plan Review resume without a parent ID first inspects existing work and does not create a workflow.
+
+Approve for Later saves the group. Approve & Run selects the first eligible child as the only authorized execution.
+The host continues that child's ordinary implementation, validation, recording, and delivery. After Core confirms
+publication, the host reports the next eligible child when there is one. Each further child requires separate user
+authorization. Compact status returns the Sequence identity and continuation information without repeating the Plans.
+
+**Acceptance scenario: Open, save, and run a saved Sequence.**
+
+Given a saved Sequence without an open Connect workflow, the user opens it by parent Plan ID in Claude Code or
+Codex. The children appear in their saved order. A chat exchange leaves review open. Feedback saves the submitted
+edits against their own Plans, while a stale tab set cannot change the group. Reopening shows the latest full group.
+Approve for Later leaves the group saved without an execution attempt. In a later review, Approve & Run authorizes
+only the first eligible child's ordinary workflow. After publication, Connect names the next eligible child and stops
+before starting it. A resume without a parent ID does not open a new workflow.
+
 **Requirement: Answer review chat in the coordinating Claude session.**
 
 Both Attached review pages offer chat. Compact status reports chat presence; an explicit current-action read returns

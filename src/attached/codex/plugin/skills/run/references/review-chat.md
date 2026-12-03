@@ -5,7 +5,10 @@ oldest returned `turnId` before waiting again. Read its `message` and `selection
 Answer questions directly with `review_reply`, using a new operation ID, current workflow ID and revision, and
 `payload: { turnId, text }`. A reply is not a browser decision and does not require a worker by itself.
 
-When the user requests a Plan change, add `change: { summary }` to the reply, fetch current Planner instructions and
+In a saved Sequence review, discuss requested changes in chat. The reviewer can edit each tab or save grouped
+feedback in the browser. A chat reply keeps the round open.
+
+When the user requests an individual Plan change, add `change: { summary }` to the reply, fetch current Planner instructions and
 context with `get_instructions`, revise the Plan, and submit `plan_written`. For a code change, add the same concise
 change summary, then dispatch the fresh repair worker requested by Core. Core re-verifies the repair and opens the
 new diff. Write the summary in your own words; do not copy the raw chat into the Plan, worker report, or recording

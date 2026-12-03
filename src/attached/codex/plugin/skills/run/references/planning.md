@@ -48,6 +48,12 @@ are already saved; do not apply them twice. Core reuses the live page for a new 
 After review cancellation, show Core's note and ask what the user wants to do next. Keep the workflow open; do not
 treat cancellation as approval or immediately reopen it without a new request.
 
-For `plan_ready`, immediately follow [Implementation](implementation.md) and call `start_execution`; Approve & Run
+For an individual Plan, follow these approval actions. For `plan_ready`, immediately follow [Implementation](implementation.md) and call `start_execution`; Approve & Run
 needs no second confirmation. For `plan_saved` after Approve for Later, report that the Plan is Ready For Work and
 saved for later, then stop. Tell the user `$runwield:run implement` or `$runwield:run resume` can continue it later.
+
+For a saved Sequence, the browser shows the overview and ordered child Plans. Browser edits and feedback apply to
+the group. If Core returns `return_to_host` after grouped feedback or cancellation, show Core's message and stop.
+After Approve for Later, report that the Sequence is saved and stop. The user can reopen the parent ID and select
+Approve & Run to start it later. Approve & Run authorizes the first eligible child only. Continue its normal
+implementation and delivery workflow, then report the next child from Core and wait for separate authorization.

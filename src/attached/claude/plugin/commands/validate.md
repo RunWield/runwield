@@ -20,9 +20,12 @@ Core owns host and version compatibility.
    instructions, start checks, or dispatch a worker before the summary. Status is compact by default.
    For `validation_running`, wait for the active call. Inspect-only status supplies the operation identity, start time,
    and available checkpoint progress without advancing validation. Do not restart an active operation because it is slow.
-   For `implemented` or `validation_recovery`, call `start_validation` with a new operation ID, the current workflow
-   ID and revision, and `payload: {}`. Core runs the configured checks. Do not run the complete command yourself. Keep
-   waiting while Core sends progress.
+   For `validation_recovery` with `retryWith: "status"`, publication is confirmed and the Sequence catalog is
+   temporarily unavailable. Continue calling `status` with the workflow ID, current `waitForRevision`, and a bounded
+   `timeoutMs` until the next action changes. Handle the retry automatically.
+   For `implemented` and other `validation_recovery` actions, call `start_validation` with a new operation ID,
+   the current workflow ID and revision, and `payload: {}`. Core runs the configured checks. Do not run the complete
+   command yourself. Keep waiting while Core sends progress.
 2. For `validation`, read the action kind, ID, revision, cwd, and artifact references. Core owns all validation policy.
    Never change rounds, finding identities, budgets, or gate outcomes yourself. For a worker, check contract
    `runwield.attached.validation/1`.
@@ -67,10 +70,11 @@ Core owns host and version compatibility.
    it fetches its own complete instructions for the one retry. After the second invalid submission, Core records failure
    and continues publication.
 9. Follow each returned next action, including on a rejected call. After process loss or rejection, call `status`.
-   Wait for `validation_running`; call `start_validation` for `validation_recovery`. Never bypass a stale action or
+   Wait for `validation_running` and follow the retry operation for `validation_recovery`. Never bypass a stale action or
    candidate rejection. Do not claim Verified until
    `delivered`. Do not commit, push or merge; Core owns publication.
-10. For `delivered`, report Core's proven delivery and Work Record outcome. Supersession proposals are deferred; name
+10. For `delivered`, report Core's proven delivery and Work Record outcome. If `workflow.sequence.nextChild` is
+    present, name that child and wait for separate authorization to review or start it. Supersession proposals are deferred; name
     `wld wr supersede` for later use. Suggest manual checks from the Plan in this Claude conversation. Do not save the
     checks as a document, memory or Work Record.
 

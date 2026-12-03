@@ -29,6 +29,7 @@ import {
     type AttachedPendingConsent,
     type AttachedPlanReference,
     type AttachedReviewRound,
+    type AttachedSequenceView,
     type AttachedWorkflowClosure,
     type AttachedWorkflowState,
     type PendingHostAction,
@@ -60,6 +61,7 @@ interface StoredAttachedReviewRound extends AttachedReviewRound {
     submission?: AttachedReviewSubmission;
     approvalRevision?: string;
     approvalControllerEvidence?: string;
+    approvalOperationId?: string;
 }
 
 /** A private reference to the displayed answer at its Plan owner. */
@@ -92,6 +94,7 @@ export interface AttachedWorkflowRecord {
     acceptedOperations: Record<string, AcceptedOperation>;
     triageOutcome: TriageOutcome | null;
     plan: AttachedPlanReference | null;
+    sequence?: Pick<AttachedSequenceView, "parent">;
     /** Marks explicit preparation of this Planner action; paths remain Core-resolved. */
     planningActionId?: string;
     review: StoredAttachedReviewRound | null;

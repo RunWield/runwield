@@ -1,13 +1,32 @@
 ---
-description: Restore RunWield Triage, planning, or Plan review
+description: Review a saved RunWield Sequence or resume Plan review
+argument-hint: "[Sequence parent Plan ID]"
 disable-model-invocation: true
 ---
 
-Restore RunWield Triage, planning, or Plan review in this project.
+Open a saved Sequence or restore RunWield Triage, planning, or Plan review in this project.
 
 Continue quietly on nonblocking compatibility assessments, including legacy notices from older Core. On `unsupported_host`, show Core's
 compatibility message and stop. On `incompatible_adapter` or `unsupported_host_version`, show Core's update message and stop.
-Core owns host and version compatibility.
+Core owns host and version compatibility. If `open_sequence_review` is unavailable, tell the user to update local
+RunWield Core and the Claude Code RunWield plugin, then retry.
+
+Read the optional command argument below.
+
+$ARGUMENTS
+
+If it contains a saved Sequence's parent Plan ID, call MCP `open_sequence_review` with a new `operationId`
+and `payload: { planId }`. Retry a lost response with the same operation ID. Core validates the ID in this Project
+and returns the workflow and browser URL. Follow step 2 and wait for a browser decision. For an explicit request
+to inspect only, use the read-only resume path below.
+
+The page shows the Sequence overview and its ordered child Plans. Approve for Later saves the group. Report the
+saved Sequence and stop. To start it later, the user can reopen the same parent ID and select Approve & Run.
+Approve & Run authorizes the first eligible child only. Use step 4 for `plan_ready` and follow delivery through
+publication. After `delivered`, report `workflow.sequence.nextChild` if present and wait for a separate request
+before reviewing or starting it. For `return_to_host`, show Core's message and stop.
+
+With no parent Plan ID, resume the existing workflow.
 
 1. First call MCP `status` with `{ workflowId, inspectOnly: true }` when the workflow ID is known, or
    `{ inspectOnly: true }` to inspect the most recent open workflow in this repository without advancing it.
@@ -32,7 +51,8 @@ Core owns host and version compatibility.
    cancellation, tell the user that review was canceled and ask what to do next; the workflow remains open.
    For feedback, revise and call `plan_written` with the new
    action ID and current workflow revision.
-4. For `plan_saved`, report that the Plan is Ready For Work, saved for later, and stop. Tell the user
+4. For `plan_saved` with a Sequence, report the group saved and tell the user how to reopen the parent ID. For an
+   individual `plan_saved` Plan, report that it is Ready For Work, saved for later, and stop. Tell the user
    `/runwield:implement` starts it. For `plan_ready`, immediately call `start_execution` with the current workflow ID and revision, a new operation ID,
    and `payload: {}`. Then follow the Implementation flow in `/runwield:request`: ask any plain-text consent question,
    disclose the execution directory and branch, dispatch a fresh host subagent without host worktree isolation, and
@@ -47,7 +67,10 @@ When compact status reports `chatPending`, call `get_pending_chat` with the work
 workflow ID and revision, a new operation ID, and `review_reply` with `payload: { turnId, text }`. Read `message` and
 `selections` in this conversation. Answer questions directly; do not dispatch a worker or make a review decision.
 
-For a Plan change, add `change: { summary }`, fetch Planner instructions and `context` with `get_instructions`, revise the Plan, and call
+In a saved Sequence review, discuss the requested changes in chat. The reviewer can edit each tab or save grouped
+feedback in the browser. A chat reply keeps the round open.
+
+For a change to an individual Plan, add `change: { summary }`, fetch Planner instructions and `context` with `get_instructions`, revise the Plan, and call
 `plan_written`. For a code change, add `change: { summary }`, then dispatch the fresh repair subagent that Core requests
 and submit its report. Core re-verifies the repair and opens the new diff. Write `summary` as a short description of the
 change, not a quote of the user's message. Never put raw chat in the Plan, a worker report, or recording evidence.
