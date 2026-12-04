@@ -367,6 +367,7 @@ function checkRootSourceDependencies(
     boundary: PackageBoundary,
     startingFiles: readonly string[],
     dependencies: ReadonlyMap<string, ModuleDependency[]>,
+    shouldFollow: (target: string) => boolean = () => true,
 ): PackageDiagnostic[] {
     const diagnostics: PackageDiagnostic[] = [];
     const queue = [...startingFiles];
@@ -386,7 +387,7 @@ function checkRootSourceDependencies(
                         .map((file) => relative(root, file))
                         .join(" -> ")}.`,
                 });
-            } else if (!parents.has(edge.target) && dependencies.has(edge.target)) {
+            } else if (!parents.has(edge.target) && dependencies.has(edge.target) && shouldFollow(edge.target)) {
                 parents.set(edge.target, importer);
                 queue.push(edge.target);
             }
@@ -665,15 +666,33 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             const files = filesByOwner.get(boundary) ?? [];
             if (boundary.name === "@runwield/session-runtime") {
                 const persistence = join(boundary.directory, "persistence");
-                return checkRootSourceDependencies(
-                    root,
-                    rootSource,
-                    boundary,
-                    files.filter(
-                        (file) => file === join(boundary.directory, "persistence.ts") || contains(persistence, file),
+                const productionFiles = new Set(files.filter((file) => isPublicFile(boundary, file)));
+                for (const file of productionFiles) {
+                    for (const { target } of fileDependencies.get(file) ?? []) {
+                        if (fileDependencies.has(target) && !contains(rootSource, target)) productionFiles.add(target);
+                    }
+                }
+                return [
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter(
+                            (file) =>
+                                file === join(boundary.directory, "persistence.ts") || contains(persistence, file),
+                        ),
+                        fileDependencies,
                     ),
-                    fileDependencies,
-                );
+                    // Follow test-only imports until they reach code used by an existing production entry point.
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => isTestFile(file) && !contains(persistence, file)),
+                        fileDependencies,
+                        (target) => !productionFiles.has(target),
+                    ),
+                ];
             }
             if (!INDEPENDENT_PACKAGES.has(boundary.name)) return [];
             return [

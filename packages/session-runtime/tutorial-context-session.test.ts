@@ -1,12 +1,10 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { deepStrictEqual as assertEquals } from "node:assert/strict";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { getCwd } from "../../src/constants.ts";
+import { readPersistedTutorialContext, recordTutorialContext } from "@runwield/session-runtime/transcript";
 import {
     applyTutorialContextUpdate,
     normalizeTutorialContext,
-    readPersistedTutorialContext,
-    recordTutorialContext,
     TUTORIAL_CONTEXT_CUSTOM_TYPE,
     type TutorialContext,
     type TutorialContextCandidate,
@@ -24,7 +22,7 @@ interface FixtureSessionEntry {
 }
 
 function makeSessionManager(entries: FixtureSessionEntry[] = []) {
-    const manager = SessionManager.inMemory(getCwd());
+    const manager = SessionManager.inMemory();
     for (const entry of entries) manager.appendCustomEntry(entry.customType, entry.data);
     return manager;
 }

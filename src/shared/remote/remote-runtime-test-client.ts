@@ -108,6 +108,7 @@ export interface RuntimeClientCommand {
     text?: string;
     agentName?: string;
     planId?: string;
+    planName?: string;
     candidate?: import("../session/plan-session-lookup.ts").PlanAssociatedSession;
     tutorial?: TutorialContextUpdate;
     initialTutorial?: TutorialContext;
@@ -379,12 +380,13 @@ async function runCommands() {
                         return { outcome: "canceled" };
                     },
                 });
-                const { plan } = await resolveWorkflowPlanLocation(input.cwd, "remote-delivery");
+                const planName = command.planName || "remote-delivery";
+                const { plan } = await resolveWorkflowPlanLocation(input.cwd, planName);
                 if (!plan) throw new Error("Delivery Plan missing");
                 const evidence = await loadPlanActionEvidence(input.cwd, plan.attrs.planId || "");
                 if (evidence.kind !== "success") throw new Error(evidence.message);
                 const options = {
-                    planName: "remote-delivery",
+                    planName,
                     planContent: plan.markdown,
                     triageMeta: plan.attrs,
                     approvalEvidence: evidence.evidence,

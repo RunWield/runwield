@@ -1,13 +1,13 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { deepStrictEqual as assertEquals } from "node:assert/strict";
 import { test } from "node:test";
 import {
     findExecutionPlanAssociationIndex,
     normalizePlanAssociation,
-    PLAN_ASSOCIATION_CUSTOM_TYPE,
     readPlanAssociations,
     planAssociationAtTime,
     type ManifestPlanAssociation,
-} from "./plan-association.ts";
+} from "@runwield/session-runtime/transcript";
+import { PLAN_ASSOCIATION_CUSTOM_TYPE } from "./plan-association.ts";
 import type { SessionTranscriptSegment } from "@runwield/session-runtime/persistence";
 
 test("normalizes valid Plan Association evidence", () => {

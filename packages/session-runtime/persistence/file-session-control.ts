@@ -16,7 +16,7 @@ import {
     inspectSessionTranscript,
     sessionDigest,
 } from "./session-jsonl.ts";
-import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
+import { requestWorkspaceSearchRefreshSync } from "@runwield/resources/workspace-search-refresh";
 import {
     activationView,
     assertProof,
@@ -103,7 +103,7 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
     function refreshLocalProject(path: string, manifest: FileSessionManifest): void {
         const project = readStoredProject(options.baseDir, sessionDirForManifestPath(path));
         if (project?.projectId === manifest.projectId && !project.remote)
-            requestWorkspaceSearchRefresh(manifest.transcriptCwd);
+            requestWorkspaceSearchRefreshSync(manifest.transcriptCwd);
     }
 
     function setArchiveState(runwieldSessionId: string, projectId: string | undefined, archived: boolean) {

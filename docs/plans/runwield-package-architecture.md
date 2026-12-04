@@ -77,6 +77,16 @@ and ACP. [Workflow host binding](../../packages/workflow/project-host.ts) ·
 [Session Runtime](../../packages/session-runtime/hosted-session.ts) ·
 [Native Session selection contract](../architecture.md#persisted-agent-and-model-selection) · [ACP connections](#acp-connections)
 
+Session Runtime tests use package imports, Node assertions, and real Pi transcripts. Storage and aggregate projection
+tests exercise the native Session store directly. The CLI host owns managed rollover, execution handoff, and recovery
+tests. The SSH host owns remote reconnect and record-read tests. The boundary check follows test-only imports
+through package-local and repository helpers. It stops at code reachable from public Session Runtime entry points.
+Native persistence keeps its full transitive check. Moving the native host implementations will let the check
+follow the remaining production imports.
+[Segment persistence](../../packages/session-runtime/segment-persistence.test.ts) ·
+[Managed rollover](../../src/shared/session/segment-rollover.test.ts) ·
+[SSH records and reconnect](../../src/shared/remote/remote-runtime-workflows-records-reads.test.ts)
+
 The Langfuse exporter and its protocol tests now participate in the independence check. Installation, journal,
 Claude CLI, and Workspace integration tests run from their application owners. The manifest-declared entry and wire
 contract stay package-owned. [Metrics exporter contract and ownership](runwield-package-architecture/langfuse-exporter.md)
