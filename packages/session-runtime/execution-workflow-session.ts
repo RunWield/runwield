@@ -7,7 +7,7 @@ import {
     EXECUTION_WORKFLOW_CUSTOM_TYPE,
     type ExecutionWorkflowSnapshot,
 } from "./execution-workflow-snapshot.ts";
-import type { ExecutionSegmentContinuation } from "@runwield/workflow/segment-handoff";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import {
     readPersistedPendingSegmentContinuationEntry,
     readPersistedSegmentLineageEvidence,
@@ -29,7 +29,7 @@ export function readRetainedExecutionAssociation(
     const firstSnapshot = entries.findIndex((entry) => {
         if (entry.type !== "custom" || entry.customType !== EXECUTION_WORKFLOW_CUSTOM_TYPE) return false;
         const snapshot = (entry as CustomEntry<ExecutionWorkflowSnapshot>).data?.workflow;
-        return !!snapshot && sameRetainedHandoff(snapshot, workflow);
+        return !!snapshot && workflowSegmentHandoffs.matchesExecutionAttempt(snapshot, workflow);
     });
     if (firstSnapshot < 0) return;
     const prior = entries.slice(0, firstSnapshot);
@@ -56,33 +56,13 @@ export function readRetainedExecutionAssociation(
         (runwieldSessionId && lineage.runwieldSessionId !== runwieldSessionId)
     )
         return;
-    const marker = readPersistedPendingSegmentContinuationEntry(prefix)?.payload;
-    if (!marker || typeof marker !== "object" || Array.isArray(marker)) return;
-    const continuation = marker as Partial<ExecutionSegmentContinuation>;
-    if (
-        continuation.version !== 1 ||
-        continuation.kind !== "execution" ||
-        continuation.session?.runwieldSessionId !== lineage.runwieldSessionId ||
-        continuation.plan?.planId !== workflow.triageMeta.planId ||
-        continuation.plan.planName !== workflow.planName ||
-        !continuation.activeWorkflow ||
-        !sameRetainedHandoff(continuation.activeWorkflow, workflow) ||
-        typeof continuation.reviewOperationId !== "string" ||
-        !/^[a-f0-9-]{36}$/.test(continuation.reviewOperationId)
-    )
-        return;
-    return { reviewOperationId: continuation.reviewOperationId };
-}
-
-function sameRetainedHandoff(left: ActiveExecutionWorkflow, right: ActiveExecutionWorkflow): boolean {
-    return (
-        left.planName === right.planName &&
-        left.triageMeta?.planId === right.triageMeta.planId &&
-        left.executionAttemptStartedAtMs === right.executionAttemptStartedAtMs &&
-        left.executionMode === right.executionMode &&
-        left.projectRoot === right.projectRoot &&
-        left.executionCwd === right.executionCwd
+    const payload = readPersistedPendingSegmentContinuationEntry(prefix)?.payload ?? null;
+    const reviewOperationId = workflowSegmentHandoffs.executionReviewOperation(
+        payload,
+        lineage.runwieldSessionId,
+        workflow,
     );
+    return reviewOperationId ? { reviewOperationId } : undefined;
 }
 
 export function recordExecutionWorkflowSnapshot(session: HostedSession): void {

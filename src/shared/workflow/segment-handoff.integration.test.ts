@@ -20,7 +20,7 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-import { buildExecutionSegmentContinuation, resolvePendingSegmentHandoff } from "./execution-segment-handoff.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 
 test("rejects changed canonical Plan and worktree evidence before handoff", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-handoff-"));
@@ -36,7 +36,7 @@ test("rejects changed canonical Plan and worktree evidence before handoff", asyn
         status: "ready_for_work",
         worktree: { kind: "none" as const },
     };
-    const continuation = buildExecutionSegmentContinuation({
+    const continuation = workflowSegmentHandoffs.prepareExecution({
         runwieldSessionId: "session-one",
         planId: "plan-demo",
         planName: "demo",
@@ -50,7 +50,7 @@ test("rejects changed canonical Plan and worktree evidence before handoff", asyn
         collaborationRecommendation: "autonomous",
     });
 
-    const result = await resolvePendingSegmentHandoff({
+    const result = await workflowSegmentHandoffs.resolvePending({
         marker: { payload: continuation, entryIndex: 0, entries: [{ type: "custom" }] },
         projectRoot: root,
         runwieldSessionId: "session-one",
@@ -66,16 +66,27 @@ test("rejects changed canonical Plan and worktree evidence before handoff", asyn
         preparedEvidence: current.evidence,
         activeWorkflow: { ...continuation.activeWorkflow, executionMode: "non_git_in_place" as const },
     };
-    const recovered = await resolvePendingSegmentHandoff({
+    const recovered = await workflowSegmentHandoffs.resolvePending({
         marker: { payload: inPlace, entryIndex: 0, entries: [{ type: "custom" }] },
         projectRoot: root,
         runwieldSessionId: "session-one",
     });
     assertEquals(recovered.kind, "pending");
+    for (const entries of [[{ type: "custom" }], [{ type: "custom" }, { type: "message" }]]) {
+        const differentSession = await workflowSegmentHandoffs.resolvePending({
+            marker: { payload: inPlace, entryIndex: 0, entries },
+            projectRoot: root,
+            runwieldSessionId: "another-session",
+        });
+        assertEquals(differentSession, {
+            kind: "recovery_required",
+            message: "Segment handoff belongs to a different Session.",
+        });
+    }
 });
 
 test("treats a marker as consumed after Pi's first seeded message entry", async () => {
-    const continuation = buildExecutionSegmentContinuation({
+    const continuation = workflowSegmentHandoffs.prepareExecution({
         runwieldSessionId: "session-one",
         planId: "plan-demo",
         planName: "demo",
@@ -95,7 +106,7 @@ test("treats a marker as consumed after Pi's first seeded message entry", async 
         collaborationRecommendation: "autonomous",
     });
 
-    const result = await resolvePendingSegmentHandoff({
+    const result = await workflowSegmentHandoffs.resolvePending({
         marker: {
             payload: continuation,
             entryIndex: 0,
@@ -125,7 +136,7 @@ test("a marker written before the Plan Engineer split still resumes", async () =
         worktree: { kind: "none" as const },
     };
     const legacyMarker = {
-        ...buildExecutionSegmentContinuation({
+        ...workflowSegmentHandoffs.prepareExecution({
             runwieldSessionId: "session-legacy",
             planId: "plan-legacy",
             planName: "legacy",
@@ -141,7 +152,7 @@ test("a marker written before the Plan Engineer split still resumes", async () =
         executionOwner: "engineer" as const,
     };
 
-    const result = await resolvePendingSegmentHandoff({
+    const result = await workflowSegmentHandoffs.resolvePending({
         marker: { payload: legacyMarker, entryIndex: 0, entries: [{ type: "custom" }] },
         projectRoot: root,
         runwieldSessionId: "session-legacy",
@@ -187,7 +198,7 @@ test("persisted execution and repair markers require positive evidence for their
             const staleBaseCommit = await git(root, ["commit-tree", "HEAD^{tree}", "-m", "Previous base evidence"]);
             const runwieldSessionId = "session-worktree";
             const resolve = (payload: JsonValue) =>
-                resolvePendingSegmentHandoff({
+                workflowSegmentHandoffs.resolvePending({
                     marker: { payload, entryIndex: 0, entries: [{ type: "custom" }] },
                     projectRoot: root,
                     runwieldSessionId,
@@ -259,7 +270,7 @@ test("persisted execution and repair markers require positive evidence for their
                     false,
                 );
                 assertEquals(
-                    await resolvePendingSegmentHandoff({
+                    await workflowSegmentHandoffs.resolvePending({
                         marker: { payload: entry.data as JsonValue, entryIndex, entries },
                         projectRoot: root,
                         runwieldSessionId,

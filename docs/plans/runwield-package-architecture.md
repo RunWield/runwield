@@ -773,6 +773,28 @@ Hosted PostgreSQL and the Pi Durable worker remain future adapters. The Project 
 arguments for checkout paths and Plan names. Transport adapters resolve legacy CLI names at their own entry points.
 Across TUI, Desktop, ACP and workers, the checkout used to execute tools can differ from the machine that owns the Plan.
 
+### Session segment handoffs
+
+Native callers use `workflowSegmentHandoffs` from `@runwield/workflow/segment-handoff`. The grouped contract uses the
+existing version-1 marker shape. Session Runtime owns rolling the segment, reading saved entries, and dispatching
+turns. Workflow evaluates the marker against current Plan action evidence and the recorded execution checkout.
+
+| Method | Contract |
+| --- | --- |
+| `prepareExecution(args)` | Capture the approved Plan, review attachments or their saved reference, chosen execution Agent, collaboration, and prepared attempt. |
+| `prepareRepair(args)` | Capture the current repair generation, findings, checkpoint context, and execution attempt. |
+| `resolvePending(args)` | Return a pending continuation, a consumed result, or the evidence needed to refresh or recover. A pending launch requires the same Session, Plan, attempt, checkout, and branch. |
+| `wasDispatched(marker)` | Read transcript entries following the marker for the first user, assistant, or tool message. Such a message records launch acceptance, including a seeded Pi message. |
+| `matchesExecutionAttempt(left, right)`, `executionReviewOperation(payload, sessionId, workflow)` | Match saved attempt evidence and recover only the review operation pinned to it. |
+
+A consumed execution marker never starts a second turn. The initial managed repair launch and a reconnect acquire
+the same Session lease and resolve its committed marker before dispatch. A consumed repair can settle the saved report
+for the same repair generation and attempt. The Session checkpoints the successor transcript it opened and releases
+its writer before the next validation starts. A second rejected review can then roll a fresh repair segment.
+Older markers that name `engineer` still resume through Plan Engineer.
+[Workflow handoffs](../../packages/workflow/segment-handoff.ts) ·
+[Runtime resume](../../packages/session-runtime/runtime/workflows.ts)
+
 ### Validation contract
 
 Workflow owns the phase decisions, progress record, and host evidence checks used by validation. Plans owns the saved

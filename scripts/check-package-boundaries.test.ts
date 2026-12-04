@@ -992,3 +992,29 @@ test("checkout Workflow recovery stays native and cannot reach app helpers", asy
     assert(diagnostics.some(({ message }) => message.includes(`${recovery} -> ${helper} -> src/restore.ts`)));
     assert(diagnostics.some(({ message }) => message.includes(`${checkout} -> src/selection.ts`)));
 });
+
+test("native Workflow segment handoffs reject root host and Session Runtime dependencies", async (context) => {
+    const entry = "@runwield/workflow/segment-handoff";
+    const handoff = "packages/workflow/segment-handoff.ts";
+    const browser = "src/ui/workspace/browser/handoff.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./segment-handoff": "./segment-handoff.ts" },
+        }),
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { ".": "./index.ts" },
+        }),
+        "packages/session-runtime/index.ts": "export type Session = string;",
+        [handoff]: 'import type { Session } from "@runwield/session-runtime";\nimport "../../src/host.ts";',
+        "src/host.ts": "export {};",
+        [browser]: `import "${entry}";`,
+    });
+    const diagnostics = lintRepository();
+    assert(
+        diagnostics.some(({ file, message }) => file === handoff && message.includes("cannot import Session Runtime")),
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${handoff} -> src/host.ts`)));
+    assert(diagnostics.some(({ file, message }) => file === browser && message.includes("only to native hosts")));
+});

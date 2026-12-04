@@ -1,7 +1,8 @@
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { claimPendingValidationRepairCompletion } from "@runwield/workflow/completion-outbox";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { updateValidationProgress } from "@runwield/workflow/state";
+import { recordedExecutionAttemptId, updateValidationProgress } from "@runwield/workflow/state";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
 import { buildPlanConversationRequest } from "../../../src/shared/workflow/plan-review-conversation.ts";
@@ -72,6 +73,15 @@ type RuntimeManagedSyncDependency = Pick<
     RuntimeManagedSync,
     "ensureInitialSessionGeneration" | "synchronizeManagedSession"
 >;
+interface SettledSemanticRepair {
+    nextValidation: RuntimeValidationOptions;
+}
+
+interface RolledRepairSegment {
+    segmentId: string;
+    repairGeneration: string;
+}
+
 type RuntimeTurnsDependency = Pick<RuntimeTurns, "rollManagedSessionSegment">;
 
 export class RuntimeWorkflows {
@@ -839,15 +849,18 @@ ${outcome.feedback || ""}`,
 
     async resumePendingExecutionSegmentHandoff(
         session: import("../host.ts").HostedSession,
-        options: RuntimeExecutePlanOptions,
+        options: RuntimeExecutePlanOptions & Pick<RuntimeSemanticRepairOptions, "suppressEpicContinuation">,
         reviewOperationId?: string,
+        rolledRepair?: RolledRepairSegment,
     ): Promise<RuntimeValidationResult | null> {
         const managed = session.getManagedMetadata?.();
         if (!managed) return null;
-        return await this.managedOperations.runManagedStandaloneMutation(
+        const result = await this.managedOperations.runManagedStandaloneMutation(
             session.id,
             "workflow_operation",
             async (activeSession) => {
+                if (rolledRepair && activeSession.getManagedMetadata()?.currentSegmentId !== rolledRepair.segmentId)
+                    return null;
                 const manager = activeSession.getRootSessionManager?.();
                 const marker = isRuntimeRootSessionManager(manager)
                     ? readPersistedPendingSegmentContinuationEntry(manager)
@@ -861,9 +874,7 @@ ${outcome.feedback || ""}`,
                         !("reviewOperationId" in payload) ||
                         payload.reviewOperationId !== reviewOperationId)
                 ) {
-                    const { resolvePendingSegmentHandoff } =
-                        await import("../../../src/shared/workflow/execution-segment-handoff.ts");
-                    const prior = await resolvePendingSegmentHandoff({
+                    const prior = await workflowSegmentHandoffs.resolvePending({
                         marker,
                         projectRoot: activeSession.cwd,
                         runwieldSessionId: managed.runwieldSessionId,
@@ -871,17 +882,17 @@ ${outcome.feedback || ""}`,
                     if (prior.kind !== "consumed") throw new Error("Another execution handoff is still pending.");
                     return null;
                 }
-                const { resolvePendingSegmentHandoff, segmentHandoffWasDispatched } =
-                    await import("../../../src/shared/workflow/execution-segment-handoff.ts");
-                const resolved = await resolvePendingSegmentHandoff({
-                    marker: marker,
+
+                const resolved = await workflowSegmentHandoffs.resolvePending({
+                    marker,
                     projectRoot: activeSession.cwd,
                     runwieldSessionId: managed.runwieldSessionId,
+                    expectedPlanName: options.planName,
                 });
                 const recordLaunch = () => {
                     if (!reviewOperationId || !isRuntimeRootSessionManager(manager)) return;
                     const latestMarker = readPersistedPendingSegmentContinuationEntry(manager);
-                    if (!latestMarker || !segmentHandoffWasDispatched(latestMarker)) return;
+                    if (!latestMarker || !workflowSegmentHandoffs.wasDispatched(latestMarker)) return;
                     const reference = this.lastPlanReview(activeSession, true);
                     if (reference) this.recordHandledPlanReview(activeSession, reference, reviewOperationId);
                 };
@@ -892,19 +903,21 @@ ${outcome.feedback || ""}`,
                     const active = activeSession.getActiveExecutionWorkflow();
                     if (
                         !repair ||
+                        (rolledRepair && repair.repair.repairGeneration !== rolledRepair.repairGeneration) ||
                         (options.planName && options.planName !== repair.plan.planName) ||
                         active?.planName !== repair.plan.planName ||
                         active.triageMeta.planId !== repair.plan.planId ||
+                        recordedExecutionAttemptId(active) !== recordedExecutionAttemptId(repair.activeWorkflow) ||
                         active.validationRepairGeneration !== repair.repair.repairGeneration
                     )
                         return null;
                     return await this.runSemanticRepairContinuation(
-                        activeSession.id,
                         activeSession,
                         {
                             planName: repair.plan.planName,
                             planContent: options.planContent,
                             triageMeta: active.triageMeta,
+                            suppressEpicContinuation: options.suppressEpicContinuation,
                         },
                         { ...repair, activeWorkflow: active },
                         "saved_report",
@@ -913,15 +926,21 @@ ${outcome.feedback || ""}`,
                 if (resolved.kind === "refresh_required" || resolved.kind === "recovery_required") {
                     throw new Error(resolved.message);
                 }
+                if (
+                    rolledRepair &&
+                    (resolved.continuation.kind !== "semantic_repair" ||
+                        resolved.continuation.repair.repairGeneration !== rolledRepair.repairGeneration)
+                )
+                    throw new Error("The rolled segment no longer contains its saved semantic repair.");
                 if (resolved.continuation.kind === "semantic_repair") {
                     const activeWorkflow = resolved.continuation.activeWorkflow;
                     return await this.runSemanticRepairContinuation(
-                        activeSession.id,
                         activeSession,
                         {
                             planName: options.planName || resolved.continuation.plan.planName,
                             planContent: options.planContent,
                             triageMeta: activeWorkflow.triageMeta,
+                            suppressEpicContinuation: options.suppressEpicContinuation,
                         },
                         resolved.continuation,
                         "managed",
@@ -954,6 +973,8 @@ ${outcome.feedback || ""}`,
             },
             { activateAgent: false },
         );
+        // A following review may roll another segment after this writer releases.
+        return await this.continueAfterSemanticRepair(session.id, result);
     }
 
     async runPlanningAgent(sessionId: string, options: RuntimePlanningOptions) {
@@ -1084,14 +1105,13 @@ ${outcome.feedback || ""}`,
             ...validationResult.semanticRepairHandoff.activeWorkflow,
         };
         const { getPlanRevisionForText } = await import("@runwield/plans/format");
-        const { buildSemanticRepairSegmentContinuation } =
-            await import("../../../src/shared/workflow/execution-segment-handoff.ts");
+
         const planId = workflow.triageMeta?.planId || options.triageMeta?.planId;
         if (!planId) throw new Error("Semantic repair handoff requires Plan identity.");
         const evidence = await loadPlanActionEvidence(workflow.projectRoot || session.cwd, planId);
         if (evidence.kind !== "success") throw new Error(evidence.message);
         const handoff = validationResult.semanticRepairHandoff;
-        const builtContinuation = buildSemanticRepairSegmentContinuation({
+        const builtContinuation = workflowSegmentHandoffs.prepareRepair({
             runwieldSessionId: managed?.runwieldSessionId || session.id,
             planId,
             planName: options.planName,
@@ -1123,23 +1143,36 @@ ${outcome.feedback || ""}`,
         };
         if (managed) {
             const latestManaged = session.getManagedMetadata?.() || managed;
-            await this.turns.rollManagedSessionSegment(sessionId, {
+            const { successorSegmentId } = await this.turns.rollManagedSessionSegment(sessionId, {
                 kind: "semantic_repair",
                 transcriptCwd: workflow.executionCwd,
                 continuation,
                 expectedGeneration: latestManaged.generation,
             });
+            return await this.resumePendingExecutionSegmentHandoff(session, options, undefined, {
+                segmentId: successorSegmentId,
+                repairGeneration: continuation.repair.repairGeneration,
+            });
         }
-        return await this.runSemanticRepairContinuation(sessionId, session, options, continuation);
+        const result = await this.runSemanticRepairContinuation(session, options, continuation);
+        return await this.continueAfterSemanticRepair(sessionId, result);
     }
 
-    async runSemanticRepairContinuation(
+    private async continueAfterSemanticRepair(
         sessionId: string,
+        result: RuntimeValidationResult | SettledSemanticRepair | null,
+    ): Promise<RuntimeValidationResult | null> {
+        return result && "nextValidation" in result
+            ? await this.runValidation(sessionId, result.nextValidation)
+            : result;
+    }
+
+    private async runSemanticRepairContinuation(
         session: import("../host.ts").HostedSession,
         options: RuntimeSemanticRepairOptions,
         continuation: SemanticRepairContinuation,
         mode: "start" | "managed" | "saved_report" = "start",
-    ): Promise<RuntimeValidationResult | null> {
+    ): Promise<RuntimeValidationResult | SettledSemanticRepair | null> {
         const workflow = continuation.activeWorkflow || {};
         const projectRoot = workflow.projectRoot || session.cwd;
         const executionCwd = workflow.executionCwd || session.cwd;
@@ -1263,16 +1296,18 @@ ${outcome.feedback || ""}`,
                 },
             };
             session.setActiveExecutionWorkflow(refreshedWorkflow);
-            return await this.runValidation(sessionId, {
-                ...options,
-                planName: continuation.plan.planName || options.planName,
-                planContent: completedPlan.markdown || options.planContent,
-                triageMeta: refreshedWorkflow.triageMeta,
-                executionContext: refreshedWorkflow,
-                trigger: "repair",
-                taskCompletionId: continuation.repair.repairGeneration,
-                skipPendingSegmentResume: true,
-            });
+            return {
+                nextValidation: {
+                    ...options,
+                    planName: continuation.plan.planName || options.planName,
+                    planContent: completedPlan.markdown || options.planContent,
+                    triageMeta: refreshedWorkflow.triageMeta,
+                    executionContext: refreshedWorkflow,
+                    trigger: "repair",
+                    taskCompletionId: continuation.repair.repairGeneration,
+                    skipPendingSegmentResume: true,
+                },
+            };
         }
         return repairResult;
     }

@@ -1,12 +1,13 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
+import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "../workflow/execution-start.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
+import { acceptPlanReview, createPlanReviewSubmission, preparePlanReviewVersion } from "../../plan-store/index.ts";
 import { test } from "node:test";
-import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { ok as assert, rejects } from "node:assert/strict";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
@@ -21,7 +22,7 @@ import {
     type SessionSegmentLineageEvidence,
 } from "@runwield/session-runtime/transcript";
 import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
-import { buildExecutionSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
 interface TranscriptEntry {
@@ -70,7 +71,7 @@ test("managed execution rollover writes one fresh successor and rejects stale Pl
                 if (!plan) throw new Error("Expected saved Plan");
                 const evidence = await loadPlanActionEvidence(fixture.projectRoot, "plan-execution-handoff");
                 if (evidence.kind !== "success") throw new Error(evidence.message);
-                const continuation = buildExecutionSegmentContinuation({
+                const continuation = workflowSegmentHandoffs.prepareExecution({
                     runwieldSessionId: fixture.session.runwieldSessionId,
                     planId: "plan-execution-handoff",
                     planName: "execution-handoff",
@@ -189,22 +190,53 @@ test("committed execution continuation reloads in one successor and writes one s
                     affectedPaths: ["implemented.txt"],
                     executionAgent: "engineer",
                 });
+                const draft = await checkoutPlanDocuments.open(fixture.projectRoot).load("execution-resume");
+                assert(draft);
+                const { displayedVersion } = await preparePlanReviewVersion(
+                    fixture.projectRoot,
+                    "execution-resume",
+                    draft.path,
+                    {
+                        runwieldSessionId: fixture.session.runwieldSessionId,
+                    },
+                );
+                const decision = {
+                    approved: true,
+                    approvalAction: "run",
+                    executionAgent: "engineer",
+                    collaborationRecommendation: "autonomous",
+                } as const;
+                const submission = createPlanReviewSubmission(displayedVersion, decision);
+                assert(submission);
+                const proof = fixture.store.acquireSessionActivation({
+                    runwieldSessionId: fixture.session.runwieldSessionId,
+                    projectId: fixture.project.projectId,
+                    ownerInstanceId: "execution-resume-approval",
+                    ownerProcessKind: "test",
+                    expectedGeneration: 0,
+                });
+                try {
+                    const review = {
+                        planId: submission.planId,
+                        planName: "execution-resume",
+                        planningAgentName: "planner",
+                    };
+                    fixture.store.recordLastPlanReview(proof, review);
+                    fixture.store.recordLastPlanReview(proof, { ...review, submission });
+                    const approval = await acceptPlanReview(
+                        fixture.projectRoot,
+                        displayedVersion,
+                        decision,
+                        submission,
+                    );
+                    assertEquals(approval.approved, true, approval.feedback);
+                } finally {
+                    fixture.store.releaseUnchangedActivation(proof);
+                }
                 const active = await checkoutPlanAccess.withWorkflow(
                     fixture.projectRoot,
                     "execution-resume",
                     async () => {
-                        await recordPlanEvent({
-                            cwd: fixture.projectRoot,
-                            planName: "execution-resume",
-                            event: "review_approved",
-                            currentStatus: "draft",
-                        });
-                        await recordPlanEvent({
-                            cwd: fixture.projectRoot,
-                            planName: "execution-resume",
-                            event: "readiness_passed",
-                            currentStatus: "approved",
-                        });
                         const ready = await checkoutPlanDocuments.open(fixture.projectRoot).load("execution-resume");
                         if (!ready) throw new Error("Ready Plan missing");
                         return await startActiveExecutionWorkflow({
@@ -212,6 +244,7 @@ test("committed execution continuation reloads in one successor and writes one s
                             planName: "execution-resume",
                             currentStatus: "ready_for_work",
                             triageMeta: ready.attrs,
+                            reviewOperationId: submission.operationId,
                             ports: createExecutionStartPorts(),
                         });
                     },
@@ -225,7 +258,8 @@ test("committed execution continuation reloads in one successor and writes one s
                     mimeType: "image/png",
                 };
                 let resumedRequest = "";
-                const continuation = buildExecutionSegmentContinuation({
+                let engineerTurns = 0;
+                const continuation = workflowSegmentHandoffs.prepareExecution({
                     runwieldSessionId: fixture.session.runwieldSessionId,
                     planId: "plan-execution-resume",
                     planName: "execution-resume",
@@ -234,6 +268,7 @@ test("committed execution continuation reloads in one successor and writes one s
                     approvedMarkdown: plan.markdown,
                     approvalFeedback: "Match this approved visual reference.",
                     approvalImages: [approvalImage],
+                    reviewOperationId: submission.operationId,
                     preparedEvidence: evidence.evidence,
                     activeWorkflow: { ...active, triageMeta: plan.attrs },
                     executionOwner: "plan-engineer",
@@ -242,26 +277,85 @@ test("committed execution continuation reloads in one successor and writes one s
                 });
                 setModelResponseFactories([
                     (context) => {
+                        engineerTurns++;
                         resumedRequest = JSON.stringify(context.messages);
                         return fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 0.2" }));
                     },
-                    () =>
-                        fauxAssistantMessage(
+                    () => {
+                        engineerTurns++;
+                        return fauxAssistantMessage(
                             fauxToolCall("write", { path: "implemented.txt", content: "implemented\n" }),
-                        ),
-                    () =>
-                        fauxAssistantMessage(
+                        );
+                    },
+                    () => {
+                        engineerTurns++;
+                        return fauxAssistantMessage(
                             fauxToolCall("task_completed", { message: "- Implemented and verified the Plan." }),
-                        ),
+                        );
+                    },
                 ]);
 
                 handle = fixture.openRuntime("test", "execution-resume-owner");
                 const rolled = await handle.runtime.rollManagedSessionSegment(handle.adoptedSessionId, {
                     kind: "execution",
-                    continuation,
+                    continuation: { ...continuation, executionOwner: "engineer" },
                     expectedGeneration: 0,
                 });
                 handle = await fixture.restartRuntime(handle, "execution-resume-restarted-owner");
+                const reopened = handle;
+                const savedAttempt = {
+                    planName: "execution-resume",
+                    planContent: plan.markdown,
+                    triageMeta: plan.attrs,
+                    approvalEvidence: { ...evidence.evidence, reviewOperationId: submission.operationId },
+                };
+                await assertRejects(
+                    () =>
+                        reopened.runtime.executePlan(reopened.adoptedSessionId, {
+                            ...savedAttempt,
+                            planName: "another-plan",
+                        }),
+                    Error,
+                    "different Plan",
+                );
+                assert(active.executionCwd && active.worktreeBranch);
+                await git(active.executionCwd, ["checkout", "--detach"]);
+                try {
+                    await assertRejects(
+                        () => reopened.runtime.executePlan(reopened.adoptedSessionId, savedAttempt),
+                        Error,
+                        "execution branch has changed",
+                    );
+                } finally {
+                    await git(active.executionCwd, ["checkout", active.worktreeBranch]);
+                }
+                // Keep the original Git registration at a backup path so the fresh worktree
+                // at the recorded path gets a different registration, even on the same branch.
+                const executionCwd = active.executionCwd;
+                const branch = active.worktreeBranch;
+                const beforeReplacement = await checkoutPlanDocuments.open(projectRoot).load("execution-resume");
+                const originalGitDir = await git(executionCwd, ["rev-parse", "--absolute-git-dir"]);
+                const backup = `${executionCwd}-original`;
+                await git(projectRoot, ["worktree", "move", executionCwd, backup]);
+                await git(backup, ["checkout", "--detach"]);
+                await git(projectRoot, ["worktree", "add", executionCwd, branch]);
+                try {
+                    assertEquals(await git(executionCwd, ["branch", "--show-current"]), branch);
+                    assert((await git(executionCwd, ["rev-parse", "--absolute-git-dir"])) !== originalGitDir);
+                    const checkoutBefore = await git(executionCwd, ["status", "--porcelain"]);
+                    await rejects(
+                        () => reopened.runtime.executePlan(reopened.adoptedSessionId, savedAttempt),
+                        /recorded implementation|checkout|workflow details pending/i,
+                    );
+                    assertEquals(await git(executionCwd, ["status", "--porcelain"]), checkoutBefore);
+                    assertEquals(engineerTurns, 0);
+                } finally {
+                    await git(projectRoot, ["worktree", "remove", "--force", executionCwd]);
+                    await git(backup, ["checkout", branch]);
+                    await git(projectRoot, ["worktree", "move", backup, executionCwd]);
+                }
+                assertEquals(await checkoutPlanDocuments.open(projectRoot).load("execution-resume"), beforeReplacement);
+                assertEquals(executionSeedCount(await fsReadFile(rolled.transcriptPath, "utf8")), 0);
                 let resolveToolStarted = () => {};
                 const toolStarted = new Promise<void>((resolve) => {
                     resolveToolStarted = resolve;
@@ -269,11 +363,7 @@ test("committed execution continuation reloads in one successor and writes one s
                 handle.runtime.subscribeSessionEvents(handle.adoptedSessionId, (event) => {
                     if (event.type === RuntimeEventTypes.TOOL_START) resolveToolStarted();
                 });
-                const execution = handle.runtime.executePlan(handle.adoptedSessionId, {
-                    planName: "execution-resume",
-                    planContent: plan.markdown,
-                    triageMeta: plan.attrs,
-                });
+                const execution = handle.runtime.executePlan(handle.adoptedSessionId, savedAttempt);
                 await toolStarted;
                 let closeSettled = false;
                 const close = handle.runtime.closeSession(handle.adoptedSessionId).then((result) => {
@@ -285,6 +375,10 @@ test("committed execution continuation reloads in one successor and writes one s
                 assertEquals((await execution).executionComplete, true);
                 assertStringIncludes(resumedRequest, "Match this approved visual reference.");
                 assertStringIncludes(resumedRequest, approvalImage.base64);
+                const committed = handle.store.inspectSessionActivation(fixture.session.runwieldSessionId).generation;
+                assert(committed);
+                assertEquals(committed.currentSegmentId, rolled.successorSegmentId);
+                assertEquals((await fsReadFile(rolled.transcriptPath)).length, committed.byteLength);
                 assertEquals(await close, { ok: true, closed: true });
                 const resumedSegments = handle.store.listSessionTranscriptSegments(fixture.session.runwieldSessionId);
                 assertEquals(resumedSegments.length, 2);
@@ -292,6 +386,16 @@ test("committed execution continuation reloads in one successor and writes one s
                 assertEquals(executionSeedCount(await fsReadFile(rolled.transcriptPath, "utf8")), 1);
 
                 handle = await fixture.restartRuntime(handle, "execution-resume-consumed-owner");
+                const originalTurns = engineerTurns;
+                setModelResponseFactories([
+                    () => {
+                        engineerTurns++;
+                        throw new Error("Consumed execution dispatched an Engineer turn again.");
+                    },
+                ]);
+                const retry = await handle.runtime.executePlan(handle.adoptedSessionId, savedAttempt);
+                assertEquals(retry, { executionComplete: false });
+                assertEquals(engineerTurns, originalTurns);
                 const segments = handle.store.listSessionTranscriptSegments(fixture.session.runwieldSessionId);
                 assertEquals(segments.length, 2);
                 assertEquals(segments[1].segmentId, rolled.successorSegmentId);

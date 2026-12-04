@@ -1071,6 +1071,11 @@ explicitly that there is no worktree. Missing or malformed evidence leaves the h
 wrong attempt. The Session leaves the handoff pending and does not dispatch the Agent. A valid marker for the same
 attempt resumes, as does a valid in-place marker with explicit no-worktree evidence.
 
+**Resuming a saved segment handoff.** A pending execution or semantic repair resumes only in its original Session
+with current Plan and attempt evidence at the recorded checkout. A replacement checkout or branch leaves the handoff
+available for recovery. The first saved turn entry consumes the marker. A reopened Session can settle a saved report
+for the same repair generation without dispatching the Agent again.
+
 **Reading an imported Plan during a run.** Given an unfinished run whose Plan was imported, reading its ID shows
 the latest edits in the original checkout. If that checkout is missing, a verified local Git snapshot can supply the
 document. If ownership conflicts, the read reports the conflict and preserves both copies. Other Plans remain

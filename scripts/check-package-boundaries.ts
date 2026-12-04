@@ -600,6 +600,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     );
     const workflow = byName.get("@runwield/workflow");
     const workflowCheckout = workflow && join(workflow.directory, "checkout.ts");
+    const workflowSegmentHandoff = workflow && join(workflow.directory, "segment-handoff.ts");
     const fileDependencies = new Map<string, ModuleDependency[]>();
     const configPaths = new Set(
         files.filter((file) => /(?:^|\/)tsconfig\.json$/.test(file)).map((file) => resolve(root, file)),
@@ -700,6 +701,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             const line = source.slice(0, offset).split("\n").length;
             const target = actual ? packageAt(actual) : undefined;
             const applicationReexport = reexport && contains(rootSource, importer);
+            if (importer === workflowSegmentHandoff && (target === session || named === session) && session) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Workflow segment handoffs cannot import Session Runtime.",
+                });
+            }
             if (
                 owner?.name === "@runwield/session-runtime" &&
                 ((actual && contains(ownerCoordination, actual)) || (direct && contains(ownerCoordination, direct)))
@@ -819,7 +827,10 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     path === "@runwield/session-runtime/workflow-recovery" ||
                     path === "@runwield/workflow/checkout" ||
                     destinations.some(
-                        (destination) => sessionRecoveryFiles.has(destination) || destination === workflowCheckout,
+                        (destination) =>
+                            sessionRecoveryFiles.has(destination) ||
+                            destination === workflowCheckout ||
+                            destination === workflowSegmentHandoff,
                     )
                 ) {
                     nativeImports.push({
@@ -853,6 +864,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !liveHostFiles.has(target) &&
                     !remoteSaveFiles.has(target) &&
                     target !== mcpHostFile &&
+                    target !== workflowSegmentHandoff &&
                     fileDependencies.has(target)
                 ) {
                     visited.add(target);
@@ -988,8 +1000,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 ];
             }
             if (boundary.name === "@runwield/workflow") {
-                const independentEntries = ["plan-actions.ts", "validation-host-evidence.ts"].map((entry) =>
-                    join(boundary.directory, entry),
+                const independentEntries = ["plan-actions.ts", "segment-handoff.ts", "validation-host-evidence.ts"].map(
+                    (entry) => join(boundary.directory, entry),
                 );
                 return [
                     ...checkRootSourceDependencies(

@@ -34,7 +34,7 @@ import {
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { runPlanningAgent } from "./planning-agent.ts";
-import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import {
     loadPlanActionEvidence,
     planActionEvidenceMismatch,
@@ -737,7 +737,7 @@ export async function executeSingleEngineerPlan({
             repairRequired: false,
             executionComplete: false,
             executionContext,
-            executionSegmentHandoff: buildExecutionSegmentContinuation({
+            executionSegmentHandoff: workflowSegmentHandoffs.prepareExecution({
                 runwieldSessionId: managed.runwieldSessionId,
                 planId: approvalSnapshot.planId,
                 planName,

@@ -10,7 +10,7 @@ import {
 import { projects } from "@runwield/projects";
 import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
-import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { tmpdir } from "node:os";
@@ -197,7 +197,7 @@ test("retained in-place handoffs persist and reopen the exact attempt or accepta
             });
             recordPendingSegmentContinuation(
                 successor,
-                buildExecutionSegmentContinuation({
+                workflowSegmentHandoffs.prepareExecution({
                     runwieldSessionId,
                     planId,
                     planName: "approved",
