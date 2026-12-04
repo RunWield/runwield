@@ -1,3 +1,4 @@
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
@@ -22,7 +23,7 @@ import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts"
 import { runValidationPhase } from "./validation.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { findWorkRecordById } from "@runwield/plans/work-record-store";
-import { generateWorkRecordForSource, previewWorkRecordBackfill } from "../work-records/index.ts";
+import { recordBackfillSource } from "../work-records/index.ts";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
 
@@ -173,11 +174,11 @@ test("confirmed Pair Plan Deviation survives restart, review, and Work Record ba
                 { status: "verified" },
                 { expectedRevision: readyForRecord.revision },
             );
-            const source = (await previewWorkRecordBackfill(executionRoot)).eligible.find(
-                (candidate) => candidate.name === "navigation",
+            const source = (await checkoutWorkRecords.previewBackfill(executionRoot)).eligible.find(
+                (candidate) => candidate.planName === "navigation",
             );
             if (!source) throw new Error("Work Record backfill did not discover the verified Plan.");
-            const outcome = await generateWorkRecordForSource(executionRoot, source, {
+            const outcome = await recordBackfillSource(executionRoot, source, {
                 mnemotecaPort: createWorkRecordMnemotecaFixture(),
                 now: () => new Date("2026-09-10T00:00:00.000Z"),
                 runRecorderStep: () =>

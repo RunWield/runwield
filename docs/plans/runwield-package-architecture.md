@@ -624,10 +624,12 @@ and replays interrupted managed creation with the original identity and result. 
 Plans already resolves active and archived recording families, checks retained delivery evidence, restores a missing
 historical Plan through its checked writer, and settles prepared and in-place records. Reuse those operations. In-place
 settlement repairs a saved outcome. Explicit retry can start a Recorder for a missing or failed outcome.
+Plans owns [backfill discovery, eligibility, and link estimates](runwield-package-architecture/work-record-recording.md#backfill-preview).
+The CLI displays the review and refreshes it after confirmation.
 [Published delivery sources](runwield-package-architecture/published-delivery-sources.md) ·
 [Checkout recording](../../packages/plans/checkout-work-records.ts) · [Prepared settlement](../../packages/plans/prepared-work-record.ts)
 
-1. Move deterministic eligibility, provenance, Markdown preparation, reservations, backlinks, failure writes and legacy
+1. Move provenance, Markdown preparation, reservations, backlinks, failure writes and legacy
    archive identity into Plans. Send accepted sections through the existing managed commands. Keep authentication and
    execution proof at the host boundary, with persistent writes, approval and indexing on the authenticated personal owner.
 2. Move targeted selection and timing into Workflow. Fresh automatic recording uses effective settings. A sealed candidate

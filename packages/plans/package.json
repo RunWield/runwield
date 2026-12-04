@@ -67,6 +67,7 @@
         "./review-markdown": "./review-markdown.ts",
         "./checkout-worktree-registry": "./checkout-worktree-registry.ts",
         "./checkout-work-records": "./checkout-work-records.ts",
+        "./work-record-recording-host": "./work-record-recording-host.ts",
         "./work-record-supersession": "./work-record-supersession.ts",
         "./prepared-work-record": "./prepared-work-record.ts",
         "./work-record-store": "./work-record-store.ts",

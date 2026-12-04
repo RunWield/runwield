@@ -31,9 +31,21 @@ import {
     attachEpicChildren,
     buildActiveWorkRecordSource,
     isTerminalWorkRecordParent,
+    loadArchiveWorkRecordSource,
     recordingAttemptKey,
 } from "./work-records/sources.ts";
 import type { WorkRecordSource } from "./work-records.ts";
+import { previewBackfill } from "./work-records/backfill.ts";
+
+export type {
+    WorkRecordBackfillDisposition,
+    WorkRecordBackfillEligible,
+    WorkRecordBackfillPreview,
+    WorkRecordBackfillSkipped,
+    WorkRecordBackfillSource,
+    WorkRecordBackfillSourceKind,
+} from "./work-records/backfill.ts";
+export type { WorkRecordSkipReason } from "./work-records/eligibility.ts";
 
 interface TargetedWorkRecordSource {
     source?: WorkRecordSource;
@@ -58,18 +70,8 @@ async function withEpicChildren(cwd: string, source: WorkRecordSource): Promise<
         if (!isPlannedChangeClassification(child.attrs.classification) || child.attrs.parentPlan !== source.name) {
             continue;
         }
-        const loaded = await plans.archived(child.name);
-        if (!loaded) continue;
-        children.push({
-            sourceKind: "archived",
-            name: child.name,
-            relativePath: child.relativePath,
-            path: loaded.path,
-            planId: loaded.attrs.planId || "",
-            attrs: loaded.attrs,
-            body: loaded.body,
-            markdown: loaded.markdown,
-        });
+        const loaded = await loadArchiveWorkRecordSource(plans, child);
+        if (loaded) children.push(loaded);
     }
     return attachEpicChildren([source, ...children])[0] || source;
 }
@@ -348,6 +350,8 @@ async function settleOwnedInPlaceWorkRecord(
 
 /** Work Record delivery and source authority at a Plan checkout. */
 export const checkoutWorkRecords = {
+    /** Review completed Plan sources and link estimates through passive owner reads. */
+    previewBackfill,
     /** Read the active Plan's recording evidence without redirecting a child to its Epic. */
     readActiveSource: loadActiveSource,
     /** Resolve an active recording owner and assemble its current and archived child evidence. */

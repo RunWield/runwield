@@ -2726,6 +2726,21 @@ records. Recorder finishes by submitting its record; a turn that ends without it
 Plan, without model text or private reasoning. With automatic generation turned off, listing, reading, search, and
 explicit backfill stay available.
 
+**Requirement: Review backfill before writing.** `wld wr backfill` lists eligible completed sources, estimates whether
+each one can link an existing record, and counts skipped sources by reason. The preview reads the current Plan and Work
+Record owners. After confirmation or `--yes`, backfill rechecks the displayed eligible sources before recording. Plans that
+became eligible after the preview need their own confirmation. Canonical active Plans require retained delivery proof
+even when backfill starts without a selected Plan.
+
+- Given an unregistered checkout or an eligible legacy archive without a Plan ID, the preview leaves project
+  registration, Plan documents, Work Records, and the index unchanged. `--dry-run` ends after displaying the review.
+- Given a current approved record whose provenance and completion confidence match a completed Plan, the preview shows
+  its link estimate. If the link target disappears before recording, confirmed backfill decides from the current records.
+- Given a replacement at a reviewed Plan's name, backfill reports the identity conflict and leaves the replacement
+  untouched. This also applies to an anonymous active or archived Plan before the writer assigns its first ID.
+- Given an eligible Plan whose scope or completion confidence changes while another item records, backfill reports
+  the change when it reaches that Plan and leaves it untouched.
+
 **Requirement: Package Recorder input outlives execution cleanup.** For explicitly admitted packages, a retained
 publication manifest supplies exact delivered documents, metadata, relevant children and Tickets. A delivered child
 keeps its own identity while its eligible terminal Epic remains the recording owner. Recorder retry reads that source

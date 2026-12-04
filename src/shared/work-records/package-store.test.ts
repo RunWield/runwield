@@ -13,9 +13,11 @@ import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { basename, join } from "node:path";
+import { seedPlanState } from "../testing/plan-state-fixture.ts";
 import { packageFixture, create, read } from "../testing/plan-package-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { runWorkRecordBackfill } from "./generation.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
+import { recordBackfillSource, runWorkRecordBackfill } from "./generation.ts";
 
 import {
     restoreWorkRecordDocument,
@@ -27,7 +29,8 @@ import {
 import { recordAttrs, recordBody } from "./test-fixtures/package-records.ts";
 import { applyWorkRecordSupersession } from "@runwield/plans/work-record-supersession";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
-import { importPlans } from "../../plan-store/index.ts";
+import { plans } from "@runwield/plans";
+import { importPlans, openProjectPlanLifecycle, renamePlan } from "../../plan-store/index.ts";
 import { retryWorkRecordForPlan } from "./auto-generation.ts";
 
 for (const operation of ["retry", "backfill"] as const) {
@@ -77,6 +80,131 @@ Mutable live prose.
     });
 }
 
+test("admitted backfill preserves a replacement at the reviewed Plan name", async () => {
+    const f = await packageFixture();
+    try {
+        const plan = await create(f.identity, {
+            definition: { classification: "PLANNED_CHANGE", status: "verified" },
+        });
+        const row = await checkoutPlanAccess.withAccess(
+            f.root,
+            (await checkoutPlanAccess.select(f.root, plan.metadata.planId))!,
+            async () => (await checkoutWorkRecords.previewBackfill(f.root)).eligible[0],
+        );
+        equal(row.route, "retry");
+        equal(row.planId, plan.metadata.planId);
+
+        const source = (await checkoutPlanDocuments.open(f.root).load(row.planName))!;
+        await renamePlan(f.root, row.planName, "renamed", source.revision);
+        const replacement = await create(f.identity, {
+            planId: "replacement",
+            name: row.planName,
+            definition: { classification: "PLANNED_CHANGE", status: "verified" },
+        });
+        const outcome = await recordBackfillSource(f.root, row, {
+            mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            runRecorderStep: () => {
+                throw new Error("Recorder must not run against the replacement.");
+            },
+        });
+        equal(outcome.status, "failed");
+        ok(outcome.error?.includes("selection does not match"), JSON.stringify(outcome));
+        deepEqual((await read(f.identity, replacement.metadata.planId)).metadata, replacement.metadata);
+        equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("canonical backfill rechecks the reviewed completion mode before trying published proof", async () => {
+    const f = await packageFixture();
+    try {
+        const plan = await create(f.identity, {
+            definition: { classification: "PLANNED_CHANGE", status: "verified" },
+        });
+        const [row] = (await checkoutWorkRecords.previewBackfill(f.root)).eligible;
+        equal(row.completionMode, "verified");
+        const source = (await checkoutPlanDocuments.open(f.root).load(row.planName))!;
+        await seedPlanState(
+            f.root,
+            row.planName,
+            { status: "closed_without_verification" },
+            {},
+            { expectedRevision: source.revision },
+        );
+        const outcome = await recordBackfillSource(f.root, row, {
+            mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            runRecorderStep: () => {
+                throw new Error("The Recorder ran with different completion evidence.");
+            },
+        });
+        equal(outcome.status, "failed");
+        ok(outcome.error?.includes("recording eligibility changed"), JSON.stringify(outcome));
+        equal((await read(f.identity, plan.metadata.planId)).metadata.workflow?.workRecord, undefined);
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("archived backfill matches literal names and Plan IDs even when they cross-collide", async () => {
+    const f = await packageFixture();
+    try {
+        await create(f.identity, {
+            planId: "beta",
+            name: "alpha",
+            definition: { classification: "PLANNED_CHANGE", status: "verified" },
+            documents: { "context.md": "# Verified alpha\n", "validation.md": "# Verify\n" },
+        });
+        await create(f.identity, {
+            planId: "alpha",
+            name: "beta",
+            definition: { classification: "PLANNED_CHANGE", status: "closed_without_verification" },
+            documents: { "context.md": "# Unverified beta\n", "validation.md": "# Verify\n" },
+        });
+        const owner = projects.home.inspect(f.identity.projectId, f.identity.repositoryId);
+        await projects.home.withOwner(owner, async () => {
+            const lifecycle = openProjectPlanLifecycle(owner.projectId, { admitted: owner });
+            for (const id of ["beta", "alpha"]) {
+                const planId = plans.identity.parse(id)!;
+                const source = await checkoutPlanDocuments.open(f.root).byId(planId);
+                await lifecycle.archive(planId, { expectedRevision: source.revision });
+            }
+        });
+        const before = (await read(f.identity, "alpha")).metadata;
+        const preview = await checkoutWorkRecords.previewBackfill(f.root);
+        deepEqual(
+            preview.eligible.map(({ planName, planId, completionMode }) => [planName, planId, completionMode]),
+            [
+                ["alpha", "beta", "verified"],
+                ["beta", "alpha", "closed_without_verification"],
+            ],
+        );
+
+        const outcome = await runWorkRecordBackfill(
+            f.root,
+            {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                runRecorderStep: (prompt) => {
+                    const { source }: { source: { planId: string; body: string } } = JSON.parse(prompt);
+                    equal(source.planId, "beta");
+                    ok(source.body.includes("Verified alpha"));
+                    return Promise.resolve({ title: "Alpha outcome", summary: "Verified delivery." });
+                },
+            },
+            [preview.eligible[0]],
+        );
+        equal(outcome.outcomes.length, 1);
+        equal(outcome.outcomes[0].status, "generated", JSON.stringify(outcome.outcomes));
+        equal((await read(f.identity, "beta")).metadata.workflow?.workRecord?.recordId, outcome.outcomes[0].recordId);
+        deepEqual((await read(f.identity, "alpha")).metadata, before);
+        const records = await listWorkRecords(f.root);
+        equal(records.length, 1);
+        deepEqual(records[0].attrs.provenance?.sourcePlans, ["beta"]);
+    } finally {
+        await f.cleanup();
+    }
+});
+
 test("admitted backfill excludes repository archives while legacy backfill retains their ownership", async () => {
     const f = await packageFixture();
     try {
@@ -110,7 +238,7 @@ Untrusted archive prose.
                 equal(port.snapshot().length, 0);
                 equal(result.outcomes.length, 0, JSON.stringify(result.outcomes));
                 equal(
-                    result.sources.some((source) => source.sourceKind === "archived"),
+                    [...result.eligible, ...result.skipped].some((source) => source.sourceKind === "archived"),
                     false,
                 );
             },

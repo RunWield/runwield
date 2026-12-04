@@ -3,7 +3,6 @@ import type { PlanDeviation, PlanFrontMatter, TicketReference } from "./format.t
 import type {
     WorkRecordCompletionMode,
     WorkRecordFrontMatter,
-    WorkRecordResource,
     WorkRecordScope,
 } from "./work-records/documents.ts";
 
@@ -75,7 +74,6 @@ export interface WorkRecordSource {
     executionReport?: string;
     children?: WorkRecordSource[];
     skipReason?: string;
-    existingRecord?: WorkRecordResource;
 }
 
 /** Current results require approval and exclude archived and superseded records. */

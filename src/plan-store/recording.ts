@@ -21,6 +21,7 @@ import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
+import { getPlanRevisionForText } from "@runwield/plans/format";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 
 export async function readPlanRecordingContext(
@@ -102,16 +103,18 @@ export async function recordPlanWorkRecord(
                 const attempt = live.metadata.workflow?.attempt;
                 if (attempt && attempt.attemptId !== source.recordingAttemptId) return;
             }
-            const plan =
-                source.sourceKind === "archived"
-                    ? await readLocalArchivedPlan(cwd, source.name)
-                    : await checkoutPlanDocuments.open(cwd).load(source.name);
-            if (!plan || plan.attrs.planId !== source.planId)
-                throw new Error("Work Record source Plan identity changed.");
             if (source.sourceKind === "archived") {
-                await updateArchivedPlanFrontMatter(cwd, source.name, { workRecord });
+                await updateArchivedPlanFrontMatter(
+                    cwd,
+                    source.name,
+                    { workRecord },
+                    { kind: "identified", planId: source.planId },
+                );
                 return;
             }
+            const plan = await checkoutPlanDocuments.open(cwd).load(source.name);
+            if (!plan || plan.attrs.planId !== source.planId)
+                throw new Error("Work Record source Plan identity changed.");
             const result = await runPlanFrontMatterTransition({
                 projectRoot: cwd,
                 planName: source.name,
@@ -126,15 +129,31 @@ export async function recordPlanWorkRecord(
 }
 
 /** Assign an identity to an explicit retained archive before recording its provenance. */
-export async function ensureArchivedPlanIdentity(cwd: string, name: string) {
+export async function ensureArchivedPlanIdentity(cwd: string, name: string, expectedAnonymousRevision?: string) {
     const { updateArchivedPlanFrontMatter } = await import("../plan-store.ts");
-    const { withPlanCatalogLock } = await import("@runwield/plans/checkout-locks");
-    return await withPlanCatalogLock(cwd, async () => {
-        const plan = await readLocalArchivedPlan(cwd, name);
-        if (!plan) throw new Error(`Archived Plan not found: ${name}`);
-        if (plan.attrs.planId) return plan.attrs;
-        return await updateArchivedPlanFrontMatter(cwd, name, { planId: crypto.randomUUID() });
-    });
+    const { withPlanCatalogLock, withPlanLock } = await import("@runwield/plans/checkout-locks");
+    return await withPlanCatalogLock(cwd, () =>
+        withPlanLock(cwd, name, async () => {
+            const plan = await readLocalArchivedPlan(cwd, name);
+            if (!plan) throw new Error(`Archived Plan not found: ${name}`);
+            if (
+                expectedAnonymousRevision !== undefined &&
+                (plan.name !== name ||
+                    plan.attrs.planId !== undefined ||
+                    (await getPlanRevisionForText(plan.markdown)) !== expectedAnonymousRevision)
+            )
+                throw new Error("The reviewed anonymous Plan changed. Review the current preview before recording.");
+            if (plan.attrs.planId) return plan.attrs;
+            return await updateArchivedPlanFrontMatter(
+                cwd,
+                name,
+                { planId: crypto.randomUUID() },
+                expectedAnonymousRevision === undefined
+                    ? undefined
+                    : { kind: "anonymous", revision: expectedAnonymousRevision },
+            );
+        }),
+    );
 }
 
 type PreparedRecordArguments = [

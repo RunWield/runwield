@@ -21,6 +21,19 @@ const publicationInput = "packages/plans/publication-input.ts";
 const projectStoreBinding = "packages/plans/project-store-binding.ts";
 const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
 const checkoutWorkRecords = "packages/plans/checkout-work-records.ts";
+const workRecordBackfill = "packages/plans/work-records/backfill.ts";
+const workRecordEligibility = "packages/plans/work-records/eligibility.ts";
+const workRecordRecordingHost = "packages/plans/work-record-recording-host.ts";
+const checkoutWorkRecordExports = [
+    "checkoutWorkRecords",
+    "WorkRecordBackfillDisposition",
+    "WorkRecordBackfillEligible",
+    "WorkRecordBackfillPreview",
+    "WorkRecordBackfillSkipped",
+    "WorkRecordBackfillSource",
+    "WorkRecordBackfillSourceKind",
+    "WorkRecordSkipReason",
+];
 const checkoutWorktreeRegistry = "packages/plans/checkout-worktree-registry.ts";
 const workRecordStore = "packages/plans/work-record-store.ts";
 const preparedWorkRecord = "packages/plans/prepared-work-record.ts";
@@ -201,6 +214,33 @@ const checkoutDocumentCatalog = "packages/plans/checkout-plan-documents.ts";
 const checkoutPlanUpdates = "packages/plans/checkout-plan-updates.ts";
 const checkoutMutations = "src/plan-store/checkout-mutations.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+    [workRecordRecordingHost]: {
+        "src/shared/work-records/generation.ts": ["workRecordRecordingHost"],
+        "src/shared/work-records/auto-generation.ts": ["workRecordRecordingHost"],
+    },
+    [workRecordBackfill]: {
+        [checkoutWorkRecords]: ["previewBackfill"],
+        [workRecordRecordingHost]: [
+            "assertReviewedBackfillEligibility",
+            "withLegacyBackfillSource",
+            "ReviewedBackfillSelection",
+        ],
+    },
+    [workRecordEligibility]: {
+        [workRecordBackfill]: [
+            "evaluateWorkRecordSource",
+            "findLinkableExistingRecord",
+            "recordsBySourcePlanId",
+            "WorkRecordSkipReason",
+        ],
+        [workRecordRecordingHost]: [
+            "DEFAULT_CLOSURE_REASON",
+            "evaluateWorkRecordSource",
+            "findLinkableExistingRecord",
+            "recordsBySourcePlanId",
+            "retainedRecordingId",
+        ],
+    },
     [checkoutRetainedDocumentEvidence]: {
         [checkoutExecutionDocuments]: [
             "matchesSealedRecordingEvidence",
@@ -215,6 +255,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     [checkoutPlanWrites]: {
         [checkoutPlanIdentity]: ["prepareStoredPlan", "writePlanMarkdownWithRevision"],
         "src/plan-store.ts": [
+            "assertReviewedAnonymousPlanDocument",
             "inspectWritableCheckoutPlan",
             "saveRestoredPlan",
             "saveRetainedCheckoutPlan",
@@ -250,9 +291,11 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/shared/testing/plan-state-fixture.ts": ["saveRestoredPlan", "updatePlanFrontMatter"],
     },
     [checkoutMarkdown]: {
+        [workRecordBackfill]: ["readExactRetainedPlanMarkdown"],
         [checkoutExecutionDocuments]: ["writeObservedCheckoutMarkdown"],
         [checkoutRetainedDocumentEvidence]: ["writeObservedCheckoutMarkdown"],
         [checkoutPlanWrites]: [
+            "readExactRetainedPlanMarkdown",
             "writeExactCheckoutArtifact",
             "writeExactRetainedPlanMarkdown",
             "writeObservedCheckoutMarkdown",
@@ -661,6 +704,7 @@ const managedPlanScopeImports: Readonly<Record<string, readonly string[]>> = {
     [managedPlanClient]: ["currentManagedPlanSelection"],
     "src/plan-store/managed.ts": ["currentManagedPlanSelection", "withManagedPlanSelection", "ManagedPlanSelection"],
     [checkoutWorkflowAccess]: ["currentManagedPlanSelection", "ManagedPlanSelection"],
+    [workRecordRecordingHost]: ["currentManagedPlanSelection"],
     "src/plan-store/resources.ts": ["currentManagedPlanSelection"],
     [reviewSnapshots]: ["currentManagedPlanSelection"],
 };
@@ -669,6 +713,7 @@ const managedRetainedExecutionImports: Readonly<Record<string, readonly string[]
     [managedRetainedFiles]: ["RetainedCleanupRequest", "RetainedControllerCheckpoint", "RetainedManagedExecution"],
     [managedPlanClient]: ["currentManagedRetainedExecution", "RetainedManagedExecution"],
     "packages/plans/managed-project-connection.ts": ["managedRetainedExecutionActive"],
+    [workRecordRecordingHost]: ["managedRetainedExecutionActive"],
     [managedPlanScope]: ["withManagedRetainedExecution", "RetainedManagedExecution"],
     "src/plan-store/managed.ts": ["currentManagedRetainedExecution", "RetainedManagedExecution"],
     "packages/plans/workflow-controller.ts": ["currentManagedRetainedExecution"],
@@ -884,6 +929,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/shared/testing/plan-controller-fixture.ts": ["inspectLocalHomeStore"],
     [workRecordStore]: ["withLocalProjectAction", "readLocalHomeStore"],
     [checkoutWorkRecords]: ["withLocalProjectAction"],
+    [workRecordBackfill]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     "src/ui/tui/testing/published-plan-fixture.ts": ["inspectLocalHomeStore"],
     "src/ui/tui/testing/scenario-runner.ts": ["inspectLocalHomeStore"],
     "src/ui/workspace/package-review-links.test.ts": ["withLocalProjectAction"],
@@ -1702,7 +1748,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             if (
                 !file.startsWith("packages/plans/") &&
                 (specifier !== `@runwield/plans/${entry}` ||
-                    (target === checkoutWorkRecords && !isAllowedNamedImport(node, ["checkoutWorkRecords"])))
+                    (target === checkoutWorkRecords && !isAllowedNamedImport(node, checkoutWorkRecordExports)))
             )
                 violations.push({
                     file,
@@ -1753,6 +1799,18 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 });
             return;
         }
+        if (
+            file === checkoutWorkRecords &&
+            (target === workRecordBackfill || target === workRecordEligibility) &&
+            ts.isExportDeclaration(node.parent) &&
+            node.parent.isTypeOnly &&
+            node.parent.exportClause &&
+            ts.isNamedExports(node.parent.exportClause) &&
+            node.parent.exportClause.elements.every((member) =>
+                checkoutWorkRecordExports.includes((member.propertyName ?? member.name).text),
+            )
+        )
+            return;
         const operationImports = storeOperationImports[target];
         if (operationImports) {
             const entry = target.replace(/^packages\/plans\//, "@runwield/plans/").replace(/\.ts$/, "");
