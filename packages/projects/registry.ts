@@ -23,6 +23,8 @@ import {
     hasOtherCheckoutRegistration,
     checkoutIdAt,
     inspectProjectIdentity,
+    matchesProjectCheckout,
+    bindProjectCheckoutPath,
     inspectProjectStorage,
     inspectSessionProjectRoots,
     inspectSessionStorageBindings,
@@ -33,6 +35,7 @@ import {
     projectStoreLocation,
     registerHomeProjectOwner,
     requireProjectCheckout,
+    verifyCurrentStorageCheckout,
     verifyExecutionAccountHome,
     withHomeProjectOwner,
     withProjectLaunchContext,
@@ -42,6 +45,8 @@ import { inspectActiveProjectRoot, openProjectRegistry, requireRegisteredProject
 export const projects = {
     checkout: {
         inspect: inspectProjectIdentity,
+        matchesProject: matchesProjectCheckout,
+        bindPath: bindProjectCheckoutPath,
         admit: admitProjectIdentity,
         admitRegisteredGitCheckout,
         admitForStorage: admitProjectForStorage,
@@ -64,6 +69,7 @@ export const projects = {
     },
     storage: {
         inspect: inspectProjectStorage,
+        currentCheckout: verifyCurrentStorageCheckout,
         sessionRoots: inspectSessionProjectRoots,
         sessionBindings: inspectSessionStorageBindings,
         establishSession: establishProjectSessionStorage,

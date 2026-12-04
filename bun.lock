@@ -156,7 +156,9 @@
         "@earendil-works/pi-mcp": "1.6.0",
         "@modelcontextprotocol/sdk": "1.32.0",
         "@runwield/parsing": "workspace:*",
+        "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",
+        "proper-lockfile": "4.1.2",
       },
     },
     "packages/plans": {
@@ -221,6 +223,7 @@
         "@earendil-works/pi-coding-agent": "1.6.0",
         "@earendil-works/pi-mcp": "1.6.0",
         "@runwield/agents": "workspace:*",
+        "@runwield/bundled-assets": "workspace:*",
         "@runwield/parsing": "workspace:*",
         "@runwield/pi-ai": "workspace:*",
         "@runwield/plans": "workspace:*",

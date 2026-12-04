@@ -3,15 +3,13 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertEquals } from "../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
+import { __resetSettingsForTests, getMergedCustomSetting, setCustomSetting } from "./settings.ts";
 import {
-    __resetSettingsForTests,
     getCustomSetting,
-    getMergedCustomSetting,
     getSettingsManager,
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
     PLAN_SERVER_URL_SETTING_KEY,
-    setCustomSetting,
-} from "./settings.ts";
+} from "@runwield/pi-ai/settings";
 
 test("settings read JSONC and merge actual global/project values with project precedence", async () => {
     await withRuntimeCommandFixture("settings-merge-", async ({ homeDir, projectRoot }) => {

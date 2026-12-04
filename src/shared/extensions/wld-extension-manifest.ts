@@ -7,8 +7,8 @@ import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 
 import { dirname, join, parse } from "node:path";
 import { DefaultPackageManager, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import { getSettingsDir, getSettingsManager } from "../settings.ts";
-import { isEnabledPackageResource, type ResolvedResource } from "../package-resources.ts";
+import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
+import { isEnabledPackageResource, type ResolvedResource } from "@runwield/pi-ai/package-resources";
 
 interface ManifestRecord {
     pi?: unknown;

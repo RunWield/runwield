@@ -833,6 +833,7 @@ Session Runtime owns [workflow recovery](runwield-package-architecture/session-w
 Session Runtime owns [request attempts and Pair checkpoints](runwield-package-architecture/session-request-attempts-and-pair-checkpoints.md). The request-attempt journal preserves the original request identity across retries. The Pair journal records the report, its Workflow attempt, and the later user request that resolves it. Hosts bind these operations to their existing turn, tool, and recovery flows.
 
 Session Runtime owns [MCP configuration and admission](runwield-package-architecture/session-mcp-admission.md).
+Session Runtime also owns [native command discovery and named invocation](runwield-package-architecture/session-native-commands.md).
 Native hosts supply an authenticated laptop connection for managed SSH. Pi-AI installs and manages the tools for the
 effective server selection.
 

@@ -1,3 +1,4 @@
+import { Editor, TuiAltScreen } from "@earendil-works/pi-tui";
 import { projects } from "@runwield/projects";
 import process from "node:process";
 import * as fs from "node:fs";
@@ -5,18 +6,28 @@ import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { after, test } from "node:test";
 
 import { installFakeClipboardCommands } from "./testing/clipboard-command-fixture.ts";
-import { readdir as fsReaddir, readFile as fsReadFile, writeFile as fsWriteFile, rename, rm } from "node:fs/promises";
+import {
+    mkdir as fsMkdir,
+    readdir as fsReaddir,
+    readFile as fsReadFile,
+    writeFile as fsWriteFile,
+    rename,
+    rm,
+} from "node:fs/promises";
+import { join } from "node:path";
+import { git } from "../../shared/git-test-fixture.ts";
 import { statSync as fsStatSync, rmSync } from "node:fs";
 import { ok as assert, throws as assertThrows } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
-import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { getSettingsManager } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { readReviewPagePayload } from "../review/review-test-fixture.ts";
 import { createInteractiveTuiComposition, type InteractiveTuiComposition } from "./interactive-tui-composition.ts";
 
@@ -101,6 +112,209 @@ async function startComposition(
     await composition.waitForIdle();
     return { composition, terminal };
 }
+
+test("composed TUI refreshes commands after another owner changes the execution checkout", async () => {
+    await withRuntimeCommandFixture(
+        "chat-input-authoritative-commands-",
+        async ({ alternateRoot, setModelResponseFactories }) => {
+            await git(alternateRoot, ["init", "-b", "main"]);
+            await git(alternateRoot, [
+                "-c",
+                "user.name=RunWield",
+                "-c",
+                "user.email=runwield@example.test",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "Initial project",
+            ]);
+            const linked = join(alternateRoot, "..", "tui-command-checkout");
+            await git(alternateRoot, ["worktree", "add", "-b", "commands", linked]);
+            const prompts = join(linked, ".wld", "prompts");
+            await fsMkdir(prompts, { recursive: true });
+            const oldPrompts = join(alternateRoot, ".wld", "prompts");
+            await fsMkdir(oldPrompts, { recursive: true });
+            await fsWriteFile(join(oldPrompts, "verified-old-checkout.md"), "# Previous checkout suggestion\n");
+            await fsWriteFile(
+                join(prompts, "verified-checkout-command.md"),
+                "# Checkout command available for completion\n",
+            );
+            let modelInput = "";
+            setModelResponseFactories([
+                () => fauxAssistantMessage(fauxText("Ready for a second surface.")),
+                () => fauxAssistantMessage(fauxToolCall("hold_tui_catalog_writer", {})),
+                () => fauxAssistantMessage(fauxText("The writer finished.")),
+                (context) => {
+                    modelInput = JSON.stringify(context.messages.findLast(({ role }) => role === "user"));
+                    return fauxAssistantMessage(fauxText("The execution checkout supplied this command."));
+                },
+            ]);
+            const { composition, terminal } = await startComposition();
+            const store = openOwnerCoordinationStore();
+            const writer = createSessionRuntime({ ownerProcessKind: "workspace" });
+            try {
+                await submitText(terminal, "Prepare the conversation.");
+                await waitFor(
+                    () => terminal.getScrollbackText().includes("Ready for a second surface"),
+                    "first model turn",
+                );
+                await composition.waitForIdle();
+                const sessionId = composition.sessionId;
+                const managed = composition.runtime.getSessionSnapshot(sessionId)?.managed;
+                assert(managed?.runwieldSessionId);
+                const saved = store.getSessionById(managed.runwieldSessionId);
+                const committed = store.inspectSessionActivation(managed.runwieldSessionId).generation;
+                assert(saved && committed);
+                terminal.typeText("/verified");
+                await terminal.flush();
+                await waitFor(
+                    () => terminal.getScreenText().includes("verified-old-checkout"),
+                    "stale checkout suggestion",
+                );
+                assert(composition.tui instanceof TuiAltScreen);
+                const editor = composition.tui.getFocusedComponent();
+                assert(editor instanceof Editor && editor.isShowingAutocomplete());
+                const draft = editor.getText();
+                const cursor = editor.getCursor();
+                const seenCatalogs: string[][] = [];
+                const unsubscribe = composition.runtime.subscribeSessionEvents(sessionId, (event) => {
+                    if (event.type === RuntimeEventTypes.COMMAND_CATALOG_CHANGED)
+                        seenCatalogs.push(event.promptTemplates.map(({ name }) => name));
+                });
+                try {
+                    const side = writer.adoptManagedSession({ session: saved, generation: committed.generation });
+                    const writerEntered = Promise.withResolvers<void>();
+                    const changeCheckout = Promise.withResolvers<boolean>();
+                    const releaseWriter = Promise.withResolvers<void>();
+                    const held = writer.promptUserTurn(side.sessionId, {
+                        initialRequest: "Hold the other writer while this TUI reads its commands.",
+                        agentName: "engineer",
+                        customTools: [
+                            {
+                                name: "hold_tui_catalog_writer",
+                                label: "Hold catalog writer",
+                                description: "Change the writer checkout while keeping the current operation open.",
+                                parameters: Type.Object({}),
+                                async execute() {
+                                    const change = (executionCwd: string) =>
+                                        writer.setActiveExecutionWorkflow(side.sessionId, {
+                                            planName: "tui-command-checkout",
+                                            executionCwd,
+                                            executionAgent: "engineer",
+                                            triageMeta: { classification: "QUICK_FIX" },
+                                        });
+                                    assertEquals((await change(linked)).ok, true);
+                                    writerEntered.resolve();
+                                    if (await changeCheckout.promise)
+                                        assertEquals((await change(alternateRoot)).ok, true);
+                                    await releaseWriter.promise;
+                                    return { content: [{ type: "text", text: "Released" }], details: {} };
+                                },
+                            },
+                        ],
+                    });
+                    const assertDraftIntact = () => {
+                        assertEquals(editor.getText(), draft);
+                        assertEquals(editor.getCursor(), cursor);
+                        assertEquals(editor.isShowingAutocomplete(), true);
+                    };
+                    try {
+                        await Promise.race([
+                            writerEntered.promise,
+                            held.then((result) => {
+                                throw new Error(`The writer did not hold its lease: ${JSON.stringify(result)}`);
+                            }),
+                        ]);
+                        const active = store.inspectSessionActivation(managed.runwieldSessionId);
+                        assert(active.activation?.operationId);
+                        assertEquals(active.activation.state, "active");
+                        assertEquals(active.generation, committed);
+                        await waitFor(
+                            () => terminal.getScreenText().includes("verified-checkout-command"),
+                            "active writer checkout suggestion before checkpoint",
+                        );
+                        assertEquals(terminal.getScreenText().includes("verified-old-checkout"), false);
+                        assertDraftIntact();
+                        changeCheckout.resolve(true);
+                        await waitFor(
+                            () => terminal.getScreenText().includes("verified-old-checkout"),
+                            "changed scope under the same writer lease",
+                        );
+                        assertEquals(terminal.getScreenText().includes("verified-checkout-command"), false);
+                        assertDraftIntact();
+                        const moved = store.inspectSessionActivation(managed.runwieldSessionId);
+                        assertEquals(moved.activation?.operationId, active.activation.operationId);
+                        assertEquals(moved.generation, committed);
+                    } finally {
+                        changeCheckout.resolve(false);
+                        releaseWriter.resolve();
+                        assertEquals((await held).ok, true);
+                    }
+                    const changed = await writer.setActiveExecutionWorkflow(side.sessionId, {
+                        planName: "tui-command-checkout",
+                        executionCwd: linked,
+                        executionAgent: "engineer",
+                        triageMeta: { classification: "QUICK_FIX" },
+                    });
+                    assertEquals(changed.ok, true);
+                    assertEquals(
+                        store.getCurrentSessionSegment(managed.runwieldSessionId)?.segmentId,
+                        committed.currentSegmentId,
+                    );
+
+                    await composition.runtime.synchronizeManagedSession(sessionId);
+                    assert(seenCatalogs.some((names) => names.includes("verified-checkout-command")));
+                    await waitFor(
+                        () => terminal.getScreenText().includes("verified-checkout-command"),
+                        "new checkout suggestion",
+                    );
+                    assertEquals(terminal.getScreenText().includes("verified-old-checkout"), false);
+                    assertEquals(editor.getText(), draft);
+                    assertEquals(editor.getCursor(), cursor);
+                    assertEquals(editor.isShowingAutocomplete(), true);
+
+                    editor.setText(draft);
+                    assertEquals(editor.isShowingAutocomplete(), false);
+                    for (const executionCwd of [alternateRoot, linked]) {
+                        const changed = await writer.setActiveExecutionWorkflow(side.sessionId, {
+                            planName: "tui-command-checkout",
+                            executionCwd,
+                            executionAgent: "engineer",
+                            triageMeta: { classification: "QUICK_FIX" },
+                        });
+                        assertEquals(changed.ok, true);
+                        await composition.runtime.synchronizeManagedSession(sessionId);
+                        await terminal.flush();
+                        assertEquals(editor.isShowingAutocomplete(), false);
+                        assertEquals(editor.getText(), draft);
+                        assertEquals(editor.getCursor(), cursor);
+                    }
+                    for (const _ of "/verified") terminal.input("\x7f");
+                    await terminal.flush();
+                    await fsWriteFile(
+                        join(prompts, "introduced-after-refresh.md"),
+                        "---\nagent: engineer\n---\nCurrent checkout command body\n",
+                    );
+                    assertEquals(seenCatalogs.at(-1)?.includes("introduced-after-refresh"), false);
+                    await submitText(terminal, "/introduced-after-refresh use the current checkout");
+                    await waitFor(
+                        () => modelInput.includes("Current checkout command body"),
+                        "expanded command sent to the model",
+                    );
+                    await composition.waitForIdle();
+                    assertStringIncludes(modelInput, "use the current checkout");
+                    assertEquals(terminal.getScrollbackText().includes("Unknown command"), false);
+                } finally {
+                    unsubscribe();
+                }
+            } finally {
+                await writer.closeAllSessions();
+                store.close();
+                await composition.dispose();
+            }
+        },
+    );
+});
 
 test("composition idle waits for a real slash-command interaction to finish", async () => {
     await withRuntimeCommandFixture("chat-input-pending-slash-", async () => {

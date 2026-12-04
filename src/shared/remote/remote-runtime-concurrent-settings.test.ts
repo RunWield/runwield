@@ -13,7 +13,7 @@ import { summarizeProjectedEntries } from "@runwield/session-runtime/transcript"
 import { configureRemotePersonalResources } from "./personal-resources.ts";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
 import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
-import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 import { configureRemoteMemoryConnection } from "./memory-bridge.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { processLines } from "./remote-runtime-lines.ts";

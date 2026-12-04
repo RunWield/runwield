@@ -7,7 +7,7 @@ import type { WorkflowContext } from "./workflow-context-session.ts";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { parseProjectId } from "@runwield/projects";
+import { parseProjectId, type ProjectIdentity } from "@runwield/projects";
 
 // Legacy transcripts lack accepted progress. Reconcile only confirmed same-Plan delivery,
 // including after a metadata-only activation; neither Plan nor transcript is rewritten.
@@ -88,10 +88,20 @@ export async function currentRemoteDeliveryOwnsExecution(
     context: WorkflowContext | null,
     workflow: ActiveExecutionWorkflow,
 ): Promise<boolean> {
+    if (context?.planId !== workflow.triageMeta?.planId || context?.validationProgress?.outcome !== "verified")
+        return false;
+    return await confirmExecutionDelivery(cwd, projectId, workflow);
+}
+
+export async function confirmExecutionDelivery(
+    cwd: string,
+    projectId: string,
+    workflow: ActiveExecutionWorkflow,
+    admitted?: ProjectIdentity,
+) {
     const planId = workflow.triageMeta?.planId;
     const attemptId = recordedExecutionAttemptId(workflow);
-    if (!planId || !attemptId || context?.planId !== planId || context.validationProgress?.outcome !== "verified")
-        return false;
+    if (!planId || !attemptId) return false;
     return await withProjectRuntimeReadScope(async () => {
         try {
             const selected = await openCheckoutWorkflow({
@@ -99,6 +109,7 @@ export async function currentRemoteDeliveryOwnsExecution(
                 planId,
                 planName: workflow.planName,
                 projectId: parseProjectId(projectId),
+                admitted,
             });
             const inPlace =
                 workflow.executionMode === "non_git_in_place" || workflow.nonGitInPlace || workflow.inPlaceAttemptId;

@@ -1,3 +1,4 @@
+import { listPromptTemplates, listSkills } from "@runwield/session-runtime/native-commands";
 import { liveSession } from "@runwield/session-runtime/live/host";
 import type { SequenceReviewDecision, SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
@@ -62,12 +63,8 @@ export interface LiveCodeReviewOptions {
 import { mergePlanAssociations } from "@runwield/session-runtime/events";
 import { appendLiveSessionEvent, projectLiveSessionInfo } from "@runwield/session-runtime/live/projection";
 import { createHash } from "node:crypto";
-import {
-    clearMascotEnabledCache,
-    getMergedCustomSetting,
-    getSettingsManager,
-    isMascotEnabled,
-} from "../../../shared/settings.ts";
+import { clearMascotEnabledCache, getMergedCustomSetting, isMascotEnabled } from "../../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import {
     applyUserAgentSelection,
     applyUserModelSelection,
@@ -86,8 +83,6 @@ import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     deriveManagedSessionContinuationDecision,
-    listPromptTemplates,
-    listSkills,
 } from "@runwield/session-runtime/services";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
@@ -138,6 +133,12 @@ const sessionListInfoCache: Map<string, SessionListInfoCacheEntry> = new Map();
 
 function stableHash<Value>(value: Value) {
     return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function activeCatalogKey(operationId: string | null | undefined, sessionInfo?: LiveSessionInfo | null) {
+    return operationId
+        ? stableHash([operationId, Boolean(sessionInfo), sessionInfo?.activeExecutionWorkflow?.executionCwd])
+        : undefined;
 }
 
 function codeFromError<ErrorValue>(error: ErrorValue) {
@@ -938,8 +939,18 @@ export class WorkspaceSessionContinuationService {
         };
     }
 
-    async listSessionOptions(projectId: string) {
+    async listSessionOptions(projectId: string, runwieldSessionId?: string) {
         const projectRoot = requireOwnerProjectRoot(this.store, projectId);
+        const commands = async () => {
+            if (!runwieldSessionId) {
+                const [templates, skills] = await Promise.all([
+                    listPromptTemplates({ cwd: projectRoot }),
+                    listSkills({ cwd: projectRoot }),
+                ]);
+                return { templates, skills };
+            }
+            return await this.runtime.listCatalogedSessionCommands(projectId, runwieldSessionId);
+        };
         const settings = getSettingsManager(projectRoot);
         const agentOptions = await listUserAgentOptions(projectRoot);
         const defaultAgent = await getDefaultUserAgentOption(projectRoot);
@@ -947,9 +958,8 @@ export class WorkspaceSessionContinuationService {
         const defaultProvider = settings.getDefaultProvider?.() || "";
         const defaultModel = settings.getDefaultModel?.() || "";
         const defaultThinkingLevel = settings.getDefaultThinkingLevel?.() || "default";
-        const [templates, skills, commandRegistry] = await Promise.all([
-            listPromptTemplates({ cwd: projectRoot }),
-            listSkills({ cwd: projectRoot }),
+        const [{ templates, skills }, commandRegistry] = await Promise.all([
+            commands(),
             import("../../../cmd/registry.ts"),
         ]);
         const builtins = commandRegistry.getSlashCommandDefinitions("workspace");
@@ -1133,6 +1143,7 @@ export class WorkspaceSessionContinuationService {
             latest: options.latest,
             beforeEventId: options.beforeEventId,
         });
+        let commandCatalogKey: string | undefined;
         if (projection.ok) {
             let liveInfo: LiveSessionInfo | null | undefined = projectLiveSessionInfo(
                 this.runtime
@@ -1147,6 +1158,9 @@ export class WorkspaceSessionContinuationService {
                 } catch {
                     // Committed information remains available when the running surface cannot be reached.
                 }
+            }
+            if (state === "active") {
+                commandCatalogKey = activeCatalogKey(inspected.activation?.operationId, liveInfo);
             }
             const segments = this.store.listSessionTranscriptSegments(runwieldSessionId);
             const paths = segments.length
@@ -1167,6 +1181,7 @@ export class WorkspaceSessionContinuationService {
         return {
             state: state || "idle",
             activeSurface,
+            commandCatalogKey,
             recoveryCategory: state || "idle",
             bootstrapRequired: false,
             artifacts: this.store.listSessionArtifacts(runwieldSessionId),
@@ -3255,7 +3270,15 @@ export class WorkspaceSessionContinuationService {
                 operation.runwieldSessionId === runwieldSessionId &&
                 operation.status === "running",
         );
-        if (local) return { state, generation, operation: this.getOperation(local[0]) };
+        if (local) {
+            const operation = this.getOperation(local[0]);
+            return {
+                state,
+                generation,
+                operation,
+                commandCatalogKey: activeCatalogKey(inspected.activation?.operationId, operation.sessionInfo),
+            };
+        }
         const operationId = inspected.activation?.operationId;
         if (state !== "active" || !operationId) {
             const recovered = await this.recoverPendingWorkspacePlanReview(session, projectId);
@@ -3267,7 +3290,12 @@ export class WorkspaceSessionContinuationService {
         } catch {
             // The writer lock distinguishes an opening Session from an interrupted one.
             const recovered = await this.recoverPendingWorkspacePlanReview(session, projectId);
-            return { state, generation, operation: recovered ?? null };
+            return {
+                state,
+                generation,
+                operation: recovered ?? null,
+                commandCatalogKey: activeCatalogKey(operationId),
+            };
         }
         const prior = this.operations.get(operationId);
         this.setOperation(operationId, {
@@ -3312,7 +3340,12 @@ export class WorkspaceSessionContinuationService {
                 },
             });
         }
-        return { state, generation, operation: this.getOperation(operationId) };
+        return {
+            state,
+            generation,
+            operation: this.getOperation(operationId),
+            commandCatalogKey: activeCatalogKey(operationId, live.sessionInfo),
+        };
     }
 
     async refreshOperation(operationId: string) {

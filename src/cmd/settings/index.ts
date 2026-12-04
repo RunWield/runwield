@@ -7,15 +7,13 @@ import type { SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { ModelPreset, ModelPresetsMap } from "../../shared/model-presets.ts";
 import { getCwd } from "../../constants.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
+import { getMergedCustomSetting, isMascotEnabled, setCustomSetting } from "../../shared/settings.ts";
 import {
     getCustomSetting,
-    getMergedCustomSetting,
     getSettingsManager,
-    isMascotEnabled,
     setCompactionKeepRecentTokens,
     setCompactionReserveTokens,
-    setCustomSetting,
-} from "../../shared/settings.ts";
+} from "@runwield/pi-ai/settings";
 import { theme } from "../../ui/theme/theme.ts";
 import { printCommandHelp } from "../help/index.ts";
 import { editPolicySetting, getPolicySettings } from "./policies.ts";

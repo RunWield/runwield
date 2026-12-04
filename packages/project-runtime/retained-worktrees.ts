@@ -2,7 +2,7 @@
 import { lstat } from "node:fs/promises";
 import { openCheckoutWorktrees, type CheckoutWorktree } from "./worktrees.ts";
 import { isSameFilesystemPath } from "./git-worktree-driver.ts";
-import { bindWorktree } from "./worktree-binding.ts";
+import { bindWorktree, findInspectedEntry, inspectAttachedWorktreeHead } from "./worktree-binding.ts";
 import {
     inspectIntegration,
     integrate,
@@ -42,6 +42,14 @@ export function requireWorktreePlanId(value: string | undefined) {
 export function readCheckoutWorktree(cwd: string, attemptId: string) {
     const worktrees = inspectCheckoutWorktrees(cwd);
     return worktrees ? worktrees.forAttempt(attemptId).read() : findById(cwd, attemptId);
+}
+
+/** Verify the exact Git registration for one attempt without preparing or repairing it. */
+export async function readAttachedCheckoutWorktree(cwd: string, attemptId: string) {
+    const entry = findInspectedEntry(await inspectCheckoutWorktreeRegistry(cwd), attemptId);
+    if (!entry) return null;
+    const head = await inspectAttachedWorktreeHead(cwd, entry);
+    return head.kind === "attached" ? { ...entry, path: head.path } : null;
 }
 
 export async function readCheckoutWorktreeForPlan(cwd: string, id: string) {

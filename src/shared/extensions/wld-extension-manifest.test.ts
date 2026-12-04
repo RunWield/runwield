@@ -3,7 +3,7 @@ import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWrit
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ResolvedResource } from "../package-resources.ts";
+import type { ResolvedResource } from "@runwield/pi-ai/package-resources";
 import { filterWldCompatibleExtensionResources, getWldExtensionPaths } from "./wld-extension-manifest.ts";
 
 test("filterWldCompatibleExtensionResources returns enabled package resources with compatible package metadata", async () => {

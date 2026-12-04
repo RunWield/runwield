@@ -5,7 +5,7 @@ import { getCommandDefinition } from "../../cmd/registry.ts";
 import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "../../cmd/load-plan/plan-recovery-flow.ts";
 import type { PlanSessionSurface } from "../../cmd/load-plan/plan-session-types.ts";
 import { createSilentUiApi } from "../../ui/tui/api.ts";
-import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import type { RemoteInteractiveConfig } from "./entry.ts";

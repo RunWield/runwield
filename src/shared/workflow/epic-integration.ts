@@ -33,7 +33,8 @@ import type { PlanFrontMatter } from "@runwield/plans";
 import { agentRegistry } from "@runwield/agents";
 import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { getCodeReviewMode, getCustomSetting, getExactProjectCustomSetting } from "../settings.ts";
+import { getCodeReviewMode } from "../settings.ts";
+import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
     captureProcessStreamTail,
     formatCapturedProcessOutput,

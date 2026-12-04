@@ -68,6 +68,223 @@ test("Session composer keeps provider/model identities and opens slash choices b
     assertEquals(models.includes("<strong>openai-codex/gpt-5.6-luna</strong>"), true);
 });
 
+test("Workspace refreshes command suggestions when a writer changes or settles at the same generation", async () => {
+    const browser = new Window({ url: "http://localhost" });
+    const globals = [
+        "window",
+        "document",
+        "location",
+        "localStorage",
+        "sessionStorage",
+        "HTMLElement",
+        "CustomEvent",
+        "matchMedia",
+        "EventSource",
+        "addEventListener",
+        "removeEventListener",
+    ];
+    const previous = new Map(globals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+    const previousFetch = globalThis.fetch;
+    const previousActFlag = globalThis.IS_REACT_ACT_ENVIRONMENT;
+    let renderer;
+    const { createElement, act } = await import("react");
+    const { create } = await import("react-test-renderer");
+    let state = "active";
+    let commandCatalogKey = "opening-writer";
+    let commands = null;
+    const submitted = [];
+    const configured = [];
+    const agents = [{ name: "guide", displayName: "Guide" }];
+    const models = [{ provider: "openai-codex", id: "gpt-5.6-luna", name: "Luna" }];
+    const configurationCommands = [
+        { name: "agent", kind: "action", description: "Change agent" },
+        { name: "model", kind: "action", description: "Change model" },
+    ];
+    let optionReads = 0;
+    let newSessionOptions = null;
+    try {
+        for (const key of globals) {
+            const value =
+                key === "window"
+                    ? browser
+                    : typeof browser[key] === "function" &&
+                        ["matchMedia", "addEventListener", "removeEventListener"].includes(key)
+                      ? browser[key].bind(browser)
+                      : browser[key];
+            Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+        }
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        globalThis.fetch = (url, options = {}) =>
+            Promise.resolve().then(() => {
+                const path = String(url);
+                const request = new URL(path, "http://localhost");
+                if (request.pathname.endsWith("/session-options")) {
+                    if (request.pathname !== "/api/owner/projects/catalog-project/session-options")
+                        return Response.json({ error: "Project not found." }, { status: 404 });
+                    if (!request.searchParams.has("session"))
+                        return newSessionOptions
+                            ? Response.json(newSessionOptions)
+                            : Response.json({ error: "The Project catalog is unavailable." }, { status: 409 });
+                    if (request.searchParams.get("session") !== "catalog-session")
+                        return Response.json({ error: "Session not found." }, { status: 404 });
+                    optionReads++;
+                    return commands === null
+                        ? Response.json({ error: "The Session writer is opening." }, { status: 409 })
+                        : Response.json({ agents, models, defaults: {}, commands });
+                }
+                if (request.pathname === "/api/owner/projects")
+                    return Response.json({
+                        projects: [{ projectId: "catalog-project", displayName: "Catalog Project" }],
+                    });
+                if (path.endsWith("/configure")) {
+                    configured.push(JSON.parse(options.body));
+                    return Response.json({ status: "staged" });
+                }
+                if (path.endsWith("/command-metrics")) return Response.json({});
+                if (options.method === "POST") {
+                    submitted.push(JSON.parse(options.body));
+                    return Response.json({ error: "Fixture keeps the draft." }, { status: 422 });
+                }
+                return Response.json({
+                    generation: 4,
+                    state,
+                    commandCatalogKey,
+                    events: [],
+                    complete: true,
+                    snapshot: {},
+                    operation: null,
+                });
+            });
+        await act(() => {
+            renderer = create(
+                createElement(SessionSurface, { projectId: "catalog-project", runwieldSessionId: "catalog-session" }),
+            );
+        });
+        const composer = () => renderer.root.findByType(SessionComposer);
+        const names = () => composer().props.commands.map(({ name }) => name);
+        const refresh = () =>
+            act(() => {
+                browser.dispatchEvent(new browser.Event("focus"));
+            });
+        const submit = async (draft) => {
+            await act(() => composer().props.onDraftChange(draft));
+            await act(() =>
+                composer()
+                    .findByType("form")
+                    .props.onSubmit({ preventDefault() {} }),
+            );
+        };
+        await act(() => composer().props.onDraftChange("/owner-command keep this draft"));
+        assertEquals(names(), []);
+        assertEquals(optionReads > 0, true);
+        commands = configurationCommands;
+        await submit("/agent Guide");
+        assertEquals(configured, [{ expectedGeneration: 4, agentName: "guide" }]);
+        assertEquals(composer().props.draft, "");
+
+        commands = null;
+        await submit("/model openai-codex/gpt-5.6-luna");
+        assertEquals(names(), []);
+        assertEquals(composer().props.draft, "/model openai-codex/gpt-5.6-luna");
+        commands = configurationCommands;
+        await submit("/model openai-codex/gpt-5.6-luna");
+        assertEquals(configured.at(-1), { expectedGeneration: 4, provider: "openai-codex", model: "gpt-5.6-luna" });
+        assertEquals(composer().props.draft, "");
+        await act(() => composer().props.onDraftChange("/owner-command keep this draft"));
+        state = "idle";
+        commandCatalogKey = undefined;
+        commands = [{ name: "primary", kind: "prompt", description: "Primary prompt" }];
+        await refresh();
+        assertEquals(names(), ["primary"]);
+        assertEquals(composer().props.draft, "/owner-command keep this draft");
+
+        state = "active";
+        commandCatalogKey = "writer-first-checkout";
+        await refresh();
+        const beforeChange = optionReads;
+        commandCatalogKey = "writer-selected-checkout";
+        commands = [{ name: "owner-command", kind: "prompt", description: "Execution prompt" }];
+        await refresh();
+        assertEquals(optionReads, beforeChange + 1);
+        assertEquals(names(), ["owner-command"]);
+        assertEquals(composer().props.draft, "/owner-command keep this draft");
+        await refresh();
+        assertEquals(optionReads, beforeChange + 1);
+
+        state = "idle";
+        commandCatalogKey = undefined;
+        await refresh();
+        commands = [{ name: "late-command", kind: "prompt", description: "Just added" }];
+        assertEquals(names(), ["owner-command"]);
+        await submit("/owner-command never send this removed prompt");
+        assertEquals(submitted, []);
+        assertEquals(composer().props.draft, "/owner-command never send this removed prompt");
+        assertStringIncludes(JSON.stringify(renderer.toJSON()), "Unknown command: /owner-command.");
+        await submit("/late-command send current catalog");
+        assertEquals(
+            submitted.map(({ text }) => text),
+            ["/late-command send current catalog"],
+        );
+        assertEquals(composer().props.draft, "/late-command send current catalog");
+
+        for (const previousOptions of [
+            null,
+            {
+                agents: [{ name: "router" }],
+                models: [],
+                commands: configurationCommands,
+                defaults: { agentName: "router" },
+            },
+        ]) {
+            await act(() => renderer.unmount());
+            newSessionOptions = previousOptions;
+            await act(() => {
+                renderer = create(createElement(SessionSurface, { projectId: "catalog-project", mode: "new" }));
+            });
+            assertEquals(composer().props.agentValue, "router");
+            const freshAgent = {
+                name: "new-guide",
+                displayName: "New Guide",
+                defaults: {
+                    provider: "openai-codex",
+                    model: "gpt-5.6-luna",
+                    thinkingLevel: "low",
+                },
+            };
+            newSessionOptions = {
+                agents: [...(previousOptions?.agents ?? []), freshAgent],
+                models,
+                commands: configurationCommands,
+                defaults: {},
+            };
+            await submit("/agent removed-guide");
+            assertEquals(composer().props.draft, "/agent removed-guide");
+            assertEquals(composer().props.agentValue, "router");
+            // Refresh again from the prior missing/stale catalog before applying the fresh option.
+            await act(() => renderer.unmount());
+            newSessionOptions = previousOptions;
+            await act(() => {
+                renderer = create(createElement(SessionSurface, { projectId: "catalog-project", mode: "new" }));
+            });
+            newSessionOptions = { agents: [freshAgent], models, commands: configurationCommands, defaults: {} };
+            await submit("/agent new-guide");
+            assertEquals(composer().props.agentValue, "new-guide");
+            assertEquals(composer().props.modelValue, "openai-codex\u001fgpt-5.6-luna");
+            assertEquals(composer().props.thinkingValue, "low");
+            assertEquals(composer().props.draft, "");
+        }
+    } finally {
+        if (renderer) await act(() => renderer.unmount());
+        globalThis.fetch = previousFetch;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = previousActFlag;
+        for (const [key, descriptor] of previous) {
+            if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+            else delete globalThis[key];
+        }
+        await browser.happyDOM.close();
+    }
+});
+
 test("Session surface retains an HTTP-rejected image draft and sends a corrected draft once", async () => {
     const browser = new Window({ url: "http://localhost" });
     const globals = [

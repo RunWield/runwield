@@ -34,13 +34,13 @@ import {
     ensureRootAgentSession,
     getEngineerCompactionThreshold,
     installEngineerAutoCompactionThreshold,
-    readGlobalAgentMd,
     runIsolatedAgentSession,
     runNonInteractiveAgentPrompt,
     runPrompt,
     runRootTurn,
     shouldBypassAutoCompactionForAssistantMessage,
 } from "./session.ts";
+import { readGlobalAgentMd } from "@runwield/session-runtime/native-commands";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";

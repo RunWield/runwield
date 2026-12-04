@@ -10,7 +10,7 @@ import {
     createInteractiveSessionRuntime as createSessionRuntime,
     type InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
-import { getSettingsManager } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createUiApi } from "./api.ts";
 import { SpinnerBlock } from "./blocks.ts";
 import { renderBootBanner } from "./boot-banner.ts";

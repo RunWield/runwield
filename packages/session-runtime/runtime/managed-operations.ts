@@ -20,6 +20,7 @@ import {
 } from "../session-agent-selection.ts";
 
 import { RuntimeEventTypes } from "../events.ts";
+import { RemoteSessionGenerationChanged } from "../remote/control-client.ts";
 import { captureTranscriptEvidence } from "../session-transcript-projection.ts";
 import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { parseProviderModel } from "@runwield/pi-ai";
@@ -32,7 +33,8 @@ import {
     normalizeThinkingLevel,
     resolvePersistedResumeModel,
     resolvePersistedRootConfiguration,
-    restorePublishedSessionProjectRoot,
+    readPublishedSessionProjectRoot,
+    rebindPublishedSessionProjectRoot,
 } from "./support.ts";
 import type { RuntimeRootSessionManager } from "./support.ts";
 
@@ -61,7 +63,7 @@ type RuntimeQueuesDependency = Pick<
     RuntimeQueues,
     "getQueuedMessages" | "removeAllQueueSourceSubscriptions" | "reconcileQueuedMessageSources" | "steerSession"
 >;
-type RuntimeReadsDependency = Pick<RuntimeReads, "getSessionSnapshot">;
+type RuntimeReadsDependency = Pick<RuntimeReads, "getSessionSnapshot" | "listSessionCommandDisplayMetadata">;
 type RuntimeTurnsDependency = Pick<RuntimeTurns, "cancelSession" | "reconcileBackgroundResultConsumption">;
 type RuntimeLifecycleDependency = Pick<RuntimeLifecycle, "clearPendingProject" | "hasPendingProject">;
 type RuntimeAgentSettingsDependency = Pick<RuntimeAgentSettings, "activateSessionAgent">;
@@ -110,6 +112,10 @@ export class RuntimeManagedOperations {
 
     getSessionSnapshot(sessionId: string) {
         return this.reads.getSessionSnapshot(sessionId);
+    }
+
+    listSessionCommandDisplayMetadata(sessionId: string) {
+        return this.reads.listSessionCommandDisplayMetadata(sessionId);
     }
 
     getQueuedMessages(sessionId: string) {
@@ -432,7 +438,10 @@ export class RuntimeManagedOperations {
         const abort = new AbortController();
         let capabilitySettled = false;
         try {
-            hydration = await persistence.open(session);
+            hydration = await persistence.open(
+                session,
+                descriptor.pinRemoteGeneration ? options.expectedGeneration : undefined,
+            );
             const signal = AbortSignal.any([abort.signal, hydration.bridge.signal]);
             capability = {
                 runtimeSessionId: sessionId,
@@ -575,6 +584,9 @@ export class RuntimeManagedOperations {
             return result;
         } catch (error) {
             session.dehydrateManagedSession();
+            if (error instanceof RemoteSessionGenerationChanged) {
+                return { ok: false, turns: 0, error: "refresh_required" };
+            }
             if (hydration) await persistence.control.markUncertain(hydration.operation).catch(() => {});
             throw error;
         } finally {
@@ -687,6 +699,7 @@ export class RuntimeManagedOperations {
             closeLiveConnection = await liveSession.open(this, hostedSession, activeProof.operationId, liveEvents);
             const pendingIntent = hostedSession.getPendingManagedTurnIntent?.() || {};
             let generationSegment = null;
+            let publishedProjectRoot: string | undefined;
             if (state.generation) {
                 generationSegment =
                     this.services.sessionStore
@@ -713,6 +726,13 @@ export class RuntimeManagedOperations {
                         turns: 0,
                         error: "reconcile_required",
                     };
+                }
+                if (descriptor.hydrate !== false) {
+                    publishedProjectRoot = await readPublishedSessionProjectRoot(
+                        hostedSession,
+                        this.services.sessionStore,
+                        currentEvidence,
+                    );
                 }
             }
             const acceptedTurnId = options.turnId || crypto.randomUUID();
@@ -776,11 +796,11 @@ export class RuntimeManagedOperations {
                 managedSegmentCwd: managedProjectSessionDir ? generationSegment?.transcriptCwd : undefined,
             });
             hostedSession.setRootSessionManager(sessionManager, capability);
-            await restorePublishedSessionProjectRoot(hostedSession, this.services.sessionStore);
             if (options.initialTutorialContext !== undefined) {
                 hostedSession.updateTutorialContext(options.initialTutorialContext, committedPlanAssociations);
             }
             await restoreExecutionWorkflow(hostedSession);
+            rebindPublishedSessionProjectRoot(hostedSession, publishedProjectRoot);
             const executionRootConfiguration = resolvePersistedExecutionRootConfiguration(hostedSession);
             const preparedModelOverride =
                 "preparedModelOverride" in options && typeof options.preparedModelOverride === "string"

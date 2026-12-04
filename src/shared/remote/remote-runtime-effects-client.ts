@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { configureRemotePersonalResources } from "./personal-resources.ts";
-import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
 import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";

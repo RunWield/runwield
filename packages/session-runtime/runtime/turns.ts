@@ -4,7 +4,9 @@ import { SessionTurnInProgressError } from "../turn-in-progress.ts";
 import { agentRegistry } from "@runwield/agents";
 import { agentTurnControl } from "../agent-turn-control.ts";
 import { formatBackgroundTaskCompletion } from "../background-tasks.ts";
-import { resolveNamedInvocation } from "../../../src/shared/session/named-invocation.ts";
+import { resolveNamedInvocation } from "../native-commands.ts";
+import { extractInvocationCommand } from "../native-commands/named-invocation.ts";
+import { hostedCommandDirectory } from "./cataloged-directory.ts";
 import { withNamedInvocationDisplayMessage } from "../named-invocation-record.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { sessionTranscriptRollover, type SegmentRolloverRequest } from "../segment-rollover.ts";
@@ -269,8 +271,17 @@ export class RuntimeTurns {
     ): Promise<UserPromptResult> {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) throw new Error("SessionRuntime.promptUserTurn: session not found");
+        let managed = hostedSession.getManagedMetadata?.() || null;
+        const isDeferredFirstTurn = !managed && this.lifecycle.hasPendingProject(sessionId);
+        if (managed && !this.managedOperations.hasOperation(sessionId)) {
+            await this.sync.synchronizeManagedSession(sessionId);
+            managed = hostedSession.getManagedMetadata() || managed;
+        }
+        const commandCwd = extractInvocationCommand(options.initialRequest)
+            ? await hostedCommandDirectory(this.services, hostedSession, true)
+            : hostedSession.getActiveExecutionCwd();
         const namedInvocation = await resolveNamedInvocation({
-            cwd: hostedSession.cwd,
+            cwd: commandCwd,
             text: options.initialRequest,
             images: options.initialImages || [],
         });
@@ -307,8 +318,6 @@ export class RuntimeTurns {
                 preparedModelOverride ||= imagePreflight.preparedModelOverride;
             }
         }
-        let managed = hostedSession.getManagedMetadata?.() || null;
-        const isDeferredFirstTurn = !managed && this.lifecycle.hasPendingProject(sessionId);
         const deferredFirstTurnId = isDeferredFirstTurn ? crypto.randomUUID() : "";
         let deferredBusyStarted = false;
         if (isDeferredFirstTurn) {
@@ -351,10 +360,6 @@ export class RuntimeTurns {
             }
         }
         if (!managed) throw new Error("SessionRuntime.promptUserTurn: segmented Session metadata is unavailable");
-        if (!isDeferredFirstTurn && !this.managedOperations.hasOperation(sessionId)) {
-            await this.sync.synchronizeManagedSession(sessionId);
-            managed = hostedSession.getManagedMetadata() || managed;
-        }
         options = {
             ...options,
             metricsUserInitiated: true,
@@ -422,7 +427,7 @@ export class RuntimeTurns {
             }
             if (result.templateNewSession && namedInvocation.kind === "prompt_template") {
                 const created = await this.lifecycle.createSession({
-                    cwd: hostedSession.cwd,
+                    cwd: commandCwd,
                     deferPersistenceUntilFirstMessage: true,
                 });
                 const next = this.services.sessionHost.requireSession(created.sessionId);
@@ -496,6 +501,10 @@ export class RuntimeTurns {
             {
                 name: "prompt",
                 options: operationOptions,
+                pinRemoteGeneration: Boolean(
+                    operationOptions.namedInvocationPayload ||
+                    extractInvocationCommand(operationOptions.initialRequest),
+                ),
                 emitPromptEvents:
                     operationOptions.promptTemplate || operationOptions.emitInitialEvents === false ? false : undefined,
                 activateAgent: operationOptions.promptTemplate ? false : undefined,
@@ -516,7 +525,7 @@ export class RuntimeTurns {
                                 type: RuntimeInteractionTypes.SELECT,
                                 prompt: `/${template.name} requires ${agentRegistry.displayName(
                                     profile.agentName,
-                                    hostedSession.cwd,
+                                    hostedSession.getActiveExecutionCwd(),
                                 )}. This session has ${conflict}.`,
                                 options: [
                                     { value: "new_session", label: "Open in new session" },

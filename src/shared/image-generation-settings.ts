@@ -1,4 +1,5 @@
-import { getCustomSetting, getMergedCustomSetting } from "./settings.ts";
+import { getMergedCustomSetting } from "./settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 
 export interface ImageGenerationSettings {
     model: string;

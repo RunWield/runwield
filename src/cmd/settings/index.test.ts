@@ -9,13 +9,8 @@ import {
     createInteractiveSessionRuntime as createSessionRuntime,
     type InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
-import {
-    getCodeReviewMode,
-    getCustomSetting,
-    getGuidedReviewMode,
-    getSettingsManager,
-    setCustomSetting,
-} from "../../shared/settings.ts";
+import { getCodeReviewMode, getGuidedReviewMode, setCustomSetting } from "../../shared/settings.ts";
+import { getCustomSetting, getSettingsManager } from "@runwield/pi-ai/settings";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runSettingsCommand } from "./index.ts";
 

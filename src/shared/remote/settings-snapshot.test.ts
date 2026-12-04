@@ -14,12 +14,13 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertThrows } from "../../testing/assertions.ts";
+import { assertEquals, assertRejects, assertThrows } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { __resetSettingsForTests, getCustomSetting, getSettingsManager, setCustomSetting } from "../settings.ts";
+import { __resetSettingsForTests, setCustomSetting } from "../settings.ts";
+import { getCustomSetting, getSettingsManager } from "@runwield/pi-ai/settings";
 import { configureRemotePersonalResources, PersonalResourcePathError } from "./personal-resources.ts";
-import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 
 test("remote synchronous settings refresh after a lost acknowledgement and an unrelated laptop write", async () => {
     await withProcessGlobalTestLock(async () => {
@@ -32,8 +33,6 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
         await fsMkdir(mounted);
         const laptopPath = join(home, ".wld", "settings.json");
         const mountedPath = join(mounted, "settings.json");
-        await fsWriteFile(laptopPath, JSON.stringify({ theme: "dark", other: 1 }));
-        await copyFile(laptopPath, mountedPath);
         await fsMkdir(join(project, ".wld"));
         await fsWriteFile(
             join(project, ".wld", "settings.json"),
@@ -59,6 +58,7 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
         const address = `http://127.0.0.1:${connection.port}`;
         const headers = { Authorization: `Bearer ${connection.credential}` };
         let dropped = 0;
+        let dropAcknowledgements = false;
         let laptopWrite = Promise.resolve();
         const writeOnLaptop = async () => {
             const result = await captureForegroundProcess(process.execPath, {
@@ -75,7 +75,7 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
                 headers: request.headers,
                 body: request.body,
             });
-            if (path === "/settings/update") {
+            if (path === "/settings/update" && dropAcknowledgements) {
                 const attempt = dropped++;
                 if (attempt < 2) {
                     await response.arrayBuffer(); // Laptop committed the update, but its acknowledgement was lost.
@@ -107,14 +107,21 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
             configureRemoteSettingsConnection({ port: port.port, credential: connection.credential });
             const manager = getSettingsManager(project);
             const readTheme = manager.getTheme;
-            assertEquals(manager.getTheme(), "dark");
-            assertEquals(manager.getDefaultProvider(), "project-provider");
-            // A healthy mount may not have a settings file yet.
-            await fsRm(mountedPath);
-            assertEquals(getCustomSetting("theme", "global", project), undefined);
             assertEquals(manager.getTheme(), undefined);
+            assertEquals(manager.getDefaultProvider(), "project-provider");
+            // Both the laptop and the mounted settings file start absent.
+            await assertRejects(() => fsStat(laptopPath), Error, "ENOENT");
+            assertEquals(getCustomSetting("theme", "global", project), undefined);
+            await setCustomSetting("theme", "dark", "global", project);
+            await assertRejects(() => fsStat(mountedPath), Error, "ENOENT");
+            assertEquals(readTheme(), "dark");
+            assertEquals(manager.getTheme(), "dark");
+            assertEquals(getCustomSetting("theme", "global", project), "dark");
             await copyFile(laptopPath, mountedPath);
             assertEquals(manager.getTheme(), "dark");
+            await setCustomSetting("other", 1, "global", project);
+            await copyFile(laptopPath, mountedPath);
+            dropAcknowledgements = true;
             await setCustomSetting("marker", "remote", "global", project);
             assertEquals(getCustomSetting("marker", "global", project), "remote");
             assertEquals(manager.getTheme(), "dark");

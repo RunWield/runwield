@@ -1,20 +1,16 @@
 import { readFile as fsReadFile } from "node:fs/promises";
-import { extractYaml, test as hasFrontMatter } from "../front-matter.ts";
-import { basename, join } from "node:path";
-import { fileExists } from "../helpers.ts";
+import { extractYaml, test as hasFrontMatter } from "@runwield/parsing/front-matter";
 import { parseProviderModel } from "@runwield/pi-ai";
-import { resolveInstalledPackagePromptResources } from "../package-resources.ts";
-import { assertPersonalResourcePath, PersonalResourcePathError } from "../remote/personal-resources.ts";
+import { assertPersonalResourcePath } from "@runwield/resources/personal";
 import { agentRegistry } from "@runwield/agents";
-import { getPromptTemplatePaths } from "./session.ts";
+import { findPromptTemplateResource } from "./prompt-catalog.ts";
 import { expandSkillRecord, findSkill } from "./skill-catalog.ts";
 import {
     createNamedInvocationPayload,
     type NamedInvocationPayload,
-    type NamedInvocationSource,
     type ThinkingLevel,
-} from "@runwield/session-runtime/host";
-import type { RuntimeMessageImage } from "@runwield/session-runtime/events";
+} from "../named-invocation-record.ts";
+import type { RuntimeMessageImage } from "../events.ts";
 
 export interface OrdinaryInvocation {
     kind: "ordinary";
@@ -48,12 +44,6 @@ type PromptTemplateFrontMatter = Partial<Record<string, PromptTemplateFrontMatte
 type ParsedMarkdown = {
     attrs: PromptTemplateFrontMatter;
     body: string;
-};
-
-type PromptTemplateResource = {
-    path: string;
-    source: NamedInvocationSource;
-    packageSource?: string;
 };
 
 const ALLOWED_PROMPT_FRONT_MATTER = new Set(["description", "argument-hint", "model", "agent", "thinkingLevel"]);
@@ -137,33 +127,6 @@ export async function resolveNamedInvocation(options: { cwd: string; text: strin
     } satisfies PromptTemplateInvocation;
 }
 
-async function findPromptTemplateResource(cwd: string, name: string): Promise<PromptTemplateResource | null> {
-    if (!isResourceBaseName(name)) return null;
-    const layers = getPromptTemplatePaths(cwd).map((path, index) => ({
-        dir: path,
-        source: index === 0 ? ("local" as const) : index === 1 ? ("home" as const) : ("bundled" as const),
-    }));
-    const fileName = `${name}.md`;
-    for (const layer of layers) {
-        const path = join(layer.dir, fileName);
-        await assertPersonalResourcePath(path, `${layer.source} prompt template`);
-        if (await fileExists(path)) return { path, source: layer.source };
-    }
-    const packagePromptResources = await resolveInstalledPackagePromptResources({ cwd }).catch((error) => {
-        if (error instanceof PersonalResourcePathError) throw error;
-        return [];
-    });
-    for (const resource of packagePromptResources) {
-        if (basename(resource.path) !== fileName) continue;
-        return {
-            path: resource.path,
-            source: "package",
-            ...(resource.metadata?.source ? { packageSource: resource.metadata.source } : {}),
-        };
-    }
-    return null;
-}
-
 async function readPromptTemplateForInvocation(path: string, templateName: string) {
     let raw = "";
     try {
@@ -234,12 +197,6 @@ function parseMarkdown(raw: string): ParsedMarkdown {
     if (!hasFrontMatter(raw)) return { attrs: {}, body: raw };
     const parsed = extractYaml(raw) as ParsedMarkdown;
     return { attrs: parsed.attrs || {}, body: parsed.body || "" };
-}
-
-function isResourceBaseName(name: string): boolean {
-    if (!name || name === "." || name === "..") return false;
-    if (name.includes("/") || name.includes("\\")) return false;
-    return basename(name) === name;
 }
 
 function readOptionalStringField(

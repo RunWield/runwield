@@ -9,7 +9,8 @@ import type { SelectListLayoutOptions } from "@earendil-works/pi-tui";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { buildConversationRestoredMessage } from "@runwield/session-runtime/live/messages";
-import { getMergedCustomSetting, getSettingsManager } from "../../shared/settings.ts";
+import { getMergedCustomSetting } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
 
 const DEFAULT_COMPACT_ON_RESUME_PCT = 50;

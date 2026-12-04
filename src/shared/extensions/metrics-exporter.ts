@@ -6,8 +6,9 @@ import { isAbsolute, join, relative } from "node:path";
 import { withExportConfigurationLock } from "../workflow/metrics-export-storage.ts";
 import { getCwd } from "../../constants.ts";
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { PackagePromptResourceOptions } from "../package-resources.ts";
-import { getCustomSetting, getSettingsDir, getSettingsManager, setCustomSetting } from "../settings.ts";
+import type { PackagePromptResourceOptions } from "@runwield/pi-ai/package-resources";
+import { setCustomSetting } from "../settings.ts";
+import { getCustomSetting, getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import {
     assertPersonalResourcePath,
     personalPackageRoots,

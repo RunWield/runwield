@@ -42,16 +42,16 @@ export function readExecutionWorkflowSnapshot(
 export function observeExecutionWorkflow(manager: SessionTranscriptReader | null) {
     const snapshots = executionWorkflowSnapshots(manager);
     const latest = snapshots.next().value;
-    let clearsExecution = false;
+    let retiredWorkflow: ActiveExecutionWorkflow | undefined;
     if (latest?.explicitClear) {
         for (const prior of snapshots) {
             if (prior.snapshot.workflow) {
-                clearsExecution = true;
+                retiredWorkflow = prior.snapshot.workflow;
                 break;
             }
         }
     }
-    return { snapshot: latest?.snapshot, clearsExecution };
+    return { snapshot: latest?.snapshot, clearsExecution: !!retiredWorkflow, retiredWorkflow };
 }
 
 /** Append to a transcript while its caller owns the Session writer lock. */

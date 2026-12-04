@@ -17,7 +17,7 @@ import { configureRemotePersonalResources, type RemotePersonalResources } from "
 import { activateRemoteProjectOwner } from "./managed-project-owner.ts";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
 import { configureRemoteMemoryConnection } from "./memory-bridge.ts";
-import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
@@ -26,7 +26,7 @@ import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-r
 import { RuntimeEventTypes, type TutorialContext, type TutorialContextUpdate } from "@runwield/session-runtime/events";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { buildAgentSession, runRootTurn } from "../session/session.ts";
-import { getSettingsManager } from "../settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createRemoteRootSessionManager, getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import { readImageRef, readPlanReviewImages } from "../session/image-attachments.ts";
 import type { PlanReviewImages } from "@runwield/session-runtime/persistence";
@@ -93,6 +93,7 @@ export interface RuntimeClientCommand {
         | "handoff"
         | "reload"
         | "blocker"
+        | "catalog"
         | "turn"
         | "continue-turn"
         | "turn-start"
@@ -112,6 +113,7 @@ export interface RuntimeClientCommand {
     agentName?: string;
     planId?: string;
     planName?: string;
+    catalogCheckout?: string;
     candidate?: import("@runwield/session-runtime/transcript").PlanAssociatedSession;
     tutorial?: TutorialContextUpdate;
     initialTutorial?: TutorialContext;
@@ -154,10 +156,12 @@ export interface RuntimeClientReport {
     savedImageDigest?: string;
     errors?: string[];
     selectedId?: string;
+    promptNames?: string[];
     notices?: string[];
     snapshots?: RuntimeClientSnapshot[];
     closed?: boolean;
     preparedModelOverride?: string;
+    submittedRequest?: string;
     candidates?: import("@runwield/session-runtime/transcript").PlanAssociatedSession[];
     planAssociations?: import("@runwield/session-runtime/transcript").PlanAssociation[];
     reviewCount?: number;
@@ -210,13 +214,14 @@ const runtime = new SessionRuntime({
 let { sessionId } = await runtime.createSession({ cwd: input.cwd, agentName: "remote-runtime" });
 let workflowSystemStatuses: WorkflowSystemStatus[] = [];
 let workflowTurnEndResults: string[] = [];
-const report = (kind: string, ok?: boolean, error?: string) => {
+const report = (kind: string, ok?: boolean, error?: string, submittedRequest?: string) => {
     const snapshot = runtime.getSessionSnapshot(sessionId);
     console.log(
         JSON.stringify({
             kind,
             ok,
             error,
+            submittedRequest,
             sessionId,
             savedId: snapshot?.managed?.runwieldSessionId,
             managed: Boolean(snapshot?.managed),
@@ -619,6 +624,9 @@ async function runCommands() {
                         activeAgent: runtime.getSessionSnapshot(sessionId)?.activeAgent,
                     }),
                 );
+            } else if (command.kind === "catalog") {
+                const promptNames = (await runtime.listSessionPromptTemplates(sessionId)).map(({ name }) => name);
+                console.log(JSON.stringify({ kind: "catalog", ok: true, promptNames }));
             } else if (command.kind === "blocker") {
                 turnTools = [
                     {
@@ -628,6 +636,15 @@ async function runCommands() {
                         parameters: Type.Object({}),
                         executionMode: "sequential",
                         async execute() {
+                            if (command.catalogCheckout) {
+                                host.requireSession(sessionId).setActiveExecutionWorkflow({
+                                    planName: "catalog-checkout",
+                                    executionAgent: "engineer",
+                                    projectRoot: input.cwd,
+                                    executionCwd: command.catalogCheckout,
+                                    triageMeta: { classification: "QUICK_FIX" },
+                                });
+                            }
                             await writeFile(join(input.cwd, "block-started"), "started");
                             while (
                                 !(await stat(join(input.cwd, "block-release")).then(
@@ -888,7 +905,7 @@ async function runCommands() {
                     initialImages,
                     preparedModelOverride,
                 });
-                report("turn", result.ok, result.error);
+                report("turn", result.ok, result.error, result.submittedRequest);
             } else if (command.kind === "load") {
                 if (command.reviewImageTurn === "slicer")
                     Object.defineProperty(getSettingsManager(input.cwd), "getImageAutoResize", {
@@ -924,7 +941,7 @@ async function runCommands() {
                             : [],
                     })
                     .finally(unsubscribe);
-                report("turn", result.ok, result.error);
+                report("turn", result.ok, result.error, result.submittedRequest);
             }
         } catch (error) {
             report(command.kind, false, String(error));

@@ -9,3 +9,5 @@ export {
 } from "./private-json-file.ts";
 
 export { atomicWriteTextFile, atomicWriteTextFileIfAbsent, syncDirectory } from "./atomic-text-file.ts";
+
+export { directoryExists, fileExists } from "./path-kind.ts";

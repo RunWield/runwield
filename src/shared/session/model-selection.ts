@@ -1,5 +1,5 @@
 import { isUnsupportedModelExecutionBackendError } from "@runwield/pi-ai";
-import { getSettingsManager, setRemoteDefaultModelSelection } from "../settings.ts";
+import { getSettingsManager, setRemoteDefaultModelSelection } from "@runwield/pi-ai/settings";
 import { remotePersonalResourcesActive } from "../remote/personal-resources.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 

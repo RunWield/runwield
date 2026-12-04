@@ -27,7 +27,7 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "./integration-fixture.ts";
 import { getModelRuntime } from "@runwield/pi-ai/models";
-import { getSettingsDir, getSettingsManager } from "../settings.ts";
+import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 
 interface McpResultDetails {
     server: string;

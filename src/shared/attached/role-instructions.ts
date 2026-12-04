@@ -8,7 +8,7 @@
  * Nothing here is saved in a workflow record.
  */
 
-import { listVisibleSkillCatalog } from "../session/skill-catalog.ts";
+import { listVisibleSkillCatalog } from "@runwield/session-runtime/native-commands";
 import { agentRegistry } from "@runwield/agents";
 import { buildBridgedToolPromptAppendix } from "../session/bridged-tools/prompt.ts";
 import type { AttachedHostRole } from "./operations.ts";

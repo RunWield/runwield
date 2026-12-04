@@ -1,7 +1,7 @@
 /** Typed outcomes for validation operations that did not reach a terminal Plan state. */
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import { getCustomSetting } from "../settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import { recordMetric } from "./validation-context.ts";
 import type { ValidationLoopArgs } from "./validation-types.ts";
 import type { ValidationOperationalFailure } from "@runwield/workflow/decisions";

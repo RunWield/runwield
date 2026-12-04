@@ -4,24 +4,21 @@ import { stat as fsStat } from "node:fs/promises";
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, join } from "node:path";
 import { type RunWieldModel, RunWieldModelRegistry } from "@runwield/pi-ai/models";
-import {
-    assembleFinalSystemPrompt,
-    getConfiguredAgentTemperature,
-    getPromptTemplatePaths,
-    resolveModel,
-} from "../session/session.ts";
+import { assembleFinalSystemPrompt, getConfiguredAgentTemperature, resolveModel } from "../session/session.ts";
+import { getPromptTemplatePaths } from "@runwield/session-runtime/native-commands";
 import { agentRegistry } from "@runwield/agents";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { modelSupportsImageInput, resolveVisionFallbackModel } from "../session/image-attachments.ts";
-import { getResolvedVisionFallbackModelSetting, getSettingsManager } from "../settings.ts";
+import { getResolvedVisionFallbackModelSetting } from "../settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createSeeImageTool } from "../../tools/see-image.ts";
 import { ExecutionMetricsRecorder } from "../workflow/execution-metrics.ts";
 import {
     getPackagePromptTemplatePaths,
     mappedRemotePackageSettings,
     resolveInstalledPackagePromptResources,
-} from "../package-resources.ts";
+} from "@runwield/pi-ai/package-resources";
 import {
     createRemoteModelRuntime,
     fetchRemoteModelCatalog,
@@ -34,7 +31,7 @@ import {
     remotePersonalResourcesActive,
     type RemotePersonalResources,
 } from "./personal-resources.ts";
-import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 import type { RemoteMount } from "./sftp-mount.ts";
 
 interface BoundedModelSelection {

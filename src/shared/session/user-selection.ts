@@ -2,7 +2,7 @@
 import { agentRegistry } from "@runwield/agents";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
-import { getSettingsManager } from "../settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { getConfiguredAgentModel, getConfiguredAgentThinkingLevel } from "./session.ts";
 import { setActiveSessionModel } from "./model-selection.ts";
 

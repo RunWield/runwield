@@ -8,7 +8,7 @@ import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { createNamedInvocationPayload } from "@runwield/session-runtime/host";
-import { resolveNamedInvocation } from "./named-invocation.ts";
+import { resolveNamedInvocation } from "@runwield/session-runtime/native-commands";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession, runRootTurn } from "./session.ts";
 

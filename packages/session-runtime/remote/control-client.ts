@@ -12,6 +12,12 @@ export interface RemoteSessionControlConnection {
     credential: string;
 }
 
+export class RemoteSessionGenerationChanged extends Error {
+    constructor() {
+        super("The laptop Session changed before the operation was admitted.");
+    }
+}
+
 /** Operation lifecycle only. Pi entry saves use the synchronous bridge from the returned operation. */
 export class RemoteSessionControl {
     readonly #baseUrl: string;
@@ -42,11 +48,14 @@ export class RemoteSessionControl {
     async #admit(input: RemoteSessionAdmissionRequest): Promise<string> {
         try {
             const result = await this.#request(input);
+            if (input.kind === "begin" && result.refreshRequired === true && !result.operation)
+                throw new RemoteSessionGenerationChanged();
             if (typeof result.operation !== "string" || !/^[a-f0-9-]{36}$/.test(result.operation)) {
                 throw new Error("Missing laptop Session operation");
             }
             return result.operation;
         } catch (error) {
+            if (error instanceof RemoteSessionGenerationChanged) throw error;
             // The laptop can own a writer even if its reply never reached us.
             // Cancel this admission only; never replay create/begin or user work.
             await this.#request({ kind: "markUncertain", admissionId: input.admissionId }).catch(() => {});
@@ -56,8 +65,13 @@ export class RemoteSessionControl {
     async create(sessionId: string, name = ""): Promise<string> {
         return await this.#admit({ kind: "create", sessionId, name, admissionId: crypto.randomUUID() });
     }
-    async begin(sessionId: string): Promise<string> {
-        return await this.#admit({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
+    async begin(sessionId: string, expectedGeneration?: number | null): Promise<string> {
+        return await this.#admit({
+            kind: "begin",
+            sessionId,
+            admissionId: crypto.randomUUID(),
+            ...(expectedGeneration !== undefined && { expectedGeneration }),
+        });
     }
     async checkpoint(operation: string): Promise<void> {
         await this.#request({ kind: "checkpoint", operation });

@@ -14,12 +14,8 @@ import { normalizeToolResult } from "@runwield/pi-ai/turn";
  * can read the first failure without loading the whole log into their prompt.
  */
 
-import {
-    getCustomSetting,
-    getExactProjectCustomSetting,
-    setCustomSetting,
-    setExactProjectCustomSetting,
-} from "../settings.ts";
+import { setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
+import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { spawnForegroundShell } from "@runwield/resources/process";
 import {
     captureValidationSettingsWrite,

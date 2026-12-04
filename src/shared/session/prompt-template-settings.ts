@@ -10,7 +10,7 @@ import {
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { formatProviderModelReference } from "@runwield/pi-ai";
 import type { HostedSession, ThinkingLevel } from "@runwield/session-runtime/host";
-import type { PromptTemplateInvocation } from "./named-invocation.ts";
+import type { PromptTemplateInvocation } from "@runwield/session-runtime/native-commands";
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
@@ -20,6 +20,7 @@ export async function resolvePromptTemplateSettings(
     session: HostedSession,
     invocation: PromptTemplateInvocation,
     manager = session.getRootSessionManager(),
+    cwd = session.getActiveExecutionCwd(),
 ) {
     const pending = session.getPendingManagedTurnIntent();
     const managed = session.getManagedMetadata();
@@ -46,8 +47,8 @@ export async function resolvePromptTemplateSettings(
             : null;
     const modelOverride =
         invocation.model || (inheritedModel?.model ? formatProviderModelReference(inheritedModel) : undefined);
-    const agentDef = await agentRegistry.get(agentName, session.cwd);
-    const model = await resolveModel(modelOverride, agentDef, agentName, getNativeModelRegistry(), session, session.cwd, {
+    const agentDef = await agentRegistry.get(agentName, cwd);
+    const model = await resolveModel(modelOverride, agentDef, agentName, getNativeModelRegistry(), session, cwd, {
         ignoreManualModelOverride: true,
     });
     const thinkingOverride =
@@ -58,7 +59,7 @@ export async function resolvePromptTemplateSettings(
             : undefined);
     const thinkingLevel = resolveExecutionThinkingLevel({
         agentName,
-        cwd: session.cwd,
+        cwd,
         agentDef,
         thinkingLevelOverride: thinkingOverride,
     }).resolvedThinkingLevel as ThinkingLevel | undefined;

@@ -11,6 +11,7 @@ import {
     readdirSync,
     realpathSync,
     renameSync,
+    statSync,
     unlinkSync,
     writeFileSync,
 } from "node:fs";
@@ -806,6 +807,41 @@ export function inspectSessionStorageBindings(): ProjectSessionStorageBinding[] 
     return bindings;
 }
 
+/** Verify the current checkout registered for an admitted Session storage binding. */
+export function verifyCurrentStorageCheckout(binding: ProjectSessionStorageBinding): string | undefined {
+    const context = projectLaunchContext();
+    if (context.personalOwner.kind !== "execution-account") return;
+    const record = readRecord(recordPath(context.executionAccountHome, binding.projectId), binding.projectId);
+    if (
+        record?.personalOwner.kind !== context.personalOwner.kind ||
+        record.personalOwner.identity !== context.personalOwner.identity
+    )
+        return;
+    if (
+        !record.storageLocators?.some(
+            (locator) =>
+                locator.sessionDirectory === binding.sessionDirectory &&
+                locator.checkoutId === binding.checkoutId &&
+                locator.repositoryId === binding.repositoryId,
+        )
+    )
+        return;
+    const registered = record.repositories
+        .find((repository) => repository.repositoryId === binding.repositoryId)
+        ?.checkouts.find((checkout) => checkout.checkoutId === binding.checkoutId);
+    if (!registered) return;
+    const current = inspectProjectIdentity(registered.root);
+    if (
+        current.kind === "existing" &&
+        current.identity.projectId === binding.projectId &&
+        current.identity.repositoryId === binding.repositoryId &&
+        current.identity.checkoutId === binding.checkoutId &&
+        current.identity.checkoutRoot === registered.root &&
+        matchesProjectCheckout(registered.root, registered.root, binding.projectId)
+    )
+        return registered.root;
+}
+
 function readOwnedProjectRecords(): ProjectRecord[] {
     // Managed Sessions carry their own bindings and never scan the execution account's local registry.
     const launch = trustedLaunchContext.getStore();
@@ -1039,6 +1075,69 @@ function identity(e: IdentityEvidence, context: ProjectLaunchContext): ProjectId
         ...context,
     };
 }
+function isRegisteredGitWorktree(checkout: IdentityEvidence): boolean {
+    return gitWorktreeRoots(checkout.cwd).some((root) => resolve(root) === checkout.root);
+}
+
+/** Verify a checkout's current repository and Project against an already admitted Session Project root. */
+export function matchesProjectCheckout(path: string, projectRoot: string, projectId: string): boolean {
+    try {
+        const context = projectLaunchContext();
+        const project = evidence(projectRoot, context);
+        const checkout = evidence(path, context);
+        const selected = relative(checkout.root, checkout.cwd);
+        return (
+            selected !== ".." &&
+            !selected.startsWith(`..${sep}`) &&
+            !isAbsolute(selected) &&
+            project.projectId === projectId &&
+            checkout.projectId === project.projectId &&
+            checkout.repositoryId === project.repositoryId &&
+            (checkout.common
+                ? checkout.common === project.common && isRegisteredGitWorktree(checkout)
+                : checkout.root === project.root)
+        );
+    } catch {
+        return false;
+    }
+}
+
+/** Bind subsequent resource reads to the physical checkout admitted by a remote host. */
+export function bindProjectCheckoutPath(path: string): ((selectedPath: string) => boolean) | undefined {
+    try {
+        const context = projectLaunchContext();
+        const admitted = evidence(path, context);
+        const bindingPath = admitted.common ?? admitted.root;
+        const binding = statSync(bindingPath, { bigint: true });
+        return (selectedPath) => {
+            try {
+                const current = statSync(bindingPath, { bigint: true });
+                if (current.dev !== binding.dev || current.ino !== binding.ino) return false;
+                const selected = evidence(selectedPath, context);
+                if (admitted.projectId && selected.projectId !== admitted.projectId) return false;
+                if (admitted.repositoryId && selected.repositoryId !== admitted.repositoryId) return false;
+                if (admitted.common) {
+                    const suffix = relative(selected.root, selected.cwd);
+                    return (
+                        selected.common === admitted.common &&
+                        suffix !== ".." &&
+                        !suffix.startsWith(`..${sep}`) &&
+                        !isAbsolute(suffix) &&
+                        isRegisteredGitWorktree(selected)
+                    );
+                }
+                if (selected.common || (selected.projectId && selected.root !== admitted.root)) return false;
+                const suffix = relative(admitted.root, selected.cwd);
+                return suffix !== ".." && !suffix.startsWith(`..${sep}`) && !isAbsolute(suffix);
+            } catch {
+                return false;
+            }
+        };
+    } catch {
+        return undefined;
+    }
+}
+
 /** Pure lookup, including malformed evidence. Does not probe or create writer locks. */
 export function inspectProjectIdentity(path: string, options: ProjectIdentityOptions = {}): ProjectIdentityInspection {
     try {

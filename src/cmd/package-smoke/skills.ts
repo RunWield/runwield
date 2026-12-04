@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getCwd, getHomeDir } from "../../constants.ts";
 import { extractYaml } from "../../shared/front-matter.ts";
-import { listSkills } from "../../shared/session/skill-catalog.ts";
-import { resolveNamedInvocation } from "../../shared/session/named-invocation.ts";
+import { listSkills } from "@runwield/session-runtime/native-commands";
+import { resolveNamedInvocation } from "@runwield/session-runtime/native-commands";
 
 /** Exercise bundled selection and expansion without a model or public Skills checkout. */
 export async function checkPackagedSkills(): Promise<void> {

@@ -59,8 +59,8 @@ import { createExecutionStartPorts, startActiveExecutionWorkflow } from "../shar
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
 async function withOwnerPlanServer<Result>(serverUrl: string, run: () => Promise<Result>): Promise<Result> {
-    const { getCustomSetting, PLAN_SERVER_URL_SETTING_KEY, setCustomSetting, setDefaultPlanServerUrl } =
-        await import("../shared/settings.ts");
+    const { setCustomSetting, setDefaultPlanServerUrl } = await import("../shared/settings.ts");
+    const { getCustomSetting, PLAN_SERVER_URL_SETTING_KEY } = await import("@runwield/pi-ai/settings");
     const previous = getCustomSetting(PLAN_SERVER_URL_SETTING_KEY, "global");
     await setDefaultPlanServerUrl(serverUrl, "global");
     try {

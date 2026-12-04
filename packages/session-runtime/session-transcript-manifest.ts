@@ -179,7 +179,10 @@ function segmentLabel(kind: string, ordinal: number) {
     return `Session segment ${ordinal + 1}`;
 }
 
-async function verifyCurrentSegment(segment: TranscriptSegment, generation: CommittedGeneration) {
+export async function readVerifiedCurrentTranscript(segment: TranscriptSegment, generation: CommittedGeneration) {
+    if (segment.segmentId !== generation.currentSegmentId) {
+        throw new Error("The transcript does not belong to the committed Session segment");
+    }
     const transcriptPath = await verifyPath(segment);
     const evidence = await captureTranscriptEvidence({
         transcriptPath,
@@ -204,7 +207,7 @@ export async function readVerifiedTranscriptSegments(
     for (const segment of segments) {
         const isCurrent = segment.segmentId === current.segmentId;
         const evidence = isCurrent
-            ? await verifyCurrentSegment(segment, options.generation)
+            ? await readVerifiedCurrentTranscript(segment, options.generation)
             : await verifySealedSegment(segment);
         const kind = normalizeSegmentKind(segment.kind);
         verified.push({

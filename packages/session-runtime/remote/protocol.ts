@@ -118,6 +118,7 @@ export interface RemoteSessionBeginRequest {
     kind: "begin";
     sessionId: string;
     admissionId: string;
+    expectedGeneration?: number | null;
 }
 export type RemoteSessionAdmissionRequest = RemoteSessionCreateRequest | RemoteSessionBeginRequest;
 export type RemoteSessionControlRequest =
@@ -135,11 +136,13 @@ export interface RemoteSessionSummary {
     messageCount: number;
     modified: string;
     generation?: number;
+    active?: true;
     contents?: string;
 }
 
 export interface RemoteSessionControlResponse {
     operation?: string;
+    refreshRequired?: true;
     sessions?: RemoteSessionSummary[];
     exported?: SessionExport;
 }
@@ -161,7 +164,17 @@ export function validateSessionControlRequest(input: RemoteSessionControlRequest
         )
             return;
     } else if (input.kind === "begin") {
-        if (keys === "admissionId,kind,sessionId" && validId(input.sessionId) && validId(input.admissionId)) return;
+        if (
+            validId(input.sessionId) &&
+            validId(input.admissionId) &&
+            (keys === "admissionId,kind,sessionId" ||
+                (keys === "admissionId,expectedGeneration,kind,sessionId" &&
+                    (input.expectedGeneration === null ||
+                        (typeof input.expectedGeneration === "number" &&
+                            Number.isSafeInteger(input.expectedGeneration) &&
+                            input.expectedGeneration >= 0))))
+        )
+            return;
     } else if (input.kind === "checkpoint" || input.kind === "markUncertain") {
         if (keys === "kind,operation" && "operation" in input && validId(input.operation)) return;
         if (input.kind === "markUncertain" && keys === "admissionId,kind" && "admissionId" in input) return;

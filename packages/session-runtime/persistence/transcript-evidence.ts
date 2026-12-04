@@ -9,6 +9,18 @@ export interface TranscriptCaptureOptions {
     byteLength?: number;
 }
 
+/** The parsed transcript prefix and the evidence needed to verify it. */
+export interface CommittedTranscriptEvidence {
+    /** Number of bytes in the captured prefix. */
+    byteLength: number;
+    /** ID of the final entry, if present. */
+    terminalEntryId: string | null;
+    /** SHA-256 digest of the captured bytes. */
+    digestHex: string;
+    /** Entries decoded from the captured prefix. */
+    entries: TranscriptEntry[];
+}
+
 async function readPrefixBytes(path: string, byteLength: number) {
     const file = await fsOpen(path, "r");
     try {
@@ -45,7 +57,7 @@ function terminalEntryId(entries: TranscriptEntry[]) {
 }
 
 /** Read the committed prefix and record the evidence needed to verify it later. */
-export async function captureTranscriptEvidence(options: TranscriptCaptureOptions) {
+export async function captureTranscriptEvidence(options: TranscriptCaptureOptions): Promise<CommittedTranscriptEvidence> {
     const path = resolve(options.transcriptPath);
     const stat = await fsStat(path);
     const byteLength = options.byteLength ?? stat.size;

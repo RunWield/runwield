@@ -44,6 +44,7 @@ export interface SavedRemoteSession {
     targetLabel: string;
     contents: string;
     currentContents?: string;
+    active?: true;
 }
 
 /** History follows only the committed current segment's parent chain. Hydration remains segment-local. */
@@ -73,6 +74,7 @@ function savedSession(project: FileSessionProject, manifest: FileSessionManifest
             `${project.remote.host.user}@${project.remote.host.hostname}:${project.remote.root}`,
         contents,
         currentContents,
+        ...(manifest.activation.state === "active" ? { active: true } : {}),
     };
 }
 
@@ -247,7 +249,9 @@ export class LaptopSessionControl {
                     sessionId: input.sessionId,
                 }).map((saved) => ({
                     ...saved.summary,
-                    ...(input.sessionId ? { contents: saved.contents } : {}),
+                    ...(input.sessionId
+                        ? { contents: saved.contents, ...(saved.active ? { active: true as const } : {}) }
+                        : {}),
                 })),
             };
         }
@@ -287,7 +291,11 @@ export class LaptopSessionControl {
             }
             return {};
         }
-        const payload = JSON.stringify([input.kind, input.sessionId, input.kind === "create" ? input.name : null]);
+        const payload = JSON.stringify(
+            input.kind === "create"
+                ? [input.kind, input.sessionId, input.name]
+                : { kind: input.kind, sessionId: input.sessionId, expectedGeneration: input.expectedGeneration },
+        );
         if (this.#settledAdmissions.has(input.admissionId)) throw new Error("Session admission is settled");
         const prior = this.#admissions.get(input.admissionId);
         if (prior) {
@@ -376,6 +384,10 @@ export class LaptopSessionControl {
                     ownerProcessKind: "tui",
                     phase: "preparing",
                 });
+                if (input.expectedGeneration !== undefined && proof.expectedGeneration !== input.expectedGeneration) {
+                    store.releaseUnchangedActivation(proof);
+                    return { refreshRequired: true };
+                }
             }
             try {
                 if (this.#closed || admission.cancelled) throw new Error("Session admission was cancelled");

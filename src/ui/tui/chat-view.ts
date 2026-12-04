@@ -1,7 +1,8 @@
 import { RunWieldTui } from "./tui.ts";
 import { getCwd } from "../../constants.ts";
 import { remotePersonalResourcesActive } from "../../shared/remote/personal-resources.ts";
-import { getSettingsManager, isMascotEnabled } from "../../shared/settings.ts";
+import { isMascotEnabled } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import {
     CombinedAutocompleteProvider,
@@ -341,6 +342,22 @@ async function createChatViewInternal(options: ChatViewOptions): Promise<ChatVie
     composerContainer.addChild(clipboardImageNotice);
     // Rex extends the first cell's background into the terminal margin.
     const editor = new Editor(tui, getEditorTheme(), { paddingX: 1 });
+    let autocompleteProvider: CombinedAutocompleteProvider | undefined;
+    function installAutocompleteProvider(provider: CombinedAutocompleteProvider) {
+        const installed = autocompleteProvider !== undefined;
+        autocompleteProvider = provider;
+        if (!installed) {
+            editor.setAutocompleteProvider({
+                getSuggestions: (...args) => autocompleteProvider!.getSuggestions(...args),
+                applyCompletion: (...args) => autocompleteProvider!.applyCompletion(...args),
+                shouldTriggerFileCompletion: (...args) => autocompleteProvider!.shouldTriggerFileCompletion(...args),
+            });
+        } else if (editor.isShowingAutocomplete()) {
+            // Pi's provider setter closes the list. Reuse its in-place refresh for the already open editor.
+            const update: (() => void) | undefined = Reflect.get(editor, "updateAutocomplete");
+            if (typeof update === "function") update.call(editor);
+        }
+    }
     composerContainer.addChild(editor);
     const footerContainer = new Container();
     const snapshotWindow = options.sessionRuntime
@@ -676,9 +693,7 @@ async function createChatViewInternal(options: ChatViewOptions): Promise<ChatVie
         inputAccessoryContainer,
         previewImages,
         pastedImages,
-        installAutocompleteProvider(provider) {
-            editor.setAutocompleteProvider(provider);
-        },
+        installAutocompleteProvider,
         addPastedImagePreview(image) {
             clipboardImageMissing = false;
             pastedImages.push(image);

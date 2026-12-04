@@ -1,7 +1,7 @@
 import { stdinStream } from "../../../testing/stdin-stream.ts";
 import { processLines } from "../../../shared/remote/remote-runtime-lines.ts";
 import { configureRemotePersonalResources } from "../../../shared/remote/personal-resources.ts";
-import { configureRemoteSettingsConnection } from "../../../shared/remote/settings-bridge.ts";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
 import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import { configureRemoteClipboardConnection } from "../clipboard.ts";

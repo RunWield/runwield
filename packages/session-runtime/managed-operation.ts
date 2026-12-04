@@ -40,6 +40,8 @@ export type ManagedOperationDescriptor = {
         onTurnStarted?: ManagedTurnStarted;
         emitBusyEvents?: boolean;
     };
+    /** Command selection depends on the generation observed before the writer lease. */
+    pinRemoteGeneration?: boolean;
     hydrate?: boolean;
     activateAgent?: boolean;
     emitPromptEvents?: boolean;

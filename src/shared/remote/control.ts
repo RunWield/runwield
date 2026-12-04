@@ -15,7 +15,7 @@ import { USE_PROJECT_MEMORY } from "../memory-collection.ts";
 import { LaptopMemoryService } from "./memory-service.ts";
 import { createRunWieldModelRuntime } from "@runwield/pi-ai/models";
 import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-models";
-import type { SettingsUpdate } from "./settings-bridge.ts";
+import type { SettingsUpdate } from "@runwield/pi-ai/settings/remote";
 import { readSystemClipboardImage } from "../../ui/tui/clipboard.ts";
 import { validateClipboardImage } from "./clipboard-bridge.ts";
 import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";
@@ -32,7 +32,7 @@ import {
 } from "../session/file-session-store.ts";
 import { LaptopSessionControl, type LaptopSessionTarget } from "./laptop-session-control.ts";
 
-import { applyLaptopGlobalSettingsUpdate, readLaptopGlobalSettingsSnapshot } from "../settings.ts";
+import { applyLaptopGlobalSettingsUpdate, readLaptopGlobalSettingsSnapshot } from "@runwield/pi-ai/settings";
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 interface UpdateRequest {

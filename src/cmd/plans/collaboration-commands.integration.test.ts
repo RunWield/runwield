@@ -57,12 +57,8 @@ import {
     writeSecretStore,
 } from "../../shared/collaboration/secrets.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import {
-    getDefaultPlanServerUrl,
-    PLAN_SERVER_URL_SETTING_KEY,
-    setCustomSetting,
-    setDefaultPlanServerUrl,
-} from "../../shared/settings.ts";
+import { getDefaultPlanServerUrl, setCustomSetting, setDefaultPlanServerUrl } from "../../shared/settings.ts";
+import { PLAN_SERVER_URL_SETTING_KEY } from "@runwield/pi-ai/settings";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { withCollaborationServer, type CollaborationServerFixture } from "./collaboration-command-test-fixture.ts";
 import { pullPlanForRevision, runPlansPullCommand } from "./pull.ts";

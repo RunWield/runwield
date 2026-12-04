@@ -5,7 +5,8 @@ import type { ProjectId } from "@runwield/projects";
 import { join } from "node:path";
 import { type InstalledMetricsExporter, resolveApprovedMetricsExporters } from "../extensions/metrics-exporter.ts";
 import { remotePersonalResourcesActive } from "../remote/personal-resources.ts";
-import { getCustomSetting, setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "../settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import { admitMeasurementProject, inspectMeasurementProject, type MeasurementProject } from "./metrics.ts";
 import {
     readWorkflowMetricLegacyAdoption,

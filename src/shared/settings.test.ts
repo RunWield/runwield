@@ -19,23 +19,25 @@ import { join } from "node:path";
 import {
     __resetSettingsForTests,
     getCodeReviewMode,
-    getCustomSetting,
     getDefaultPlanServerUrl,
-    getExactProjectCustomSetting,
     getGuidedReviewMode,
     getPlanArchiveRetentionPolicy,
     getResolvedVisionFallbackModelSetting,
-    getSettingsManager,
-    migratePiSettingsOnce,
-    PLAN_SERVER_URL_SETTING_KEY,
-    setCompactionKeepRecentTokens,
-    setCompactionReserveTokens,
     setCustomSetting,
     setDefaultPlanServerUrl,
     setExactProjectCustomSetting,
     shouldAutoGenerateWorkRecordsOnPlanCompletion,
     shouldCleanupMergedWorktrees,
 } from "./settings.ts";
+import {
+    getCustomSetting,
+    getExactProjectCustomSetting,
+    getSettingsManager,
+    migratePiSettingsOnce,
+    PLAN_SERVER_URL_SETTING_KEY,
+    setCompactionKeepRecentTokens,
+    setCompactionReserveTokens,
+} from "@runwield/pi-ai/settings";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 import { defineGitFixture, git } from "./git-test-fixture.ts";
 

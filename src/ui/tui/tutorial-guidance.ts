@@ -6,7 +6,7 @@ import { hasPlanDeliveryEvidence } from "../../plan-store/index.ts";
 
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 
-import { getCustomSetting } from "../../shared/settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import type { UiAPI } from "./api.ts";
 
 type SessionRuntimeEvent = import("@runwield/session-runtime/events").SessionRuntimeEvent;

@@ -16,7 +16,8 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { join } from "node:path";
 
 import { HostedSession } from "@runwield/session-runtime/host";
-import { getExactProjectCustomSetting, setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
+import { setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
+import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { runLocalCI } from "./validation-local-ci.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";

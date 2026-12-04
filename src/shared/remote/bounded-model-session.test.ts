@@ -25,8 +25,9 @@ import {
 } from "@earendil-works/pi-ai";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { getModelRuntime } from "@runwield/pi-ai/models";
-import { expandPromptTemplate, listPromptTemplates, resolveModel } from "../session/session.ts";
-import { expandSkillRecord, listSkills } from "../session/skill-catalog.ts";
+import { resolveModel } from "../session/session.ts";
+import { expandPromptTemplate, listPromptTemplates } from "@runwield/session-runtime/native-commands";
+import { expandSkillRecord, listSkills } from "@runwield/session-runtime/native-commands";
 import { createBoundedRemoteModelSession, resolveBoundedRemoteModelSelection } from "./bounded-model-session.ts";
 import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-models";
 import type { RemoteMount } from "./sftp-mount.ts";

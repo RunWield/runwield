@@ -1,11 +1,11 @@
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import {
     getCodeReviewMode,
-    getCustomSetting,
     getGuidedReviewMode,
     setCustomSetting,
     shouldAutoMergePlansIntoTargetBranch,
 } from "../../shared/settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 
 interface PolicyOption {
     value: string;

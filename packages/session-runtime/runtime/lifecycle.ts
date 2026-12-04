@@ -1,13 +1,12 @@
+import { catalogedSessionDirectory } from "./cataloged-directory.ts";
 import { liveSession } from "../live/host.ts";
 import type { CatalogedSession } from "@runwield/session-runtime/persistence";
 import {
     syncTranscriptFileAndParent,
     createRootSessionManager,
-    isPathInside,
     resolveCreatedRootSessionPath,
 } from "@runwield/session-runtime/persistence/host";
 import type { CloseSessionResult, CreatedSession } from "../contract.ts";
-import { projects } from "@runwield/projects";
 import { stat as fsStat } from "node:fs/promises";
 import { agentRegistry } from "@runwield/agents";
 
@@ -314,39 +313,12 @@ export class RuntimeLifecycle {
         const cataloged = options?.session;
         if (!cataloged) throw new Error("SessionRuntime.adoptManagedSession requires a cataloged Session");
         const currentSegment = this.services.sessionStore?.getCurrentSessionSegment(cataloged.runwieldSessionId);
-        const transcriptCwd = currentSegment?.transcriptCwd || cataloged.transcriptCwd;
-        const project = this.services.sessionStore?.getSessionProjectById(cataloged.projectId);
-        const currentRoots = this.services.sessionStore?.listProjectRootEvidence(cataloged.projectId) ?? [];
-        const usesProjectRoot =
-            transcriptCwd === project?.registeredRoot ||
-            transcriptCwd === project?.currentRoot ||
-            currentRoots.some(
-                (root) =>
-                    root.rootState === "current" &&
-                    projects.storage
-                        .inspect(root.canonicalRoot)
-                        .some(
-                            (binding) =>
-                                (binding.historicalRoots ?? [binding.root]).includes(transcriptCwd) &&
-                                isPathInside(
-                                    currentSegment?.transcriptPath || cataloged.transcriptPath,
-                                    binding.sessionDirectory,
-                                ),
-                        ),
-            );
         const hostedSession = this.services.sessionHost.createSession({
             id:
                 typeof options.hostedSessionId === "string" && options.hostedSessionId
                     ? options.hostedSessionId
                     : crypto.randomUUID(),
-            cwd:
-                currentSegment?.kind === "execution" || currentSegment?.kind === "semantic_repair"
-                    ? currentSegment.transcriptCwd
-                    : (options.cwd ??
-                      (usesProjectRoot
-                          ? this.services.sessionStore?.requireSessionProjectRoot(cataloged.projectId)
-                          : transcriptCwd) ??
-                      transcriptCwd),
+            cwd: catalogedSessionDirectory(this.services.sessionStore, cataloged, options.cwd),
             sessionManager: null,
             managed: {
                 runwieldSessionId: cataloged.runwieldSessionId,

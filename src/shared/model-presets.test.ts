@@ -14,7 +14,8 @@ import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
 import { getBundledModelPresets, type ModelPresetsMap } from "./model-presets.ts";
 import { RunWieldModelRegistry } from "@runwield/pi-ai/models";
-import { getCustomSetting, getMergedCustomSetting, setCustomSetting } from "./settings.ts";
+import { getMergedCustomSetting, setCustomSetting } from "./settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import { getConfiguredAgentModel, getConfiguredAgentThinkingLevel, resolveModel } from "./session/session.ts";
 
 test("bundled presets refresh disposable files and preserve personal settings", async () => {

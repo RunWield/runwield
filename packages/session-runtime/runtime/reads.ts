@@ -1,4 +1,7 @@
 import { liveSession } from "../live/host.ts";
+import type { LiveSessionCommandCatalog } from "../live/connection.ts";
+import { SessionTurnInProgressError } from "../turn-in-progress.ts";
+import { catalogedCommandDirectory, hostedCommandDirectory } from "./cataloged-directory.ts";
 import {
     findPlanAssociatedSessions,
     verifyPlanAssociatedSession,
@@ -8,14 +11,16 @@ import type { RemotePlanSessionQuery } from "../remote/protocol.ts";
 import { agentRegistry } from "@runwield/agents";
 import { hasPausedReviewer } from "../../../src/shared/workflow/validation-session-adapter.ts";
 import {
-    expandPromptTemplate,
-    expandSkillCommand,
     getRootSessionContextProjection,
     getRootSessionStaticContextTokens,
+} from "../../../src/shared/session/session.ts";
+import {
+    expandPromptTemplate,
+    expandSkillCommand,
     listLoadedAgentMdFiles,
     listPromptTemplates,
     listSkills,
-} from "../../../src/shared/session/session.ts";
+} from "../native-commands.ts";
 import { buildActiveConversationSubmissionMessage } from "../live/messages.ts";
 import {
     classifyRootSessionLocator,
@@ -734,25 +739,95 @@ export class RuntimeReads {
     async listSessionPromptTemplates(sessionId: string) {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.listSessionPromptTemplates: session not found");
-        return await listPromptTemplates({ cwd: session.cwd });
+        return await listPromptTemplates({ cwd: await hostedCommandDirectory(this.services, session) });
     }
 
     async listSessionSkills(sessionId: string) {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.listSessionSkills: session not found");
-        return await listSkills({ cwd: session.cwd });
+        return await listSkills({ cwd: await hostedCommandDirectory(this.services, session) });
+    }
+
+    async listSessionCommandDisplayMetadata(sessionId: string): Promise<LiveSessionCommandCatalog> {
+        const session = this.services.sessionHost.getSession(sessionId);
+        if (!session) throw new Error("Session not found.");
+        const manager = session.getRootSessionManager();
+        const capability = session.getManagedOperationCapability();
+        if (!manager || !capability || capability.settled) throw new SessionTurnInProgressError(sessionId);
+        const cwd = await hostedCommandDirectory(this.services, session);
+        const catalog = await this.readCommandDisplayMetadata(cwd);
+        const latestCwd = await hostedCommandDirectory(this.services, session);
+        if (
+            session.getRootSessionManager() !== manager ||
+            session.getManagedOperationCapability() !== capability ||
+            capability.settled ||
+            latestCwd !== cwd
+        )
+            throw new SessionTurnInProgressError(sessionId);
+        return catalog;
+    }
+
+    private async readCommandDisplayMetadata(cwd: string): Promise<LiveSessionCommandCatalog> {
+        const [templates, skills] = await Promise.all([listPromptTemplates({ cwd }), listSkills({ cwd })]);
+        return {
+            templates: templates.map(({ name, description }) => ({ name, description })),
+            skills: skills.map(({ name, description }) => ({ name, description })),
+        };
+    }
+
+    /** Ask the active writer for its catalog, or read current committed command authority after settlement. */
+    async listCatalogedSessionCommands(
+        projectId: string,
+        runwieldSessionId: string,
+    ): Promise<LiveSessionCommandCatalog> {
+        const store = this.services.sessionStore;
+        if (!store) throw new Error("Session not found.");
+        let saved = store.readSessionManifest(runwieldSessionId, projectId);
+        if (!saved) throw new Error("Session not found.");
+        const host = this.services.sessionHost;
+        const hosted = host
+            .listSessions()
+            .map(({ id }) => host.getSession(id))
+            .find((session) => {
+                const managed = session?.getManagedMetadata();
+                return managed?.runwieldSessionId === runwieldSessionId && managed.projectId === saved?.projectId;
+            });
+        if (saved.activation.state === "active") {
+            const operationId = saved.activation.operationId;
+            if (operationId && hosted?.getManagedOperationCapability()?.operationId === operationId) {
+                try {
+                    return await this.listSessionCommandDisplayMetadata(hosted.id);
+                } catch (error) {
+                    if (!(error instanceof SessionTurnInProgressError)) throw error;
+                }
+            }
+            if (operationId) {
+                try {
+                    const { catalog } = await liveSession.read(runwieldSessionId, operationId, {
+                        action: "read_command_catalog",
+                    });
+                    if (catalog) return catalog;
+                } catch {
+                    // The writer can settle or be temporarily unreachable without releasing its checkout authority.
+                }
+                saved = store.readSessionManifest(runwieldSessionId, projectId);
+                if (!saved) throw new Error("Session not found.");
+            }
+            if (saved.activation.state === "active") throw new SessionTurnInProgressError(runwieldSessionId);
+        }
+        return await this.readCommandDisplayMetadata(await catalogedCommandDirectory(store, saved, hosted));
     }
 
     async listSessionContextFiles(sessionId: string) {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.listSessionContextFiles: session not found");
-        return await listLoadedAgentMdFiles(session.cwd);
+        return await listLoadedAgentMdFiles(await hostedCommandDirectory(this.services, session));
     }
 
     async expandSessionSkillCommand(sessionId: string, skillName: string, instructions: string = "") {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.expandSessionSkillCommand: session not found");
-        return await expandSkillCommand(skillName, instructions, session.cwd);
+        return await expandSkillCommand(skillName, instructions, await hostedCommandDirectory(this.services, session));
     }
 
     async expandSessionPromptTemplate(templatePath: string, instructions: string = "") {

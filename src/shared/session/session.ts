@@ -9,18 +9,11 @@ import {
     readPersistedActiveAgentName,
     recordRootAgentSelection,
 } from "@runwield/session-runtime/transcript";
-import type {
-    PromptTemplateMeta,
-    PromptTemplateSource,
-    ImageAttachment,
-    RuntimeEventDraft,
-    RuntimeQueuedMessage,
-} from "@runwield/session-runtime/events";
+import type { ImageAttachment, RuntimeEventDraft, RuntimeQueuedMessage } from "@runwield/session-runtime/events";
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
 /** Shared helpers for loading agent definitions and running agent invocations. */
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { FrontMatterRecord } from "../front-matter.ts";
 import type { ModelPresetsMap, ModelPresetAgentOverride } from "../model-presets.ts";
 import {
     emitHostedSessionRuntimeEvent,
@@ -36,7 +29,6 @@ import {
     type LoadSubAgentDefinitionOptions,
     type SubAgentDefinitionId,
 } from "@runwield/agents";
-import type { ResolvedResource } from "../package-resources.ts";
 import type {
     ToolDefinition,
     AgentSession,
@@ -59,7 +51,6 @@ import type { ContextSnapshotObservation, ExecutionOutcome } from "../workflow/e
 import { AsyncLocalStorage } from "node:async_hooks";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { readdir as fsReaddir, readFile as fsReadFile, realpath as fsRealpath } from "node:fs/promises";
 import { env } from "node:process";
 
 import { requestRemoteMemory } from "../remote/memory-bridge.ts";
@@ -90,9 +81,8 @@ import { createRunWieldGrepToolDefinition } from "../../tools/grep.ts";
 import { createRunWieldReadToolDefinition } from "../../tools/read.ts";
 import { createRunWieldBashToolDefinition } from "../../tools/bash.ts";
 import { intersectBashAllowedCommands } from "../bash-command-policy.ts";
-import { extractYaml, test as hasFrontMatter } from "../front-matter.ts";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
-import { getCwd, getHomeDir, PROMPT_TEMPLATES_DIR } from "../../constants.ts";
+import { basename, dirname } from "node:path";
+import { getHomeDir } from "../../constants.ts";
 import { normalizeRuntimeUsage } from "@runwield/session-runtime/host";
 import { describeRuntimeTool, RuntimeEventTypes } from "@runwield/session-runtime/events";
 import mnemotecaExtension from "../../extensions/mnemoteca/index.ts";
@@ -125,24 +115,20 @@ import {
 } from "@runwield/session-runtime/request-attempts";
 import { formatProviderModelReference, parseProviderModel } from "@runwield/pi-ai";
 import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "@runwield/session-runtime/pair-checkpoints";
-import { directoryExists, fileExists } from "../helpers.ts";
-import {
-    getCustomSetting,
-    getMergedCustomSetting,
-    getResolvedVisionFallbackModelSetting,
-    getSettingsDir,
-    getSettingsManager,
-} from "../settings.ts";
+import { getMergedCustomSetting, getResolvedVisionFallbackModelSetting } from "../settings.ts";
+import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { modelSupportsImageInput, prepareImagesForModel, resolveVisionFallbackModel } from "./image-attachments.ts";
+import { PersonalResourcePathError, remotePersonalResourcesActive } from "../remote/personal-resources.ts";
 import {
-    assertPersonalResourcePath,
-    personalAgentsRoot,
-    personalGlobalRoot,
-    PersonalResourcePathError,
-    remotePersonalResourcesActive,
-} from "../remote/personal-resources.ts";
-import { expandSkill, listVisibleSkillCatalog } from "./skill-catalog.ts";
-import { getPackagePromptTemplatePaths, resolveInstalledPackagePromptResources } from "../package-resources.ts";
+    getPromptTemplatePaths,
+    listVisibleSkillCatalog,
+    readGlobalInstructionFile,
+    readProjectInstructionFile,
+} from "@runwield/session-runtime/native-commands";
+import {
+    getPackagePromptTemplatePaths,
+    resolveInstalledPackagePromptResources,
+} from "@runwield/pi-ai/package-resources";
 import { getWldExtensionPaths, resolveInstalledWldExtensionResources } from "../extensions/wld-extension-manifest.ts";
 import { recordToolCallFinished, recordToolCallStarted, recordWorkflowMetric } from "../workflow/metrics.ts";
 import { ExecutionMetricsRecorder, SessionContextMetricsRecorder } from "../workflow/execution-metrics.ts";
@@ -198,39 +184,6 @@ interface ResolveExecutionThinkingLevelOptions {
     cwd: string;
     agentDef: AgentDefinition;
     thinkingLevelOverride?: string;
-}
-
-interface ParsePromptTemplateMetaResult {
-    description: string;
-    argumentHint?: string;
-    model?: string;
-    agent?: string;
-    thinkingLevel?: string;
-}
-
-interface PromptTemplateLayer {
-    dir: string;
-    source: PromptTemplateSource;
-}
-
-interface ListPromptTemplatesOptions {
-    cwd?: string;
-    packagePromptResources?: ResolvedResource[];
-}
-
-type GlobalInstructionSource = "home" | "external";
-export interface LoadedAgentInstruction {
-    path: string;
-    source: GlobalInstructionSource | "local";
-}
-interface AgentInstruction<Source extends LoadedAgentInstruction["source"]> {
-    text: string;
-    path: string;
-    source: Source;
-}
-
-interface GlobalAgentMdOptions {
-    includeExternal?: boolean;
 }
 
 interface ModelCandidate {
@@ -465,10 +418,6 @@ Defaults to a fresh in-memory manager, which keeps the invocation isolated from 
     taskId?: string;
 }
 
-function homePromptsDir(): string {
-    return join(personalGlobalRoot(), "prompts");
-}
-
 const modelSelectionSourceByModel: WeakMap<RunWieldModel, string> = new WeakMap();
 
 function requireHostedSession(hostedSession: HostedSession | string | null | undefined, caller: string): HostedSession {
@@ -593,206 +542,6 @@ export function resolveExecutionThinkingLevel(options: ResolveExecutionThinkingL
         if (resolvedThinkingLevel) thinkingLevelSource = "agent definition thinking level";
     }
     return { resolvedThinkingLevel, thinkingLevelSource };
-}
-
-const promptTemplateModelByName: Map<string, string | undefined> = new Map();
-
-/** Resolve prompt template search paths by priority: local > home > bundled. */
-export function getPromptTemplatePaths(cwd?: string): string[] {
-    return [
-        ...(cwd ? [join(cwd, ".wld", "prompts")] : []),
-        ...(homePromptsDir() ? [homePromptsDir()] : []),
-        PROMPT_TEMPLATES_DIR,
-    ];
-}
-
-/** Parse prompt-template markdown metadata. */
-async function parsePromptTemplateMeta(filePath: string): Promise<ParsePromptTemplateMetaResult> {
-    const raw = await fsReadFile(filePath, "utf8");
-
-    let attrs: FrontMatterRecord = {};
-    let body = raw;
-
-    if (hasFrontMatter(raw)) {
-        const parsed = extractYaml(raw);
-        attrs = parsed.attrs;
-        body = parsed.body;
-    }
-
-    const frontmatterDescription = typeof attrs.description === "string" ? attrs.description.trim() : "";
-    const inferredDescription =
-        body
-            .split("\n")
-            .map((line) => line.trim())
-            .find((line) => line.length > 0) || "";
-
-    const argumentHint =
-        typeof attrs["argument-hint"] === "string" && attrs["argument-hint"].trim()
-            ? attrs["argument-hint"].trim()
-            : undefined;
-
-    const model = typeof attrs.model === "string" && attrs.model.trim() ? attrs.model.trim() : undefined;
-    const agent = typeof attrs.agent === "string" && attrs.agent.trim() ? attrs.agent.trim() : undefined;
-    const thinkingLevel =
-        typeof attrs.thinkingLevel === "string" && attrs.thinkingLevel.trim() ? attrs.thinkingLevel.trim() : undefined;
-
-    return {
-        description: frontmatterDescription || inferredDescription,
-        argumentHint,
-        model,
-        agent,
-        thinkingLevel,
-    };
-}
-
-/**
- * List all known prompt templates across bundled + home + local layers.
- * First name wins, based on priority local > home > bundled.
- */
-export async function listPromptTemplates(options: ListPromptTemplatesOptions = {}): Promise<PromptTemplateMeta[]> {
-    const templates: PromptTemplateMeta[] = [];
-    promptTemplateModelByName.clear();
-    const seen = new Set();
-    const cwd = options.cwd;
-
-    const layers: PromptTemplateLayer[] = [
-        ...(cwd ? [{ dir: join(cwd, ".wld", "prompts"), source: "local" } satisfies PromptTemplateLayer] : []),
-        ...(homePromptsDir() ? [{ dir: homePromptsDir(), source: "home" } satisfies PromptTemplateLayer] : []),
-        { dir: PROMPT_TEMPLATES_DIR, source: "bundled" },
-    ];
-
-    for (const layer of layers) {
-        await assertPersonalResourcePath(layer.dir, `${layer.source} prompt directory`);
-        if (!(await directoryExists(layer.dir))) continue;
-
-        for await (const entry of await fsReaddir(layer.dir, { withFileTypes: true })) {
-            if ((!entry.isFile() && !entry.isSymbolicLink()) || !entry.name.endsWith(".md")) continue;
-            const name = entry.name.replace(/\.md$/, "");
-            if (seen.has(name)) continue;
-
-            const filePath = join(layer.dir, entry.name);
-            try {
-                await assertPersonalResourcePath(filePath, `${layer.source} prompt template`);
-                const meta = await parsePromptTemplateMeta(filePath);
-                templates.push({
-                    name,
-                    description: meta.description,
-                    argumentHint: meta.argumentHint,
-                    model: meta.model,
-                    agent: meta.agent,
-                    thinkingLevel: meta.thinkingLevel,
-                    path: filePath,
-                    source: layer.source,
-                });
-                promptTemplateModelByName.set(name, meta.model);
-                seen.add(name);
-            } catch (error) {
-                if (error instanceof PersonalResourcePathError) throw error;
-                // Ignore unreadable prompt templates.
-            }
-        }
-    }
-
-    const packagePromptResources = Array.isArray(options.packagePromptResources)
-        ? options.packagePromptResources
-        : await resolveInstalledPackagePromptResources({ cwd }).catch((error) => {
-              if (error instanceof PersonalResourcePathError) throw error;
-              return [];
-          });
-
-    for (const resource of packagePromptResources || []) {
-        const name = resource.path.split(/[\\/]/).pop()?.replace(/\.md$/, "") || "";
-        if (!name || seen.has(name)) continue;
-        try {
-            const project = await fsRealpath(cwd || getCwd());
-            const path = await fsRealpath(resource.path);
-            const rest = relative(project, path);
-            if (rest === ".." || rest.startsWith("../") || isAbsolute(rest)) {
-                await assertPersonalResourcePath(resource.path, `package prompt template "${name}"`, {
-                    packageResource: remotePersonalResourcesActive(),
-                });
-            }
-            const meta = await parsePromptTemplateMeta(resource.path);
-            templates.push({
-                name,
-                description: meta.description,
-                argumentHint: meta.argumentHint,
-                model: meta.model,
-                agent: meta.agent,
-                thinkingLevel: meta.thinkingLevel,
-                path: resource.path,
-                source: "package",
-                packageSource: resource.metadata?.source,
-                packageBaseDir: resource.metadata?.baseDir,
-            });
-            promptTemplateModelByName.set(name, meta.model);
-            seen.add(name);
-        } catch (error) {
-            if (error instanceof PersonalResourcePathError) throw error;
-            // Ignore unreadable package prompt templates.
-        }
-    }
-
-    return templates;
-}
-
-export { listSkills } from "./skill-catalog.ts";
-
-export function getGlobalAgentMdPaths(homeDir: string, options: GlobalAgentMdOptions = {}): string[] {
-    if (!homeDir) return [];
-    const includeExternal =
-        options.includeExternal ?? getCustomSetting("enableExternalGlobalAgentsMd", "global") ?? true;
-    const globalRoot = remotePersonalResourcesActive() ? personalGlobalRoot() : join(homeDir, ".wld");
-    const agentsRoot = remotePersonalResourcesActive() ? personalAgentsRoot() : join(homeDir, ".agents");
-    return [
-        join(globalRoot, "RUNWIELD.md"),
-        join(globalRoot, "AGENTS.md"),
-        ...(includeExternal && agentsRoot ? [join(agentsRoot, "AGENTS.md")] : []),
-    ];
-}
-
-export async function readGlobalAgentMd(homeDir: string, options: GlobalAgentMdOptions = {}): Promise<string> {
-    for (const path of getGlobalAgentMdPaths(homeDir, options)) {
-        try {
-            await assertPersonalResourcePath(path, "global instruction");
-            return await fsReadFile(path, "utf8");
-        } catch (error) {
-            if (error instanceof PersonalResourcePathError) throw error;
-            // Try next candidate.
-        }
-    }
-    return "";
-}
-
-/**
- * Report which instruction files exist in the locations
- * `assembleFinalSystemPrompt` reads from. Used by the boot banner to show
- * the user what context was actually injected into the system prompt.
- */
-export async function listLoadedAgentMdFiles(cwd?: string): Promise<LoadedAgentInstruction[]> {
-    const results: LoadedAgentInstruction[] = [];
-
-    const homeDir = getHomeDir();
-    for (const homePath of getGlobalAgentMdPaths(homeDir)) {
-        await assertPersonalResourcePath(homePath, "global instruction");
-        if (await fileExists(homePath)) {
-            const source =
-                homePath === join(personalAgentsRoot() ?? join(homeDir, ".agents"), "AGENTS.md") ? "external" : "home";
-            results.push({ path: homePath, source });
-            break;
-        }
-    }
-
-    if (cwd) {
-        for (const projectPath of [join(cwd, "RUNWIELD.md"), join(cwd, "AGENTS.md")]) {
-            if (await fileExists(projectPath)) {
-                results.push({ path: projectPath, source: "local" });
-                break;
-            }
-        }
-    }
-
-    return results;
 }
 
 /**
@@ -1292,32 +1041,6 @@ function stringifyToolParameters(parameters: ToolDefinition["parameters"] | unde
     } catch {
         return "";
     }
-}
-
-async function readProjectInstructionFile(cwd: string): Promise<AgentInstruction<"local"> | null> {
-    for (const path of [join(cwd, "RUNWIELD.md"), join(cwd, "AGENTS.md")]) {
-        try {
-            return { text: await fsReadFile(path, "utf8"), path, source: "local" };
-        } catch {
-            // Try next candidate.
-        }
-    }
-    return null;
-}
-
-async function readGlobalInstructionFile(homeDir: string): Promise<AgentInstruction<GlobalInstructionSource> | null> {
-    for (const path of getGlobalAgentMdPaths(homeDir)) {
-        try {
-            await assertPersonalResourcePath(path, "global instruction");
-            const source =
-                path === join(personalAgentsRoot() ?? join(homeDir, ".agents"), "AGENTS.md") ? "external" : "home";
-            return { text: await fsReadFile(path, "utf8"), path, source };
-        } catch (error) {
-            if (error instanceof PersonalResourcePathError) throw error;
-            // Try next candidate.
-        }
-    }
-    return null;
 }
 
 export interface SystemPromptContextProjectionOptions {
@@ -4533,46 +4256,6 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
         } catch (_e) {
             /* ignore */
         }
-    }
-}
-
-/**
- * Expand a /skill:{name} command into an XML <skill> block.
- * Modeled after Pi's _expandSkillCommand() in agent-session.ts.
- * Formatted skill block string
- */
-export async function expandSkillCommand(
-    skillName: string,
-    additionalInstructions?: string,
-    cwd?: string,
-): Promise<string> {
-    return await expandSkill(skillName, additionalInstructions, { cwd });
-}
-
-/**
- * Expand a prompt template file into a final user request string.
- * Formatted prompt template string
- */
-export async function expandPromptTemplate(templatePath: string, additionalInstructions?: string): Promise<string> {
-    try {
-        await assertPersonalResourcePath(templatePath, "prompt template");
-        const raw = await fsReadFile(templatePath, "utf8");
-        let body = raw;
-
-        // Strip YAML frontmatter if present
-        if (hasFrontMatter(raw)) {
-            body = extractYaml(raw).body;
-        }
-        body = body.trim();
-
-        // Append user instructions after the template block
-        if (additionalInstructions) {
-            return `${body}\n\n${additionalInstructions}`;
-        }
-        return body;
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        throw new Error(`Failed to read prompt template at "${templatePath}": ${message}`);
     }
 }
 
