@@ -71,7 +71,7 @@ Use `store.artifacts` to read and save Epic documents, check a child's Manual QA
 | Persist events and evidence | `lifecycle.applyEvent`, `applyWorkflowPlanEvent`, `recordPlanHumanReview`, `checkoutPlanUpdates.saveValidationCheckpoint` | Central lifecycle policy, named fields and revision/attempt preconditions                   |
 | Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`                   | Revalidated identity, original continuation, fixed recovery writes and compensation         |
 | Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                                     | Explicit import, provenance, complete durable units and recoverable changes                 |
-| Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `settlePackagePublication`                | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
+| Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `checkoutPlanPublication.settle`                | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
 | Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `retainedPublicationCopiesForCheckout(root).preserve`                    | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
 
 `openRegisteredPlanDocuments` binds Workspace document, progress, search, and review operations to a Project registration.
@@ -146,7 +146,7 @@ require a real execution checkout. The existing cwd registration adapter keeps o
 | `read`                                           | `readPlanDocuments`                                                                     |
 | `save-document`, `save-prose`, `save-definition` | Corresponding named document/definition commands                                        |
 | `record-event`                                   | `recordPlanEvent`, restricted to review approval/feedback and reset from hold           |
-| `seal-publication`, `read-frozen`                | `sealPackagePublication` and checked immutable publication/input reads                  |
+| `seal-publication`, `read-frozen`                | `checkoutPlanPublication.seal` and checked immutable publication/input reads                  |
 | `read-collaboration`                             | Owner-side capability lookup and authenticated Shared Space metadata read               |
 | `create-project-work-record`                     | Create with an owner-assigned ID and replay the same result after a lost reply          |
 | `save-record`                                    | Retained delivery source, existing Work Record generation/persistence and Plan backlink |

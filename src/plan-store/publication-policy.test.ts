@@ -1,9 +1,10 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { equal, ok, rejects, deepEqual } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { PreparedProjectStore, selectedPublicationCopies } from "./index.ts";
+import { PreparedProjectStore } from "./index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { publicationFixture } from "../shared/workflow/testing/package-publication-fixture.ts";
@@ -25,7 +26,7 @@ for (const plans of [false, true]) {
             const seal = () =>
                 projects.home.withOwner(owner, () =>
                     checkoutPlanAccess.withWorkflow(projects.home.storeLocation(owner), "one", () =>
-                        selectedPublicationCopies.seal("one", fixture.workflow.worktreeId!, candidate, "main", true),
+                        checkoutPlanPublication.seal("one", fixture.workflow.worktreeId!, candidate, "main", true),
                     ),
                 );
             await rejects(seal(), /settings must be frozen/);

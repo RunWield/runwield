@@ -1,4 +1,3 @@
-import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { readManagedRecordingContext } from "@runwield/plans/managed-publication";
 import { SharedSpaceGoneError } from "@runwield/plans/plan-server";
 import { isMaintainerLinkTarget, parseMaintainerPullLink } from "@runwield/plans/collaboration-pull";
@@ -49,7 +48,6 @@ import {
 import { validateProjectStoreRequest, type ProjectStoreCommand } from "@runwield/plans/project-store-wire";
 import type { PlanExecutionReservation } from "@runwield/plans/execution";
 import { listManagedWorkRecords } from "@runwield/plans/managed-work-records";
-import { projects } from "@runwield/projects";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
@@ -97,94 +95,6 @@ export async function readManagedExecutionDocuments(planName: string, input: Pac
     if (!("documents" in result)) throw new Error("Managed execution documents are unavailable.");
     return result.documents;
 }
-export async function freezeManagedPublicationPolicy(
-    planName: string,
-    attemptId: string,
-    policy: import("@runwield/plans/publication-copies").ExecutionPublicationPolicy,
-) {
-    return await withManagedProjectConnection(async () => {
-        const plan = await loadPackageWorkflowPlan(planName);
-        await mutateManagedPlan(managedExecutionRoot(), {
-            kind: "freeze-publication-policy",
-            operationId: randomUUID(),
-            planId: plan.attrs.planId!,
-            expectedRevision: plan.revision,
-            attemptId,
-            policy,
-        });
-    });
-}
-export async function sealManagedPublication(
-    planName: string,
-    attemptId: string,
-    validatedCommit: string,
-    targetBranch: string,
-    preparation: boolean,
-): Promise<import("@runwield/plans/publication-copies").PackagePublicationReference> {
-    return await withManagedProjectConnection(async () => {
-        const plan = await loadPackageWorkflowPlan(planName);
-        const owner = await client(managedExecutionRoot(), true);
-        const result = await mutateManagedPlan(managedExecutionRoot(), {
-            kind: "seal-publication",
-            operationId: randomUUID(),
-            planId: plan.attrs.planId!,
-            expectedRevision: plan.revision,
-            attemptId,
-            validatedCommit,
-            targetBranch,
-            preparation,
-        });
-        const inspected = projects.checkout.inspect(managedExecutionRoot());
-        if (inspected.kind !== "existing" || !result.snapshotId || !result.snapshotDigest)
-            throw new Error("Managed publication was not sealed.");
-        return {
-            kind: "package",
-            projectId: owner.binding.projectId,
-            repositoryId: owner.binding.repositoryId,
-            personalOwner: inspected.identity.personalOwner.identity,
-            planId: plan.attrs.planId!,
-            attemptId,
-            inputId: result.snapshotId,
-            digest: result.snapshotDigest,
-        };
-    });
-}
-
-export async function settleManagedInPlace(planName: string): Promise<void> {
-    return await withManagedProjectConnection(async () => {
-        const plan = await loadPackageWorkflowPlan(planName);
-        const execution = await readManagedExecution(managedExecutionRoot(), plan.attrs.planId!);
-        if (!execution) throw new Error("In-place completion requires its reserved execution.");
-        await mutateManagedPlan(managedExecutionRoot(), {
-            kind: "settle-in-place",
-            operationId: randomUUID(),
-            planId: plan.attrs.planId!,
-            expectedRevision: plan.revision,
-            attemptId: execution.attemptId,
-        });
-    });
-}
-
-export async function assertManagedPublicationOwner(
-    claim: import("@runwield/plans/publication-copies").PublicationOwnerClaim,
-) {
-    await (
-        await client(managedExecutionRoot(), true)
-    ).execute({
-        kind: "check-publication-owner",
-        planId: claim.planId,
-        claim: {
-            planName: claim.planName,
-            planId: claim.planId,
-            attemptId: claim.attemptId,
-            packageInput: claim.packageInput,
-            validatedCommit: claim.validatedCommit,
-            publishedCommit: claim.publishedCommit,
-            targetBranch: claim.targetBranch,
-        },
-    });
-}
-
 export async function generateManagedPreparedRecord(
     cwd: string,
     source: import("@runwield/plans/work-records").WorkRecordSource,

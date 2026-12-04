@@ -1,3 +1,4 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -238,6 +239,12 @@ export async function recordManagedExecutionCheckpoint(
         const before = await checkoutPlanDocuments.open(cwd).load(planName);
         if (!before) throw new Error("Plan is unavailable.");
         if (before.revision !== expectedRevision) throw new StalePlanWriteError(expectedRevision, before.revision);
+        if (checkpoint.event === "validation_invalidated") {
+            await checkoutPlanPublication.restartValidation(cwd, planName, attemptId, planId);
+            const after = await checkoutPlanDocuments.open(cwd).load(planName);
+            if (!after) throw new Error("Plan is unavailable after restarting validation.");
+            return { planId, revision: after.revision };
+        }
         if (checkpoint.event === "validation_checkpoint_saved") {
             const revision = await commitPackageWorkflowMetadata(
                 target,

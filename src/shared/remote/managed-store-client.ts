@@ -1,3 +1,5 @@
+import { samePackagePublicationReference } from "@runwield/plans/publication-copies";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
@@ -614,7 +616,6 @@ async function executeManagedFixture() {
         await checkoutPlanAccess.withWorkflow(input.cwd, "public-tool", async () => {
             const { openPublication } = await import("@runwield/workflow/publication-runtime");
             const deliveries = openPublication(input.cwd);
-            const { selectedPublicationCopies, settlePackagePublication } = await import("../../plan-store/index.ts");
             const { publishExecutionWorktreeIsolated } = await import("../isolated-publication.ts");
             const { captureForegroundProcess } = await import("@runwield/resources/process");
             const commit = async (cwd: string, ref: string) => {
@@ -622,12 +623,12 @@ async function executeManagedFixture() {
                 if (!result.success) throw new Error("Git commit unavailable.");
                 return new TextDecoder().decode(result.stdout).trim();
             };
-            await selectedPublicationCopies.freezePolicy("public-tool", attemptId, {
+            await checkoutPlanPublication.freezePolicy("public-tool", attemptId, {
                 plans: input.copyDocuments,
                 workRecords: input.copyDocuments,
                 autoGenerateRecords: true,
             });
-            await selectedPublicationCopies.seal(
+            await checkoutPlanPublication.seal(
                 "public-tool",
                 attemptId,
                 await commit(execution.executionCwd!, "HEAD"),
@@ -670,7 +671,7 @@ async function executeManagedFixture() {
                 throw new Error("Managed publication copies did not match the frozen delivery settings.");
             let refusedUnpublished = false;
             try {
-                await settlePackagePublication(input.cwd, attempt);
+                await checkoutPlanPublication.settle(input.cwd, attempt);
             } catch {
                 refusedUnpublished = true;
             }
@@ -700,7 +701,10 @@ async function executeManagedFixture() {
                     attempt = await deliveries.resume(attempt).verify();
                 },
             });
-            await settlePackagePublication(input.cwd, attempt);
+            await checkoutPlanPublication.settle(input.cwd, attempt);
+            const reference = await checkoutPlanPublication.readReference(input.cwd, "public-tool", attempt.planId);
+            if (!attempt.packageInput || !samePackagePublicationReference(reference, attempt.packageInput))
+                throw new Error("Managed publication lookup lost the confirmed frozen owner reference.");
             const cleanup = await deliveries.resume(attempt).cleanup();
             if (!cleanup.complete) throw new Error(`Managed cleanup did not finish: ${cleanup.details.join("; ")}`);
             if ((await checkoutPlanDocuments.open(input.cwd).load("public-tool"))?.attrs.status !== "verified")

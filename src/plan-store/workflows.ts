@@ -1,3 +1,4 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { FrozenPlanExecutionDocuments, PlanExecutionReservation } from "@runwield/plans/execution";
 import type { PackageWorkflowInput } from "@runwield/plans/store";
@@ -245,13 +246,16 @@ export async function withPlanExecutionAdmission<T>(cwd: string, planName: strin
 export async function preparePlanValidationInput(cwd: string, planName: string): Promise<void> {
     if (!currentPackageSelection()) return;
     const { realpath } = await import("node:fs/promises");
-    const { recoverPackageRecordingPreparation } = await import("./publication.ts");
     await packageWorkflowLocks([planName], async () => {
         const plan = await selectedPackage(planName);
         const binding = plan.metadata.workflow?.attempt;
         if (binding && binding.repositoryRoot !== (await realpath(projects.checkout.primaryRoot(cwd))))
             throw new Error("Continue package validation in its recorded repository.");
-        if (binding && !plan.metadata.workflow?.publication && !(await recoverPackageRecordingPreparation(planName)))
+        if (
+            binding &&
+            !plan.metadata.workflow?.publication &&
+            !(await checkoutPlanPublication.recoverRecordingPreparation(planName))
+        )
             await assertPackageWorkflowInput(planName, binding.input);
     });
 }

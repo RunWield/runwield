@@ -12,6 +12,7 @@ import type { RecordingPreparation } from "./work-records/retained-files.ts";
 import { documents } from "./work-records/documents.ts";
 import { workRecordViews } from "./work-records/views.ts";
 
+export { normalizeRecorderOutput } from "./work-records/recorder-output.ts";
 export { attachEpicChildren, buildActiveWorkRecordSource, isTerminalWorkRecordParent } from "./work-records/sources.ts";
 
 export type {

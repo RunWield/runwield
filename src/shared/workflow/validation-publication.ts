@@ -1,12 +1,12 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readPublishedDeliverySources, readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
 import { retainPublishedWorkRecordSource } from "@runwield/plans/published-recording-source";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
 import { preparePlanInPlacePublication } from "../../plan-store/index.ts";
-import { preparePlanGeneratedArtifacts } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { settlePackageInPlace, selectedPublicationCopies } from "../../plan-store/index.ts";
+import { settlePackageInPlace } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { stat as fsStat } from "node:fs/promises";
@@ -23,12 +23,7 @@ import {
 } from "@runwield/workflow/delivery-evidence";
 import { relative } from "node:path";
 import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
-import {
-    getCodeReviewMode,
-    getGuidedReviewMode,
-    getDeliveryCopyPolicy,
-    shouldAutoGenerateWorkRecordsOnPlanCompletion,
-} from "../settings.ts";
+import { getCodeReviewMode, getGuidedReviewMode, getExecutionPublicationPolicy } from "../settings.ts";
 
 /**
  * @module shared/workflow/validation-publication
@@ -43,7 +38,6 @@ import {
 import { isPlannedChangeClassification } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
 import { logValidationFailure } from "./validation-state-errors.ts";
-import { withPlanPublication } from "../../plan-store/index.ts";
 
 import { resolveTargetedWorkRecordSource } from "../work-records/auto-generation.ts";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
@@ -161,7 +155,7 @@ async function prepareEpicChildManualQaArtifact(
     projectRoot: string,
 ): Promise<ManualQaPreparationResult> {
     if (args.hostTurn) return { kind: "ready" };
-    await preparePlanGeneratedArtifacts(args.planName);
+    await checkoutPlanPublication.prepareGeneratedArtifacts(args.planName);
     const plan = await checkoutPlanDocuments
         .open(cwd)
         .load(args.planName)
@@ -279,7 +273,7 @@ export async function runPublicationPhase(
             args.session.assertLive();
             await preparePlanWorkflow(context.projectRoot, args.planName);
             args.session.releaseActiveAgent();
-            const outcome = await withPlanPublication(
+            const outcome = await checkoutPlanPublication.withScope(
                 context.projectRoot,
                 args.planName,
                 async () => await runLockedPublicationPhase(args, context, humanReviewMetadata),
@@ -361,9 +355,9 @@ async function runLockedPublicationPhase(
             pendingPublication: Boolean(checkoutPlanAccess.hasCanonicalAccess()),
             ...humanReviewMetadata,
         });
-        if (await preparePlanInPlacePublication(args.planName)) {
+        if (await preparePlanInPlacePublication(context.projectRoot, args.planName)) {
             await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot, true);
-            await settlePackageInPlace(args.planName, args.workRecordMnemotecaPort);
+            await settlePackageInPlace(context.projectRoot, args.planName, args.workRecordMnemotecaPort);
             return { recorded: true, result: await buildVerifiedResult(args, context.projectRoot) };
         }
         if (args.hostTurn) {
@@ -756,11 +750,12 @@ async function runLockedPublicationPhase(
                     },
                 });
             if (checkoutPlanAccess.hasCanonicalAccess()) {
-                await selectedPublicationCopies.freezePolicy(args.planName, worktreeId, {
-                    ...getDeliveryCopyPolicy(context.executionCwd),
-                    autoGenerateRecords: shouldAutoGenerateWorkRecordsOnPlanCompletion(context.executionCwd),
-                });
-                await selectedPublicationCopies.seal(args.planName, worktreeId, candidate.commit, targetBranch, true);
+                await checkoutPlanPublication.freezePolicy(
+                    args.planName,
+                    worktreeId,
+                    getExecutionPublicationPolicy(context.executionCwd),
+                );
+                await checkoutPlanPublication.seal(args.planName, worktreeId, candidate.commit, targetBranch, true);
                 await runPostVerificationHandoffs(args, context.executionCwd, true);
             }
             publicationAttempt = await attemptReference.start({

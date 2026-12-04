@@ -88,12 +88,7 @@ export { loadPlanDetail } from "./resources.ts";
 export { runPlansDoctor } from "./doctor.ts";
 
 // Publication commands own Plan evidence and copy persistence; Git publication remains with its state machine.
-export {
-    selectedPublicationCopies,
-    settlePackagePublication,
-    settlePlanPublicationRecording,
-    settlePackageInPlace,
-} from "./publication.ts";
+export { settlePlanPublicationRecording, settlePackageInPlace } from "./publication.ts";
 // Named effect coordination derives its lock resources internally; callers perform external Git effects.
 export { runExecutionPreparationTransition, runImplementationCheckpointTransition } from "./transitions.ts";
 
@@ -106,7 +101,6 @@ export {
 export { readPlanRecordingContinuation, readEpicIntegrationReview, hasPlanDeliveryEvidence } from "./continuation.ts";
 export { restoreNonGitPlanExecution, reconcilePlanExecutionBinding } from "./execution-recovery.ts";
 export { preparePlanInPlacePublication } from "./publication.ts";
-export { readPlanPublicationReference } from "./recording.ts";
 export { readRetainedExecutionPlan } from "./execution-recovery.ts";
 export { findCompletionSiblings, prepareCompletionSiblings } from "./family.ts";
 
@@ -165,8 +159,6 @@ export {
     installPlanningDocument,
     type PlanningDocumentCopy,
 } from "./planning-source.ts";
-
-export { withPlanPublication, restartPlanValidation, preparePlanGeneratedArtifacts } from "./validation.ts";
 
 export { loadPlanningTargetForPreparation } from "./planning-source.ts";
 

@@ -1,3 +1,4 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
@@ -10,12 +11,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
-import {
-    savePlanProse,
-    readPlanPublicationReference,
-    readRecordingPublication,
-    listOwnedWorkRecords,
-} from "../../plan-store/index.ts";
+import { savePlanProse, readRecordingPublication, listOwnedWorkRecords } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
@@ -175,7 +171,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         const publishedHead = await git(remote, ["rev-parse", "main"]);
         ok(!(await git(remote, ["log", "--format=%B", "main"])).includes("RunWield-Publication-Attempt:"));
         ok(!(await git(remote, ["ls-tree", "-r", "--name-only", "main"])).includes("docs/"));
-        const reference = await readPlanPublicationReference(root, "delivery");
+        const reference = await checkoutPlanPublication.readReference(root, "delivery");
         ok(reference);
         const sealed = await checkoutPlanAccess.withWorkflow(root, "delivery", () =>
             readRecordingPublication(root, "delivery", reference),
@@ -206,7 +202,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         equal(records[0].attrs.recordId, recordId);
         equal(records[0].attrs.status, "approved");
         deepEqual(records[0].attrs.provenance?.sourcePlans, [reference.planId]);
-        deepEqual(await readPlanPublicationReference(root, "delivery"), reference);
+        deepEqual(await checkoutPlanPublication.readReference(root, "delivery"), reference);
         equal(await git(remote, ["rev-parse", "main"]), publishedHead);
         await rejects(stat(workflow.executionCwd!), { code: "ENOENT" });
         await rename(root, moved);

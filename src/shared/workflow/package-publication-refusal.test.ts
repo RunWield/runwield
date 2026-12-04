@@ -1,6 +1,6 @@
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
-import { equal, ok } from "node:assert/strict";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { publicationFixture } from "./testing/package-publication-fixture.ts";
@@ -8,6 +8,8 @@ import { read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { preparePublishedWorkRecordSource } from "../../plan-store/index.ts";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { addEntry, findById, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 
 test("corrupt retained input refuses publication, then exact restoration resumes without losing editor bytes", async () => {
     const f = await publicationFixture(true);
@@ -274,6 +276,51 @@ for (const place of ["linked-clone", "foreign-owner"] as const) {
         }
     });
 }
+
+test("publication scope verifies the recorded checkout and refuses a copied or missing registry row", async () => {
+    const f = await publicationFixture(false);
+    const clone = `${f.root}-scope-clone`;
+    try {
+        const attempt = await findById(f.root, f.workflow.worktreeId!);
+        ok(attempt);
+        await git(f.root, ["clone", f.remote, clone]);
+        const pending = projects.checkout.inspect(clone);
+        ok(pending.kind === "pending");
+        const linked = await projects.checkout.admit(clone, {
+            choice: { kind: "link", candidates: pending.candidates, projectId: f.identity.projectId },
+        });
+        ok(linked.kind === "existing");
+        await addEntry(clone, { ...attempt, path: clone });
+        await f.scope(async () => {
+            deepEqual(
+                await checkoutPlanPublication.withScope(f.root, "one", (entry) => Promise.resolve(entry)),
+                attempt,
+            );
+            await rejects(
+                checkoutPlanPublication.withScope(clone, "one", () =>
+                    Promise.reject(new Error("The publication callback ran in the wrong repository.")),
+                ),
+                /requires the recorded execution repository/,
+            );
+            const registry = getWorktreeRegistryPath(f.root);
+            const removed = `${registry}.test-backup`;
+            await fs.rename(registry, removed);
+            try {
+                await rejects(
+                    checkoutPlanPublication.withScope(f.root, "one", () =>
+                        Promise.reject(new Error("The publication callback ran without the recorded attempt.")),
+                    ),
+                    /recorded publication attempt is unavailable/,
+                );
+            } finally {
+                await fs.rename(removed, registry);
+            }
+        });
+    } finally {
+        await fs.rm(clone, { recursive: true, force: true });
+        await f.cleanup();
+    }
+});
 
 test("stale receipt cannot complete or promote an active attempt; fresh proof settles and reopening invalidates completion", async () => {
     const { rejects } = await import("node:assert/strict");

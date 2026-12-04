@@ -427,6 +427,8 @@ candidate_sealed → artifacts_committed → target_integrated
   → target_published → publication_verified → cleanup_complete
 ```
 
+The [checkout publication owner](plans/runwield-package-architecture/checkout-publication.md) locks the applicable Plan documents, retains the frozen input, and settles the exact confirmed delivery. The execution host advances and verifies the publication attempt against its recorded Git target.
+
 Every arrow below identifies its trigger. Failure remains attached to the last recorded publication phase; it does not
 automatically erase passing validation or go back to semantic review.
 

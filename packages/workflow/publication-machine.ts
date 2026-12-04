@@ -1,3 +1,4 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
@@ -19,15 +20,13 @@ import {
     recordPublicationObservation,
     retainPublicationCompletion,
     type RetainedPublicationCompletion,
-    selectedPublicationCopies,
-    settlePackagePublication,
     settlePlanPublicationRecording,
     settleRetainedExecutionCleanup,
     settleRetainedExecutionRecording,
 } from "../../src/plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getDeliveryCopyPolicy, shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../../src/shared/settings.ts";
+import { getExecutionPublicationPolicy } from "../../src/shared/settings.ts";
 import { inspectCommitAtRef, inspectRemoteBranch } from "@runwield/project-runtime/publication-git";
 import { resolvePublicationUpstream as resolveRemoteTarget } from "@runwield/project-runtime/git-upstream";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
@@ -483,7 +482,7 @@ export async function readPublicationForResume(
             // An active owner can still read its frozen input before delivery.
             // Reopening a pruned attempt requires the owner's settled receipt.
             await readPublishedDeliverySources(projectRoot, snapshot);
-            await selectedPublicationCopies.assertOwner(snapshot);
+            await checkoutPlanPublication.assertOwner(snapshot);
         } else if (!(await hasRetainedPublicationReceipt(projectRoot, snapshot))) {
             throw new Error("Publication has no retained receipt in this project.");
         }
@@ -583,11 +582,12 @@ export async function startPublicationAttempt(args: StartPublicationAttemptInput
         targetHeadAtSeal: args.targetHeadAtSeal,
     });
     if (checkoutPlanAccess.hasCanonicalAccess()) {
-        await selectedPublicationCopies.freezePolicy(args.planName, args.attemptId, {
-            ...getDeliveryCopyPolicy(args.executionCwd),
-            autoGenerateRecords: shouldAutoGenerateWorkRecordsOnPlanCompletion(args.executionCwd),
-        });
-        publication.packageInput = await selectedPublicationCopies.seal(
+        await checkoutPlanPublication.freezePolicy(
+            args.planName,
+            args.attemptId,
+            getExecutionPublicationPolicy(args.executionCwd),
+        );
+        publication.packageInput = await checkoutPlanPublication.seal(
             args.planName,
             args.attemptId,
             args.validatedCommit,
@@ -595,10 +595,7 @@ export async function startPublicationAttempt(args: StartPublicationAttemptInput
         );
     } else {
         publication.deliveryMetadataVersion = 1;
-        publication.retainedPublicationPolicy = {
-            ...getDeliveryCopyPolicy(args.executionCwd),
-            autoGenerateRecords: shouldAutoGenerateWorkRecordsOnPlanCompletion(args.executionCwd),
-        };
+        publication.retainedPublicationPolicy = getExecutionPublicationPolicy(args.executionCwd);
     }
     await updatePublication(args.projectRoot, args.attemptId, null, publication);
     return publication;
@@ -687,7 +684,7 @@ export async function reconcileStoredPublication(
     if (initial.revalidation) return initial;
     let current = initial;
     if (current.packageInput) {
-        await selectedPublicationCopies.assertOwner(current);
+        await checkoutPlanPublication.assertOwner(current);
         await publicationCopiesForCheckout(projectRoot).read(current.packageInput);
     }
     if (current.phase === "candidate_sealed") {
@@ -909,7 +906,7 @@ export async function cleanupStoredPublication(
     if (attempt.packageInput && ["publication_verified", "cleanup_complete"].includes(attempt.phase)) {
         if (!(await publishedEvidence(projectRoot, attempt)))
             throw new Error("Package delivery cannot be confirmed on its target.");
-        await settlePackagePublication(projectRoot, attempt);
+        await checkoutPlanPublication.settle(projectRoot, attempt);
         const warning = await settlePlanPublicationRecording(projectRoot, attempt, workRecordMnemotecaPort);
         if (warning)
             return {

@@ -1067,3 +1067,32 @@ test("checked checkout Plan updates expose only the named operation group", asyn
         "recordDeviation",
     ]);
 });
+
+test("checkout Plan publication has one owner entry point", async () => {
+    const consumer = "src/shared/workflow/example.ts";
+    const entry = "@runwield/plans/checkout-publication";
+    const grouped = `import { checkoutPlanPublication } from "${entry}";`;
+    equal(inspectPlanStoreImports(consumer, grouped).length, 0);
+    for (const source of [
+        grouped.replace("import", "export"),
+        grouped.replace(entry, "../../../packages/plans/checkout-publication.ts"),
+        `import { sealPackagePublication } from "${entry}";`,
+        'import { sealManagedPublication } from "@runwield/plans/managed-publication";',
+    ])
+        equal(inspectPlanStoreImports(consumer, source).length, 1, source);
+    const { checkoutPlanPublication } = await import("@runwield/plans/checkout-publication");
+    deepEqual(Object.keys(checkoutPlanPublication), [
+        "withScope",
+        "withReviewedCandidate",
+        "readReference",
+        "recoverRecordingPreparation",
+        "prepareGeneratedArtifacts",
+        "restartValidation",
+        "freezePolicy",
+        "seal",
+        "assertOwner",
+        "settle",
+        "prepareInPlace",
+        "settleInPlace",
+    ]);
+});

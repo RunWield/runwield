@@ -93,6 +93,26 @@ test("a managed store handle rejects an in-flight read after the host reconnects
         }
     }));
 
+test("managed in-place publication scope ignores a matching stale Git registry row", () =>
+    withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        try {
+            await fixture.run("managed-in-place-publication-scope");
+        } finally {
+            await fixture.cleanup();
+        }
+    }));
+
+test("managed Git publication refuses a missing registry row before running the callback", () =>
+    withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        try {
+            await fixture.run("managed-publication-missing-registry-row");
+        } finally {
+            await fixture.cleanup();
+        }
+    }));
+
 interface ManagedWorkflowSeed {
     planId: PlanId;
     attemptId: string;

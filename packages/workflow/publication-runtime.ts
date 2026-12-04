@@ -1,8 +1,8 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { publishedWorkRecordFailed } from "@runwield/plans/published-sources";
 import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 import type { PublicationCopyEvidence } from "@runwield/plans/publication-copies";
-import { selectedPublicationCopies, withPlanPublication } from "../../src/plan-store/index.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { withWorktreeRegistryLock } from "@runwield/project-runtime/publication-registry";
 import type {
@@ -130,7 +130,7 @@ export function openPublication(projectRoot: string): Publication {
                     if (record.phase !== "candidate_sealed" || record.revalidation || !record.packageInput) {
                         throw new Error("Publication copies require a current sealed candidate.");
                     }
-                    await selectedPublicationCopies.assertOwner(record);
+                    await checkoutPlanPublication.assertOwner(record);
                     await assertPublicationSourceCheckout(projectRoot, record);
                     return { record, evidence: await preparePublicationCopies(projectRoot, record) };
                 });
@@ -170,7 +170,7 @@ export function openPublication(projectRoot: string): Publication {
                 },
                 async commitCopies() {
                     const { record } = await current();
-                    return await withPlanPublication(projectRoot, record.planName, async () => {
+                    return await checkoutPlanPublication.withScope(projectRoot, record.planName, async () => {
                         const { record: sealed, evidence } = await prepareCopies();
                         return await advanceStoredPublication(projectRoot, sealed, "artifacts_committed", evidence);
                     });

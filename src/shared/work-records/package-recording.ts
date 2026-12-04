@@ -1,7 +1,6 @@
 import { workRecordIndex } from "@runwield/plans/work-record-index";
-import type { DeliveryCopy } from "@runwield/plans/publication-copies";
 import type { HostRecorderState } from "@runwield/plans/controller-state";
-import { workRecords } from "@runwield/plans/work-records";
+import { normalizeRecorderOutput, workRecords } from "@runwield/plans/work-records";
 import type { RecordingPreparation } from "@runwield/plans/work-record-files";
 import { projects } from "@runwield/projects";
 /** Durable Recorder acceptance and canonical settlement for one admitted delivery attempt. */
@@ -15,7 +14,6 @@ import { findWorkRecordById, replaceWorkRecord } from "./store.ts";
 import {
     generateRecorderSections,
     generateWorkRecordForSource,
-    normalizeRecorderOutput,
     recordingCheckpoint,
     validateRecorderProposals,
 } from "./generation.ts";
@@ -38,10 +36,6 @@ export async function inspectPreparedPackageRecord(attemptId: string) {
     return state
         ? { recordId: state.recordId, accepted: Boolean(state.sections), retained: Boolean(state.record) }
         : null;
-}
-
-export async function preparedPackageRecordCopy(attemptId: string): Promise<DeliveryCopy | undefined> {
-    return (await readPreparedPackageRecord(attemptId))?.record;
 }
 
 export async function reservePreparedPackageRecord(

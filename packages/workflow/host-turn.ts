@@ -1,6 +1,6 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
-import { readPlanPublicationReference } from "../../src/plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { createGitPort } from "@runwield/project-runtime/git-port";
@@ -9,6 +9,7 @@ import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-m
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { createHostTurnPort } from "../../src/shared/workflow/validation-host-composition.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { resolveReviewTarget } from "./review-target.ts";
 import {
     hostReportReceipt,
     hostValidationPause,
@@ -116,7 +117,7 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
             args.projectRoot,
             args.planName,
             source.plan.attrs,
-            await readPlanPublicationReference(args.projectRoot, args.planName),
+            await checkoutPlanPublication.readReference(args.projectRoot, args.planName, source.plan.attrs.planId),
         );
         if (delivered) return delivered;
     }
@@ -311,8 +312,9 @@ export function createHostValidationAttempt(
             if (!source.plan || !attrs?.validationCheckpoint)
                 throw new ValidationHostRejected("The validation checkpoint is missing.");
             await assertHostReviewerCandidate({
+                projectRoot,
                 cwd: attrs.worktreePath || source.documentRoot,
-                baseBranch: attrs.worktreeBaseBranch || "",
+                baseBranch: entry?.baseBranch || attrs.worktreeBaseBranch || "",
                 baseRef: entry?.baseRef,
                 checkpoint: attrs.validationCheckpoint,
                 triageMeta: attrs,
@@ -325,7 +327,11 @@ export function createHostValidationAttempt(
             const pending = attrs?.validationCheckpoint?.pendingRepair;
             if (!attrs || !pending || !sameHostIdentity(pending.identity, identity))
                 throw new ValidationHostRejected("This repair action is no longer pending.");
-            return await getWorktreeReviewDiff(pending.cwd, attrs.worktreeBaseBranch || "", entry?.baseRef);
+            const target = await resolveReviewTarget(projectRoot, attrs, {
+                branch: entry?.baseBranch || attrs.worktreeBaseBranch || "",
+                baseRef: entry?.baseRef,
+            });
+            return await getWorktreeReviewDiff(pending.cwd, target.branch, target.baseRef);
         },
     };
 }
