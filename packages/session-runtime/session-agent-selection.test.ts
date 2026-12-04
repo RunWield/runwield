@@ -1,5 +1,4 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
-import { throws } from "node:assert/strict";
+import { deepStrictEqual as assertEquals, throws } from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +6,6 @@ import { test } from "node:test";
 import { CURRENT_SESSION_VERSION, SessionManager } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
-import { getCwd } from "../../src/constants.ts";
 import {
     readPersistedActiveAgentName,
     readPersistedManualModelState,
@@ -34,7 +32,7 @@ interface FixtureSessionEntry {
 }
 
 function makeSessionManager(entries: FixtureSessionEntry[] = []) {
-    const session = SessionManager.inMemory(getCwd());
+    const session = SessionManager.inMemory();
     for (const entry of entries) {
         if (entry.type === "model_change") session.appendModelChange(entry.provider ?? "", entry.modelId ?? "");
         else session.appendCustomEntry(entry.customType ?? "", entry.data);
@@ -168,7 +166,7 @@ test("reading historical Pi model changes preserves missing fields and rejects c
     const timestamp = "2026-08-01T00:00:00.000Z";
     async function openWithLatestModelChange(fields: JsonRecord) {
         const records = [
-            { type: "session", version: CURRENT_SESSION_VERSION, cwd: getCwd(), id: "historical", timestamp },
+            { type: "session", version: CURRENT_SESSION_VERSION, cwd: directory, id: "historical", timestamp },
             { type: "model_change", id: "initial", parentId: null, timestamp, provider: "test", modelId: "initial" },
             { type: "model_change", id: "latest", parentId: "initial", timestamp, ...fields },
         ];
@@ -226,7 +224,7 @@ test("readPersistedManualModelState ignores malformed markers", () => {
 });
 
 test("manual model belongs to the active Agent and does not return after switching away and back", () => {
-    const sessionManager = SessionManager.inMemory(getCwd());
+    const sessionManager = makeSessionManager();
     recordRootAgentSelection(sessionManager, "router");
     recordManualModelSelection(sessionManager, "test-provider", "manual");
     assertEquals(readPersistedManualModelState(sessionManager, "router"), {
@@ -245,7 +243,7 @@ test("manual model belongs to the active Agent and does not return after switchi
 });
 
 test("manual model selected before the first Agent marker survives initial activation only", () => {
-    const sessionManager = SessionManager.inMemory(getCwd());
+    const sessionManager = makeSessionManager();
     recordManualModelSelection(sessionManager, "test-provider", "manual");
     recordRootAgentSelection(sessionManager, "router");
     assertEquals(readPersistedManualModelState(sessionManager)?.model, "manual");
