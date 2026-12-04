@@ -20,15 +20,13 @@ import { test } from "node:test";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../testing/assertions.ts";
+import { deleteWorkRecord, findWorkRecordById, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import {
-    deleteWorkRecord,
-    findWorkRecordById,
     formatWorkRecordList,
     generateWorkRecordForSource,
     parseRecorderSections,
     previewWorkRecordBackfill,
     runWorkRecordBackfill,
-    restoreWorkRecordDocument,
 } from "./index.ts";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";

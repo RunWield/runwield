@@ -21,7 +21,7 @@ import type { MissingExecutionWorktreeRecovery } from "../shared/workflow/execut
 
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { executionWorktreePathExists, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
-import { prepareWorktreeRegistry } from "./worktree-identities.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
 

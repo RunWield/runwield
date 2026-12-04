@@ -21,7 +21,7 @@ import {
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import {
     inspectWritableCheckoutPlan,
-    restoreRetainedCheckoutPlan,
+    saveRestoredPlan,
     saveRetainedCheckoutPlan,
     saveRetainedCheckoutBodyById,
     planIssueMessage,
@@ -204,7 +204,7 @@ import { dirname, join } from "node:path";
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
 import { toolRegistry } from "@runwield/tools";
 
-import { prepareWorktreeRegistry } from "./plan-store/index.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 
 import { writePlanDocumentAndController } from "./plan-store/transitions.ts";
 
@@ -555,20 +555,6 @@ export async function savePlan(
     if (localPath !== null) return localPath;
     await prepareWorktreeRegistry(cwd);
     return (await saveRetainedCheckoutPlan(cwd, planName, content, fmOverrides, options)).path;
-}
-
-/** Restore a known identity from saved checkout evidence. */
-export async function saveRestoredPlan(
-    cwd: string,
-    planName: string,
-    content: string,
-    fmOverrides: PlanFrontMatterInput = {},
-    options: PlanWriteOptions = {},
-): Promise<string> {
-    const localPath = await saveLocalPlan(cwd, planName, content, fmOverrides, options);
-    if (localPath !== null) return localPath;
-    await prepareWorktreeRegistry(cwd);
-    return await restoreRetainedCheckoutPlan(cwd, planName, content, fmOverrides, options);
 }
 
 /**

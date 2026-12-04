@@ -53,11 +53,10 @@ import {
     isLockHolderGone,
     isLockHolderUnattributable,
 } from "@runwield/resources/locks";
-import { inspectPlanIdentityDocuments } from "./index.ts";
 import { getTransitionJournalDir } from "@runwield/plans/transition-journal";
 import { transitionRecovery, type TransitionReconciliation } from "@runwield/plans/transition-recovery";
 import { listGitWorktreeLocations } from "@runwield/project-runtime/retained-worktree-git";
-import { prepareWorktreeRegistry } from "./worktree-identities.ts";
+import { inspectPlanIdentityDocuments, prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import { pruneMissingSettledAttempt, repairRegistryPlanIdentity } from "@runwield/project-runtime/registry-maintenance";
 import { prepareTargetBranchPlansByParent } from "./index.ts";
 import { prepareControllerView } from "@runwield/plans/workflow-controller";

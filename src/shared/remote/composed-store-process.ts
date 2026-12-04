@@ -1149,7 +1149,7 @@ try {
         const { setExactProjectCustomSetting } = await import("../settings.ts");
         if (!managed) process.env.SSH_CONNECTION = "192.0.2.2 54321 192.0.2.1 22";
         if (command === "manual-prune-seed") {
-            const { restoreWorkRecordDocument } = await import("../work-records/store.ts");
+            const { restoreWorkRecordDocument } = await import("@runwield/plans/work-record-store");
             const { recordAttrs, recordBody } = await import("../work-records/test-fixtures/package-records.ts");
             await restoreWorkRecordDocument(
                 input.cwd,

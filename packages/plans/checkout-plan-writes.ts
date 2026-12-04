@@ -1,3 +1,5 @@
+import { prepareWorktreeRegistry } from "./checkout-worktree-registry.ts";
+import { saveLocalPlan } from "./project-plan-authoring.ts";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { projects } from "@runwield/projects";
@@ -378,8 +380,22 @@ export async function saveRetainedCheckoutPlan(
     return await saveRetainedCheckoutDocument(cwd, planName, content, overrides, options);
 }
 
+/** Restore a known identity from saved checkout evidence. */
+export async function saveRestoredPlan(
+    cwd: string,
+    planName: string,
+    content: string,
+    fmOverrides: PlanFrontMatterInput = {},
+    options: CheckoutPlanSaveOptions = {},
+): Promise<string> {
+    const localPath = await saveLocalPlan(cwd, planName, content, fmOverrides, options);
+    if (localPath !== null) return localPath;
+    await prepareWorktreeRegistry(cwd);
+    return await restoreRetainedCheckoutPlan(cwd, planName, content, fmOverrides, options);
+}
+
 /** Reconstruct a saved checkout document with identity supplied by trusted source evidence. */
-export async function restoreRetainedCheckoutPlan(
+async function restoreRetainedCheckoutPlan(
     cwd: string,
     planName: string,
     content: string,

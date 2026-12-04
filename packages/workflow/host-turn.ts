@@ -1,10 +1,10 @@
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { createGitPort } from "@runwield/project-runtime/git-port";
-import { completeInPlaceWorkRecord } from "../../src/shared/work-records/in-place-completion.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { createHostTurnPort } from "../../src/shared/workflow/validation-host-composition.ts";
@@ -42,6 +42,7 @@ type ContinueHostTurnValidationArgs = {
     planName: string;
     expectedPlanId?: string;
     expectedWorktreeId?: string;
+    expectedInPlaceAttemptId?: string;
     resume?: ValidationHostResume;
     signal?: AbortSignal;
 };
@@ -59,12 +60,17 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
         throw new ValidationHostRejected("Plan selection does not match the requested Plan.");
 
     if (source.plan?.attrs.status === "verified" && source.plan.attrs.deliveryEvidence?.mode === "non_git_in_place") {
-        await completeInPlaceWorkRecord(source.documentRoot, args.planName, SYSTEM_WORK_RECORD_MNEMOTECA_PORT);
+        const workRecord = await checkoutWorkRecords.settleInPlace(
+            source.documentRoot,
+            args.planName,
+            SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+            { expectedPlanId: args.expectedPlanId, expectedAttemptId: args.expectedInPlaceAttemptId },
+        );
         return {
             kind: "verified",
             planName: args.planName,
             completionMode: "in_place",
-            workRecord: source.plan.attrs.workRecord,
+            workRecord,
         };
     }
     const registered = await readLegacyActiveCheckoutWorktree(args.projectRoot, args.planName);
@@ -235,6 +241,11 @@ export function createHostValidationAttempt(
         const attrs = source.plan?.attrs;
         if (expectedPlanId && attrs && attrs.planId !== expectedPlanId)
             throw new ValidationHostRejected("Plan selection does not match the requested Plan.");
+        if (state.nonGitInPlace && !state.packageAttemptId && attrs) {
+            const recorded = attrs.inPlaceAttemptId ?? attrs.retainedReviewExecution?.attemptId;
+            if ((state.inPlaceAttemptId || recorded) && state.inPlaceAttemptId !== recorded)
+                throw new ValidationHostRejected("The recorded in-place attempt changed.");
+        }
         const entry = await readLegacyActiveCheckoutWorktree(projectRoot, planName);
         if (entry && validationAttemptId && entry.id !== validationAttemptId)
             throw new ValidationHostRejected("The recorded execution attempt changed.");
@@ -257,6 +268,7 @@ export function createHostValidationAttempt(
                 planName,
                 expectedPlanId,
                 expectedWorktreeId: state.worktreeId,
+                expectedInPlaceAttemptId: state.packageAttemptId ?? state.inPlaceAttemptId,
                 resume,
                 signal: options?.signal,
             });

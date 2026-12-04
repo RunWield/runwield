@@ -25,11 +25,7 @@ interface RecorderPromptReference {
     source: RecorderPlanReference;
 }
 
-export async function runHostRecorder(
-    args: ValidationLoopArgs,
-    cwd: string,
-    pendingPublication: boolean,
-): Promise<void> {
+export async function runHostRecorder(args: ValidationLoopArgs, cwd: string, pendingPublication: boolean) {
     const result = await autoGenerateWorkRecordForCompletedPlan({
         cwd,
         planName: args.planName,
@@ -133,4 +129,5 @@ export async function runHostRecorder(
         },
     });
     emitStatus(args, result.message, result.status === "failed" ? "warning" : "info");
+    return result;
 }

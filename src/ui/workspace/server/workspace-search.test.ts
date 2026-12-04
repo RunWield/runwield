@@ -31,7 +31,7 @@ import { savePlanProse } from "../../../plan-store/index.ts";
 import { openOwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import { defineCommittedGitFixture, git } from "../../../shared/git-test-fixture.ts";
 import { addEntry, withWorktreeRegistryLock } from "@runwield/project-runtime/test-fixtures";
-import { replaceWorkRecord, restoreWorkRecordDocument } from "../../../shared/work-records/store.ts";
+import { replaceWorkRecord, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import {
     getWorkspaceSearchRefreshMarker,
     requestWorkspaceSearchRefresh,

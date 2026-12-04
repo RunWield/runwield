@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { restoreWorkRecordDocument } from "./store.ts";
+import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 import type { WorkRecordMnemotecaCommandOptions } from "@runwield/plans/work-record-mnemoteca";
 

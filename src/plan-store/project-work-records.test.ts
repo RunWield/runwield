@@ -8,7 +8,7 @@ import { packageFixture } from "../shared/testing/plan-package-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { workRecordFiles, withWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { workRecords } from "@runwield/plans/work-records";
-import { restoreWorkRecordDocument } from "../shared/work-records/store.ts";
+import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { recordAttrs, recordBody } from "../shared/work-records/test-fixtures/package-records.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
 

@@ -6,7 +6,7 @@ import { read } from "../../testing/plan-package-fixture.ts";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../../git-test-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { preparePublishedWorkRecordSource } from "../../../plan-store/index.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 
 export const publicationBoundaries = [
     "retained_input",
@@ -54,7 +54,7 @@ export async function resumePublicationBoundary(copies: boolean, boundary: strin
         )
             equal(await git(f.remote, ["rev-parse", "main"]), targetAtStop);
         await f.scope(async () => {
-            const source = await preparePublishedWorkRecordSource(f.root, "one");
+            const source = await checkoutWorkRecords.preparePublishedSource(f.root, "one");
             equal(source?.body, "# A Plan\n\nProse — 世界\n");
         });
     } finally {

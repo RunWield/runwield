@@ -14,13 +14,15 @@ import { parseArgs } from "../../shared/cli-args.ts";
 import { getCwd } from "../../constants.ts";
 import {
     confirmWorkRecordSupersessionProposal,
+    listWorkRecordSupersessionProposals,
+    rejectWorkRecordSupersessionProposal,
+} from "@runwield/plans/work-record-supersession";
+import {
     formatWorkRecordBackfillOutcomes,
     formatWorkRecordBackfillPreview,
     formatWorkRecordList,
     formatWorkRecordSearchResults,
-    listWorkRecordSupersessionProposals,
     previewWorkRecordBackfill,
-    rejectWorkRecordSupersessionProposal,
     runWorkRecordBackfill,
 } from "../../shared/work-records/index.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
@@ -131,7 +133,8 @@ function formatRebuildResult(result: Awaited<ReturnType<typeof workRecordIndex.r
 }
 
 export async function runWorkRecordsCommand(argv: string[], options: WorkRecordCommandOptions): Promise<void> {
-    if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
+    const flags = argv[0] === "retry" && argv[1] === "--" ? argv.slice(0, 1) : argv;
+    if (flags.includes("--help") || flags.includes("-h") || argv[0] === "help") {
         printCommandHelp("wr");
         return;
     }
@@ -190,8 +193,11 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
     }
 
     if (subcommand === "retry") {
-        if (rest.length !== 1 || rest[0].startsWith("-")) throw new Error("Usage: wld wr retry <plan-name>");
-        const result = await retryWorkRecordForPlan({ cwd: getCwd(), planName: rest[0], mnemotecaPort });
+        const delimited = rest[0] === "--";
+        const [planName, extra] = delimited ? rest.slice(1) : rest;
+        if (!planName || extra !== undefined || (!delimited && planName.startsWith("-")))
+            throw new Error("Usage: wld wr retry [--] <plan-name>");
+        const result = await retryWorkRecordForPlan({ cwd: getCwd(), planName, mnemotecaPort });
         console.log(result.message);
         if (result.recordId && result.supersessionProposals?.length) {
             await resolveCommandProposals(result.recordId, result.supersessionProposals, options);

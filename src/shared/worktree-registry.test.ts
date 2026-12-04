@@ -41,7 +41,7 @@ import {
     withWorktreeRegistryLock,
     withWorktreeRegistryLockAtPath,
 } from "@runwield/project-runtime/test-fixtures";
-import { prepareWorktreeRegistry } from "../plan-store/index.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 
 type MigrationIssue = Pick<WorktreeRegistryEntry, "id"> &
     Pick<NonNullable<WorktreeRegistryEntry["migrationIssue"]>, "reason">;

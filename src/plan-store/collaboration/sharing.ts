@@ -9,7 +9,7 @@ import { parseMaintainerPullLink } from "@runwield/plans/collaboration-pull";
 import { PlanNotFoundError, type ProjectPlanStoreOptions } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
 import { CLI_BIN, getCwd } from "../../constants.ts";
-import { prepareWorktreeRegistry } from "../worktree-identities.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import { admitManagedPlanCheckout, shareManagedPlan } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { ensurePlanIdentity } from "../checkout-mutations.ts";

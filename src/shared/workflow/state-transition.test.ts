@@ -21,7 +21,7 @@ import { dirname, join } from "node:path";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { seedPlanState as updatePlanFrontMatter } from "../testing/plan-state-fixture.ts";
 
-import { saveRestoredPlan as savePlan } from "../../plan-store.ts";
+import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
 import { getTransitionJournalPath, type TransitionJournalEffect } from "@runwield/plans/transition-journal";
 import {
     runArchiveTransition,

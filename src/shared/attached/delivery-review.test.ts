@@ -8,7 +8,7 @@ import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { toDelivery } from "./delivery-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
 import { applyAttachedCodeReviewDecision } from "./code-review-decision.ts";
-import { listWorkRecords, restoreWorkRecordDocument } from "../work-records/store.js";
+import { listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 
 for (const answer of ["open", "skip"]) {
     test(`Attached ask code review honors ${answer}`, async () => {

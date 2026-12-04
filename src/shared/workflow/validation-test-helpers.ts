@@ -1,3 +1,4 @@
+import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
@@ -198,7 +199,7 @@ export async function makeValidationProjectRoot(
     existingRoot?: string,
 ) {
     const root = existingRoot || (await fsMkdtemp(join(tmpdir(), "runwield-validation-root-")));
-    const { saveRestoredPlan: savePlan, ensurePlanIdentity } = await import("../../plan-store.ts");
+    const { ensurePlanIdentity } = await import("../../plan-store.ts");
     const { seedPlanState } = await import("../testing/plan-state-fixture.ts");
     const { pickControllerState } = await import("@runwield/plans/controller-state");
     await savePlan(root, planName, markdown, {

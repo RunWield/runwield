@@ -8,7 +8,7 @@ import { type RuntimeCommandFixture, withRuntimeCommandFixture } from "../../cmd
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
-import { listWorkRecords, restoreWorkRecordDocument } from "../work-records/store.ts";
+import { listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";

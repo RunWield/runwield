@@ -1,28 +1,16 @@
-import type { WorkRecordLocation, WorkRecordLocations } from "@runwield/plans/work-record-files";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
 /** Byte-preserving explicit import and durable record locations, independent of the derived index. */
 import fs from "node:fs/promises";
 import { basename, join, relative, resolve, isAbsolute } from "node:path";
-import { createHash } from "node:crypto";
-import { listWorkRecords, restoreWorkRecordDocument } from "./store.ts";
 import {
-    requireOwnedWorkRecordFiles,
-    currentWorkRecordOwner,
-    withWorkRecordMutation,
-} from "@runwield/plans/work-record-files";
+    listWorkRecords,
+    restoreWorkRecordDocument,
+    retainWorkRecordLocation,
+    workRecordDigest,
+} from "@runwield/plans/work-record-store";
+import { currentWorkRecordOwner, withWorkRecordMutation } from "@runwield/plans/work-record-files";
 import { workRecordIndex, type WorkRecordIndexOptions } from "@runwield/plans/work-record-index";
-
-export function workRecordDigest(markdown: string): string {
-    return createHash("sha256").update(markdown).digest("hex");
-}
-export async function readWorkRecordLocations(recordId: string): Promise<WorkRecordLocations | null> {
-    return await requireOwnedWorkRecordFiles().readLocations(recordId);
-}
-
-export async function retainWorkRecordLocation(recordId: string, location: WorkRecordLocation): Promise<void> {
-    await requireOwnedWorkRecordFiles().retainLocation(recordId, location);
-}
 
 export async function importWorkRecords(cwd: string, selection: string, options: WorkRecordIndexOptions) {
     const owner = currentWorkRecordOwner();
@@ -88,9 +76,4 @@ export async function importWorkRecords(cwd: string, selection: string, options:
         }
     }
     return results;
-}
-
-/** Called under the record mutation lock after pruning the canonical identity. */
-export async function forgetWorkRecordLocations(recordId: string) {
-    await requireOwnedWorkRecordFiles().forgetLocations(recordId);
 }

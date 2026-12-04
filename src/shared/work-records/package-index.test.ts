@@ -8,7 +8,7 @@ import fs from "node:fs/promises";
 import { join } from "node:path";
 import { packageFixture } from "../testing/plan-package-fixture.ts";
 import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
-import { restoreWorkRecordDocument, replaceWorkRecord } from "./store.ts";
+import { restoreWorkRecordDocument, replaceWorkRecord } from "@runwield/plans/work-record-store";
 import { recordAttrs, recordBody } from "./test-fixtures/package-records.ts";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 
@@ -79,14 +79,14 @@ test("accepted linked clones share record identity while unrelated Projects stay
         });
         await withWorkRecordOwner(clone, admitted.identity, async () => {
             equal(await inspectWorkRecordIndex.collectionName(clone), collection);
-            const { findWorkRecordById } = await import("./store.ts");
+            const { findWorkRecordById } = await import("@runwield/plans/work-record-store");
             equal((await findWorkRecordById(clone, recordId))?.attrs.recordId, recordId);
             await git(clone, ["remote", "set-url", "origin", "https://example.test/changed.git"]);
             equal(await inspectWorkRecordIndex.collectionName(clone), collection);
         });
         await withWorkRecordOwner(unrelated.root, unrelated.identity, async () => {
             ok((await inspectWorkRecordIndex.collectionName(unrelated.root)) !== collection);
-            const { findWorkRecordById } = await import("./store.ts");
+            const { findWorkRecordById } = await import("@runwield/plans/work-record-store");
             equal(await findWorkRecordById(unrelated.root, recordId), null);
         });
     } finally {

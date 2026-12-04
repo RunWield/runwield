@@ -11,10 +11,11 @@ import { managedExecutionRoot, withManagedProjectConnection } from "./managed-pr
 import type { ProjectStoreClient } from "./project-store-wire.ts";
 import { projects } from "@runwield/projects";
 import { loadPackageWorkflowPlan } from "./lifecycle-metadata.ts";
-import type {
-    ExecutionPublicationPolicy,
-    PackagePublicationReference,
-    PublicationOwnerClaim,
+import {
+    samePackagePublicationReference,
+    type ExecutionPublicationPolicy,
+    type PackagePublicationReference,
+    type PublicationOwnerClaim,
 } from "./publication-copies.ts";
 import type { PlanRecordingContext, PublishedDeliverySources, WorkRecordSource } from "./work-records.ts";
 
@@ -171,17 +172,30 @@ export async function sealManagedPublication(
     });
 }
 
-export async function settleManagedInPlace(planName: string): Promise<void> {
+export async function settleManagedInPlace(
+    cwd: string,
+    planName: string,
+    planId: string,
+    expectedAttemptId?: string,
+    receipt?: PackagePublicationReference,
+): Promise<void> {
     return await withManagedProjectConnection(async () => {
-        const plan = await loadPackageWorkflowPlan(planName);
-        const execution = await readManagedExecution(managedExecutionRoot(), plan.attrs.planId!);
-        if (!execution) throw new Error("In-place completion requires its reserved execution.");
-        await mutateManagedPlan(managedExecutionRoot(), {
+        const plan = await readManagedPlan(cwd, planName);
+        if (plan?.attrs.planId !== planId) throw new Error("In-place delivery belongs to another Plan.");
+        if (
+            receipt &&
+            !samePackagePublicationReference(await readManagedPublicationReference(cwd, planName, planId), receipt)
+        )
+            throw new Error("The recorded in-place delivery changed.");
+        const attemptId = receipt?.attemptId ?? (await readManagedExecution(cwd, planId))?.attemptId;
+        if (!attemptId || (expectedAttemptId && attemptId !== expectedAttemptId))
+            throw new Error("In-place completion requires its reserved execution.");
+        await mutateManagedPlan(cwd, {
             kind: "settle-in-place",
             operationId: randomUUID(),
-            planId: plan.attrs.planId!,
+            planId,
             expectedRevision: plan.revision,
-            attemptId: execution.attemptId,
+            attemptId,
         });
     });
 }

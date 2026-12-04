@@ -572,7 +572,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("wr supersede <successorRecordId>")}`,
             `${bin("wr supersede <successorRecordId> --confirm <predecessorRecordId>")}`,
             `${bin("wr supersede <successorRecordId> --reject <predecessorRecordId>")}`,
-            `${bin("wr retry <plan-name>")}`,
+            `${bin("wr retry [--] <plan-name>")}`,
             `${bin("wr backfill")}`,
             `${bin("wr backfill --dry-run")}`,
             `${bin("wr backfill --yes")}`,

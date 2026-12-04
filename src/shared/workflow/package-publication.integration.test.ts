@@ -1,9 +1,21 @@
-import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
+import process from "node:process";
+import { runWorkRecordsCommand } from "../../cmd/wr/index.ts";
+import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
+import { getCwd } from "../../constants.ts";
+import { applyWorkRecordSupersession } from "@runwield/plans/work-record-supersession";
+import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
+import { workRecordIndex } from "@runwield/plans/work-record-index";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import { listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
+import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
+import { recordPlanEvent, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
-import { equal, ok, rejects } from "node:assert/strict";
+import { equal, ok, rejects, deepEqual } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { packageFixture, create, read } from "../testing/plan-package-fixture.ts";
@@ -18,7 +30,7 @@ import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures
 import { coverage } from "./testing/validation-host-fixture.ts";
 import type { ValidationHostResume } from "@runwield/workflow/host-contract";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { preparePublishedWorkRecordSource } from "../../plan-store/index.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 
 for (const remote of [false, true])
     for (const plans of [false, true]) {
@@ -149,7 +161,7 @@ for (const remote of [false, true])
                             .readFile(join(f.root, "docs/plans/one.md"), "utf8")
                             .catch(() => null);
                         equal(legacyBefore, null, `Unexpected checkout Plan before Recorder: ${legacyBefore}`);
-                        const source = await preparePublishedWorkRecordSource(f.root, "one");
+                        const source = await checkoutWorkRecords.preparePublishedSource(f.root, "one");
                         equal(source?.attrs.status, "verified");
                         equal(source?.body, "# A Plan\n\nProse — 世界\n");
                         await rejects(fs.access(join(f.root, "docs/plans/one.md")));
@@ -163,8 +175,100 @@ for (const remote of [false, true])
         });
     }
 
-for (const child of [false, true]) {
-    test(`non-Git package validation retains in-place proof and Sequence completion ${child}`, async () => {
+async function finishInPlaceValidation(root: string, failRecording: boolean, planName = "one") {
+    let result = await runValidationAttempt({ projectRoot: root, planName, runtime: { kind: "host" } });
+    for (let report = 0; report < (failRecording ? 2 : 1); report++) {
+        if (result.kind !== "host_request" || result.hostRequest?.kind !== "recorder") break;
+        result = await runValidationAttempt({
+            projectRoot: root,
+            planName,
+            runtime: { kind: "host" },
+            hostResume: {
+                kind: "recorder",
+                identity: result.hostRequest.identity,
+                sections: failRecording
+                    ? "{}"
+                    : JSON.stringify({
+                          title: "In-place outcome",
+                          summary: "Completed explicit non-Git work.",
+                      }),
+            },
+        });
+    }
+    equal(result.kind, "verified", JSON.stringify(result));
+}
+
+async function verifyIndexRepairAndSupersession(root: string) {
+    const [record] = await listWorkRecords(root);
+    const recordId = record.attrs.recordId;
+    const successorId = crypto.randomUUID();
+    const successor = {
+        kind: "work_record" as const,
+        recordId: successorId,
+        status: "approved" as const,
+        scope: "quick_fix" as const,
+        origin: "external" as const,
+        completionMode: "verified" as const,
+        createdAt: "2026-07-14T00:00:00.000Z",
+    };
+    await restoreWorkRecordDocument(root, successor, "# Replacement\n\n## Summary\n\nSupersedes the delivered record.");
+    const indexOptions = { mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT };
+    equal(await workRecordIndex.prune(root, recordId, indexOptions), undefined);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const repair = checkoutWorkRecords.settleInPlace(root, "one", {
+        async run(args, options) {
+            if (args[0] === "add" && args.includes(`work-record:${recordId}`)) {
+                entered.resolve();
+                await release.promise;
+            }
+            return await SYSTEM_WORK_RECORD_MNEMOTECA_PORT.run(args, options);
+        },
+    });
+    await Promise.race([entered.promise, repair]);
+    let writerFinished = false;
+    const writer = applyWorkRecordSupersession(root, {
+        successorRecordId: successorId,
+        predecessorRecordIds: [recordId],
+        mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+    }).finally(() => {
+        writerFinished = true;
+    });
+    try {
+        await Bun.sleep(100);
+        equal(writerFinished, false);
+        equal((await listWorkRecords(root)).find((item) => item.attrs.recordId === recordId)?.attrs.status, "approved");
+    } finally {
+        release.resolve();
+        const [, superseded] = await Promise.all([repair, writer]);
+        equal(superseded.indexWarning, undefined);
+    }
+    const exportPath = join(root, "record-index.jsonl");
+    await inspectWorkRecordIndex.exportTo(root, exportPath, indexOptions);
+    const indexed = (await fs.readFile(exportPath, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => {
+            const entry: { metadata?: string } = JSON.parse(line);
+            const metadata: { tags?: string[] } = entry.metadata ? JSON.parse(entry.metadata) : {};
+            return metadata.tags ?? [];
+        })
+        .filter((tags) => tags.includes(`work-record:${recordId}`));
+    equal(indexed.length, 1);
+    deepEqual(indexed[0].filter((tag) => tag.startsWith("status:") || tag.startsWith("superseded:")).sort(), [
+        "status:superseded",
+        "superseded:true",
+    ]);
+    equal((await listWorkRecords(root)).find((item) => item.attrs.recordId === recordId)?.attrs.status, "superseded");
+}
+
+for (const [child, failRecording] of [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+]) {
+    test(`non-Git package validation retains in-place proof (Sequence child: ${child}, Recorder fails: ${failRecording})`, async () => {
         const { tmpdir } = await import("node:os");
         const { rememberNonGitExecutionConsent } = await import("../non-git-execution-consent.ts");
         const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "package-in-place-")));
@@ -214,27 +318,7 @@ for (const child of [false, true]) {
                 });
                 const attempt = await planWorkflow.resumeAttempt({ attemptId: workflow.packageAttemptId });
                 await attempt.acceptCompletion({});
-                let result = await runValidationAttempt({
-                    projectRoot: root,
-                    planName: "one",
-                    runtime: { kind: "host" },
-                });
-                if (result.kind === "host_request" && result.hostRequest?.kind === "recorder") {
-                    result = await runValidationAttempt({
-                        projectRoot: root,
-                        planName: "one",
-                        runtime: { kind: "host" },
-                        hostResume: {
-                            kind: "recorder",
-                            identity: result.hostRequest.identity,
-                            sections: JSON.stringify({
-                                title: "In-place outcome",
-                                summary: "Completed explicit non-Git work.",
-                            }),
-                        },
-                    });
-                }
-                equal(result.kind, "verified", JSON.stringify(result));
+                await finishInPlaceValidation(root, failRecording);
                 const settled = await read(identity);
                 equal(settled.metadata.workflow?.delivery?.mode, "non_git_in_place");
                 equal(settled.metadata.workflow?.delivery?.publishedCommit, "");
@@ -243,16 +327,260 @@ for (const child of [false, true]) {
                 equal((await attempt.readProgress()).attemptId, workflow.packageAttemptId);
                 const reopened = await planWorkflow.resumeAttempt({ attemptId: workflow.packageAttemptId });
                 equal((await reopened.readProgress()).status, "verified");
+                if (failRecording) {
+                    const reference = settled.metadata.workflow?.delivery?.source;
+                    ok(reference);
+                    const source = () =>
+                        readPublishedDeliverySources(root, {
+                            phase: "publication_verified",
+                            packageInput: reference,
+                            planName: "one",
+                            planId: p.metadata.planId,
+                        });
+                    equal((await source()).workRecordOwner?.attrs.workRecord?.status, "failed");
+                    const retried = await retryWorkRecordForPlan({
+                        cwd: root,
+                        planName: "one",
+                        mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                        runRecorderStep: () =>
+                            Promise.resolve({
+                                title: "Recovered non-Git record",
+                                summary: "Recorded again using the confirmed delivery.",
+                            }),
+                    });
+                    equal(retried.status, "generated", JSON.stringify(retried));
+                    const replayed = await reopened.advanceHostValidation();
+                    equal(replayed.kind, "verified");
+                    if (replayed.kind === "verified") equal(replayed.workRecord?.recordId, retried.recordId);
+                    equal((await source()).workRecordOwner?.attrs.workRecord?.status, "failed");
+                    equal((await listWorkRecords(root))[0].attrs.recordId, retried.recordId);
+                    if (child) {
+                        const other = await create(identity, {
+                            planId: "second-child",
+                            name: "second",
+                            parentPlanId: "parent",
+                            definition: {
+                                classification: "PLANNED_CHANGE",
+                                status: "draft",
+                                executionAgent: "engineer",
+                                collaborationRecommendation: "autonomous",
+                            },
+                        });
+                        await withPackageWorkflow(
+                            root,
+                            { identity, planId: other.metadata.planId, expectedRevision: 1 },
+                            async () => {
+                                for (const [event, currentStatus] of [
+                                    ["review_approved", "draft"],
+                                    ["readiness_passed", "approved"],
+                                ] as const) {
+                                    await recordPlanEvent({ cwd: root, planName: "second", event, currentStatus });
+                                }
+                                const secondWorkflow = await openCheckoutWorkflow({
+                                    cwd: root,
+                                    planName: "second",
+                                    planId: other.metadata.planId,
+                                });
+                                const second = await secondWorkflow.startOrResume({ executionCheckout: root });
+                                await second.acceptCompletion({ executionReport: "Another child completed." });
+                                await finishInPlaceValidation(root, false, "second");
+                            },
+                        );
+                        const parent = await readPlanPackage(identity, { planId: "parent" });
+                        ok(parent.kind === "loaded");
+                        const newerRecordId = parent.metadata.workflow?.workRecord?.recordId;
+                        ok(newerRecordId && newerRecordId !== retried.recordId);
+                        const indexOptions = { mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT };
+                        equal(await workRecordIndex.prune(root, newerRecordId, indexOptions), undefined);
+                        const old = await reopened.advanceHostValidation();
+                        equal(old.kind, "verified");
+                        if (old.kind === "verified") {
+                            equal(old.workRecord?.status, "failed");
+                            equal(old.workRecord?.recordId, undefined);
+                        }
+                        equal((await inspectWorkRecordIndex.documentIds(root, newerRecordId, indexOptions)).length, 0);
+                        equal(
+                            (await checkoutWorkRecords.inspectPublishedSource(root, "one"))?.kind,
+                            "conflicting-record",
+                        );
+                        await rejects(
+                            checkoutWorkRecords.preparePublishedSource(root, "one"),
+                            /links a different Work Record/,
+                        );
+                    }
+                }
+                if (!child && !failRecording) {
+                    await verifyIndexRepairAndSupersession(root);
+                    await recordPlanEvent({
+                        cwd: root,
+                        planName: "one",
+                        event: "review_reopened",
+                        currentStatus: "verified",
+                    });
+                    await recordPlanEvent({
+                        cwd: root,
+                        planName: "one",
+                        event: "review_approved",
+                        currentStatus: "draft",
+                    });
+                    await recordPlanEvent({
+                        cwd: root,
+                        planName: "one",
+                        event: "readiness_passed",
+                        currentStatus: "approved",
+                    });
+                    const second = await planWorkflow.startOrResume({ executionCheckout: root });
+                    ok(second.state.packageAttemptId);
+                    ok(second.state.packageAttemptId !== workflow.packageAttemptId);
+                    await second.acceptCompletion({ executionReport: "Second non-Git implementation." });
+                    await finishInPlaceValidation(root, false);
+                    const delivered = await read(identity);
+                    equal(delivered.metadata.workflow?.attempt, undefined);
+                    equal(delivered.metadata.workflow?.delivery?.source.attemptId, second.state.packageAttemptId);
+                    const receipt = delivered.metadata.workflow?.delivery?.source;
+                    ok(receipt);
+                    const { workRecordOwner } = await readPublishedDeliverySources(root, {
+                        phase: "publication_verified",
+                        packageInput: receipt,
+                        planName: "one",
+                        planId: p.metadata.planId,
+                    });
+                    const recordId = workRecordOwner?.attrs.workRecord?.recordId;
+                    ok(recordId);
+                    const indexOptions = { mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT };
+                    equal(await workRecordIndex.prune(root, recordId, indexOptions), undefined);
+                    await rejects(attempt.advanceHostValidation(), /recorded in-place attempt changed/i);
+                    equal((await inspectWorkRecordIndex.documentIds(root, recordId, indexOptions)).length, 0);
+                    const advanced = await second.advanceHostValidation();
+                    equal(advanced.kind, "verified");
+                    if (advanced.kind === "verified") equal(advanced.workRecord?.recordId, recordId);
+                    equal((await inspectWorkRecordIndex.documentIds(root, recordId, indexOptions)).length, 1);
+                }
                 if (child) {
                     const parent = await readPlanPackage(identity, { planId: "parent" });
                     ok(parent.kind === "loaded");
                     equal(parent.metadata.definition.status, "verified");
-                    equal((await preparePublishedWorkRecordSource(root, "one"))?.planId, "parent");
+                    if (!failRecording)
+                        equal((await checkoutWorkRecords.preparePublishedSource(root, "one"))?.planId, "parent");
                 }
                 await rejects(fs.access(join(root, "docs/plans/one.md")));
             });
+            const passive = await checkoutWorkRecords.settleInPlace(root, "one", createWorkRecordMnemotecaFixture(), {
+                expectedPlanId: p.metadata.planId,
+            });
+            equal(passive?.status, child && failRecording ? "failed" : "generated");
+            if (child && failRecording) {
+                const parent = await readPlanPackage(identity, { planId: "parent" });
+                const other = await readPlanPackage(identity, { planId: "second-child" });
+                ok(parent.kind === "loaded" && other.kind === "loaded");
+                const newerId = parent.metadata.workflow?.workRecord?.recordId;
+                ok(newerId);
+                const delivered = await read(identity);
+                const records = await listWorkRecords(root);
+                const output: string[] = [];
+                const retryIndex = createWorkRecordMnemotecaFixture();
+                await withProcessGlobalTestLock(async () => {
+                    const cwd = getCwd();
+                    const originalLog = console.log;
+                    try {
+                        process.chdir(root);
+                        console.log = (...messages) => output.push(messages.map(String).join(" "));
+                        await runWorkRecordsCommand(["retry", "one"], { mnemotecaPort: retryIndex });
+                    } finally {
+                        console.log = originalLog;
+                        process.chdir(cwd);
+                    }
+                });
+                const message = output.join("\n");
+                ok(message.includes("links a different Work Record"), message);
+                ok(!message.includes(newerId), message);
+                deepEqual(retryIndex.commands(), []);
+                deepEqual(await listWorkRecords(root), records);
+                const afterParent = await readPlanPackage(identity, { planId: "parent" });
+                const afterOther = await readPlanPackage(identity, { planId: "second-child" });
+                ok(afterParent.kind === "loaded" && afterOther.kind === "loaded");
+                deepEqual(afterParent.metadata, parent.metadata);
+                deepEqual(afterOther.metadata, other.metadata);
+                deepEqual((await read(identity)).metadata, delivered.metadata);
+                equal(
+                    (
+                        await inspectWorkRecordIndex.documentIds(root, newerId, {
+                            mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                        })
+                    ).length,
+                    0,
+                );
+            }
         } finally {
             await fs.rm(root, { recursive: true, force: true });
         }
     });
 }
+
+test("canonical in-place settlement needs the exact checkout, Plan ID, and current delivery receipt", async () => {
+    const { tmpdir } = await import("node:os");
+    const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "package-unproved-in-place-")));
+    const unrelated = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "package-other-in-place-")));
+    try {
+        const admitted = await projects.checkout.admit(root);
+        const other = await projects.checkout.admit(unrelated);
+        ok(admitted.kind === "existing" && other.kind === "existing");
+        const { identity } = admitted;
+        const recordId = crypto.randomUUID();
+        const plan = await create(identity, {
+            definition: { classification: "PLANNED_CHANGE", status: "verified" },
+        });
+        const index = createWorkRecordMnemotecaFixture();
+        await withPackageWorkflow(root, { identity, planId: plan.metadata.planId, expectedRevision: 1 }, async () => {
+            const current = await loadPackageWorkflowPlan("one");
+            await seedPlanState(
+                root,
+                "one",
+                {
+                    deliveryEvidence: { version: 1, mode: "non_git_in_place" },
+                    executionMode: "non_git_in_place",
+                    workRecord: { status: "generated", recordId },
+                },
+                {},
+                { expectedRevision: current.revision },
+            );
+            const record = await restoreWorkRecordDocument(
+                root,
+                {
+                    kind: "work_record",
+                    recordId,
+                    status: "pending_verification",
+                    scope: "planned_change",
+                    completionMode: "verified",
+                    origin: "internal",
+                    provenance: { sourcePlans: [plan.metadata.planId] },
+                    createdAt: "2026-07-14T00:00:00.000Z",
+                },
+                "# Pending canonical record\n\n## Summary\n\nNo confirmed receipt.",
+            );
+            const publicationPolicy = { plans: false, workRecords: false, autoGenerateRecords: true };
+            await rejects(
+                checkoutWorkRecords.settleInPlace(root, "one", index, {
+                    expectedPlanId: "former-plan",
+                    publicationPolicy,
+                }),
+                /belongs to another Plan/i,
+            );
+            await rejects(
+                checkoutWorkRecords.settleInPlace(unrelated, "one", index, {
+                    expectedPlanId: plan.metadata.planId,
+                    publicationPolicy,
+                }),
+                /different Project|different checkout|another checkout/i,
+            );
+            await rejects(checkoutWorkRecords.settleInPlace(root, "one", index), /no matching current receipt/i);
+            equal((await listWorkRecords(root))[0].markdown, record.markdown);
+            equal(index.commands().length, 0);
+        });
+    } finally {
+        await Promise.all([
+            fs.rm(root, { recursive: true, force: true }),
+            fs.rm(unrelated, { recursive: true, force: true }),
+        ]);
+    }
+});

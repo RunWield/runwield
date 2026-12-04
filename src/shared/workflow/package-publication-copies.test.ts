@@ -1,3 +1,4 @@
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects, throws } from "node:assert/strict";
@@ -300,7 +301,6 @@ for (const scenario of ["changed", "unchanged", "externally-edited"] as const) {
 test("retained Markdown preserves BOM and CRLF bytes in copies and Recorder source", async () => {
     const { publicationFixture } = await import("./testing/package-publication-fixture.ts");
     const { captureForegroundProcess } = await import("@runwield/resources/process");
-    const { preparePublishedWorkRecordSource } = await import("../../plan-store/index.ts");
     const { decodePackageMarkdown } = await import("@runwield/plans/format");
     const { assertDeliveryCopies } = await import("@runwield/plans/publication-copies");
     throws(() => decodePackageMarkdown(new Uint8Array([0xff])));
@@ -322,7 +322,7 @@ test("retained Markdown preserves BOM and CRLF bytes in copies and Recorder sour
             deepEqual(blob.stdout, new TextEncoder().encode(text));
         }
         await f.scope(async () =>
-            equal((await preparePublishedWorkRecordSource(f.root, "one"))?.body, documents["context.md"]),
+            equal((await checkoutWorkRecords.preparePublishedSource(f.root, "one"))?.body, documents["context.md"]),
         );
     } finally {
         await f.cleanup();

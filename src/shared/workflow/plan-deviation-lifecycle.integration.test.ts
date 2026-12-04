@@ -21,7 +21,8 @@ import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { runValidationPhase } from "./validation.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
-import { findWorkRecordById, generateWorkRecordForSource, previewWorkRecordBackfill } from "../work-records/index.ts";
+import { findWorkRecordById } from "@runwield/plans/work-record-store";
+import { generateWorkRecordForSource, previewWorkRecordBackfill } from "../work-records/index.ts";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import type { IsolatedAgentSessionOptions } from "./validation-session-adapter.ts";
 

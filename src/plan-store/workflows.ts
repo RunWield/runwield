@@ -229,7 +229,7 @@ async function reservePackageExecution(
 /** Hold the admitted execution owner through preparation and recover its journal on failure. */
 export async function withPlanExecutionAdmission<T>(cwd: string, planName: string, run: () => Promise<T>): Promise<T> {
     if (!currentPackageSelection()) return await run();
-    const { prepareWorktreeRegistry } = await import("./worktree-identities.ts");
+    const { prepareWorktreeRegistry } = await import("@runwield/plans/checkout-worktree-registry");
     await prepareWorktreeRegistry(cwd);
     return await withPackageExecutionJournal(() =>
         packageWorkflowLocks([planName], async () => {

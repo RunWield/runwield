@@ -1,9 +1,9 @@
-import { workRecordCollections } from "@runwield/plans/project-store-collections";
-import { workRecordIndex } from "@runwield/plans/work-record-index";
-import { currentWorkRecordOwner, withWorkRecordMutation } from "@runwield/plans/work-record-files";
+import { workRecordCollections } from "./project-store-collections.ts";
+import { workRecordIndex } from "./work-record-index.ts";
+import { currentWorkRecordOwner, withWorkRecordMutation } from "./work-record-files.ts";
 import { platform } from "node:process";
 import { clearInterval, setInterval } from "node:timers";
-import { type NativeFileLock, openNativeFileLock } from "../native-file-lock.ts";
+import { type NativeFileLock, openNativeFileLock } from "@runwield/resources/fs";
 import { mkdir as fsMkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
@@ -12,10 +12,10 @@ import {
     removeLockFileIfSnapshotMatches,
 } from "@runwield/resources/locks";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { workRecords, type WorkRecordResource } from "@runwield/plans/work-records";
-import { listWorkRecords, replaceWorkRecord } from "./store.ts";
-import { supersedeWorkRecord } from "./lifecycle.ts";
-import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
+import { workRecords, type WorkRecordResource } from "./work-records.ts";
+import { listWorkRecords, replaceWorkRecord, withLocalWorkRecordMutation } from "./work-record-store.ts";
+import { supersedeWorkRecord } from "./work-records.ts";
+import type { WorkRecordMnemotecaPort } from "./work-record-mnemoteca.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const LOCK_WAIT_TIMEOUT_MS = 5 * 60_000;
@@ -317,29 +317,33 @@ async function projectFreshCanonicalRecords(
     const failures: string[] = [];
     try {
         release = await acquireSupersessionLock(cwd);
-        const byId = uniqueRecordMap(await listWorkRecords(cwd, { createDir: false }));
-        const records = changedRecordIds.map((recordId) => {
-            const record = byId.get(recordId.toLowerCase());
-            if (!record) throw new Error(`Changed Work Record was not found during index projection: ${recordId}.`);
-            return record;
-        });
-        for (const record of records) {
-            try {
-                await workRecordIndex.sync(cwd, record, { mnemotecaPort });
-            } catch (error) {
-                failures.push(`${record.attrs.recordId}: ${error instanceof Error ? error.message : String(error)}`);
+        return await withLocalWorkRecordMutation(cwd, async () => {
+            const byId = uniqueRecordMap(await listWorkRecords(cwd, { createDir: false }));
+            const records = changedRecordIds.map((recordId) => {
+                const record = byId.get(recordId.toLowerCase());
+                if (!record) throw new Error(`Changed Work Record was not found during index projection: ${recordId}.`);
+                return record;
+            });
+            for (const record of records) {
+                try {
+                    await workRecordIndex.sync(cwd, record, { mnemotecaPort });
+                } catch (error) {
+                    failures.push(
+                        `${record.attrs.recordId}: ${error instanceof Error ? error.message : String(error)}`,
+                    );
+                }
             }
-        }
-        return {
-            records,
-            ...(failures.length
-                ? {
-                      warning: `Canonical Work Records were updated, but index sync failed: ${failures.join(
-                          "; ",
-                      )} ${INDEX_GUIDANCE}`,
-                  }
-                : {}),
-        };
+            return {
+                records,
+                ...(failures.length
+                    ? {
+                          warning: `Canonical Work Records were updated, but index sync failed: ${failures.join(
+                              "; ",
+                          )} ${INDEX_GUIDANCE}`,
+                      }
+                    : {}),
+            };
+        });
     } catch (error) {
         return {
             warning: `Canonical Work Records were updated, but index sync failed: ${
@@ -410,7 +414,7 @@ async function applyWorkRecordSupersessionLocked(cwd: string, options: WorkRecor
     const release = await acquireSupersessionLock(cwd);
     let records: WorkRecordResource[];
     try {
-        records = await applyLocked(cwd, options, false);
+        records = await withLocalWorkRecordMutation(cwd, () => applyLocked(cwd, options, false));
     } finally {
         await release();
     }
@@ -444,7 +448,7 @@ async function confirmWorkRecordSupersessionLocked(cwd: string, options: WorkRec
     const release = await acquireSupersessionLock(cwd);
     let records: WorkRecordResource[];
     try {
-        records = await applyLocked(cwd, options, true);
+        records = await withLocalWorkRecordMutation(cwd, () => applyLocked(cwd, options, true));
     } finally {
         await release();
     }
@@ -467,21 +471,23 @@ async function rejectWorkRecordSupersessionLocked(cwd: string, options: WorkReco
     const release = await acquireSupersessionLock(cwd);
     let successor: WorkRecordResource;
     try {
-        const { successorId, predecessorIds } = requestedIds(options);
-        const records = await listWorkRecords(cwd, { createDir: false });
-        const current = uniqueRecordMap(records).get(successorId.toLowerCase());
-        if (!current) throw new Error(`Successor Work Record was not found: ${successorId}.`);
-        const pending = new Set(
-            (current.attrs.supersessionProposal?.candidates || []).map((item) => item.recordId.toLowerCase()),
-        );
-        const absent = predecessorIds.filter((id) => !pending.has(id.toLowerCase()));
-        if (absent.length) throw new Error(`Supersession proposal is not pending for: ${absent.join(", ")}.`);
-        const replacement = prepareReplacement(
-            current,
-            removeProposalCandidates(current, new Set(predecessorIds.map((id) => id.toLowerCase()))),
-        );
-        await writePrepared(cwd, [replacement]);
-        successor = replacement.parsed;
+        successor = await withLocalWorkRecordMutation(cwd, async () => {
+            const { successorId, predecessorIds } = requestedIds(options);
+            const records = await listWorkRecords(cwd, { createDir: false });
+            const current = uniqueRecordMap(records).get(successorId.toLowerCase());
+            if (!current) throw new Error(`Successor Work Record was not found: ${successorId}.`);
+            const pending = new Set(
+                (current.attrs.supersessionProposal?.candidates || []).map((item) => item.recordId.toLowerCase()),
+            );
+            const absent = predecessorIds.filter((id) => !pending.has(id.toLowerCase()));
+            if (absent.length) throw new Error(`Supersession proposal is not pending for: ${absent.join(", ")}.`);
+            const replacement = prepareReplacement(
+                current,
+                removeProposalCandidates(current, new Set(predecessorIds.map((id) => id.toLowerCase()))),
+            );
+            await writePrepared(cwd, [replacement]);
+            return replacement.parsed;
+        });
     } finally {
         await release();
     }

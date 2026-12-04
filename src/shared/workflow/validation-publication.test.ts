@@ -1,3 +1,4 @@
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -13,7 +14,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
-import { listWorkRecords } from "../work-records/index.ts";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
 import { autoGenerateWorkRecordForCompletedPlan } from "../work-records/auto-generation.ts";
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
@@ -247,7 +248,14 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                         currentStatus: "reviewed",
                                         details: {
                                             executionMode: "non_git_in_place",
-                                            deliveryEvidence: { version: 1, mode: "non_git_in_place" },
+                                            deliveryEvidence: {
+                                                version: 1,
+                                                mode: "non_git_in_place",
+                                                workRecordSource: await checkoutWorkRecords.bindRetainedInPlaceSource(
+                                                    sourceRoot,
+                                                    planName,
+                                                ),
+                                            },
                                         },
                                     });
                                 }

@@ -174,7 +174,7 @@ test("managed Plan authoring and retry helpers are available only to named adapt
 
 test("project Work Record and publication operations are restricted to their named adapters", async () => {
     const store = "src/plan-store/project-plans.ts";
-    const recording = "src/plan-store/recording.ts";
+    const recording = "packages/plans/work-record-store.ts";
     const publishedSource = "packages/plans/published-sources.ts";
     const reads = "src/cmd/wr/index.ts";
     const search = "packages/plans/work-records/search.ts";
@@ -194,7 +194,7 @@ test("project Work Record and publication operations are restricted to their nam
         equal(inspectPlanStoreImports(adapter, named).length, 0, named);
         equal(
             inspectPlanStoreImports(adapter, named.replace(entry, relative)).length,
-            adapter === publishedSource || adapter === search ? 0 : 1,
+            adapter.startsWith("packages/plans/") ? 0 : 1,
             named,
         );
         equal(inspectPlanStoreImports(adapter, `await import("${entry}");`).length, 1, named);
@@ -430,6 +430,25 @@ test("Plan authoring adapters import only their named operations", async () => {
     ]);
 });
 
+test("checkout Work Record delivery exposes only its grouped entry point", () => {
+    const path = "packages/workflow/host-turn.ts";
+    const entry = "@runwield/plans/checkout-work-records";
+    equal(inspectPlanStoreImports(path, `import { checkoutWorkRecords } from "${entry}";`).length, 0);
+    equal(inspectPlanStoreImports(path, `import * as records from "${entry}";`).length, 1);
+    equal(
+        inspectPlanStoreImports(path, 'import { checkoutWorkRecords } from "../plans/checkout-work-records.ts";')
+            .length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports(
+            path,
+            'import { preparePublishedWorkRecordSource } from "../plans/published-recording-source.ts";',
+        ).length,
+        1,
+    );
+});
+
 test("local Plan owner operations are limited to their named adapters", () => {
     const entry = "@runwield/plans/local-plan-owner";
     const inspection = `import { inspectLocalHomeStore as inspect } from "${entry}";`;
@@ -440,7 +459,7 @@ test("local Plan owner operations are limited to their named adapters", () => {
         equal(inspectPlanStoreImports(file, inspection).length, 0, file);
     equal(inspectPlanStoreImports(store, mutation).length, 0);
     equal(inspectPlanStoreImports("src/plan-store/archiving.ts", mutation).length, 0);
-    equal(inspectPlanStoreImports("src/shared/work-records/store.ts", mutation).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/work-record-store.ts", mutation).length, 0);
     equal(inspectPlanStoreImports(reads, mutation).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/access.ts", mutation).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/index.ts", mutation.replace("import", "export")).length, 1);

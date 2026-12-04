@@ -13,7 +13,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { prepareIndexRuntime } from "./delivery-test-fixture.ts";
 import { CLI_PATH, EVIDENCE, readRecordBytes } from "./attached-test-fixture.ts";
-import { listWorkRecords } from "../work-records/store.js";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { conversation, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
 

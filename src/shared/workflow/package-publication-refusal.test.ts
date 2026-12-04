@@ -7,7 +7,7 @@ import { publicationFixture } from "./testing/package-publication-fixture.ts";
 import { read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { preparePublishedWorkRecordSource } from "../../plan-store/index.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { addEntry, findById, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 
@@ -355,7 +355,7 @@ test("stale receipt cannot complete or promote an active attempt; fresh proof se
                 }),
                 /historical/,
             );
-            await rejects(preparePublishedWorkRecordSource(f.root, "one"), /no matching delivery receipt/);
+            await rejects(checkoutWorkRecords.preparePublishedSource(f.root, "one"), /no matching delivery receipt/);
         });
         const delivered = await f.drive();
         equal(delivered.code, 0, delivered.text);

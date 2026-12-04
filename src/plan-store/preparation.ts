@@ -15,7 +15,7 @@ import { LegacyPackageContinuation, releaseSettledPackageAttempt } from "./workf
 import { isProjectPlan, parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./index.ts";
 
-import { prepareWorktreeRegistry } from "./worktree-identities.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import {
     executionWorktreePathExists,
     readLegacyActiveCheckoutWorktree,

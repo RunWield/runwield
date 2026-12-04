@@ -2,7 +2,7 @@ import { retainedPublicationCopiesForCheckout } from "@runwield/plans/publicatio
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
 import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
-import { restoreWorkRecordDocument } from "./work-records/store.ts";
+import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import {
     chmod as fsChmod,
     lstat as fsLstat,

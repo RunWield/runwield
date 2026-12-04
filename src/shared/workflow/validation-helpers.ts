@@ -35,12 +35,15 @@ import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/s
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 
-import { autoGenerateWorkRecordForCompletedPlan } from "../work-records/auto-generation.ts";
+import {
+    autoGenerateWorkRecordForCompletedPlan,
+    formatWorkRecordAutoGenerationResult,
+} from "../work-records/auto-generation.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import {
     confirmWorkRecordSupersessionProposal,
     rejectWorkRecordSupersessionProposal,
-} from "../work-records/supersession.ts";
+} from "@runwield/plans/work-record-supersession";
 import type { WorkRecordSupersessionCandidate } from "@runwield/plans/work-records";
 
 export type WorkRecordSupersessionDecision = "confirm" | "reject" | "later";
@@ -290,17 +293,23 @@ export async function runFeaturePostVerificationHandoffs({
             status: "failed" as const,
             planName,
             reason: undefined,
-            message: buildValidationUserMessage({ kind: "work_record_result", status: "failed" }),
+            message: formatWorkRecordAutoGenerationResult({
+                status: "failed",
+                planName,
+                message: "",
+            }),
         };
     });
     const [, workRecordResult] = await Promise.all([manualQaPromise, workRecordPromise]);
     emitRunWieldSystemStatus(
         hostedSession,
-        buildValidationUserMessage({
-            kind: "work_record_result",
-            status: workRecordResult.status,
-            reason: workRecordResult.reason,
-        }),
+        workRecordResult.status === "failed"
+            ? workRecordResult.message
+            : buildValidationUserMessage({
+                  kind: "work_record_result",
+                  status: workRecordResult.status,
+                  reason: workRecordResult.reason,
+              }),
         workRecordResult.status === "failed"
             ? "warning"
             : workRecordResult.status === "generated" || workRecordResult.status === "linked"

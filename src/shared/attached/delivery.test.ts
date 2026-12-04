@@ -6,7 +6,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { prepareIndexRuntime, toDelivery } from "./delivery-test-fixture.ts";
-import { listWorkRecords } from "../work-records/store.js";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { git } from "../git-test-fixture.ts";
 
 test("Attached FEATURE records Claude sections and proves publication before delivered closure", async () => {

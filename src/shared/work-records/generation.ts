@@ -1,11 +1,10 @@
+import { recordingAttemptKey, recordingCheckpoint } from "@runwield/plans/work-records";
 import { normalizeRecorderOutput } from "@runwield/plans/work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { attachEpicChildren, buildActiveWorkRecordSource } from "@runwield/plans/work-records";
 import type { WorkRecordSource } from "@runwield/plans/work-records";
 import { workRecordFiles, currentWorkRecordOwner } from "@runwield/plans/work-record-files";
-import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
-import { createHash } from "node:crypto";
 import { recordPlanWorkRecord, ensureArchivedPlanIdentity } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 /**
@@ -47,8 +46,11 @@ import {
     listWorkRecords,
     readWorkRecordCreation,
     resumePreparedWorkRecordCreation,
-} from "./store.ts";
-import { applyWorkRecordSupersession, WorkRecordSupersessionRollbackError } from "./supersession.ts";
+} from "@runwield/plans/work-record-store";
+import {
+    applyWorkRecordSupersession,
+    WorkRecordSupersessionRollbackError,
+} from "@runwield/plans/work-record-supersession";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -160,25 +162,10 @@ export function recordsBySourcePlanId(records: WorkRecordResource[]): WorkRecord
     return map;
 }
 
-export function recordingCheckpoint(source: WorkRecordSource): ValidationCheckpoint | undefined {
-    return (
-        (source.deliveryCheckpoint === undefined ? source.attrs.validationCheckpoint : source.deliveryCheckpoint) ??
-        undefined
-    );
-}
-
 function retainedRecordingId(source: WorkRecordSource): string | undefined {
-    return source.preparation?.recordId ?? recordingCheckpoint(source)?.hostRecorder?.recordId;
-}
-
-function recordingAttemptKey(source: WorkRecordSource): string {
-    const checkpoint = recordingCheckpoint(source);
-    const delivery = source.recordingAttemptId ?? source.attrs.publicationReceipt?.publishedCommit;
-    const completion = source.attrs.verifiedAt ?? source.attrs.userVerifiedAt;
-    const operation = delivery ?? (checkpoint ? [checkpoint.attemptId, checkpoint.generation] : completion);
-    return createHash("sha256")
-        .update(JSON.stringify([source.planId, operation]))
-        .digest("hex");
+    return (
+        source.preparation?.recordId ?? source.reservedRecordId ?? recordingCheckpoint(source)?.hostRecorder?.recordId
+    );
 }
 
 function findLinkableExistingRecord(
@@ -576,6 +563,7 @@ export async function generateWorkRecordForSource(
 ): Promise<WorkRecordGenerationOutcome> {
     const now = options.now ? options.now() : new Date();
     let source = inputSource;
+    let reservedRecordId: string | undefined;
     try {
         source = await ensureSourcePlanId(cwd, source);
         source = evaluateWorkRecordSource(source);
@@ -626,8 +614,9 @@ export async function generateWorkRecordForSource(
 
         const creation = source.preparation
             ? await resumePreparedWorkRecordCreation(cwd, source.preparation.attemptId)
-            : await beginWorkRecordCreation(cwd, attemptKey, recordingCheckpoint(source)?.hostRecorder);
+            : await beginWorkRecordCreation(cwd, attemptKey, retainedId);
         const { recordId } = creation;
+        reservedRecordId = recordId;
         declaredIds = await validateDeclaredSupersession(cwd, recordId, declaredIds);
         const sections = await generateRecorderSections(cwd, source, options, recordId, declaredIds);
         const declaredIdentities = new Set(declaredIds.map((id) => id.toLowerCase()));
@@ -700,7 +689,7 @@ export async function generateWorkRecordForSource(
     } catch (error) {
         if (error instanceof ValidationHostWait || error instanceof ValidationHostRejected) throw error;
         await recordGenerationFailure(cwd, source, now, error);
-        return { source, status: "failed", error: conciseError(error) };
+        return { source, status: "failed", recordId: reservedRecordId, error: conciseError(error) };
     }
 }
 

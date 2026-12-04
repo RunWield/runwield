@@ -5867,9 +5867,9 @@ test("managed pruning changes laptop records and bound execution copies while ma
             const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
             const cwd = projects.home.storeLocation(owner);
 
-            const { restoreWorkRecordDocument, listWorkRecords } = await import("../shared/work-records/store.ts");
+            const { restoreWorkRecordDocument, listWorkRecords } = await import("@runwield/plans/work-record-store");
             const { recordAttrs, recordBody } = await import("../shared/work-records/test-fixtures/package-records.ts");
-            const { retainWorkRecordLocation, workRecordDigest } = await import("../shared/work-records/import.ts");
+            const { retainWorkRecordLocation, workRecordDigest } = await import("@runwield/plans/work-record-store");
             const copy = join(f.root, "delivered-record.md");
             await projects.home.withOwner(owner, () =>
                 readLocalHomeStore(
@@ -5949,7 +5949,7 @@ test("a retained publication pins its declared predecessor before the Recorder w
             await import("@runwield/plans/package-storage");
         const { localConfirmRetention, localRetentionPreview } = await import("./retention.ts");
         const { recordAttrs, recordBody } = await import("../shared/work-records/test-fixtures/package-records.ts");
-        const { restoreWorkRecordDocument } = await import("../shared/work-records/store.ts");
+        const { restoreWorkRecordDocument } = await import("@runwield/plans/work-record-store");
         const predecessor = await withWorkRecordOwner(f.root, f.identity, () =>
             restoreWorkRecordDocument(f.root, recordAttrs({ provenance: { sourcePlans: ["other-plan"] } }), recordBody),
         );
@@ -5996,8 +5996,8 @@ test(
         try {
             const fs = await import("node:fs/promises");
             const { checkedProjectRuntimeLayout } = await import("@runwield/project-runtime/layout");
-            const { restoreWorkRecordDocument } = await import("../shared/work-records/store.ts");
-            const { retainWorkRecordLocation } = await import("../shared/work-records/import.ts");
+            const { restoreWorkRecordDocument } = await import("@runwield/plans/work-record-store");
+            const { retainWorkRecordLocation } = await import("@runwield/plans/work-record-store");
             const { recordAttrs, recordBody } = await import("../shared/work-records/test-fixtures/package-records.ts");
             const { createWorkRecordMnemotecaFixture } =
                 await import("../shared/work-records/test-fixtures/mnemoteca-port.ts");
