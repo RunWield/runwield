@@ -1,6 +1,14 @@
 /** Current evidence contradicts the saved Plan, repository, attempt, or personal owner. */
 export class PlanAccessMismatchError extends Error {}
 
+/** The retained owner cannot be checked while the original checkout is unavailable. */
+export class RetainedCheckoutSourceUnavailableError extends Error {
+    constructor(cause?: Error) {
+        super("Retained checkout source is unavailable.", { cause });
+        this.name = "RetainedCheckoutSourceUnavailableError";
+    }
+}
+
 export class PlanLockTimeoutError extends Error {
     constructor(lockPath: string) {
         super(`Timed out waiting for the Plan lock at ${lockPath}.`);
