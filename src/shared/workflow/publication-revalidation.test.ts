@@ -1,4 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
@@ -6,11 +7,13 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { getCwd } from "../../constants.ts";
 import { test } from "node:test";
 import {
+    chmod as fsChmod,
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
     rename as fsRename,
     rm as fsRm,
+    stat as fsStat,
     symlink as fsSymlink,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
@@ -22,7 +25,12 @@ import { basename, dirname, join } from "node:path";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
-import { findById, retirePublicationForRevalidation, updatePublication } from "@runwield/project-runtime/test-fixtures";
+import {
+    checkpointExecutionWorktree,
+    findById,
+    retirePublicationForRevalidation,
+    updatePublication,
+} from "@runwield/project-runtime/test-fixtures";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { candidateIdentity } from "@runwield/workflow/decisions";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
@@ -38,15 +46,21 @@ const repository = defineGitFixture(async (root) => {
             planId: "rewrite-plan",
             classification: "PLANNED_CHANGE",
             status: "reviewed",
+            targetBranch: "main",
             humanReviewMode: "always",
             humanReviewDecision: "approved",
         });
+        const path = join(root, "docs/plans/rewrite.md");
+        await fsWriteFile(
+            path,
+            (await fsReadFile(path, "utf8")).replace("\n---\n", "\nexternalTicket: 9007199254740992\n---\n"),
+        );
         await git(root, ["add", "."]);
         await git(root, ["commit", "-m", "Plan"]);
     });
 });
 
-async function fixture(epicChild = false) {
+async function fixture(epicChild = false, recordingWait = false, extension?: string) {
     const projectRoot = await repository.checkout();
     return await withRetainedPlanFixture(projectRoot, async () => {
         if (epicChild) {
@@ -72,6 +86,11 @@ async function fixture(epicChild = false) {
             planName: "rewrite",
             planId: "rewrite-plan",
         });
+        if (extension) {
+            const path = join(entry.path, "docs/plans/rewrite.md");
+            const markdown = await fsReadFile(path, "utf8");
+            await fsWriteFile(path, markdown.replace("\n---\n", `\nextensionValue: ${extension}\n---\n`));
+        }
         await fsWriteFile(join(entry.path, "feature.txt"), "validated implementation\n");
         await git(entry.path, ["add", "."]);
         await git(entry.path, ["commit", "-m", "Implement"]);
@@ -89,10 +108,8 @@ async function fixture(epicChild = false) {
             {},
             { expectedRevision: plan.revision },
         );
-        await git(entry.path, ["add", "."]);
-        await git(entry.path, ["commit", "-m", "Artifacts"]);
-        const artifactCommit = await git(entry.path, ["rev-parse", "HEAD"]);
-        const started = await openPublication(projectRoot).attempt(entry.id).start({
+        const publication = openPublication(projectRoot);
+        const started = await publication.attempt(entry.id).start({
             planName: entry.planName,
             targetBranch: "main",
             executionBranch: entry.branch,
@@ -100,12 +117,20 @@ async function fixture(epicChild = false) {
             validatedCommit,
             targetHeadAtSeal: entry.baseCommit,
         });
-        const attempt = await openPublication(projectRoot)
-            .resume(started)
-            .advance("artifacts_committed", {
-                artifactCommit,
-                planPaths: ["docs/plans/rewrite.md"],
-            });
+        const planPaths = ["docs/plans/rewrite.md"];
+        const { executionCommit } = await checkpointExecutionWorktree({
+            worktreePath: entry.path,
+            branch: entry.branch,
+            planName: entry.planName,
+            publicationAttemptId: started.attemptId,
+            publicationPlanPaths: planPaths,
+        });
+        const attempt = recordingWait
+            ? started
+            : await publication.resume(started).advance("artifacts_committed", {
+                  artifactCommit: executionCommit,
+                  planPaths,
+              });
         await fsMkdir(attempt.publicationRoot, { recursive: true });
         await fsWriteFile(join(attempt.publicationRoot, "repair.txt"), "preserve unfinished repair\n");
         return {
@@ -198,6 +223,224 @@ test(
                     (await checkoutPlanDocuments.open(alias).load(f.entry.planName))?.attrs.status,
                     "implemented",
                 );
+            } finally {
+                await f.cleanup();
+            }
+        });
+    },
+);
+
+for (const change of ["recorded lifecycle", "extension", "large numeric extension", "body", "staged body"]) {
+    test(`Recorder wait checks exact retained Plan content: ${change}`, async () => {
+        const precision = "[2026-12-04T12:00:00.123456Z, 1.00000000000000001]";
+        const f = await fixture(false, true, change === "recorded lifecycle" ? precision : undefined);
+        return await withRetainedPlanFixture(f.projectRoot, async () => {
+            try {
+                const path = join(f.entry.path, "docs/plans/rewrite.md");
+                const before = await fsReadFile(path, "utf8");
+                if (change === "extension")
+                    await fsWriteFile(
+                        path,
+                        before.replace("\n---\n", "\ncompatibilityExtension: {enabled: true}\n---\n"),
+                    );
+                if (change === "large numeric extension")
+                    await fsWriteFile(path, before.replace("9007199254740992", "9007199254740993"));
+                if (change === "body" || change === "staged body")
+                    await fsWriteFile(path, before + "\nA new requirement.\n");
+                if (change === "staged body") {
+                    await git(f.entry.path, ["add", "docs/plans/rewrite.md"]);
+                    await fsWriteFile(path, before);
+                }
+                const index = await git(f.entry.path, ["write-tree"]);
+                const head = await git(f.entry.path, ["rev-parse", "HEAD"]);
+                const archived = await openPublication(f.projectRoot).revalidate(f.entry.planName);
+                if (change === "recorded lifecycle") {
+                    assertEquals(archived, null);
+                    assertStringIncludes(await fsReadFile(path, "utf8"), `extensionValue: ${precision}\n`);
+                    const sealed = await git(f.entry.path, [
+                        "show",
+                        `${f.attempt.validatedCommit}:docs/plans/rewrite.md`,
+                    ]);
+                    assertStringIncludes(sealed, `extensionValue: ${precision}\n`);
+                    assert(sealed !== before.trimEnd());
+                } else {
+                    assert(archived);
+                    assertStringIncludes(
+                        change === "staged body"
+                            ? await git(f.entry.path, ["show", ":docs/plans/rewrite.md"])
+                            : await fsReadFile(path, "utf8"),
+                        change === "extension"
+                            ? "compatibilityExtension: {enabled: true}"
+                            : change === "large numeric extension"
+                              ? "externalTicket: 9007199254740993"
+                              : "A new requirement.",
+                    );
+                }
+                assertEquals(await git(f.entry.path, ["rev-parse", "HEAD"]), head);
+                assertEquals(await git(f.entry.path, ["write-tree"]), index);
+            } finally {
+                await f.cleanup();
+            }
+        });
+    });
+}
+
+for (const [name, original, changed] of [
+    ["collection tag", "!!set {reviewed: null}", "{reviewed: null}"],
+    ["boolean mapping key", "{true: 3}", '{"true": 3}'],
+    ["large numeric mapping key", "{9007199254740992: 3}", "{9007199254740993: 3}"],
+    ["fractional timestamp", "2026-12-04T12:00:00.123456Z", "2026-12-04T12:00:00.123457Z"],
+    ["high precision float", "1.00000000000000001", "1.00000000000000002"],
+]) {
+    test(`Recorder wait preserves a user edit to a retained Plan ${name}`, async () => {
+        const f = await fixture(false, true, original);
+        return await withRetainedPlanFixture(f.projectRoot, async () => {
+            try {
+                const relativePath = "docs/plans/rewrite.md";
+                const path = join(f.entry.path, relativePath);
+                const before = await fsReadFile(path, "utf8");
+                const sealed = await git(f.entry.path, ["show", `${f.attempt.validatedCommit}:${relativePath}`]);
+                assertStringIncludes(sealed, `extensionValue: ${original}`);
+                assertStringIncludes(before, `extensionValue: ${original}`);
+                await fsWriteFile(path, before.replace(original, changed));
+                const head = await git(f.entry.path, ["rev-parse", "HEAD"]);
+                const index = await git(f.entry.path, ["write-tree"]);
+                const target = await git(f.projectRoot, ["rev-parse", "main"]);
+                assert(await openPublication(f.projectRoot).revalidate(f.entry.planName));
+                assertStringIncludes(await fsReadFile(path, "utf8"), `extensionValue: ${changed}\n`);
+                assertEquals(await git(f.entry.path, ["rev-parse", "HEAD"]), head);
+                assertEquals(await git(f.entry.path, ["write-tree"]), index);
+                assertEquals(await git(f.projectRoot, ["rev-parse", "main"]), target);
+                assertEquals(await git(f.entry.path, ["show", `${f.attempt.validatedCommit}:${relativePath}`]), sealed);
+            } finally {
+                await f.cleanup();
+            }
+        });
+    });
+}
+
+for (const change of ["committed", "staged", "unstaged", "unstaged with core.filemode disabled"]) {
+    test(
+        `Recorder wait follows Git's executable-bit evidence for a ${change} change`,
+        { skip: process.platform === "win32" },
+        async () => {
+            const f = await fixture(false, true);
+            return await withRetainedPlanFixture(f.projectRoot, async () => {
+                try {
+                    const path = "docs/plans/rewrite.md";
+                    const file = join(f.entry.path, path);
+                    const evidence = {
+                        projectRoot: f.projectRoot,
+                        executionCwd: f.entry.path,
+                        executionBranch: f.entry.branch,
+                        sealedExecutionCommit: f.attempt.validatedCommit,
+                    };
+                    assert(await checkoutExecutionDocuments.matchesSealedRecordingEvidence(evidence, path));
+                    const ignored = change === "unstaged with core.filemode disabled";
+                    await git(f.entry.path, ["config", "core.filemode", change === "unstaged" ? "true" : "false"]);
+                    if (change === "committed" || change === "staged") {
+                        await git(f.entry.path, ["update-index", "--chmod=+x", path]);
+                        if (change === "committed") await git(f.entry.path, ["commit", "-m", "Make Plan executable"]);
+                    } else {
+                        await fsChmod(file, 0o755);
+                    }
+                    assertEquals(
+                        await checkoutExecutionDocuments.matchesSealedRecordingEvidence(evidence, path),
+                        ignored,
+                    );
+                    if (ignored) {
+                        assertEquals(await git(f.entry.path, ["status", "--porcelain", "--", path]), "");
+                    }
+                    const mode = (await fsStat(file)).mode;
+                    const head = await git(f.entry.path, ["rev-parse", "HEAD"]);
+                    const index = await git(f.entry.path, ["write-tree"]);
+                    const revalidation = await openPublication(f.projectRoot).revalidate(f.entry.planName);
+                    if (ignored) assertEquals(revalidation, null);
+                    else assert(revalidation);
+                    assertEquals((await fsStat(file)).mode, mode);
+                    assertEquals(await git(f.entry.path, ["rev-parse", "HEAD"]), head);
+                    assertEquals(await git(f.entry.path, ["write-tree"]), index);
+                } finally {
+                    await f.cleanup();
+                }
+            });
+        },
+    );
+}
+
+test(
+    "Recorder wait respects Git's ignored modes on unrelated files",
+    { skip: process.platform === "win32" },
+    async () => {
+        const f = await fixture(false, true);
+        return await withRetainedPlanFixture(f.projectRoot, async () => {
+            try {
+                const file = join(f.entry.path, "feature.txt");
+                await git(f.entry.path, ["config", "core.filemode", "false"]);
+                await fsChmod(file, 0o755);
+                assertEquals(await git(f.entry.path, ["status", "--porcelain", "--", "feature.txt"]), "");
+                assertEquals(await openPublication(f.projectRoot).revalidate(f.entry.planName), null);
+                assertEquals(await openPublication(f.projectRoot).revalidate(f.entry.planName), null);
+                assertEquals((await fsStat(file)).mode & 0o777, 0o755);
+            } finally {
+                await f.cleanup();
+            }
+        });
+    },
+);
+
+test(
+    "prepared artifacts restart validation when Git honors the sealed Plan mode change",
+    { skip: process.platform === "win32" },
+    async () => {
+        const f = await fixture();
+        return await withRetainedPlanFixture(f.projectRoot, async () => {
+            try {
+                const cwd = f.entry.path;
+                const path = "docs/plans/rewrite.md";
+                const file = join(cwd, path);
+                const feature = join(cwd, "feature.txt");
+                const sealed = f.attempt.artifactCommit;
+                assert(sealed);
+                assertEquals(f.attempt.phase, "artifacts_committed");
+                assertEquals(f.attempt.planPaths, [path]);
+                assertEquals(await git(cwd, ["rev-parse", "HEAD"]), sealed);
+                const index = await git(cwd, ["write-tree"]);
+                const target = await git(f.projectRoot, ["rev-parse", "main"]);
+                const publication = openPublication(f.projectRoot);
+                await git(cwd, ["config", "core.filemode", "false"]);
+                await fsChmod(feature, 0o755);
+                assertEquals(await git(cwd, ["status", "--porcelain"]), "");
+                assertEquals(await publication.revalidate(f.entry.planName), null);
+
+                await fsChmod(file, 0o755);
+                assertEquals(await git(cwd, ["status", "--porcelain"]), "");
+                assertEquals(await publication.revalidate(f.entry.planName), null);
+                assertEquals(await git(cwd, ["rev-parse", "HEAD"]), sealed);
+                assertEquals(await git(cwd, ["write-tree"]), index);
+                assertEquals((await fsStat(file)).mode & 0o777, 0o755);
+
+                await git(cwd, ["config", "core.filemode", "true"]);
+                // Only the Plan now differs, so an unrelated file cannot cause revalidation.
+                await fsChmod(feature, 0o644);
+                assertEquals(await git(cwd, ["status", "--porcelain", "--", path]), `M ${path}`);
+                const archive = await publication.revalidate(f.entry.planName);
+                assert(archive);
+                assertStringIncludes(await fsReadFile(join(archive, "publication.json"), "utf8"), sealed);
+                assertEquals(
+                    await fsReadFile(join(archive, "checkout/repair.txt"), "utf8"),
+                    "preserve unfinished repair\n",
+                );
+                assertEquals((await fsStat(file)).mode & 0o777, 0o755);
+                assertEquals((await fsStat(feature)).mode & 0o777, 0o644);
+                assertEquals(await fsReadFile(feature, "utf8"), "validated implementation\n");
+                assertEquals(await git(cwd, ["rev-parse", "HEAD"]), sealed);
+                assertEquals(await git(cwd, ["write-tree"]), index);
+                assertEquals(await git(f.projectRoot, ["rev-parse", "main"]), target);
+                const plan = await checkoutPlanDocuments.open(cwd).load(f.entry.planName);
+                assertEquals(plan?.attrs.status, "implemented");
+                assertEquals(plan?.attrs.validatedCommit, undefined);
+                assertEquals((await findById(f.projectRoot, f.entry.id))?.publication, undefined);
             } finally {
                 await f.cleanup();
             }

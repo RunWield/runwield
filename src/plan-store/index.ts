@@ -22,7 +22,6 @@ export {
 export type { PlanWriteOptions } from "../plan-store.ts";
 export { authorPackageChildren, saveChildFeaturePlans, type SavedChildFeaturePlan } from "./children.ts";
 
-export { recoverSealedPlanFormatting } from "./formatting-recovery.ts";
 export {
     loadEpicReviewContext,
     syncEpicChildPlanDeviations,
@@ -91,7 +90,6 @@ export {
 export { readPlanRecordingContinuation, readEpicIntegrationReview, hasPlanDeliveryEvidence } from "./continuation.ts";
 export { restoreNonGitPlanExecution, reconcilePlanExecutionBinding } from "./execution-recovery.ts";
 export { preparePlanInPlacePublication } from "./publication.ts";
-export { readRetainedExecutionPlan } from "./execution-recovery.ts";
 export { findCompletionSiblings, prepareCompletionSiblings } from "./family.ts";
 
 export {

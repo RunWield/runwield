@@ -14,6 +14,7 @@ const publicationCopiesSurface = "packages/plans/publication-copies.ts";
 const checkoutPublication = "packages/plans/checkout-publication.ts";
 const executionRecoveryEvidence = "packages/plans/execution-recovery-evidence.ts";
 const checkoutExecutionDocuments = "packages/plans/checkout-execution-documents.ts";
+const checkoutRetainedDocumentEvidence = "packages/plans/checkout-retained-document-evidence.ts";
 const checkoutImplementation = "packages/plans/checkout-implementation.ts";
 const publicationRecovery = "packages/plans/publication-recovery.ts";
 const publicationInput = "packages/plans/publication-input.ts";
@@ -189,6 +190,14 @@ const checkoutDocumentCatalog = "packages/plans/checkout-plan-documents.ts";
 const checkoutPlanUpdates = "packages/plans/checkout-plan-updates.ts";
 const checkoutMutations = "src/plan-store/checkout-mutations.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+    [checkoutRetainedDocumentEvidence]: {
+        [checkoutExecutionDocuments]: [
+            "matchesSealedRecordingEvidence",
+            "matchesSetupLifecycleEvidence",
+            "prepareSetupLifecycleEvidence",
+            "recoverSealedFormatting",
+        ],
+    },
     [checkoutWorkflowReference]: {
         "packages/workflow/checkout.ts": ["resolveCheckoutWorkflowReference", "CheckoutWorkflowReference"],
     },
@@ -221,20 +230,21 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/epic-context.ts": ["writePlanMarkdownWithRevisionLocked"],
         "src/plan-store/events.ts": ["updatePlanFrontMatter", "updateRetainedPlanFrontMatter"],
         "src/plan-store/execution-recovery.ts": ["updatePlanFrontMatter"],
-        "src/plan-store/formatting-recovery.ts": ["writePlanMarkdownWithRevision"],
         "src/plan-store/recovery.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
         "src/plan-store/resolution.ts": ["updatePlanFrontMatter"],
         "src/plan-store/sibling-scopes.ts": ["updatePlanFrontMatter"],
         "src/plan-store/transitions.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
         [checkoutPublication]: ["updatePlanFrontMatter"],
         "src/shared/testing/plan-state-fixture.ts": ["saveRestoredPlan", "updatePlanFrontMatter"],
-        [checkoutExecutionDocuments]: ["writePlanMarkdownWithRevision"],
     },
     [checkoutMarkdown]: {
+        [checkoutExecutionDocuments]: ["writeObservedCheckoutMarkdown"],
+        [checkoutRetainedDocumentEvidence]: ["writeObservedCheckoutMarkdown"],
         [checkoutPlanWrites]: [
             "writeExactCheckoutArtifact",
             "writeExactRetainedPlanMarkdown",
             "writeObservedCheckoutMarkdown",
+            "writeRetainedPlanMarkdown",
         ],
         [checkoutPlanRead]: ["readCheckoutMarkdown", "CheckoutReadIssue"],
         "packages/plans/checkout-rollback.ts": [

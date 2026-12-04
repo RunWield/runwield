@@ -12,9 +12,8 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
-import { readRetainedExecutionPlan, recoverSealedPlanFormatting } from "../../src/plan-store/index.ts";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { gitStatusPaths } from "@runwield/project-runtime/git-runtime-safety";
@@ -106,17 +105,26 @@ async function retirePublicationCopies(projectRoot: string, attempt: Publication
     }
 }
 
-async function sourceNeedsRevalidation(attempt: PublicationAttempt, head: string): Promise<boolean> {
+async function sourceNeedsRevalidation(
+    projectRoot: string,
+    attempt: PublicationAttempt,
+    head: string,
+): Promise<boolean> {
     const sealed = attempt.artifactCommit || attempt.validatedCommit;
     const available = await git(attempt.executionCwd, ["cat-file", "-e", `${sealed}^{commit}`]);
     if (!available.success) return true;
     const ancestry = await git(attempt.executionCwd, ["merge-base", "--is-ancestor", sealed, head]);
     if (ancestry.code === 1) return true;
     if (!ancestry.success) throw new Error("Could not inspect publication source history.");
+    const evidence = {
+        projectRoot,
+        executionCwd: attempt.executionCwd,
+        executionBranch: attempt.executionBranch,
+        sealedExecutionCommit: sealed,
+    };
     if (!attempt.packageInput && attempt.phase !== "candidate_sealed") {
-        await recoverSealedPlanFormatting({
-            executionCwd: attempt.executionCwd,
-            sealedExecutionCommit: sealed,
+        await checkoutExecutionDocuments.recoverSealedFormatting({
+            ...evidence,
             allowedPlanPaths: attempt.planPaths || [],
         });
     }
@@ -142,29 +150,8 @@ async function sourceNeedsRevalidation(attempt: PublicationAttempt, head: string
     for (const path of new Set(paths)) {
         if (isRunWieldOwnedRuntimePath(path)) continue;
         if (path === recordPath && /^docs\/work-records\/[^/]+\.md$/.test(path)) continue;
-        if (!planPaths.has(path)) return true;
-        const before = await git(attempt.executionCwd, ["show", `${sealed}:${path}`]);
-        if (!before.success) return true;
-        const current = await readRetainedExecutionPlan(attempt.executionCwd, path).catch(() => "");
-        const original = parsePlanFrontMatter(before.text);
-        const changed = parsePlanFrontMatter(current);
-        const {
-            status: _oldStatus,
-            workRecord: _oldRecord,
-            validatedCommit: _oldCommit,
-            userVerifiedAt: _oldVerified,
-            ...oldAttrs
-        } = original.attrs;
-        const {
-            status: _newStatus,
-            workRecord: _newRecord,
-            validatedCommit: _newCommit,
-            userVerifiedAt: _newVerified,
-            ...newAttrs
-        } = changed.attrs;
-        if (original.body.trim() !== changed.body.trim() || JSON.stringify(oldAttrs) !== JSON.stringify(newAttrs)) {
+        if (!planPaths.has(path) || !(await checkoutExecutionDocuments.matchesSealedRecordingEvidence(evidence, path)))
             return true;
-        }
     }
     return false;
 }
@@ -223,7 +210,7 @@ export async function preparePublicationRevalidation(projectRoot: string, planNa
                     attempt = await reconcileStoredPublication(projectRoot, attempt);
                     if (!["candidate_sealed", "artifacts_committed"].includes(attempt.phase)) return null;
                 }
-                if (!(await sourceNeedsRevalidation(attempt, head.text))) return null;
+                if (!(await sourceNeedsRevalidation(projectRoot, attempt, head.text))) return null;
                 const current = attempt;
                 attempt = {
                     ...current,

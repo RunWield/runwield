@@ -41,9 +41,36 @@ Workspace's body editor imports `PlanBodyResource` from the same Plans entry poi
 
 ### Execution documents and implementation reports
 
-`checkoutExecutionDocuments` inspects, materializes, prepares, and restores a Plan in its selected execution checkout. A missing execution document can be restored from the pinned Git baseline. The owner checks the baseline document's Plan ID before restoring it and preserves existing files. A legacy ready Plan without an ID requires proof from the original attempt's registry. A missing-file restore can use matching body bytes to accept a completion report issued against a different document revision only while the full document still matches the bytes the restore wrote. A concurrent creation or edit remains untouched.
+`checkoutExecutionDocuments` inspects, materializes, prepares, and restores a Plan in its selected execution checkout. A missing execution document can be restored from the pinned Git baseline. The owner checks the baseline document's Plan ID before restoring it and preserves existing files. A legacy ready Plan without an ID requires proof from the original attempt's registry. A missing-file restore can use matching body bytes to accept a completion report issued against a different document revision only while the full document still matches the bytes the restore wrote. A concurrent creation or edit remains untouched. Checked reads preserve a UTF-8 BOM and refuse malformed encoding, including when verifying a concurrent writer’s file. Creation stages complete Plan bytes in the selected checkout’s home runtime when it is on the destination volume. A separate volume or unadmitted checkout uses Git’s reserved `.git` directory inside a private operation directory. Staging leaves adopted checkout runtime paths absent. A process interruption leaves candidate capture free of the abandoned staging files, and retry still preserves a concurrent destination.
 
 `checkoutImplementation.withAttempt` reopens the saved Plan and its original execution, holds the Plan and attempt locks in order, verifies its retained input, and supplies the checked document and registry evidence to Workflow. A revision change blocks the report unless its body still matches the accepted input and the original implementation was already settled or its missing file still matches the exact restored revision. Workflow decides whether to accept or replay the report. The application still dispatches lifecycle and transition events and records their observations. [Execution documents](../../../packages/plans/checkout-execution-documents.ts) · [Implementation scope](../../../packages/plans/checkout-implementation.ts)
+
+### Retained setup and publication evidence
+
+The same `checkoutExecutionDocuments` group checks historical Git checkout evidence. Setup receipts use the recorded
+repository-relative `docs/plans/<name>.md` path, including nested child Plans. Recorder recovery uses the exact path in
+the sealed tree and the attached checkout. Canonical package `context.md` files and logical artifact references use their
+existing package operations. Package-backed publication continues to use its immutable publication inputs. The
+authenticated execution host performs checkout comparisons on the host where the checkout lives.
+
+| Method                                               | Evidence and effect                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `prepareSetupLifecycleEvidence(root, path, updates)` | Reads the exact native checkout document and computes the expected lifecycle Markdown for the existing setup receipt.                                                                                                                                                                |
+| `matchesSetupLifecycleEvidence(evidence)`            | Checks the saved tree's executable bit against changed index entries and working changes that Git honors. When the host lifecycle Markdown is expected, it also compares prose and YAML values. Older receipts spelling a cleared lifecycle field as null can match an absent field. |
+| `matchesSealedRecordingEvidence(checkout, path)`     | Compares the exact sealed Git blob and executable bit with the retained document. Only the Recorder's lifecycle and backlink fields may differ. Workflow uses the result to decide whether to revalidate.                                                                            |
+| `recoverSealedFormatting(checkout)`                  | Uses the recorded paths in the attached execution checkout and the original seal. Under the Plan lock, it restores canonical sealed bytes only over unstaged formatting drift with identical prose and YAML values.                                                                  |
+
+Plans uses the Project's physical Git checkout and exact retained path for these checks. Symlinks, escaping paths,
+non-files, unreadable bytes, and missing seals fail closed. Formatting recovery checks that the Plan and index are
+unchanged since sealing and rechecks the document revision and file identity before replacing it. Retained YAML
+comparisons preserve numeric and timestamp precision. Changed YAML with explicit tags, aliases, anchors, merge keys,
+document directives, or non-string mapping keys requires revalidation because conversion can discard meaning. Workflow
+retains publication sequencing, candidate checks and revalidation. [Execution documents](../../../packages/plans/checkout-execution-documents.ts)
+
+Plans checks executable modes recorded in the Git tree and index. Working executable bits matter when Git is
+configured to honor them. This also lets unchanged candidates resume on filesystems that project a fixed mode
+when Git ignores the working bit. Checked replacements preserve the observed working file's permissions.
+[Git file mode](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefileMode)
 
 ## Writes
 

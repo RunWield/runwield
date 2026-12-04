@@ -1,11 +1,13 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { planFixtureJournalPath, recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { platform } from "node:process";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 
@@ -38,6 +40,7 @@ async function fixture(
         hookFailure?: boolean;
         hookMutation?: boolean;
         hookFormat?: boolean;
+        retainedPlan?: boolean;
     } = {},
 ) {
     const root = await repo.checkout({ prefix: "execution-setup-" });
@@ -85,30 +88,35 @@ exec bun node_modules/hook.cjs
     await git(root, ["add", "."]);
     await git(root, ["commit", "-m", "fixture setup contract"]);
     await git(root, ["config", "core.hooksPath", ".hooks"]);
-    await seedPlan(root, planName, "# Dependency hook", {
-        classification: "PLANNED_CHANGE",
-        status: "draft",
-        planId: "setup-plan",
-        summary: "Dependency hook",
-    });
-    await checkoutPlanAccess.withWorkflow(root, planName, async () => {
-        await recordPlanEvent({ cwd: root, planName, event: "review_approved", currentStatus: "draft" });
-        await recordPlanEvent({ cwd: root, planName, event: "readiness_passed", currentStatus: "approved" });
+    const runWithPlan = async <T>(action: () => Promise<T>) =>
+        options.retainedPlan ? await withRetainedPlanFixture(root, action) : await action();
+    await runWithPlan(async () => {
+        await seedPlan(root, planName, "# Dependency hook", {
+            classification: "PLANNED_CHANGE",
+            status: "draft",
+            planId: "setup-plan",
+            summary: "Dependency hook",
+        });
+        await checkoutPlanAccess.withWorkflow(root, planName, async () => {
+            await recordPlanEvent({ cwd: root, planName, event: "review_approved", currentStatus: "draft" });
+            await recordPlanEvent({ cwd: root, planName, event: "readiness_passed", currentStatus: "approved" });
+        });
     });
     const session = new HostedSession({ id: "execution-setup-test", cwd: root });
     session.setInteractionAdapter({ requestInteraction: () => ({ outcome: "text", value: "bun setup.cjs" }) });
-    const start = async () => {
-        await startActiveExecutionWorkflow({
-            planName,
-            triageMeta: { classification: "PLANNED_CHANGE", planId: "setup-plan" },
-            currentStatus: "ready_for_work",
-            hostedSession: session,
-            ports: createExecutionStartPorts(),
+    const start = () =>
+        runWithPlan(async () => {
+            await startActiveExecutionWorkflow({
+                planName,
+                triageMeta: { classification: "PLANNED_CHANGE", planId: "setup-plan" },
+                currentStatus: "ready_for_work",
+                hostedSession: session,
+                ports: createExecutionStartPorts(),
+            });
+            const workflow = session.getActiveExecutionWorkflow();
+            assert(workflow);
+            return workflow;
         });
-        const workflow = session.getActiveExecutionWorkflow();
-        assert(workflow);
-        return workflow;
-    };
     const cleanup = async () => {
         session.dispose();
         for (const entry of await listEntries(root)) {
@@ -269,12 +277,12 @@ test("an interrupted receipt after a formatting hook commit recovers without rer
 });
 
 test("an interrupted lifecycle write is recognized without accepting unrelated Plan edits", async () => {
-    const f = await fixture({ hookFailure: true });
+    const f = await fixture({ hookFailure: true, retainedPlan: true });
     try {
         await assert.rejects(f.start, /hook-fixture-failed/);
         const [attempt] = await listEntries(f.root);
         const receipt = await readExecutionSetup(attempt.path);
-        assert(receipt);
+        assert(receipt?.lifecyclePlan);
         delete receipt.checkpointTree;
         await writeFile(
             join(resolveProjectRuntimeLayout(attempt.path).selected.internalRoot, "execution-setup.json"),
@@ -287,6 +295,106 @@ test("an interrupted lifecycle write is recognized without accepting unrelated P
         await f.cleanup();
     }
 });
+
+test("a ready setup receipt cannot claim a new requirement added after the hook failed", async () => {
+    const f = await fixture({ hookFailure: true, retainedPlan: true });
+    try {
+        await assert.rejects(f.start, /hook-fixture-failed/);
+        const [attempt] = await listEntries(f.root);
+        const cwd = attempt.path;
+        const receipt = await readExecutionSetup(cwd);
+        assert.equal(receipt?.state, "ready");
+        assert(receipt?.lifecyclePlan);
+        const file = join(cwd, receipt.lifecyclePlan.path);
+        const prose = (await readFile(file, "utf8")) + "\n## New requirement\n\nKeep a local backup after setup.\n";
+        const head = await git(cwd, ["rev-parse", "HEAD"]);
+        const index = await git(cwd, ["write-tree"]);
+        const target = await git(f.root, ["rev-parse", "main"]);
+        await writeFile(file, prose);
+        await writeFile(join(cwd, "node_modules/allow-hook"), "retry");
+
+        await assert.rejects(f.start, /will not be committed as preparation/);
+        assert.equal(await readFile(file, "utf8"), prose);
+        assert.equal(await git(cwd, ["rev-parse", "HEAD"]), head);
+        assert.equal(await git(cwd, ["write-tree"]), index);
+        assert.equal(await git(f.root, ["rev-parse", "main"]), target);
+        assert.deepEqual(await readExecutionSetup(cwd), receipt);
+        assert.equal(await readFile(join(cwd, "node_modules/runs"), "utf8"), "run\n");
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("an old setup receipt cannot accept a linked Plan", async () => {
+    const f = await fixture({ hookFailure: true, retainedPlan: true });
+    try {
+        await assert.rejects(f.start, /hook-fixture-failed/);
+        const [attempt] = await listEntries(f.root);
+        const receipt = await readExecutionSetup(attempt.path);
+        assert(receipt?.lifecyclePlan);
+        delete receipt.checkpointTree;
+        await writeFile(
+            join(resolveProjectRuntimeLayout(attempt.path).selected.internalRoot, "execution-setup.json"),
+            JSON.stringify(receipt),
+        );
+        const file = join(attempt.path, receipt.lifecyclePlan.path);
+        const outside = join(f.root, "read-by-symlink.md");
+        await rename(file, outside);
+        await symlink(outside, file, "file");
+        const bytes = await readFile(outside, "utf8");
+        await writeFile(join(attempt.path, "node_modules/allow-hook"), "retry");
+        await assert.rejects(f.start, /will not be committed as preparation|document path uses a symlink/i);
+        assert.equal(await readFile(outside, "utf8"), bytes);
+        assert.equal(await git(attempt.path, ["rev-parse", "HEAD"]), attempt.baseCommit);
+    } finally {
+        await f.cleanup();
+    }
+});
+
+for (const change of ["staged", "unstaged", "unstaged ignored by Git"]) {
+    test(
+        `setup follows Git's executable-bit evidence for a ${change} Plan edit`,
+        { skip: platform === "win32" },
+        async () => {
+            const f = await fixture({ hookFailure: true, retainedPlan: true });
+            try {
+                await assert.rejects(f.start, /hook-fixture-failed/);
+                const [attempt] = await listEntries(f.root);
+                const receipt = await readExecutionSetup(attempt.path);
+                assert(receipt?.lifecyclePlan);
+                delete receipt.checkpointTree;
+                await writeFile(
+                    join(resolveProjectRuntimeLayout(attempt.path).selected.internalRoot, "execution-setup.json"),
+                    JSON.stringify(receipt),
+                );
+                const path = receipt.lifecyclePlan.path;
+                const file = join(attempt.path, path);
+                const bytes = await readFile(file, "utf8");
+                const ignored = change === "unstaged ignored by Git";
+                await git(attempt.path, ["config", "core.filemode", ignored || change === "staged" ? "false" : "true"]);
+                if (change === "staged") await git(attempt.path, ["update-index", "--chmod=+x", path]);
+                else await chmod(file, 0o755);
+                const mode = (await stat(file)).mode;
+                const index = await git(attempt.path, ["write-tree"]);
+                await writeFile(join(attempt.path, "node_modules/allow-hook"), "retry");
+                if (ignored) {
+                    const resumed = await f.start();
+                    assert.equal(resumed.worktreeId, attempt.id);
+                    assert.equal(await readFile(file, "utf8"), bytes);
+                    assert.match(await git(attempt.path, ["ls-tree", "HEAD", "--", path]), /^100644 /);
+                } else {
+                    await assert.rejects(f.start, /will not be committed as preparation/);
+                    assert.equal(await git(attempt.path, ["rev-parse", "HEAD"]), attempt.baseCommit);
+                    assert.equal(await git(attempt.path, ["write-tree"]), index);
+                    assert.equal(await readFile(file, "utf8"), bytes);
+                }
+                assert.equal((await stat(file)).mode, mode);
+            } finally {
+                await f.cleanup();
+            }
+        },
+    );
+}
 
 test("a configured generated hook directory requires confirmation even before hooks exist", async () => {
     const f = await fixture({ configured: false });

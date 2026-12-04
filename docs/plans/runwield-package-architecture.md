@@ -458,7 +458,7 @@ Plans locates Workflow Plans for checkout hosts, with passive inspection and exp
 
 Plans owns checkout-bound operational catalog and document reads for native, managed and retained sources.
 `checkoutPlanUpdates` owns checked definition edits, validation checkpoints, Epic integration reviews and confirmed
-deviations. The same Plans write driver owns the underlying Markdown and controller updates. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md)
+deviations. The same Plans write driver owns the underlying Markdown and controller updates. `checkoutExecutionDocuments` also owns native setup receipt evidence and formatting-only recovery of the exact Plan path in an attached execution checkout. Workflow keeps the publication and revalidation decisions. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md#retained-setup-and-publication-evidence)
 
 Workflow owns [checkout Plan action evidence](runwield-package-architecture/workflow-plan-actions.md) for TUI, Workspace, Session Runtime, and SSH.
 It matches the observed Plan generation to the accepted approval and the Project Runtime registry. The named app Plan Store operation
