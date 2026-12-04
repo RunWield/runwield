@@ -872,7 +872,7 @@ Session Runtime owns [workflow recovery](runwield-package-architecture/session-w
 Session Runtime owns [request attempts and Pair checkpoints](runwield-package-architecture/session-request-attempts-and-pair-checkpoints.md). The request-attempt journal preserves the original request identity across retries. The Pair journal records the report, its Workflow attempt, and the later user request that resolves it. Hosts bind these operations to their existing turn, tool, and recovery flows.
 
 Session Runtime owns [MCP configuration and admission](runwield-package-architecture/session-mcp-admission.md).
-Session Runtime also owns [native command discovery and named invocation](runwield-package-architecture/session-native-commands.md).
+Session Runtime also owns [native command discovery and named invocation](runwield-package-architecture/session-native-commands.md) and [native validation feedback](runwield-package-architecture/session-validation-feedback.md).
 
 Session Runtime owns [native Plan Review conversations](runwield-package-architecture/session-plan-review-conversations.md).
 A Session keeps one live conversation per reviewed Plan. The terminal review launcher owns the browser server and

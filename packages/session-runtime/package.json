@@ -29,6 +29,7 @@
         "./services": "./services.ts",
         "./transcript": "./transcript.ts",
         "./transcript/host": "./segment-rollover.ts",
+        "./validation-feedback": "./validation-feedback.ts",
         "./workflow-recovery": "./execution-workflow-recovery.ts"
     },
     "dependencies": {

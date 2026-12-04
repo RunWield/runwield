@@ -21,7 +21,7 @@ import {
     createValidationProgress,
     updateValidationProgress,
 } from "@runwield/workflow/state";
-import { emitRunWieldSystemStatus } from "./validation-progress.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 
 import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
 import { workflowEvents } from "@runwield/workflow/events";
@@ -235,7 +235,11 @@ async function presentManualQaChecklist({
         await runManualQaChecklistPrompt({ hostedSession, name, classification, context, cwd });
     } catch (error) {
         await logValidationFailure(error instanceof Error ? error : new Error(String(error)), "manual_qa");
-        emitRunWieldSystemStatus(hostedSession, buildValidationUserMessage({ kind: "manual_qa_failed" }), true);
+        sessionValidationFeedback.emitStatus(
+            hostedSession,
+            buildValidationUserMessage({ kind: "manual_qa_failed" }),
+            true,
+        );
     }
 }
 
@@ -270,7 +274,7 @@ export async function runFeaturePostVerificationHandoffs({
         .catch(() => null);
     const isEpicChild = typeof plan?.attrs.parentPlan === "string" && plan.attrs.parentPlan.trim().length > 0;
     if (!isEpicChild) {
-        emitRunWieldSystemStatus(hostedSession, buildValidationUserMessage({ kind: "manual_qa_start" }));
+        sessionValidationFeedback.emitStatus(hostedSession, buildValidationUserMessage({ kind: "manual_qa_start" }));
     }
     const manualQaPromise = isEpicChild
         ? Promise.resolve()
@@ -281,7 +285,11 @@ export async function runFeaturePostVerificationHandoffs({
               context: planContent,
               cwd: projectRoot,
           });
-    emitRunWieldSystemStatus(hostedSession, buildValidationUserMessage({ kind: "work_record_start" }), "info");
+    sessionValidationFeedback.emitStatus(
+        hostedSession,
+        buildValidationUserMessage({ kind: "work_record_start" }),
+        "info",
+    );
     const workRecordPromise = autoGenerateWorkRecordForCompletedPlan({
         cwd: projectRoot,
         planName,
@@ -301,7 +309,7 @@ export async function runFeaturePostVerificationHandoffs({
         };
     });
     const [, workRecordResult] = await Promise.all([manualQaPromise, workRecordPromise]);
-    emitRunWieldSystemStatus(
+    sessionValidationFeedback.emitStatus(
         hostedSession,
         workRecordResult.status === "failed"
             ? workRecordResult.message
@@ -351,7 +359,7 @@ export async function runFeaturePostVerificationHandoffs({
                     : null;
             },
             notify: (message, warning = false) =>
-                emitRunWieldSystemStatus(
+                sessionValidationFeedback.emitStatus(
                     hostedSession,
                     buildValidationUserMessage({ kind: "work_record_notice", message }),
                     warning ? "warning" : "info",
@@ -477,7 +485,12 @@ export async function runMechanicalValidation(
         planName: "quick-fix",
         details: { maxRepairAttempts },
     });
-    emitRunWieldSystemStatus(hostedSession, buildValidationUserMessage({ kind: "quick_fix_start" }), "info", progress);
+    sessionValidationFeedback.emitStatus(
+        hostedSession,
+        buildValidationUserMessage({ kind: "quick_fix_start" }),
+        "info",
+        progress,
+    );
 
     while (true) {
         progress = updateValidationProgress(progress, {
@@ -487,7 +500,7 @@ export async function runMechanicalValidation(
             maxRepairAttempts: repairAttempts > 0 ? maxRepairAttempts : null,
             checks: { ci: "running" },
         });
-        emitRunWieldSystemStatus(
+        sessionValidationFeedback.emitStatus(
             hostedSession,
             buildValidationUserMessage({
                 kind: "quick_fix_running",
@@ -523,7 +536,7 @@ export async function runMechanicalValidation(
                 message: ciResult.failure.message,
                 checks: { ci: "canceled" },
             });
-            emitRunWieldSystemStatus(hostedSession, ciResult.failure.message, "warning", progress);
+            sessionValidationFeedback.emitStatus(hostedSession, ciResult.failure.message, "warning", progress);
             await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason: ciResult.failure.message };
         }
@@ -534,7 +547,7 @@ export async function runMechanicalValidation(
                 message: buildValidationUserMessage({ kind: "quick_fix_canceled" }),
                 checks: { ci: "canceled" },
             });
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({ kind: "quick_fix_canceled" }),
                 false,
@@ -551,7 +564,7 @@ export async function runMechanicalValidation(
         }
         if (ciResult.exitCode === 0) {
             progress = updateValidationProgress(progress, { checks: { ci: "passed" } });
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({ kind: "quick_fix_ci_passed" }),
                 "success",
@@ -568,7 +581,7 @@ export async function runMechanicalValidation(
                 stage: "manual_qa",
                 message: "Preparing QUICK_FIX manual QA checklist.",
             });
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({ kind: "quick_fix_qa" }),
                 "info",
@@ -586,7 +599,7 @@ export async function runMechanicalValidation(
                 true,
                 buildValidationUserMessage({ kind: "quick_fix_passed" }),
             );
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({ kind: "quick_fix_passed" }),
                 "success",
@@ -603,7 +616,7 @@ export async function runMechanicalValidation(
                 false,
                 buildValidationUserMessage({ kind: "quick_fix_failed", maxAttempts: maxRepairAttempts }),
             );
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({ kind: "quick_fix_failed", maxAttempts: maxRepairAttempts }),
                 true,
@@ -634,7 +647,7 @@ export async function runMechanicalValidation(
             maxRepairAttempts,
             checks: { ci: "failed" },
         });
-        emitRunWieldSystemStatus(
+        sessionValidationFeedback.emitStatus(
             hostedSession,
             buildValidationUserMessage({
                 kind: "quick_fix_repair",
@@ -682,7 +695,7 @@ export async function runMechanicalValidation(
                     agent: agentRegistry.displayName(executionRoles.quickFixAgent, projectRoot),
                 }),
             });
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({
                     kind: "quick_fix_waiting",

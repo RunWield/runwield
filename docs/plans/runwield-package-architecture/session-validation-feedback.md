@@ -1,0 +1,15 @@
+# Native Session validation feedback
+
+Use `sessionValidationFeedback` from `@runwield/session-runtime/validation-feedback` when a native host binds a Pi review tool or publishes a validation status or workflow message. Tools supplies the `review_diff` schema and command description. Workflow owns parsing, paging, scope selection, coverage, and decisions. Session Runtime binds that read operation to a Pi tool and publishes the matching Session event. [Tool schema](../../../packages/tools/definitions/review-diff.ts) · [Workflow review contract](workflow-review-and-delivery.md)
+
+| Operation | Input and result |
+| --- | --- |
+| `createReviewDiffTool(diffs, options?)` | Takes patch text or full and optional repair patches plus an optional Hosted Session and review inspection. Returns a Pi tool that reports the text, details, and error state from Workflow. The adapter records only the returned scope, resolved path, and byte range. A `list` observation can describe a diff without supplying coverage. |
+| `getProgress(session)`, `setProgress(session, progress)` | Read or update the visible progress for one live Session. Existing saved workflow context supplies the initial record after resume. A new workflow context clears an old run's progress, including terminal progress. |
+| `emitStatus(session, text, level?, progress?)` | Publishes the status and a detached progress snapshot in the same event. Session Runtime validates an explicit update before caching and persisting it. Ordinary status messages omit delivery reports. |
+| `presentTaskCompletion`, `presentReviewResult` | Publish the existing workflow presentation events. Task completion uses the same Markdown in live display and transcript replay. Review results retain their approved state and tool-call identity. |
+| `presentManualQaChecklist(session, checklist)` | Records the existing `runwield.manual_qa_checklist` entry when a root writer is available, then publishes the live checklist. The legacy unversioned record keeps the visible text, Agent name, and optional tool-call ID, work name, and classification. Session replay reads the entry without modifying the transcript. |
+
+Accepted workflow events, usage handoffs, and persisted completion receipts still drive orchestration. A presentation event or replayed assistant message is display data. The live Session adapter supplies progress and diff tools to the validation loop and the native semantic-repair continuation. Authenticated hosts still establish their own admission before reading review data. Attached validation uses the neutral reader with its own worker authorization and coverage. Workspace, TUI, ACP, and the CLI keep their existing event and result rendering. [Validation host contract](workflow-validation.md#interactive-host-operations) · [Session event contract](../../../packages/session-runtime/events.ts)
+
+The application still composes Agent turns, review and publication transitions, Work Record generation, and tool acceptance. Frontend formatting and the authenticated Attached host's orchestration stay with their existing applications.

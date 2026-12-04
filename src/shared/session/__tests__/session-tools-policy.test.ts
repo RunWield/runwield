@@ -42,7 +42,7 @@ import {
     composeClaudeCliBridgedTools,
     resolveEffectiveSessionToolNames,
 } from "../session.ts";
-import { createReviewDiffTool } from "../../workflow/review-diff-tool.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../../mcp/integration-fixture.ts";
 
@@ -441,7 +441,7 @@ test("buildAgentSession wires review_complete and file tools into the Semantic R
                     options: { reviewerMode: "discovery" },
                 },
                 toolNames: [...agentRegistry.isolated.toolCeiling(isolatedAgentIds.REVIEWER)],
-                customTools: [createReviewDiffTool({ full: "diff" })],
+                customTools: [sessionValidationFeedback.createReviewDiffTool({ full: "diff" })],
                 includeEditFallback: false,
             });
             session = built.session;

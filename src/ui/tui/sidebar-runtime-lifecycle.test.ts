@@ -10,8 +10,13 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { TuiAltScreen } from "@earendil-works/pi-tui";
 import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { emitSystemStatus, HostedSession } from "@runwield/session-runtime/host";
+import {
+    RuntimeEventTypes,
+    type RuntimeSystemStatusEvent,
+    type SessionRuntimeEvent,
+} from "@runwield/session-runtime/events";
 import { createValidationProgress } from "@runwield/workflow/state";
-import { emitRunWieldSystemStatus, getCurrentValidationProgress } from "../../shared/workflow/validation-progress.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { createChatView } from "./chat-view.ts";
 import { attachTuiRuntimeAdapter } from "./runtime-adapter.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
@@ -36,7 +41,7 @@ test("accepted validation progress survives a cold Session and clears for a new 
             checks: { ci: "passed", semanticReview: "passed", humanReview: "passed", merge: "passed" },
             message: "Delivered to plan/sample. Owner may open a PR to main.",
         });
-        emitRunWieldSystemStatus(session, progress.message || "Delivered", "success", progress);
+        sessionValidationFeedback.emitStatus(session, progress.message || "Delivered", "success", progress);
         const resumed = new HostedSession({
             id: "after",
             cwd: root,
@@ -51,8 +56,8 @@ test("accepted validation progress survives a cold Session and clears for a new 
         assertEquals(sidebar.action, null);
         resumed.setWorkflowExecutionContext({ planName: "next", triageMeta: { status: "in_progress" } });
         assertEquals(resumed.getWorkflowContext()?.validationProgress, undefined);
-        emitRunWieldSystemStatus(resumed, "Starting next Plan.");
-        assertEquals(getCurrentValidationProgress(resumed), undefined);
+        sessionValidationFeedback.emitStatus(resumed, "Starting next Plan.");
+        assertEquals(sessionValidationFeedback.getProgress(resumed), undefined);
         assertEquals(
             tuiSessionSidebarProjection({ workflowContext: resumed.getWorkflowContext() }).workflow.currentStage?.id,
             "execution",
@@ -60,6 +65,60 @@ test("accepted validation progress survives a cold Session and clears for a new 
     } finally {
         rmSync(root, { recursive: true });
     }
+});
+
+test("live Sessions in the same checkout carry their own cached progress on plain status lines", async () => {
+    await withSessionViewFixture(async ({ runtime, host, sessionId, session, projectRoot }) => {
+        const { sessionId: otherId } = await runtime.createSession({ cwd: projectRoot });
+        const otherSession = host.requireSession(otherId);
+        const statuses: RuntimeSystemStatusEvent[] = [];
+        const captureStatus = (event: SessionRuntimeEvent) => {
+            if (event.type === RuntimeEventTypes.SYSTEM_STATUS && event.message.includes("status line"))
+                statuses.push(event);
+        };
+        const unsubscribeFirst = runtime.subscribeSessionEvents(sessionId, captureStatus);
+        const unsubscribeOther = runtime.subscribeSessionEvents(otherId, captureStatus);
+        try {
+            const firstProgress = createValidationProgress({
+                kind: "workflow",
+                stage: "ci",
+                cycle: 1,
+                maxCycles: 3,
+                checks: { ci: "running" },
+            });
+            const otherProgress = createValidationProgress({ ...firstProgress, cycle: 2 });
+            sessionValidationFeedback.emitStatus(session, "Starting first CI run.", "info", firstProgress);
+            sessionValidationFeedback.emitStatus(otherSession, "Retrying other CI run.", "info", otherProgress);
+            assertEquals(session.getWorkflowContext()?.validationProgress, undefined);
+            assertEquals(otherSession.getWorkflowContext()?.validationProgress, undefined);
+            sessionValidationFeedback.emitStatus(session, "First status line.");
+            sessionValidationFeedback.emitStatus(otherSession, "Other status line.");
+
+            const nextOtherProgress = createValidationProgress({ ...otherProgress, cycle: 3 });
+            sessionValidationFeedback.emitStatus(otherSession, "Retrying again.", "info", nextOtherProgress);
+            sessionValidationFeedback.emitStatus(session, "First status line after other retry.");
+            sessionValidationFeedback.emitStatus(otherSession, "Other status line after retry.");
+
+            otherSession.setWorkflowExecutionContext({ planName: "next", triageMeta: { status: "in_progress" } });
+            sessionValidationFeedback.emitStatus(otherSession, "Other status line for the new Plan.");
+            sessionValidationFeedback.emitStatus(session, "First status line after other Plan changed.");
+
+            assertEquals(
+                statuses.map((event) => [event.sessionId, event.validationProgress]),
+                [
+                    [sessionId, firstProgress],
+                    [otherId, otherProgress],
+                    [sessionId, firstProgress],
+                    [otherId, nextOtherProgress],
+                    [otherId, undefined],
+                    [sessionId, firstProgress],
+                ],
+            );
+        } finally {
+            unsubscribeFirst();
+            unsubscribeOther();
+        }
+    });
 });
 
 for (const legacy of [false, true]) {
@@ -99,7 +158,8 @@ for (const legacy of [false, true]) {
                         level: "success",
                         validationProgress: progress,
                     });
-                } else emitRunWieldSystemStatus(session, "Delivered to the Plan branch.", "success", progress);
+                } else
+                    sessionValidationFeedback.emitStatus(session, "Delivered to the Plan branch.", "success", progress);
                 session.clearActiveExecutionWorkflow();
                 tui.renderNow(true);
                 await terminal.flush();

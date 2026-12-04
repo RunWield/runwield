@@ -39,7 +39,7 @@ import { runPublicationPhase } from "./validation-publication.ts";
 import { continueWorkflowValidation } from "./validation.ts";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
 import { createValidationProgress } from "@runwield/workflow/state";
-import { getCurrentValidationProgress, setCurrentValidationProgress } from "./validation-progress.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import {
     attachRecorder,
@@ -236,7 +236,7 @@ for (const interruption of ["abandoned catalog lock", "Git commit hook"]) {
                         await fsWriteFile(obstruction, "#!/bin/sh\necho 'commit hook rejected' >&2\nexit 1\n");
                         await fsChmod(obstruction, 0o755);
                     }
-                    setCurrentValidationProgress(
+                    sessionValidationFeedback.setProgress(
                         fixture.hostedSession,
                         createValidationProgress({
                             kind: "workflow",
@@ -284,7 +284,7 @@ for (const interruption of ["abandoned catalog lock", "Git commit hook"]) {
                             fixture.uiAPI.messages.filter((message: string) => message === result.reason).length,
                             1,
                         );
-                        assertEquals(getCurrentValidationProgress(fixture.hostedSession)?.outcome, "paused");
+                        assertEquals(sessionValidationFeedback.getProgress(fixture.hostedSession)?.outcome, "paused");
                         assertEquals(await git(fixture.projectRoot, ["rev-parse", "main"]), mainBefore);
                         assertEquals(
                             (await checkoutPlanDocuments.open(fixture.executionCwd).load("p"))?.attrs.status,
@@ -538,7 +538,7 @@ for (const targetBranch of ["release/next", " origin/release/next ", undefined])
                     { expectedRevision: plan.revision },
                 );
                 await fsWriteFile(`${fixture.executionCwd}/delivered.txt`, "selected target\n");
-                setCurrentValidationProgress(
+                sessionValidationFeedback.setProgress(
                     fixture.hostedSession,
                     createValidationProgress({
                         kind: "workflow",
@@ -559,13 +559,13 @@ for (const targetBranch of ["release/next", " origin/release/next ", undefined])
                     semanticReviewPort: NO_ISOLATED_AGENT_PORT,
                 });
                 assertEquals(result.kind, "verified", JSON.stringify(result));
-                assertEquals(getCurrentValidationProgress(fixture.hostedSession)?.checks, {
+                assertEquals(sessionValidationFeedback.getProgress(fixture.hostedSession)?.checks, {
                     ci: "passed",
                     semanticReview: "passed",
                     humanReview: "skipped",
                     merge: "passed",
                 });
-                assertEquals(getCurrentValidationProgress(fixture.hostedSession)?.outcome, "verified");
+                assertEquals(sessionValidationFeedback.getProgress(fixture.hostedSession)?.outcome, "verified");
                 assertEquals(
                     await openPublication(fixture.projectRoot).attempt(fixture.worktree.id).load(),
                     null,

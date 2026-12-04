@@ -5,7 +5,7 @@ import { assertEquals, assertThrows } from "../../testing/assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createSessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { createValidationProgress } from "@runwield/workflow/state";
-import { emitRunWieldSystemStatus, getCurrentValidationProgress } from "./validation-progress.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 
 test("rejected validation progress is not cached for later status events", () => {
     const hostedSession = new HostedSession({ id: "rejected-validation-progress", cwd: getCwd() });
@@ -28,12 +28,12 @@ test("rejected validation progress is not cached for later status events", () =>
     });
 
     assertThrows(
-        () => emitRunWieldSystemStatus(hostedSession, "Starting semantic review.", "info", invalid),
+        () => sessionValidationFeedback.emitStatus(hostedSession, "Starting semantic review.", "info", invalid),
         TypeError,
         "semantic_review stage requires active or completed semantic review",
     );
-    assertEquals(getCurrentValidationProgress(hostedSession), undefined);
+    assertEquals(sessionValidationFeedback.getProgress(hostedSession), undefined);
 
-    emitRunWieldSystemStatus(hostedSession, "Retrying without stale progress.");
-    assertEquals(getCurrentValidationProgress(hostedSession), undefined);
+    sessionValidationFeedback.emitStatus(hostedSession, "Retrying without stale progress.");
+    assertEquals(sessionValidationFeedback.getProgress(hostedSession), undefined);
 });
