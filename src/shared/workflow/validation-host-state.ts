@@ -1,5 +1,5 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { savePlanValidationCheckpoint } from "../../plan-store/index.ts";
 /** Engine-owned persistence and identity for host waits. No alternate validation loop. */
 import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
 import { buildDiffInspectionSection } from "@runwield/workflow/review";
@@ -38,7 +38,8 @@ export async function saveHostCheckpoint(
     )
         rejectHostResume();
     const checkpoint = { ...saved, ...patch };
-    await savePlanValidationCheckpoint(cwd, args.planName, checkpoint, {
+    await checkoutPlanUpdates.saveValidationCheckpoint(cwd, args.planName, checkpoint, {
+        expectedPlanId: plan.attrs.planId,
         expectedRevision: plan.revision,
         expectedControllerRevision: plan.controllerRevision,
     });

@@ -40,7 +40,40 @@ Workspace's body editor imports `PlanBodyResource` from the same Plans entry poi
 
 ## Writes
 
-Registered applications use the Project Plan store for document edits and the Plan lifecycle for workflow events. Named checkout commands, agent edits and workflow adapters use their existing store operations. Plans owns the internal write driver those adapters share.
+Registered applications use the Project Plan store for document edits and the Plan lifecycle for Workflow events.
+Checkout authoring, the confirmed deviation tool and Workflow call `checkoutPlanUpdates` from
+`@runwield/plans/checkout-plan-updates` for checked definition and evidence writes. These methods use the admitted
+checkout scope and return the saved attributes or the deviation append result.
+
+| Method                                                          | Fields and checks                                                                                                                                                                                                                                                                                              |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `saveDefinition(cwd, name, changes, precondition)`              | Applies only `PLAN_DEFINITION_FIELDS`. An ordinary checkout enters its admitted Workflow before writing. Inside an admitted family, the named member can be updated under its own ID. Protected fields are rejected before any write.                                                                          |
+| `saveValidationCheckpoint(cwd, name, checkpoint, precondition)` | Writes `validationCheckpoint` through the selected Plan authority. SSH sends `execution-checkpoint` with `validation_checkpoint_saved` evidence. A retry with a matching pending journal uses its original attempt and operation ID, even after the owner reserves a replacement.                              |
+| `saveEpicIntegrationReview(cwd, name, review, precondition)`    | Writes `epicIntegrationReview`. SSH sends the existing `save-epic-review` command for the selected Epic.                                                                                                                                                                                                       |
+| `recordDeviation(cwd, name, proposal, source)`                  | Appends the confirmed requirement replacement to `planDeviations`. Uses the ID and revision shown at confirmation. The local writer checks the name, ID and revision under the Plan lock. SSH sends the existing `record-deviation` command with the confirmed ID and revision. Both return the append result. |
+
+`PlanWritePrecondition` carries `expectedRevision` and optional `expectedPlanId` and
+`expectedControllerRevision`. When supplied for a named write, the Plan ID must match the name even if two
+Plans share a revision. The native package verifies the name and ID under the package lock and compares its
+Workflow revision. The retained writer also compares the supplied controller revision. SSH resolves the name
+and checks the expected ID before sending. The owner locks the command's Plan ID and verifies its revision and,
+for validation checkpoints, its attempt. A matching retry receives the committed owner receipt and reloads the
+current attributes for that Plan. Other checked writes can use name lookup when the caller has no observed ID.
+
+For `recordDeviation`, the confirmation source includes `expectedPlanId` and `expectedRevision`. An older
+retained document can be confirmed without an ID. That confirmation binds to the named document and exact
+revision in the retained checkout, and the writer checks that the document still has no ID. Canonical and
+managed Plans require the confirmed ID, even when another Plan has the same name and revision.
+[Checked checkout updates](../../../packages/plans/checkout-plan-updates.ts)
+
+Code Review outcomes use `recordPlanHumanReview` through the application's `runPlanFrontMatterTransition`.
+This runner owns native journaling and compensation and calls `recordWorkflowOutcome` for telemetry. Its exact fields are
+`humanReviewMode`, `humanReviewDecision` and `humanReviewedAt`. Plans owns the corresponding
+`record-human-review` SSH send. Moving native Code Review settlement requires moving the transition runner's
+journal lifecycle and Workflow observation dependency together.
+[Transition runner](../../../src/plan-store/transitions.ts) · [Workflow outcomes](../../../src/shared/workflow/outcome-observations.ts)
+
+The named updates share the internal checkout write driver with other trusted adapters.
 
 | Trusted operation                    | Owner and effects                                                                                                                                                                                                                                                                                                        |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

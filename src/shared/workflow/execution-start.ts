@@ -1,9 +1,10 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { establishRetainedInPlaceAttempt } from "../../plan-store/index.ts";
 import { projects } from "@runwield/projects";
-import { reservePlanExecution, savePlanDefinition } from "../../plan-store/index.ts";
+import { reservePlanExecution } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { withPlanExecutionAdmission } from "../../plan-store/index.ts";
@@ -820,11 +821,11 @@ async function startActiveExecutionWorkflowInScope({
                     deliveryBranch = (await ensurePlanBranch({ projectRoot, planName, sourceBranch: targetBranch }))
                         .branch;
                 }
-                await savePlanDefinition(
+                await checkoutPlanUpdates.saveDefinition(
                     planAuthorityRoot,
                     planName,
                     { targetBranch, deliveryBranch },
-                    { expectedRevision: beforePlan.revision },
+                    { expectedPlanId: beforePlan.attrs.planId, expectedRevision: beforePlan.revision },
                 );
                 Object.assign(effectiveTriageMeta, { targetBranch, deliveryBranch });
                 canonicalPlanSource = await loadCanonicalPlanSource(planAuthorityRoot, planName);

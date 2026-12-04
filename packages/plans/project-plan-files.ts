@@ -80,6 +80,7 @@ export type { ReviewDocumentEquivalence } from "./review-input.ts";
 
 interface PackagePlanIdentity {
     planId: string;
+    expectedName?: string;
 }
 export type PackagePlanTarget = string | PackagePlanIdentity;
 
@@ -128,6 +129,8 @@ async function selectPackage(
         const plan = await readPlanPackage(identity, target);
         if (activeOnly && plan.kind === "missing") throw new PlanNotFoundError(target.planId);
         if (plan.kind !== "loaded") throw new PlanPackageError(plan.kind, plan.message);
+        if (target.expectedName !== undefined && (plan.metadata.name !== target.expectedName || isArchived(plan)))
+            throw new PlanAccessMismatchError("The bound Plan identity or name changed.");
         return plan;
     }
     const planName = target;

@@ -90,7 +90,7 @@ import { packageWorkflowLocks, selectedPackage } from "@runwield/plans/lifecycle
 import { recoverOwnerReviewAnswer } from "@runwield/plans/transition-journal";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 import { readPlanDocuments, savePlanProse } from "./documents.ts";
-import { savePlanDefinition } from "./definition.ts";
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { recordProjectPlanEvent, recordManagedExecutionCheckpoint } from "./events.ts";
 import {
     readCommittedReviewAnswer,
@@ -1123,14 +1123,19 @@ export class PreparedProjectStore {
                                                 this.signal,
                                             );
                                         }
-                                        return await checkoutPlanAccess.withWorkflow(this.cwd, planName, () =>
-                                            recordManagedExecutionCheckpoint(
-                                                this.cwd,
-                                                planName,
-                                                command.attemptId,
-                                                command.expectedRevision,
-                                                command.checkpoint,
-                                            ),
+                                        return await checkoutPlanAccess.withWorkflow(
+                                            this.cwd,
+                                            planName,
+                                            () =>
+                                                recordManagedExecutionCheckpoint(
+                                                    this.cwd,
+                                                    planName,
+                                                    planId,
+                                                    command.attemptId,
+                                                    command.expectedRevision,
+                                                    command.checkpoint,
+                                                ),
+                                            planId,
                                         );
                                     }
                                     const request = {
@@ -1604,15 +1609,11 @@ export class PreparedProjectStore {
                         command.planId,
                         async (recovering) => {
                             if (command.kind === "record-deviation") {
-                                await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
-                                    import("./definition.ts").then(({ recordPlanDeviation }) =>
-                                        recordPlanDeviation(
-                                            this.cwd,
-                                            plan.metadata.name,
-                                            command.proposal,
-                                            command.expectedRevision,
-                                        ),
-                                    ),
+                                await checkoutPlanUpdates.recordDeviation(
+                                    this.cwd,
+                                    plan.metadata.name,
+                                    command.proposal,
+                                    { expectedRevision: command.expectedRevision, expectedPlanId: command.planId },
                                 );
                             } else if (command.kind === "rename-plan") {
                                 if ((await readPlanDocuments(command.planId)).revision !== command.expectedRevision)
@@ -1772,16 +1773,27 @@ export class PreparedProjectStore {
                             } else if (command.kind === "record-human-review" || command.kind === "save-epic-review") {
                                 if ((await readPlanDocuments(command.planId)).revision !== command.expectedRevision)
                                     throw new Error("Plan review revision changed.");
-                                const { recordPlanHumanReview, saveEpicIntegrationReview } =
-                                    await import("./definition.ts");
-                                await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, async () => {
-                                    if (command.kind === "record-human-review")
-                                        await recordPlanHumanReview(this.cwd, plan.metadata.name, command.metadata);
-                                    else
-                                        await saveEpicIntegrationReview(this.cwd, plan.metadata.name, command.review, {
-                                            expectedRevision: command.expectedRevision,
-                                        });
-                                });
+                                await checkoutPlanAccess.withWorkflow(
+                                    this.cwd,
+                                    plan.metadata.name,
+                                    async () => {
+                                        if (command.kind === "record-human-review") {
+                                            const { recordPlanHumanReview } = await import("./transitions.ts");
+                                            await recordPlanHumanReview(this.cwd, plan.metadata.name, command.metadata);
+                                        } else {
+                                            await checkoutPlanUpdates.saveEpicIntegrationReview(
+                                                this.cwd,
+                                                plan.metadata.name,
+                                                command.review,
+                                                {
+                                                    expectedRevision: command.expectedRevision,
+                                                    expectedPlanId: command.planId,
+                                                },
+                                            );
+                                        }
+                                    },
+                                    command.planId,
+                                );
                             } else if (command.kind === "save-epic-artifact") {
                                 const resource = command.resource;
                                 if (!isEpicArtifactName(resource)) throw new Error("Unsupported Epic artifact.");
@@ -1814,9 +1826,12 @@ export class PreparedProjectStore {
                                     command.expectedRevision,
                                 );
                             } else if (command.kind === "save-definition") {
-                                await savePlanDefinition(this.cwd, plan.metadata.name, command.changes, {
-                                    expectedRevision: command.expectedRevision,
-                                });
+                                await checkoutPlanUpdates.saveDefinition(
+                                    this.cwd,
+                                    plan.metadata.name,
+                                    command.changes,
+                                    { expectedRevision: command.expectedRevision, expectedPlanId: command.planId },
+                                );
                             } else if (command.kind === "reserve-recording" || command.kind === "prepare-record") {
                                 const current = await selectedPackage({ planId: command.planId });
                                 const delivery = command.reference

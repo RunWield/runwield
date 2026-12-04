@@ -68,7 +68,7 @@ Use `store.artifacts` to read and save Epic documents, check a child's Manual QA
 | Browse                      | `store.list`, `store.read`, `store.readArchived`, `checkoutPlanDocuments.open(cwd)`                       | Admitted live source, passive reads, authorized resource resolution                         |
 | Review                      | `preparePlanReviewVersion`, `prepareSequenceReviewVersion`, `lifecycle.applyEvent`                        | Required input capture, complete Sequence membership, one guarded decision                  |
 | Execute                     | `reservePlanExecution`, `checkoutPlanAccess.captureExecutionContext`, `readFrozenPlanExecutionDocuments`  | Target binding and reservation under the same lock; exact recorded input and attempt        |
-| Persist events and evidence | `lifecycle.applyEvent`, `applyWorkflowPlanEvent`, `recordPlanHumanReview`, `savePlanValidationCheckpoint` | Central lifecycle policy, named fields and revision/attempt preconditions                   |
+| Persist events and evidence | `lifecycle.applyEvent`, `applyWorkflowPlanEvent`, `recordPlanHumanReview`, `checkoutPlanUpdates.saveValidationCheckpoint` | Central lifecycle policy, named fields and revision/attempt preconditions                   |
 | Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`                   | Revalidated identity, original continuation, fixed recovery writes and compensation         |
 | Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                                     | Explicit import, provenance, complete durable units and recoverable changes                 |
 | Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `settlePackagePublication`                | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
@@ -77,7 +77,12 @@ Use `store.artifacts` to read and save Epic documents, check a child's Manual QA
 `openRegisteredPlanDocuments` binds Workspace document, progress, search, and review operations to a Project registration.
 The checkout query signatures used to arrange and inspect historical fixtures live in `src/shared/testing/plan-query-fixture.ts`.
 
-The full explicit export list is in `index.ts`. No public arbitrary metadata updater, package CAS, lock acquisition,
+Applications import `checkoutPlanUpdates` from `@runwield/plans/checkout-plan-updates` for checked definition,
+validation checkpoint, Epic integration review and deviation writes. Code Review settlement enters the
+journaled `recordPlanHumanReview` transition.
+[Checkout Plan writes](../../docs/plans/runwield-package-architecture/checkout-plan-documents.md#writes)
+
+The application export list is in `index.ts`. No public arbitrary metadata updater, package CAS, lock acquisition,
 controller writer, or raw filesystem writer is exported. Generic atomic file replacement belongs to
 the `@runwield/resources/fs` entry point.
 

@@ -1,7 +1,7 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
-import { savePlanDefinition } from "../../plan-store/index.ts";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -102,11 +102,12 @@ async function adoptDefaultEpicBranch(
     const epic = await checkoutPlanDocuments.open(documentRoot).load(epicPlanName);
     if (!epic) throw new Error(`Epic not found: ${epicPlanName}`);
     if (!epicTargetBranch(epic.attrs)) {
-        await savePlanDefinition(
+        await checkoutPlanUpdates.saveDefinition(
             documentRoot,
             epicPlanName,
             { targetBranch: branch },
             {
+                expectedPlanId: epic.attrs.planId,
                 expectedRevision: epic.revision,
             },
         );
@@ -125,11 +126,12 @@ async function inheritEpicBranch(
         if (epicTargetBranch(child.attrs)) continue;
         const current = await checkoutPlanDocuments.open(documentRoot).load(child.name);
         if (!current || epicTargetBranch(current.attrs)) continue;
-        await savePlanDefinition(
+        await checkoutPlanUpdates.saveDefinition(
             documentRoot,
             child.name,
             { targetBranch: branch },
             {
+                expectedPlanId: current.attrs.planId,
                 expectedRevision: current.revision,
             },
         );
@@ -365,11 +367,12 @@ export async function ensureEpicBranch(
         const baseCommit = await refCommit(primaryRoot, `refs/heads/${branch}`);
         const current = await checkoutPlanDocuments.open(documentRoot).load(epicPlanName);
         if (baseCommit && current && !current.attrs.epicBaseCommit) {
-            await savePlanDefinition(
+            await checkoutPlanUpdates.saveDefinition(
                 documentRoot,
                 epicPlanName,
                 { epicBaseCommit: baseCommit },
                 {
+                    expectedPlanId: current.attrs.planId,
                     expectedRevision: current.revision,
                 },
             );

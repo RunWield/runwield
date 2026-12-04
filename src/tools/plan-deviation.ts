@@ -1,4 +1,6 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { StalePlanWriteError } from "@runwield/plans/store";
 /**
  * @module plan-deviation
@@ -14,7 +16,6 @@ import {
     supportsHostedSessionInteraction,
     type HostedSession,
 } from "@runwield/session-runtime/host";
-import { recordPlanDeviation } from "../plan-store/index.ts";
 import { syncEpicChildPlanDeviations } from "../plan-store/index.ts";
 import { formatPlanDeviationForPrompt, type PlanDeviation } from "@runwield/plans/format";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
@@ -98,7 +99,8 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
             const executionCwd = workflow.executionCwd || "";
             const planName = workflow.planName;
 
-            const current = await checkoutPlanDocuments.open(executionCwd).load(planName);
+            const documents = checkoutPlanDocuments.open(executionCwd);
+            const current = await documents.load(planName);
             if (!current) {
                 return deviationResult(
                     `Plan not found in the active execution checkout: ${planName}. Pause; no deviation was recorded.`,
@@ -150,6 +152,7 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                     toolCallId,
                     _meta: {
                         planName,
+                        planId: current.attrs.planId,
                         expectedRevision: current.revision,
                         supersededRequirement,
                         replacementRequirement,
@@ -197,8 +200,8 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                     { decision: "stale", reason: "execution_context_changed" },
                 );
             }
-            const latest = await checkoutPlanDocuments.open(executionCwd).load(planName);
-            if (!latest || latest.revision !== current.revision) {
+            const latest = await documents.load(planName);
+            if (!latest || latest.revision !== current.revision || latest.attrs.planId !== current.attrs.planId) {
                 return deviationResult(
                     "The Plan changed before the confirmed deviation could be saved. Reload the effective Plan and ask for confirmation again.",
                     { decision: "stale", reason: "plan_revision_changed" },
@@ -206,7 +209,7 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
             }
             let appended;
             try {
-                appended = await recordPlanDeviation(
+                appended = await checkoutPlanUpdates.recordDeviation(
                     executionCwd,
                     planName,
                     {
@@ -216,10 +219,10 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                         ...(reason ? { reason } : {}),
                         approvedAt: new Date().toISOString(),
                     },
-                    latest.revision,
+                    { expectedRevision: current.revision, expectedPlanId: current.attrs.planId },
                 );
             } catch (error) {
-                if (error instanceof StalePlanWriteError) {
+                if (error instanceof StalePlanWriteError || error instanceof PlanAccessMismatchError) {
                     return deviationResult(
                         "The Plan changed before the confirmed deviation could be saved. Reload the effective Plan and ask for confirmation again.",
                         { decision: "stale", reason: "plan_revision_changed" },

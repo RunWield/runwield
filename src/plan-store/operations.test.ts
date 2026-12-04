@@ -1,3 +1,5 @@
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
@@ -5,7 +7,7 @@ import { plans } from "@runwield/plans";
 import { assertPackageWorkflowInput, capturePackageWorkflowInput } from "./workflows.ts";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
-import { readPlanDocuments, savePlanDefinition, operatePlanFile } from "./index.ts";
+import { readPlanDocuments, operatePlanFile } from "./index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import {
@@ -70,13 +72,85 @@ test("definition commands reject protected lifecycle fields without changing the
         const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const invalidDefinition = { summary: "Unexpected summary", status: "verified" };
         await rejects(
-            savePlanDefinition(fixture.root, "proposal", invalidDefinition, { expectedRevision: before.revision }),
+            checkoutPlanUpdates.saveDefinition(fixture.root, "proposal", invalidDefinition, {
+                expectedRevision: before.revision,
+            }),
             /protected field: status/,
         );
         const after = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         equal(after.revision, before.revision);
         equal(after.attrs.status, "draft");
         equal(after.markdown, before.markdown);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("checked named updates reject the wrong package even at identical revisions", async () => {
+    const fixture = await packageFixture();
+    try {
+        await createPackageFixture(fixture.identity, { planId: "expected-plan", name: "expected" });
+        await createPackageFixture(fixture.identity, { planId: "named-plan", name: "named" });
+        const documents = checkoutPlanDocuments.open(fixture.root);
+        const expected = await documents.load("expected");
+        const named = await documents.load("named");
+        ok(expected && named);
+        equal(expected.attrs.planId, "expected-plan");
+        equal(named.attrs.planId, "named-plan");
+        equal(expected.revision, named.revision);
+        const checked = { expectedRevision: expected.revision, expectedPlanId: expected.attrs.planId };
+        const checkpoint = makeValidationCheckpoint({
+            attemptId: "validation-attempt",
+            generation: "generation-one",
+            status: "implemented",
+            phase: "mechanical",
+            state: "ready",
+        });
+        const review = { round: 1, ledger: { sequence: 0, items: [] }, checkedCommit: "a".repeat(40) };
+
+        await rejects(
+            checkoutPlanUpdates.saveDefinition(fixture.root, "named", { summary: "Wrong Plan" }, checked),
+            /does not match the requested Plan name/,
+        );
+        await checkoutPlanAccess.withWorkflow(fixture.root, "expected", async () => {
+            await rejects(
+                checkoutPlanUpdates.saveValidationCheckpoint(fixture.root, "named", checkpoint, checked),
+                /bound Plan identity or name changed/,
+            );
+            await rejects(
+                checkoutPlanUpdates.saveEpicIntegrationReview(fixture.root, "named", review, checked),
+                /bound Plan identity or name changed/,
+            );
+            await rejects(
+                checkoutPlanUpdates.recordDeviation(
+                    fixture.root,
+                    "named",
+                    {
+                        id: "confirmed-update",
+                        supersededRequirement: "Old requirement",
+                        replacementRequirement: "Replacement",
+                        approvedAt: "2026-12-04T00:00:00.000Z",
+                    },
+                    { expectedPlanId: expected.attrs.planId, expectedRevision: expected.revision },
+                ),
+                /confirmed Plan identity changed/,
+            );
+        });
+        for (const [name, before] of [
+            ["expected", expected],
+            ["named", named],
+        ] as const) {
+            const current = await documents.load(name);
+            equal(current?.revision, before.revision);
+            equal(current?.attrs.validationCheckpoint, undefined);
+            equal(current?.attrs.epicIntegrationReview, undefined);
+            equal(current?.attrs.planDeviations, undefined);
+            equal(current?.attrs.summary, before.attrs.summary);
+        }
+
+        await checkoutPlanUpdates.saveDefinition(fixture.root, "expected", { summary: "Checked definition" }, checked);
+        equal((await documents.load("expected"))?.attrs.summary, "Checked definition");
+        equal((await documents.load("named"))?.revision, named.revision);
     } finally {
         await fixture.cleanup();
     }
@@ -196,7 +270,7 @@ test("authoring and definition writes reopen readiness when the reviewed target 
                         expectedRevision: (await current()).revision,
                     });
                 } else {
-                    await savePlanDefinition(
+                    await checkoutPlanUpdates.saveDefinition(
                         fixture.root,
                         name,
                         field === "branch" ? { targetBranch: "next" } : { dependencies: ["dependency"] },
@@ -362,7 +436,7 @@ test("public prose and definition writes enforce revisions while long-lived read
         const readContext = await checkoutPlanAccess.withWorkflow(fixture.root, "proposal", () =>
             Promise.resolve(checkoutPlanAccess.captureReadContext()),
         );
-        await savePlanDefinition(
+        await checkoutPlanUpdates.saveDefinition(
             fixture.root,
             "proposal",
             { summary: "New title" },
@@ -382,7 +456,7 @@ test("public prose and definition writes enforce revisions while long-lived read
         equal(after.attrs.status, "draft");
         equal(after.attrs.summary, "New title");
         await rejects(
-            savePlanDefinition(
+            checkoutPlanUpdates.saveDefinition(
                 fixture.root,
                 "proposal",
                 { summary: "Lost title" },
