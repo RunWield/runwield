@@ -1310,6 +1310,9 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
 - Given publication or transfer cleanup retiring a directory during passive enumeration, inspection continues over
   the remaining authority without recreating the directory or repairing runtime state. Unreadable directories,
   unexpected file types and authority symlinks remain errors.
+- Given successive sibling worktree retirements interrupt one passive Git inspection, RunWield keeps the selected
+  and primary checkout authority fixed while confirming each original sibling's retirement. A replacement path,
+  a still-registered locked checkout, or a repeated interruption for the same sibling leaves the error visible.
 - Given one Plan publishing while another removes its completed worktrees, a temporarily pending authority read
   releases the publishing Plan's lock before a bounded retry. Publication re-enters runtime admission and resumes
   its durable attempt without repeating completed checks or requesting a manual reload. Malformed authority remains
