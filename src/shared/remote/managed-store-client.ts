@@ -1,9 +1,11 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
+import { ProjectStoreRequestRefusedError } from "@runwield/plans/project-store-wire";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 /** Separate execution process exercising production bootstrap and the public Plan owner. */
 import { projects } from "@runwield/projects";
@@ -178,14 +180,8 @@ async function executeManagedFixture() {
     const retainedAttempt = seededAttempts.retained;
     const clear = await activateRemoteProjectOwner(input);
     try {
-        const {
-            openPlanStoreForCheckout,
-            reservePlanExecution,
-            readPlanResource,
-            savePlanDocument,
-            savePlanProse,
-            savePlanDefinition,
-        } = await import("../../plan-store/index.ts");
+        const { openPlanStoreForCheckout, reservePlanExecution, readPlanResource, savePlanDocument, savePlanProse } =
+            await import("../../plan-store/index.ts");
         const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
         const before = await checkoutPlanDocuments.open(input.cwd).list();
@@ -393,11 +389,10 @@ async function executeManagedFixture() {
                     await import("@runwield/plans/work-record-mnemoteca");
                 const existingRecordId = input.recordParent ? crypto.randomUUID() : undefined;
                 if (existingRecordId) {
-                    const { savePlanValidationCheckpoint } = await import("../../plan-store/index.ts");
                     const { recorderCheckpoint } = await import("../work-records/test-fixtures/package-records.ts");
                     const child = await checkoutPlanDocuments.open(input.cwd).load("retained");
                     if (!child) throw new Error("Retained child is missing.");
-                    await savePlanValidationCheckpoint(
+                    await checkoutPlanUpdates.saveValidationCheckpoint(
                         input.cwd,
                         "retained",
                         recorderCheckpoint(retainedAttempt.id, retainedAttempt.path, existingRecordId),
@@ -501,16 +496,17 @@ async function executeManagedFixture() {
         await savePlanProse(input.cwd, "public-tool", "# Public owner\nUpdated prose.\n", edited.revision);
         const updated = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
         if (!updated) throw new Error("Edited Plan is unavailable.");
-        await savePlanDefinition(
+        await checkoutPlanUpdates.saveDefinition(
             input.cwd,
             "public-tool",
             { summary: "Exercise managed ownership" },
-            { expectedRevision: updated.revision },
+            { expectedRevision: updated.revision, expectedPlanId: plan.attrs.planId },
         );
         const { capturePlanReviewInput, applyPlanReviewForExecution } =
             await import("../testing/plan-query-fixture.ts");
         const reviewPlan = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
-        if (!reviewPlan) throw new Error("Review Plan is unavailable.");
+        if (!reviewPlan || reviewPlan.attrs.summary !== "Exercise managed ownership")
+            throw new Error("The owner did not retain the submitted Plan definition.");
         const { assertAuthorizedPlanPath, assertReadablePlanResource, loadPlanDetail, readPlanReviewPresentation } =
             await import("../../plan-store/index.ts");
         const detail = await loadPlanDetail(input.cwd, plan.attrs.planId);
@@ -901,7 +897,7 @@ async function executeManagedFixture() {
             event: "epic_readiness_passed",
             currentStatus: "approved",
         });
-        const { finalizePlanDecomposition, recordPlanDeviation, syncEpicChildPlanDeviations, recordIntegrationNotes } =
+        const { finalizePlanDecomposition, syncEpicChildPlanDeviations, recordIntegrationNotes } =
             await import("../../plan-store/index.ts");
         const decomposed = await finalizePlanDecomposition(input.cwd, "managed-epic", [
             {
@@ -919,7 +915,7 @@ async function executeManagedFixture() {
             throw new Error("Managed Epic decomposition did not finalize its family.");
         const slice = await checkoutPlanDocuments.open(input.cwd).load("managed-epic/slice");
         if (!slice) throw new Error("Managed Epic child is unavailable.");
-        await recordPlanDeviation(
+        await checkoutPlanUpdates.recordDeviation(
             input.cwd,
             "managed-epic/slice",
             {
@@ -928,7 +924,7 @@ async function executeManagedFixture() {
                 replacementRequirement: "Updated requirement",
                 approvedAt: "2026-11-16T00:00:00.000Z",
             },
-            slice.revision,
+            { expectedRevision: slice.revision, expectedPlanId: slice.attrs.planId },
         );
         await syncEpicChildPlanDeviations(input.cwd, "managed-epic/slice");
         await recordIntegrationNotes(input.cwd, "managed-epic", "managed-epic/slice", [
@@ -940,6 +936,32 @@ async function executeManagedFixture() {
             !projected.markdown.includes("Verify the integrated family.")
         )
             throw new Error("Epic projections did not reach its canonical owner.");
+        const review = { round: 1, ledger: { sequence: 0, items: [] }, checkedCommit: retainedAttempt.baseCommit };
+        const savedReview = await observeManagedStore(() =>
+            checkoutPlanUpdates.saveEpicIntegrationReview(input.cwd, "managed-epic", review, {
+                expectedRevision: projected.revision,
+            }),
+        );
+        equal(savedReview.commands.filter((kind) => kind === "save-epic-review").length, 1);
+        deepEqual(savedReview.result.epicIntegrationReview, review);
+        equal(savedReview.result.status, projected.attrs.status);
+        const reviewedEpic = await checkoutPlanDocuments.open(input.cwd).load("managed-epic");
+        deepEqual(reviewedEpic?.attrs.epicIntegrationReview, review);
+        await rejects(
+            checkoutPlanUpdates.saveEpicIntegrationReview(
+                input.cwd,
+                "managed-epic",
+                { ...review, round: 2 },
+                {
+                    expectedRevision: projected.revision,
+                },
+            ),
+            (error: Error) => error instanceof ProjectStoreRequestRefusedError && error.status === 409,
+        );
+        deepEqual(
+            (await checkoutPlanDocuments.open(input.cwd).load("managed-epic"))?.attrs.epicIntegrationReview,
+            review,
+        );
         const { operatePlanFile } = await import("../../plan-store/index.ts");
         const fileEdited = await operatePlanFile(input.cwd, {
             path: projected.path,

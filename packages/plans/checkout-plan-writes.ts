@@ -247,11 +247,19 @@ export async function updatePlanFrontMatter(
     options: CheckoutPlanMetadataWriteOptions = {},
 ): Promise<PlanFrontMatterWithCustomFields> {
     if (checkoutPlanAccess.requiresWorkflow(cwd))
-        return await checkoutPlanAccess.withWorkflow(cwd, planName, () =>
-            updatePlanFrontMatter(cwd, planName, updates, recoveryAttrs, options),
+        return await checkoutPlanAccess.withWorkflow(
+            cwd,
+            planName,
+            () => updatePlanFrontMatter(cwd, planName, updates, recoveryAttrs, options),
+            options.expectedPlanId,
         );
-    if (currentPackageProject())
-        return await updatePackageWorkflowMetadata(planName, updates, options.expectedRevision);
+    if (currentPackageProject()) {
+        const target =
+            options.expectedPlanId === undefined
+                ? planName
+                : { planId: options.expectedPlanId, expectedName: planName };
+        return await updatePackageWorkflowMetadata(target, updates, options.expectedRevision);
+    }
     return (await updateRetainedPlanFrontMatter(cwd, planName, updates, recoveryAttrs, options)).attrs;
 }
 

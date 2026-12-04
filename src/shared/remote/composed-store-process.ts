@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
@@ -779,6 +780,64 @@ try {
                 );
             }
         }
+    } else if (command === "managed-save-definition") {
+        const { planId, revision, preferredName } = input;
+        ok(planId && revision && preferredName);
+        const saved = await checkoutPlanUpdates.saveDefinition(
+            input.cwd,
+            preferredName,
+            { summary: "Displayed before confirmation" },
+            { expectedPlanId: planId, expectedRevision: revision },
+        );
+        console.log(JSON.stringify(saved));
+    } else if (command === "managed-record-deviation") {
+        const { planId, revision, preferredName } = input;
+        ok(planId && revision && preferredName);
+        console.log(
+            JSON.stringify(
+                await checkoutPlanUpdates.recordDeviation(
+                    input.cwd,
+                    preferredName,
+                    {
+                        id: "confirmed-managed-deviation",
+                        supersededRequirement: "Original requirement",
+                        replacementRequirement: "Updated requirement",
+                        approvedAt: "2026-12-04T00:00:00.000Z",
+                    },
+                    { expectedPlanId: planId, expectedRevision: revision },
+                ),
+            ),
+        );
+    } else if (command === "managed-save-validation-checkpoint" || command === "managed-save-epic-review") {
+        const { makeValidationCheckpoint } = await import("@runwield/workflow/state");
+        const { planId, revision, preferredName, attemptId } = input;
+        ok(planId && revision && preferredName);
+        const guard = { expectedPlanId: planId, expectedRevision: revision };
+        if (command === "managed-save-validation-checkpoint") {
+            ok(attemptId);
+            const checkpoint = {
+                ...makeValidationCheckpoint({
+                    attemptId,
+                    generation: "named-checkpoint",
+                    status: "in_progress",
+                    phase: "mechanical",
+                    state: "ready",
+                }),
+                updatedAt: "2026-12-04T00:00:00.000Z",
+            };
+            console.log(
+                JSON.stringify(
+                    await checkoutPlanUpdates.saveValidationCheckpoint(input.cwd, preferredName, checkpoint, guard),
+                ),
+            );
+        } else {
+            const review = { round: 1, ledger: { sequence: 0, items: [] }, checkedCommit: "a".repeat(40) };
+            console.log(
+                JSON.stringify(
+                    await checkoutPlanUpdates.saveEpicIntegrationReview(input.cwd, preferredName, review, guard),
+                ),
+            );
+        }
     } else if (command === "managed-lifecycle-implicit-checkpoint") {
         const { plans } = await import("@runwield/plans");
         const { openPlanLifecycleForCheckout } = await import("../../plan-store/index.ts");
@@ -1404,11 +1463,10 @@ try {
                 const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
                 const recordId = managed ? crypto.randomUUID() : undefined;
                 if (recordId) {
-                    const { savePlanValidationCheckpoint } = await import("../../plan-store/index.ts");
                     const { recorderCheckpoint } = await import("../work-records/test-fixtures/package-records.ts");
                     const child = await checkoutPlanDocuments.open(input.cwd).load("family/first");
                     ok(child);
-                    await savePlanValidationCheckpoint(
+                    await checkoutPlanUpdates.saveValidationCheckpoint(
                         input.cwd,
                         "family/first",
                         recorderCheckpoint(execution.worktreeId!, execution.executionCwd!, recordId),

@@ -37,6 +37,7 @@ the producer's turn to return before claiming its accepted event. That timing di
 | Interrupted non-publication mutation                                                                    | Plans transition journal                                                | Which effects can be proved, completed, or rolled back. Publication uses its registry record instead.                              |
 
 Sources: [Checkout Workflow Plan locations](plans/runwield-package-architecture/checkout-plan-locations.md),
+[checked Plan definition and evidence writes](plans/runwield-package-architecture/checkout-plan-documents.md#writes),
 [controller storage](../packages/plans/workflow-controller.ts),
 [event storage](../packages/workflow/events.ts),
 [task completion receipts](../packages/workflow/completion-outbox.ts),

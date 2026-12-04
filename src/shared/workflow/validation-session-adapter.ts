@@ -1,6 +1,6 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-import { savePlanValidationCheckpoint } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type AgentMessage } from "@earendil-works/pi-agent-core";
@@ -521,7 +521,8 @@ async function prepareRepairInvocation(hostedSession: HostedSession, cwd: string
         lastSettledOperationId: prior?.lastSettledOperationId,
     });
     hostedSession.getManagedOperationCapability?.()?.assertLive();
-    await savePlanValidationCheckpoint(cwd, workflow.planName, checkpoint, {
+    await checkoutPlanUpdates.saveValidationCheckpoint(cwd, workflow.planName, checkpoint, {
+        expectedPlanId: plan.attrs.planId,
         expectedRevision: plan.revision,
         expectedControllerRevision: plan.controllerRevision,
     });

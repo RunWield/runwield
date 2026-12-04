@@ -12,7 +12,6 @@ import {
     sealManagedPublication,
     assertManagedPublicationOwner,
     settleManagedInPlace,
-    loadManagedWorkflowPlan,
 } from "./managed.ts";
 import { readManagedExecution } from "@runwield/plans/managed-plan-client";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
@@ -35,6 +34,7 @@ import {
 } from "@runwield/plans/package-storage";
 import {
     selectedPackage,
+    loadPackageWorkflowPlan,
     packageWorkflowLocks,
     updatePackageWorkflowMetadata,
 } from "@runwield/plans/lifecycle-metadata";
@@ -479,7 +479,7 @@ export async function recoverPackageRecordingPreparation(planName: string): Prom
 export async function preparePlanInPlacePublication(planName: string): Promise<boolean> {
     if (managedPlanStoreActive()) {
         const root = managedExecutionRoot();
-        const plan = await loadManagedWorkflowPlan(planName);
+        const plan = await loadPackageWorkflowPlan(planName);
         const execution = await readManagedExecution(root, plan.attrs.planId!);
         if (!execution || plan.attrs.executionMode !== "non_git_in_place")
             throw new Error("In-place preparation requires its reserved non-Git execution.");

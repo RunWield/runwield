@@ -1,3 +1,4 @@
+import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { readManagedRecordingContext } from "@runwield/plans/managed-publication";
 import { SharedSpaceGoneError } from "@runwield/plans/plan-server";
 import { isMaintainerLinkTarget, parseMaintainerPullLink } from "@runwield/plans/collaboration-pull";
@@ -9,7 +10,6 @@ import type {
 import {
     acknowledgeManagedMutation,
     executeRetainedManagedMutation,
-    findRetainedManagedExecutionCheckpointAttempt,
     findRetainedLegacyManagedUnshare,
     findRetainedManagedPush,
     findRetainedManagedUnshare,
@@ -64,23 +64,6 @@ export async function admitManagedPlanCheckout(cwd: string): Promise<void> {
     await client(cwd, true);
 }
 
-export async function mutateManagedExecutionCheckpoint(
-    cwd: string,
-    command: Omit<Extract<ProjectStoreCommand, { kind: "execution-checkpoint" }>, "attemptId">,
-    attemptId?: string,
-) {
-    return await withManagedProjectConnection(async () => {
-        let resolved = attemptId;
-        if (!resolved) {
-            const { owner, checkout } = await clientAccess(cwd, true);
-            resolved = await findRetainedManagedExecutionCheckpointAttempt(cwd, owner.binding, checkout, command);
-            resolved ??= (await readManagedExecution(cwd, command.planId))?.attemptId;
-        }
-        if (!resolved) throw new Error("Execution checkpoint belongs to another attempt.");
-        const { checkpoint, ...intent } = command;
-        return await mutateManagedPlan(cwd, { ...intent, attemptId: resolved, checkpoint });
-    });
-}
 export async function reserveManagedExecution(
     planName: string,
     { expectedRevision, ...reservation }: PlanExecutionReservation,
@@ -114,24 +97,13 @@ export async function readManagedExecutionDocuments(planName: string, input: Pac
     if (!("documents" in result)) throw new Error("Managed execution documents are unavailable.");
     return result.documents;
 }
-export async function loadManagedWorkflowPlan(reference: string) {
-    const plan = await readManagedPlan(managedExecutionRoot(), reference);
-    if (!plan) throw new Error("Managed Plan is unavailable.");
-    return {
-        ...plan,
-        kind: "loaded" as const,
-        frontMatterRevision: plan.frontMatterRevision,
-        hasFrontMatter: plan.hasFrontMatter ?? false,
-    };
-}
-
 export async function freezeManagedPublicationPolicy(
     planName: string,
     attemptId: string,
     policy: import("@runwield/plans/publication-copies").ExecutionPublicationPolicy,
 ) {
     return await withManagedProjectConnection(async () => {
-        const plan = await loadManagedWorkflowPlan(planName);
+        const plan = await loadPackageWorkflowPlan(planName);
         await mutateManagedPlan(managedExecutionRoot(), {
             kind: "freeze-publication-policy",
             operationId: randomUUID(),
@@ -150,7 +122,7 @@ export async function sealManagedPublication(
     preparation: boolean,
 ): Promise<import("@runwield/plans/publication-copies").PackagePublicationReference> {
     return await withManagedProjectConnection(async () => {
-        const plan = await loadManagedWorkflowPlan(planName);
+        const plan = await loadPackageWorkflowPlan(planName);
         const owner = await client(managedExecutionRoot(), true);
         const result = await mutateManagedPlan(managedExecutionRoot(), {
             kind: "seal-publication",
@@ -180,7 +152,7 @@ export async function sealManagedPublication(
 
 export async function settleManagedInPlace(planName: string): Promise<void> {
     return await withManagedProjectConnection(async () => {
-        const plan = await loadManagedWorkflowPlan(planName);
+        const plan = await loadPackageWorkflowPlan(planName);
         const execution = await readManagedExecution(managedExecutionRoot(), plan.attrs.planId!);
         if (!execution) throw new Error("In-place completion requires its reserved execution.");
         await mutateManagedPlan(managedExecutionRoot(), {
@@ -190,51 +162,6 @@ export async function settleManagedInPlace(planName: string): Promise<void> {
             expectedRevision: plan.revision,
             attemptId: execution.attemptId,
         });
-    });
-}
-
-export async function saveManagedValidationCheckpoint(
-    cwd: string,
-    name: string,
-    checkpoint: import("@runwield/plans").PlanFrontMatter["validationCheckpoint"],
-    expectedRevision: string,
-) {
-    return await withManagedProjectConnection(async () => {
-        const plan = await readManagedPlan(cwd, name);
-        if (!plan?.attrs.planId) throw new Error("Managed Plan is unavailable.");
-        const execution = await readManagedExecution(cwd, plan.attrs.planId);
-        if (!execution) throw new Error("Validation checkpoint requires a reserved attempt.");
-        await mutateManagedPlan(cwd, {
-            kind: "execution-checkpoint",
-            operationId: randomUUID(),
-            planId: plan.attrs.planId,
-            expectedRevision,
-            attemptId: execution.attemptId,
-            checkpoint: { event: "validation_checkpoint_saved", details: { validationCheckpoint: checkpoint } },
-        });
-        return (await loadManagedWorkflowPlan(name)).attrs;
-    });
-}
-export async function saveManagedDefinition(
-    cwd: string,
-    name: string,
-    changes: import("@runwield/plans/format").PlanDefinitionChanges,
-    expectedRevision: string,
-    planId?: string,
-) {
-    return await withManagedProjectConnection(async () => {
-        const plan = planId ? await readManagedActivePlanById(cwd, planId) : await readManagedPlan(cwd, name);
-        if (!plan?.attrs.planId) throw new Error("Managed Plan is unavailable.");
-        await mutateManagedPlan(cwd, {
-            kind: "save-definition",
-            operationId: randomUUID(),
-            planId: plan.attrs.planId,
-            changes,
-            expectedRevision,
-        });
-        return planId
-            ? (await readManagedActivePlanById(cwd, planId))!.attrs
-            : (await loadManagedWorkflowPlan(name)).attrs;
     });
 }
 
@@ -340,43 +267,6 @@ export async function readManagedReviewPresentation(planId: string) {
     const result = (await owner.execute({ kind: "review-presentation", planId })).result;
     if (!("presentation" in result)) throw new Error("Managed owner returned another review result.");
     return result.presentation;
-}
-
-export async function recordManagedHumanReview(
-    cwd: string,
-    name: string,
-    metadata: import("@runwield/plans/lifecycle").PlanHumanReviewMetadata,
-): Promise<void> {
-    return await withManagedProjectConnection(async () => {
-        const selected = await selectManagedPlan(cwd, name);
-        await mutateManagedPlan(cwd, {
-            kind: "record-human-review",
-            operationId: randomUUID(),
-            planId: selected.planId,
-            expectedRevision: selected.revision,
-            metadata,
-        });
-    });
-}
-export async function saveManagedEpicReview(
-    cwd: string,
-    name: string,
-    review: import("@runwield/plans").PlanFrontMatter["epicIntegrationReview"],
-    expectedRevision: string,
-) {
-    return await withManagedProjectConnection(async () => {
-        const selected = await selectManagedPlan(cwd, name);
-        await mutateManagedPlan(cwd, {
-            kind: "save-epic-review",
-            operationId: randomUUID(),
-            planId: selected.planId,
-            expectedRevision,
-            review,
-        });
-        const plan = await readManagedPlan(cwd, selected.planId);
-        if (!plan) throw new Error("Reviewed Epic is unavailable.");
-        return plan.attrs;
-    });
 }
 
 export async function archiveManagedProjectPlan(
@@ -689,28 +579,6 @@ export async function projectManagedEpic(
         return "revision" in outcome && outcome.revision !== parent.revision ? `docs/plans/${parentName}.md` : null;
     });
 }
-export async function recordManagedDeviation(
-    cwd: string,
-    name: string,
-    proposal: import("@runwield/plans/format").PlanDeviationProposal,
-    expectedRevision: string,
-) {
-    return await withManagedProjectConnection(async () => {
-        const before = await readManagedPlan(cwd, name);
-        if (!before?.attrs.planId) throw new Error("Deviation Plan is unavailable.");
-        const { appendPlanDeviation } = await import("@runwield/plans/format");
-        const result = appendPlanDeviation(before.attrs.planDeviations, proposal);
-        await mutateManagedPlan(cwd, {
-            kind: "record-deviation",
-            operationId: randomUUID(),
-            planId: before.attrs.planId,
-            expectedRevision,
-            proposal,
-        });
-        return result;
-    });
-}
-
 export async function shareManagedPlan(cwd: string, options: import("@runwield/plans/sharing").PlanShareIntent) {
     return await withManagedProjectConnection(async () => {
         const { owner, checkout } = await clientAccess(cwd, true);

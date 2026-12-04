@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations, type CheckoutPlanLocation } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanDefinitionChanges } from "@runwield/plans/format";
@@ -6,7 +7,6 @@ import type { ProjectPlanDocument } from "@runwield/plans/store";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import type { PlanAuthoringInput } from "@runwield/plans/store";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { savePlanDefinition } from "./definition.ts";
 import { recordPlanEvent, type RecordPlanEventRequest } from "./events.ts";
 import { admitPlanStoreForCheckout, openPlanStoreForCheckout } from "./project-plans.ts";
 import { validatedRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
@@ -83,7 +83,7 @@ export async function withPlanSubmission<Result>(
             async saveDefinition(changes, before = plan) {
                 if (planId && before.attrs.planId !== planId) throw new Error("The bound Plan identity changed.");
                 if (retainedDocument) await enterProjectRuntime(cwd);
-                await savePlanDefinition(documentRoot, name, changes, {
+                await checkoutPlanUpdates.saveDefinition(documentRoot, name, changes, {
                     expectedPlanId: before.attrs.planId,
                     expectedRevision: before.revision,
                 });

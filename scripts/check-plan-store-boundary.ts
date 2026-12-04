@@ -160,10 +160,12 @@ const managedPlanDocuments = "packages/plans/managed-plan-documents.ts";
 const managedPlanHistory = "packages/plans/managed-plan-history.ts";
 const managedPublication = "packages/plans/managed-publication.ts";
 const managedWorkRecords = "packages/plans/managed-work-records.ts";
+const managedCheckoutPlanUpdates = "packages/plans/managed-checkout-plan-updates.ts";
 const managedPlanAdapter = "src/plan-store/managed.ts";
 const projectPlansAdapter = "src/plan-store/project-plans.ts";
 const checkoutDocumentFiles = "packages/plans/checkout-plan-document-files.ts";
 const checkoutDocumentCatalog = "packages/plans/checkout-plan-documents.ts";
+const checkoutPlanUpdates = "packages/plans/checkout-plan-updates.ts";
 const checkoutMutations = "src/plan-store/checkout-mutations.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
     [checkoutPlanWrites]: {
@@ -185,7 +187,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
         "src/plan-store/approval-readiness.ts": ["updateRetainedPlanFrontMatter"],
         "src/plan-store/decomposition.ts": ["writePlanMarkdownWithRevision"],
-        "src/plan-store/definition.ts": ["updatePlanFrontMatter"],
+        [checkoutPlanUpdates]: ["updatePlanFrontMatter"],
         "src/plan-store/documents.ts": ["saveRetainedCheckoutProse", "writePlanMarkdownWithRevisionLocked"],
         "src/plan-store/epic-context.ts": ["writePlanMarkdownWithRevisionLocked"],
         "src/plan-store/events.ts": ["updatePlanFrontMatter", "updateRetainedPlanFrontMatter"],
@@ -392,7 +394,22 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     [managedPlanAuthoring]: {
         [projectPlanAuthoring]: ["authorManagedPlan", "createManagedPlanDocument", "reviseManagedPlanDocument"],
     },
+    [managedCheckoutPlanUpdates]: {
+        [checkoutPlanUpdates]: [
+            "recordManagedDeviation",
+            "saveManagedDefinition",
+            "saveManagedValidationCheckpoint",
+            "saveManagedEpicReview",
+        ],
+        "src/plan-store/transitions.ts": ["recordManagedHumanReview"],
+    },
     [managedPlanClient]: {
+        [managedCheckoutPlanUpdates]: [
+            "mutateManagedExecutionCheckpoint",
+            "mutateManagedPlan",
+            "readManagedActivePlanById",
+            "readManagedPlan",
+        ],
         [checkoutPlanLocations]: ["readManagedExecution", "readManagedPlan"],
         [checkoutPlanReadAccess]: ["readManagedPlan"],
         [checkoutWorkflowAccess]: [
@@ -458,6 +475,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [workflowEpicArtifacts]: ["readManagedPlan"],
         "src/plan-store/continuation.ts": ["readManagedPlan", "readManagedPlanResource"],
         "src/plan-store/events.ts": [
+            "mutateManagedExecutionCheckpoint",
             "mutateManagedPlan",
             "readManagedActivePlanById",
             "readManagedExecution",
@@ -580,7 +598,7 @@ const managedRetainedExecutionImports: Readonly<Record<string, readonly string[]
     [managedPlanScope]: ["withManagedRetainedExecution", "RetainedManagedExecution"],
     "src/plan-store/managed.ts": ["currentManagedRetainedExecution", "RetainedManagedExecution"],
     "packages/plans/workflow-controller.ts": ["currentManagedRetainedExecution"],
-    "src/plan-store/definition.ts": ["currentManagedRetainedExecution"],
+    "src/plan-store/transitions.ts": ["currentManagedRetainedExecution"],
     [checkoutPlanReadAccess]: ["currentManagedRetainedExecution"],
     [workflowObservations]: ["currentManagedRetainedExecution", "RetainedManagedExecution"],
 };
@@ -612,6 +630,7 @@ const privateMembers = new Set([
     workflowObservations,
     checkoutWorkflowAccess,
     checkoutPlanLocations,
+    checkoutPlanUpdates,
     checkoutAccessHost,
     publishedSources,
     checkoutPlanRead,
@@ -1481,6 +1500,19 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Import checkout Plan reads directly from the Plans entry point.",
+                });
+            return;
+        }
+        if (target === checkoutPlanUpdates) {
+            if (
+                !file.startsWith("packages/plans/") &&
+                (specifier !== "@runwield/plans/checkout-plan-updates" ||
+                    !isAllowedNamedImport(node, ["checkoutPlanUpdates", "PlanWritePrecondition"]))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import checked checkout Plan updates directly from the Plans entry point.",
                 });
             return;
         }

@@ -1,16 +1,30 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import {
     validationCheckpointCanResume,
     makeValidationCheckpoint,
     readValidationReviewState,
 } from "@runwield/workflow/state";
-import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
+import {
+    inspectPlanFixtureController,
+    recordPlanEvent,
+    seedPlanState,
+    seedPlan,
+} from "../testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import { mkdtempSync as fsMkdtempSync, rmSync as fsRmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rename as fsRename, rm as fsRm } from "node:fs/promises";
+import {
+    mkdir as fsMkdir,
+    mkdtemp as fsMkdtemp,
+    readFile as fsReadFile,
+    rename as fsRename,
+    rm as fsRm,
+    writeFile as fsWriteFile,
+} from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertExists, assertRejects, assertThrows } from "../../testing/assertions.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -35,37 +49,73 @@ function hostedSessionManager(sessionManager: SessionManager): HostedSessionMana
     return sessionManager as HostedSessionManager;
 }
 
-test("validation checkpoint survives a new Plan load", async () => {
+test("a checked validation checkpoint preserves Plan text and rejects stale controller evidence", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-validation-checkpoint-"));
     try {
-        await seedPlan(root, "demo", "# Demo\n", {
-            planId: "plan-demo",
-            classification: "PLANNED_CHANGE",
-            status: "implemented",
-            worktreeId: "wt-demo",
-        });
-        const plan = await checkoutPlanDocuments.open(root).load("demo");
-        assertExists(plan);
-        const checkpoint = makeValidationCheckpoint({
-            attemptId: "wt-demo",
-            generation: "generation-one",
-            status: "implemented",
-            phase: "mechanical",
-            state: "awaiting_repair",
-            repairKind: "ci",
-            repairGeneration: "repair-one",
-        });
-        await seedPlanState(root, "demo", { validationCheckpoint: checkpoint }, plan.attrs, {
-            expectedRevision: plan.revision,
-        });
+        await withRetainedPlanFixture(root, async () => {
+            const path = join(root, "docs/plans/demo.md");
+            await fsMkdir(join(root, "docs/plans"), { recursive: true });
+            const historical =
+                '---\nplanId: "plan-demo"\nclassification: "PLANNED_CHANGE"\nstatus: "implemented"\nvalidationCiAttempts: 92\n---\n# Demo\n';
+            await fsWriteFile(path, historical);
+            const identity = { planName: "demo", planId: "plan-demo" };
+            const readController = () => inspectPlanFixtureController(root, identity);
+            assertEquals(await readController(), null);
+            const documents = checkoutPlanDocuments.open(root);
+            const plan = await documents.load("demo");
+            assertExists(plan);
+            const checkpoint = makeValidationCheckpoint({
+                attemptId: "wt-demo",
+                generation: "generation-one",
+                status: "implemented",
+                phase: "mechanical",
+                state: "awaiting_repair",
+                repairKind: "ci",
+                repairGeneration: "repair-one",
+            });
+            const checked = {
+                expectedRevision: plan.revision,
+                expectedControllerRevision: plan.controllerRevision,
+                expectedPlanId: "plan-demo",
+            };
+            assertEquals(checked.expectedControllerRevision, 0);
+            const wrongPlan = { ...checked, expectedPlanId: "another-plan" };
+            const review = { round: 1, ledger: { sequence: 0, items: [] }, checkedCommit: "a".repeat(40) };
+            for (const operation of [
+                () => checkoutPlanUpdates.saveValidationCheckpoint(root, "demo", checkpoint, wrongPlan),
+                () => checkoutPlanUpdates.saveEpicIntegrationReview(root, "demo", review, wrongPlan),
+            ]) {
+                await assertRejects(operation, Error, "Plan ID");
+                assertEquals(await fsReadFile(path, "utf8"), historical);
+                assertEquals(await readController(), null);
+            }
 
-        const reopened = await checkoutPlanDocuments.open(root).load("demo");
-        assertExists(reopened);
-        const value = reopened.attrs.validationCheckpoint;
-        assert(value && typeof value === "object" && !Array.isArray(value));
-        assert(isValidationCheckpoint(value));
-        assertEquals(value.generation, "generation-one");
-        assertEquals(value.repairGeneration, "repair-one");
+            await checkoutPlanUpdates.saveValidationCheckpoint(root, "demo", checkpoint, checked);
+            const controller = await readController();
+            assertExists(controller);
+            assertEquals(controller.state.validationCiAttempts, 92);
+            await assertRejects(
+                () => checkoutPlanUpdates.saveValidationCheckpoint(root, "demo", undefined, checked),
+                Error,
+                "The workflow advanced",
+            );
+            await checkoutPlanUpdates.saveEpicIntegrationReview(root, "demo", review, {
+                ...checked,
+                expectedControllerRevision: controller.revision,
+            });
+
+            const reopened = await checkoutPlanDocuments.open(root).load("demo");
+            assertExists(reopened);
+            assertEquals(await fsReadFile(path, "utf8"), historical);
+            assertEquals(reopened.markdown, plan.markdown);
+            assertEquals(reopened.revision, plan.revision);
+            assertEquals(reopened.attrs.epicIntegrationReview, review);
+            const value = reopened.attrs.validationCheckpoint;
+            assert(value && typeof value === "object" && !Array.isArray(value));
+            assert(isValidationCheckpoint(value));
+            assertEquals(value.generation, "generation-one");
+            assertEquals(value.repairGeneration, "repair-one");
+        });
     } finally {
         await fsRm(root, { recursive: true }).catch(() => {});
     }

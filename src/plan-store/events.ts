@@ -9,12 +9,13 @@ import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/
 import { samePackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
 import {
+    mutateManagedExecutionCheckpoint,
     mutateManagedPlan,
     readManagedActivePlanById,
     readManagedExecution,
     readManagedPlan,
 } from "@runwield/plans/managed-plan-client";
-import { managedCommittedLifecycleResult, mutateManagedExecutionCheckpoint } from "./managed.ts";
+import { managedCommittedLifecycleResult } from "./managed.ts";
 import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
@@ -218,13 +219,15 @@ export function isManagedLifecycleDecision(event: string): event is ManagedLifec
 export async function recordManagedExecutionCheckpoint(
     cwd: string,
     planName: string,
+    planId: PlanId,
     attemptId: string,
     expectedRevision: string,
     checkpoint: ManagedExecutionCheckpoint,
 ): Promise<ProjectPlanLifecycleResult> {
     if (!projects.home.current()) throw new Error("Managed checkpoint requires its personal owner.");
-    return await packageWorkflowLocks([planName], async () => {
-        const selected = await selectedPackage(planName);
+    const target = { planId, expectedName: planName };
+    return await packageWorkflowLocks([target], async () => {
+        const selected = await selectedPackage(target);
         if (selected.metadata.workflow?.attempt?.attemptId !== attemptId)
             throw new Error("Execution checkpoint belongs to another attempt.");
         if (
@@ -235,11 +238,9 @@ export async function recordManagedExecutionCheckpoint(
         const before = await checkoutPlanDocuments.open(cwd).load(planName);
         if (!before) throw new Error("Plan is unavailable.");
         if (before.revision !== expectedRevision) throw new StalePlanWriteError(expectedRevision, before.revision);
-        const planId = plans.identity.parse(selected.metadata.planId);
-        if (!planId) throw new Error("Execution checkpoint requires a durable Plan ID.");
         if (checkpoint.event === "validation_checkpoint_saved") {
             const revision = await commitPackageWorkflowMetadata(
-                planName,
+                target,
                 { validationCheckpoint: checkpoint.details.validationCheckpoint },
                 expectedRevision,
             );
@@ -260,7 +261,7 @@ export async function recordManagedExecutionCheckpoint(
                 : {}),
             triageMeta: before.attrs,
         });
-        const revision = await commitPackageWorkflowMetadata(planName, updates, expectedRevision, workflow);
+        const revision = await commitPackageWorkflowMetadata(target, updates, expectedRevision, workflow);
         return { planId, revision };
     });
 }

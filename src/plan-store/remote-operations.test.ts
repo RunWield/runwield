@@ -2526,6 +2526,137 @@ for (const approvalAction of ["run", "later"] as const) {
     });
 }
 
+test("managed checked evidence rejects another Plan with the same package revision", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    await withProcessGlobalTestLock(async () => {
+        const f = await composedRemoteFixture();
+        const mutations: ProjectStoreRequest[] = [];
+        const proxy = observeOwnerResponse(f.endpoint, (kind, response, _operationId, request) => {
+            if (
+                kind === "save-definition" ||
+                kind === "execution-checkpoint" ||
+                kind === "save-epic-review" ||
+                kind === "record-deviation"
+            )
+                mutations.push(request);
+            return response;
+        });
+        try {
+            const { binding, client } = await connectAuthoringOwner(f);
+            const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+            const ownerState = () =>
+                Promise.all([
+                    tree(join(projects.home.storeLocation(owner), "plans")),
+                    tree(join(planOperationReceiptDirectory(owner), "controller-evidence")),
+                ]);
+            const resource = async (planId: string) => {
+                const { result } = await client.execute({ kind: "plan-resource", planId });
+                ok("planResource" in result);
+                return result.planResource;
+            };
+            const seed = async (planName: string) => {
+                const { result: created } = await client.execute({
+                    kind: "create-plan",
+                    operationId: randomUUID(),
+                    input: { planName, contextMarkdown: "# Same documents\n" },
+                });
+                ok("planId" in created && created.planId);
+                const { planId } = created;
+                for (const event of ["review_approved", "readiness_passed"] as const)
+                    await client.execute({
+                        kind: "record-event",
+                        operationId: randomUUID(),
+                        planId,
+                        expectedRevision: (await resource(planId)).revision,
+                        event,
+                    });
+                const { result: reservation } = await client.execute({
+                    kind: "reserve-execution",
+                    operationId: randomUUID(),
+                    planId,
+                    expectedRevision: (await resource(planId)).revision,
+                    reservation: { targetBranch: "main" },
+                });
+                ok("attemptId" in reservation && reservation.attemptId);
+                return { planId, attemptId: reservation.attemptId, before: await resource(planId) };
+            };
+            const expected = await seed("expected");
+            const named = await seed("named");
+            equal(expected.before.revision, named.before.revision);
+
+            const savedDefinition: PlanFrontMatter = JSON.parse(
+                await f.run("managed-save-definition", proxy.port, {
+                    planId: expected.planId,
+                    revision: expected.before.revision,
+                    preferredName: expected.before.planName,
+                }),
+            );
+            equal(savedDefinition.summary, "Displayed before confirmation");
+            const displayed = await resource(expected.planId);
+            equal(displayed.attrs.summary, savedDefinition.summary);
+            deepEqual(await resource(named.planId), named.before);
+            equal(mutations.length, 1);
+            const definition = mutations[0]?.command;
+            ok(definition?.kind === "save-definition");
+            equal(definition.planId, expected.planId);
+            equal(definition.expectedRevision, expected.before.revision);
+            equal(definition.changes.summary, savedDefinition.summary);
+            mutations.length = 0;
+
+            const rename = async (planId: string, expectedRevision: string, name: string) => {
+                await client.execute({
+                    kind: "rename-plan",
+                    operationId: randomUUID(),
+                    planId,
+                    expectedRevision,
+                    name,
+                });
+            };
+            await rename(expected.planId, displayed.revision, "moved");
+            await rename(named.planId, named.before.revision, "expected");
+            const moved = await resource(expected.planId);
+            const reused = await resource(named.planId);
+            equal(reused.planName, displayed.planName);
+            equal(reused.revision, displayed.revision);
+
+            const confirmed = {
+                planId: expected.planId,
+                revision: displayed.revision,
+                preferredName: displayed.planName,
+            };
+            const unchanged = await ownerState();
+            ok(Object.keys(unchanged[1]).length, "The fixture must have durable controller evidence.");
+            for (const command of [
+                "managed-save-definition",
+                "managed-save-validation-checkpoint",
+                "managed-save-epic-review",
+                "managed-record-deviation",
+            ]) {
+                const refused = await f.runRaw(command, proxy.port, { ...confirmed, attemptId: named.attemptId });
+                equal(refused.code, 1, command);
+                ok(new TextDecoder().decode(refused.stderr).includes("The named Plan identity changed."), command);
+                equal(mutations.length, 0, command);
+                deepEqual(await ownerState(), unchanged, command);
+            }
+            deepEqual(await resource(expected.planId), moved);
+            deepEqual(await resource(named.planId), reused);
+
+            await f.run("managed-record-deviation", proxy.port, { ...confirmed, planId: named.planId });
+            equal(mutations.length, 1);
+            const [sent] = mutations;
+            ok(sent.command.kind === "record-deviation");
+            equal(sent.command.planId, named.planId);
+            equal(sent.command.expectedRevision, displayed.revision);
+            equal((await resource(named.planId)).attrs.planDeviations?.[0].id, "confirmed-managed-deviation");
+            deepEqual(await resource(expected.planId), moved);
+        } finally {
+            proxy.stop(true);
+            await f.cleanup();
+        }
+    });
+});
+
 test("an implicit managed checkpoint replays its original attempt after replacement", async () => {
     const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
     const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
@@ -2631,6 +2762,67 @@ test("an implicit managed checkpoint replays its original attempt after replacem
             equal(wrongOwner.attemptId, replacementId);
             ok(wrongOwner.operationId !== original.command.operationId);
             equal(await read(), currentRevision);
+        } finally {
+            proxy.stop(true);
+            await f.cleanup();
+        }
+    });
+});
+
+test("a named managed checkpoint replays its exact receipt after recreating the attempt", async () => {
+    const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
+    const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
+    await withProcessGlobalTestLock(async () => {
+        const f = await composedRemoteFixture();
+        const requests: ProjectStoreRequest[] = [];
+        const replies: ProjectStoreReply[] = [];
+        const proxy = observeOwnerResponse(f.endpoint, async (kind, response, _operationId, request) => {
+            if (kind !== "execution-checkpoint") return response;
+            requests.push(request);
+            if (!response.ok) return response;
+            replies.push(await response.clone().json());
+            return replies.length === 1 ? new Response(null, { status: 503 }) : response;
+        });
+        try {
+            const seeded: { planId: string; attemptId: string } = JSON.parse(await f.run("managed-recovery-seed"));
+            const { client } = await connectAuthoringOwner(f);
+            const read = async () => {
+                const { result } = await client.execute({ kind: "resolve-plan", reference: seeded.planId });
+                ok("plan" in result && result.plan);
+                return result.plan;
+            };
+            const before = await read();
+            const payload = { ...seeded, revision: before.revision, preferredName: "recovery" };
+            const retry = () => f.runRaw("managed-save-validation-checkpoint", proxy.port, payload);
+
+            const first = await retry();
+            equal(first.code, 1, new TextDecoder().decode(first.stderr));
+            const [original] = requests;
+            ok(original?.command.kind === "execution-checkpoint");
+            const checkpoint = original.command.checkpoint.details.validationCheckpoint;
+            equal(original.command.checkpoint.event, "validation_checkpoint_saved");
+            equal(original.command.attemptId, seeded.attemptId);
+            ok(checkpoint);
+            const [committed] = replies;
+            ok(committed && "status" in committed.result && committed.result.status === "completed");
+            const saved = await read();
+            equal(saved.revision, committed.result.revision);
+            deepEqual(saved.attrs.validationCheckpoint, checkpoint);
+
+            const recreated = JSON.parse(await f.run("managed-recovery-recreate", proxy.port));
+            deepEqual(recreated, { confirmations: 1, executions: 1, errors: [] });
+            const replacement = await read();
+            const { result } = await client.execute({ kind: "read-execution", planId: seeded.planId });
+            ok("execution" in result && result.execution);
+            ok(result.execution.attemptId !== seeded.attemptId);
+            equal(replacement.attrs.validationCheckpoint, null);
+
+            const replay = await retry();
+            equal(replay.code, 0, new TextDecoder().decode(replay.stderr));
+            deepEqual(requests, [original, original]);
+            deepEqual(replies, [committed, committed]);
+            deepEqual(JSON.parse(new TextDecoder().decode(replay.stdout)), replacement.attrs);
+            deepEqual(await read(), replacement);
         } finally {
             proxy.stop(true);
             await f.cleanup();

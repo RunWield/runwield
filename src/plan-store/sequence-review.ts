@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { managedReviewSourceStillMatches } from "@runwield/plans/managed-plan-client";
@@ -38,7 +39,6 @@ import { ensurePlanIdentity } from "./index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { join, relative } from "node:path";
-import { savePlanDefinition } from "./definition.ts";
 import { resolvePlanExecutionPolicy, isSequencePlan } from "@runwield/plans/format";
 
 import {
@@ -105,7 +105,7 @@ export async function prepareSequenceReview(
         const input = index > 0 ? inputs?.[index - 1] : undefined;
         if (input?.executionAgent || input?.collaborationRecommendation) {
             if (canonical && !member.attrs.planId) throw new Error(`Sequence member ${member.name} has no Plan ID.`);
-            await savePlanDefinition(
+            await checkoutPlanUpdates.saveDefinition(
                 cwd,
                 member.name,
                 {

@@ -1036,3 +1036,34 @@ test("private Session review restoration is qualified by caller and operation", 
         1,
     );
 });
+
+test("checked checkout Plan updates expose only the named operation group", async () => {
+    const consumer = "src/shared/workflow/example.ts";
+    const entry = "@runwield/plans/checkout-plan-updates";
+    const grouped = `import { checkoutPlanUpdates, type PlanWritePrecondition } from "${entry}";`;
+    equal(inspectPlanStoreImports(consumer, grouped).length, 0);
+    for (const source of [
+        grouped.replace("import", "export"),
+        grouped.replace(entry, "../../../packages/plans/checkout-plan-updates.ts"),
+        `import { updatePlanFrontMatter } from "${entry}";`,
+        `import { recordManagedHumanReview } from "@runwield/plans/managed-checkout-plan-updates";`,
+    ])
+        equal(inspectPlanStoreImports(consumer, source).length, 1, source);
+    const managedReview = 'import { recordManagedHumanReview } from "@runwield/plans/managed-checkout-plan-updates";';
+    equal(inspectPlanStoreImports("src/plan-store/transitions.ts", managedReview).length, 0);
+    equal(
+        inspectPlanStoreImports(
+            "src/plan-store/transitions.ts",
+            managedReview.replace("recordManagedHumanReview", "saveManagedEpicReview"),
+        ).length,
+        1,
+    );
+
+    const { checkoutPlanUpdates } = await import("@runwield/plans/checkout-plan-updates");
+    deepEqual(Object.keys(checkoutPlanUpdates), [
+        "saveDefinition",
+        "saveValidationCheckpoint",
+        "saveEpicIntegrationReview",
+        "recordDeviation",
+    ]);
+});

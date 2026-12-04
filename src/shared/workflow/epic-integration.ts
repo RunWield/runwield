@@ -1,8 +1,8 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { projects } from "@runwield/projects";
-import { saveEpicIntegrationReview } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
@@ -992,7 +992,8 @@ export async function runEpicIntegrationGate(
             ledger = applyRoundFindings(ledger, review.outcome.findings, round).ledger;
             const reviewState: EpicIntegrationReviewState = { round, ledger, checkedCommit: head };
             try {
-                await saveEpicIntegrationReview(location.documentRoot, epicPlanName, reviewState, {
+                await checkoutPlanUpdates.saveEpicIntegrationReview(location.documentRoot, epicPlanName, reviewState, {
+                    expectedPlanId: current.attrs.planId,
                     expectedRevision: current.revision,
                     expectedControllerRevision: integrationReview.revision,
                 });
@@ -1068,9 +1069,15 @@ export async function runEpicIntegrationGate(
                 const reviewedAt = codeReview.kind === "approved" ? new Date().toISOString() : null;
                 if (takeover) {
                     reviewState.userTakeoverAt = reviewedAt;
-                    await saveEpicIntegrationReview(location.documentRoot, epicPlanName, reviewState, {
-                        expectedRevision: latest.revision,
-                    });
+                    await checkoutPlanUpdates.saveEpicIntegrationReview(
+                        location.documentRoot,
+                        epicPlanName,
+                        reviewState,
+                        {
+                            expectedPlanId: latest.attrs.planId,
+                            expectedRevision: latest.revision,
+                        },
+                    );
                 }
                 await applyWorkflowPlanEvent({
                     cwd: primaryRoot,

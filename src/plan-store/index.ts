@@ -47,13 +47,6 @@ export {
 } from "./preparation.ts";
 export { preparePublishedWorkRecordSource } from "./recording-source-repair.ts";
 
-export {
-    savePlanDefinition,
-    savePlanValidationCheckpoint,
-    saveEpicIntegrationReview,
-    type PlanWritePrecondition,
-} from "./definition.ts";
-
 export { reservePlanExecution, readFrozenPlanExecutionDocuments, type PlanExecutionHost } from "./workflows.ts";
 
 export {
@@ -112,7 +105,6 @@ export {
 } from "./publication-observations.ts";
 export { readPlanRecordingContinuation, readEpicIntegrationReview, hasPlanDeliveryEvidence } from "./continuation.ts";
 export { restoreNonGitPlanExecution, reconcilePlanExecutionBinding } from "./execution-recovery.ts";
-export { recordPlanDeviation } from "./definition.ts";
 export { preparePlanInPlacePublication } from "./publication.ts";
 export { readPlanPublicationReference } from "./recording.ts";
 export { readRetainedExecutionPlan } from "./execution-recovery.ts";
@@ -141,7 +133,7 @@ export {
     type MaterializePlanChildrenOptions,
 } from "./decomposition.ts";
 
-export { recordPlanHumanReview } from "./definition.ts";
+export { recordPlanHumanReview } from "./transitions.ts";
 
 export { collectArchivedPlanUnits, type ArchivedPlanUnit } from "./archive-retention.ts";
 

@@ -10,7 +10,11 @@ import type { IndividualReviewSource } from "./live-review.ts";
 import type { PackageWorkflowInput, ProjectPlanDocument } from "./store.ts";
 import { PlanAccessMismatchError, PlanNotFoundError } from "./store-errors.ts";
 import { currentManagedPlanSelection } from "./managed-plan-scope.ts";
-import { executeRetainedManagedMutation, type EpicArtifactRevisionSource } from "./managed-operation.ts";
+import {
+    executeRetainedManagedMutation,
+    findRetainedManagedExecutionCheckpointAttempt,
+    type EpicArtifactRevisionSource,
+} from "./managed-operation.ts";
 import {
     managedProjectStoreAccess,
     withCurrentManagedProjectConnection,
@@ -291,6 +295,24 @@ export async function mutateManagedPlan(
         artifactRevisionSource,
         disposition,
     );
+}
+
+export async function mutateManagedExecutionCheckpoint(
+    cwd: string,
+    command: Omit<Extract<ProjectStoreCommand, { kind: "execution-checkpoint" }>, "attemptId">,
+    attemptId?: string,
+) {
+    return await withManagedProjectConnection(async () => {
+        let resolved = attemptId;
+        if (!resolved) {
+            const { owner, checkout } = await managedPlanClientAccess(cwd, true);
+            resolved = await findRetainedManagedExecutionCheckpointAttempt(cwd, owner.binding, checkout, command);
+            resolved ??= (await readManagedExecution(cwd, command.planId))?.attemptId;
+        }
+        if (!resolved) throw new Error("Execution checkpoint belongs to another attempt.");
+        const { checkpoint, ...intent } = command;
+        return await mutateManagedPlan(cwd, { ...intent, attemptId: resolved, checkpoint });
+    });
 }
 
 export async function collectStorePages(

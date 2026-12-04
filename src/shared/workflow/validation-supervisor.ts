@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import {
@@ -18,7 +19,6 @@ import { StalePlanWriteError } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
 import { planControllerRoot } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { savePlanValidationCheckpoint } from "../../plan-store/index.ts";
 
 import { preparePlanValidationInput } from "../../plan-store/index.ts";
 
@@ -184,7 +184,8 @@ async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimRes
         try {
             if (args.runtime.kind === "core")
                 args.runtime.args.hostedSession.getManagedOperationCapability?.()?.assertLive();
-            await savePlanValidationCheckpoint(planCwd, args.planName, checkpoint, {
+            await checkoutPlanUpdates.saveValidationCheckpoint(planCwd, args.planName, checkpoint, {
+                expectedPlanId: plan.attrs.planId,
                 expectedRevision: plan.revision,
                 expectedControllerRevision: plan.controllerRevision,
             });
@@ -275,7 +276,8 @@ async function settleValidation(
         try {
             if (args.runtime.kind === "core")
                 args.runtime.args.hostedSession.getManagedOperationCapability?.()?.assertLive();
-            await savePlanValidationCheckpoint(planCwd, args.planName, validationCheckpoint, {
+            await checkoutPlanUpdates.saveValidationCheckpoint(planCwd, args.planName, validationCheckpoint, {
+                expectedPlanId: plan.attrs.planId,
                 expectedRevision: plan.revision,
                 expectedControllerRevision: plan.controllerRevision,
             });
@@ -357,7 +359,8 @@ export async function recordValidationRepairCompletion(args: ValidationRepairCom
                     : reviewState,
         });
         try {
-            await savePlanValidationCheckpoint(args.projectRoot, args.planName, completed, {
+            await checkoutPlanUpdates.saveValidationCheckpoint(args.projectRoot, args.planName, completed, {
+                expectedPlanId: plan.attrs.planId,
                 expectedRevision: plan.revision,
                 expectedControllerRevision: plan.controllerRevision,
             });

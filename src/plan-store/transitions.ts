@@ -1,3 +1,7 @@
+import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
+import { recordManagedHumanReview } from "@runwield/plans/managed-checkout-plan-updates";
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
+import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -1071,6 +1075,26 @@ export async function runPlanFrontMatterTransition({
             return attrs;
         },
     });
+}
+
+/** Record the Code Review outcome without exposing an arbitrary metadata transition. */
+export async function recordPlanHumanReview(
+    cwd: string,
+    planName: string,
+    metadata: PlanHumanReviewMetadata,
+): Promise<void> {
+    if (managedPlanStoreActive()) return await recordManagedHumanReview(cwd, planName, metadata);
+    const result = await runPlanFrontMatterTransition({
+        projectRoot: currentManagedRetainedExecution()?.attempt.path || cwd,
+        planName,
+        operation: "validation_human_review_metadata",
+        updates: {
+            humanReviewMode: metadata.humanReviewMode,
+            humanReviewDecision: metadata.humanReviewDecision,
+            humanReviewedAt: metadata.humanReviewedAt,
+        },
+    });
+    if (result.status !== "committed") throw new Error(result.message || "Code Review outcome needs recovery.");
 }
 
 interface PlanDocumentUpdate {
