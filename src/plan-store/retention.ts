@@ -1,3 +1,4 @@
+import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { PruneCopy, PruneResult, RetentionKind } from "@runwield/plans/maintenance";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
@@ -12,7 +13,7 @@ import { pruneEffect } from "./prune-effects.ts";
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { checkedProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
+import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { ensurePrivateDir } from "../shared/private-json-file.ts";
 import { openNativeFileLock } from "../shared/native-file-lock.ts";
 import { removeContainedCopy } from "../shared/contained-text-file.ts";
@@ -118,9 +119,7 @@ async function state(cwd: string, context: RetentionContext, empty = false) {
     for (const { metadata } of catalog) {
         const workflow = metadata.workflow;
         if (owner && projects.home.isOwner(owner) && metadata.references.legacyImport) {
-            const original = await (
-                await import("./retained-managed-execution.ts")
-            ).readRetainedManagedExecution(owner, metadata.planId);
+            const original = await readRetainedManagedExecution(owner, metadata.planId);
             if (original && !original.cleanupComplete && !original.abandonmentComplete) pins.plans.add(metadata.planId);
         }
         if (workflow?.attempt) {

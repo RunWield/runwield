@@ -22,6 +22,13 @@ const activePlanCatalog = "packages/plans/active-plan-catalog.ts";
 const checkoutPlanRead = "packages/plans/checkout-plan-read.ts";
 const targetPlanRead = "packages/plans/target-plan-read.ts";
 const projectPlanArtifacts = "packages/plans/project-plan-artifacts.ts";
+const workflowEpicArtifacts = "packages/plans/workflow-epic-artifacts.ts";
+const epicBranch = "packages/plans/epic-branch.ts";
+const managedRetainedFiles = "packages/plans/managed-retained-execution-files.ts";
+const managedRetainedLocation = "packages/plans/managed-retained-execution-location.ts";
+const managedRetainedTestFixture = "packages/plans/testing/retained-executions.ts";
+const projectWorkflowAccess = "packages/plans/project-workflow-access.ts";
+const retainedPlanLocation = "packages/plans/retained-plan-location.ts";
 const planWorkflows = "src/plan-store/workflows.ts";
 const workRecordProcessFixture = "src/shared/work-records/test-fixtures/package-record-process.ts";
 const workflowScopeMembers = [
@@ -33,9 +40,9 @@ const workflowScopeMembers = [
     "PackageWorkflowSelection",
 ];
 const familyLockMembers = [...workflowScopeMembers, "packageWorkflowLocks", "selectedPackage"];
-const workflowAdmissionMembers = [...workflowScopeMembers, "preparePackageWorkflow", "withoutPackageProject"];
 const scopeImportsByOwner: Readonly<Record<string, readonly string[]>> = {
-    [planWorkflows]: workflowAdmissionMembers,
+    [projectWorkflowAccess]: ["preparePackageWorkflow", "PackageWorkflowSelection"],
+    [planWorkflows]: [...workflowScopeMembers, "withoutPackageProject"],
     [projectPlanArtifacts]: ["currentPackageProject", "currentPackageSelection", "preparePackageWorkflow"],
     "packages/plans/checkout-locks.ts": ["currentPackageProject", "packageWorkflowLocks"],
     "packages/plans/lifecycle-metadata.ts": familyLockMembers,
@@ -129,12 +136,9 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
         "src/plan-store/doctor.ts": ["inspectTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
         "src/plan-store/import-source.ts": ["readTargetPlanMarkdown"],
-        "src/plan-store/location.ts": ["findTargetBranchPlan"],
         "src/plan-store/preparation.ts": ["findTargetBranchPlan"],
         "src/plan-store/resources.ts": ["loadTargetPlan"],
-        "src/shared/workflow/epic-branch.ts": ["resolveExistingTargetSnapshot"],
         "src/shared/workflow/epic-integration.ts": ["findTargetBranchPlansByParent"],
-        "src/shared/workflow/execution-worktree-rescue.ts": ["loadTargetPlan"],
         "src/shared/workflow/planning-target.ts": ["resolveExistingTargetSnapshot"],
         "src/cmd/load-plan/plan-epic-flow.ts": ["findTargetBranchPlansByParent"],
         "src/cmd/plans/doctor.test.ts": ["inspectTargetBranchPlansByParent"],
@@ -179,12 +183,102 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/recording.ts": ["readLocalArchivedPlan"],
     },
     [projectPlanArtifacts]: {
-        "src/plan-store/checkout-artifacts.ts": [
-            "appendProjectManualQaSection",
-            "findProjectManualQaSection",
-            "readProjectPlanArtifact",
-            "saveProjectPlanArtifact",
+        [projectPlanAuthoring]: ["bindProjectPlanArtifacts"],
+        [workflowEpicArtifacts]: [
+            "appendCheckoutQa",
+            "bindProjectPlanArtifacts",
+            "findCheckoutQa",
+            "saveCheckoutArtifact",
+            "ArtifactPlanIdentity",
         ],
+    },
+    [workflowEpicArtifacts]: {
+        "src/plan-store/artifacts.test.ts": ["workflowEpicArtifacts"],
+        "src/shared/workflow/epic-integration.ts": ["workflowEpicArtifacts"],
+        "src/shared/workflow/package-lifecycle.integration.test.ts": ["workflowEpicArtifacts"],
+        "src/shared/workflow/validation-publication.ts": ["workflowEpicArtifacts"],
+        "src/tools/qa-checklist-generated.ts": ["workflowEpicArtifacts"],
+    },
+    [projectWorkflowAccess]: {
+        [projectPlanArtifacts]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog", "withPackageWorkflow"],
+        "src/plan-store/access.ts": ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog", "withPackageWorkflow"],
+        "src/plan-store/handles.ts": ["withPackageWorkflow"],
+        "src/plan-store/location.ts": ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog", "withPackageWorkflow"],
+        "src/plan-store/operations.test.ts": ["withPackageWorkflow"],
+        "src/plan-store/preparation.ts": ["withPackageWorkflow"],
+        "src/plan-store/recording.ts": ["withPackageWorkflow"],
+        "src/plan-store/testing/review-contention.ts": ["withPackageWorkflow"],
+        "src/plan-store/workflows.ts": ["withPackageWorkflow"],
+        "src/shared/attached/document-host-fixture.ts": ["withPackageWorkflow"],
+        "src/shared/testing/plan-package-process-driver.ts": ["withPackageWorkflow"],
+        "src/shared/workflow/package-execution.integration.test.ts": ["withPackageWorkflow"],
+        "src/shared/workflow/package-lifecycle-recovery.test.ts": ["withPackageWorkflow"],
+        "src/shared/workflow/package-lifecycle.integration.test.ts": ["withPackageWorkflow"],
+        "src/shared/workflow/package-project.integration.test.ts": ["withPackageWorkflow"],
+        "src/shared/workflow/package-publication.integration.test.ts": ["withPackageWorkflow"],
+        "src/shared/workflow/package-session-validation.test.ts": ["withPackageWorkflow"],
+        "src/shared/workflow/testing/package-publication-fixture.ts": ["withPackageWorkflow"],
+        "src/shared/workflow/testing/package-recording-process.ts": ["withPackageWorkflow"],
+        "src/shared/workflow/testing/package-source-process.ts": ["withPackageWorkflow"],
+        "src/shared/workflow/testing/publication-process-driver.ts": ["withPackageWorkflow"],
+        "src/ui/workspace/package-surface-qa.ts": ["withPackageWorkflow"],
+    },
+    [epicBranch]: {
+        [retainedPlanLocation]: ["readLegacyEpicBranch"],
+        "src/cmd/load-plan/plan-epic-flow.ts": ["defaultEpicBranchName", "readLegacyEpicBranch"],
+        "src/shared/workflow/epic-branch.ts": [
+            "defaultEpicBranchName",
+            "epicTargetBranch",
+            "isProjectEpic",
+            "isSequenceEpic",
+        ],
+        "src/shared/workflow/epic-integration.ts": ["defaultEpicBranchName"],
+    },
+    [retainedPlanLocation]: {
+        [projectWorkflowAccess]: ["resolveRetainedPlanLocation"],
+        "src/cmd/load-plan/plan-recovery-flow.ts": ["readMissingExecutionPlan"],
+        "src/cmd/load-plan/index.ts": ["PlanningNotStartedError"],
+        "src/cmd/plans/collaboration-commands.integration.test.ts": ["PlanningNotStartedError"],
+        "src/shared/workflow/epic-branch-planning.integration.test.ts": ["PlanningNotStartedError"],
+        "src/shared/workflow/plan-actions.ts": ["PlanningNotStartedError"],
+        "src/shared/workflow/planning-worktree.test.ts": ["PlanningNotStartedError"],
+        "src/plan-store/location.ts": ["requiresTargetCheckout", "resolveRetainedPlanLocation"],
+        "src/plan-store/import-source.ts": ["WorkflowPlanDocumentUnavailable"],
+        "src/shared/workflow/planning-worktree-inspection.test.ts": ["readMissingExecutionPlan"],
+    },
+    [managedRetainedTestFixture]: {
+        "src/shared/remote/managed-store-activation-fixture.ts": ["stageAbandonedRetainedAttempt"],
+    },
+    [managedRetainedFiles]: {
+        [managedRetainedTestFixture]: [
+            "activateManagedRuntimeContinuations",
+            "readRetainedManagedAttempt",
+            "settleRetainedManagedAbandonment",
+        ],
+        [projectWorkflowAccess]: ["readRetainedManagedAttempt"],
+        "src/plan-store/project-service.ts": ["readRetainedManagedExecution"],
+        "src/plan-store/archiving.ts": ["readRetainedManagedExecution"],
+        "src/plan-store/retained-family.ts": ["readRetainedManagedExecution", "parseRetainedManagedController"],
+        "src/plan-store/retained-managed-execution.ts": [
+            "checkpointRetainedManagedExecution",
+            "settleRetainedManagedCleanup",
+            "settleRetainedManagedAbandonment",
+        ],
+        "src/plan-store/retained-recording.ts": [
+            "readRetainedManagedAttempt",
+            "readRetainedManagedExecution",
+            "readRetainedRecordingFiles",
+            "saveRetainedRecordingIdentity",
+            "saveRetainedRecordingLink",
+            "RetainedRecordingIdentity",
+        ],
+        "src/plan-store/runtime-adoption.ts": [
+            "validateManagedRuntimeContinuations",
+            "activateManagedRuntimeContinuations",
+        ],
+        "src/plan-store/retention.ts": ["readRetainedManagedExecution"],
+        "src/plan-store/workflow-evidence.ts": ["readRetainedManagedExecutionBatch"],
+        "src/shared/remote/managed-store-adoption.test.ts": ["readRetainedManagedExecution"],
     },
     [managedPlanAuthoring]: {
         [projectPlanAuthoring]: ["authorManagedPlan", "createManagedPlanDocument", "reviseManagedPlanDocument"],
@@ -244,6 +338,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [planQueriesAdapter]: ["readManagedPlan", "readManagedPlanResource"],
         "src/plan-store/agent-files.ts": ["readManagedPlan"],
         [projectPlanArtifacts]: ["mutateManagedPlan", "readManagedActivePlanById"],
+        [workflowEpicArtifacts]: ["readManagedPlan"],
         "src/plan-store/continuation.ts": ["readManagedPlan", "readManagedPlanResource"],
         "src/plan-store/events.ts": ["mutateManagedPlan", "readManagedActivePlanById", "readManagedPlan"],
         "src/plan-store/execution-recovery.ts": ["readManagedPlan"],
@@ -316,6 +411,7 @@ const managedPlanScopeImports: Readonly<Record<string, readonly string[]>> = {
 };
 const managedRetainedExecution = "packages/plans/managed-retained-execution.ts";
 const managedRetainedExecutionImports: Readonly<Record<string, readonly string[]>> = {
+    [managedRetainedFiles]: ["RetainedCleanupRequest", "RetainedControllerCheckpoint", "RetainedManagedExecution"],
     [managedPlanClient]: ["currentManagedRetainedExecution", "RetainedManagedExecution"],
     "packages/plans/managed-project-connection.ts": ["managedRetainedExecutionActive"],
     [managedPlanScope]: ["withManagedRetainedExecution", "RetainedManagedExecution"],
@@ -329,6 +425,7 @@ const managedRetainedExecutionTypeConsumers = new Set([
     "packages/workflow/publication-machine.ts",
     "packages/workflow/publication-runtime.ts",
     "src/plan-store/project-service.ts",
+    managedRetainedFiles,
     "src/plan-store/retained-managed-execution.ts",
     "src/plan-store/retained-recording.ts",
     "src/shared/remote/entry.ts",
@@ -343,6 +440,7 @@ const receiptDrivers = new Set([
 ]);
 const publicStoreErrors = new Set(["PlanNotFoundError", "StalePlanBodyError", "StalePlanWriteError"]);
 const privateMembers = new Set([
+    managedRetainedLocation,
     checkoutPlanReadAccess,
     transitionRecovery,
     "packages/plans/retained-sequence-journal.ts",
@@ -459,6 +557,7 @@ const ownerTypeImports: Readonly<Record<string, NamedTypeImports>> = {
 const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     [projectStoreService]: ["projectPlanAuthoring", "authorCheckoutPlan"],
     [projectPlansAdapter]: ["bindProjectPlanStoreOperations"],
+    [projectStoreSurface]: ["bindProjectPlanStoreOperations"],
     "src/plan-store.ts": ["saveLocalPlan", "saveLocalPulledPlan"],
     "src/plan-store/children.ts": ["authoredPackageDefinition"],
     "src/shared/remote/composed-store-process.ts": ["authorCheckoutPlan"],
@@ -486,7 +585,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/access.ts": ["inspectLocalHomeStore", "readLocalHomeStore"],
     "src/plan-store/agent-files.ts": ["inspectLocalHomeStore"],
     "src/plan-store/archiving.ts": ["withLocalProjectAction"],
-    "src/plan-store/artifacts.ts": ["inspectLocalHomeStore"],
+    [workflowEpicArtifacts]: ["inspectLocalHomeStore"],
     "src/plan-store/children.ts": ["withLocalProjectAction"],
     "src/plan-store/continuation.ts": ["inspectLocalHomeStore"],
     "src/plan-store/decomposition.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],

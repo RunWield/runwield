@@ -10,11 +10,10 @@ import {
     type ReviewDocumentEquivalence,
 } from "@runwield/plans/project-plan-files";
 import { retainPlanAccess, retainManagedPlanAccess, type PlanAccess } from "./handles.ts";
-import { continueImportedPackage } from "./legacy.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import {
     currentPackageProject,
     currentPackageSelection,
-    preparePackageWorkflow,
     withPackageExecutionJournal,
     withPackageProject,
     withoutPackageProject,
@@ -27,13 +26,11 @@ import {
     updatePackageWorkflowMetadata,
 } from "@runwield/plans/lifecycle-metadata";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import {
     packageWorkflowRevision,
     readPlanPackage,
     readPlanPackageInput,
     updatePlanPackageMetadata,
-    withPlanPackageCatalogRead,
     type LoadedPlanPackage,
     type PackageDefinition,
 } from "@runwield/plans/package-storage";
@@ -88,34 +85,6 @@ export class LegacyPackageContinuation extends Error {
         this.name = "LegacyPackageContinuation";
     }
 }
-/** Route selected Plan access through its recorded execution owner. */
-export async function withPackageWorkflow<T>(
-    cwd: string,
-    selection: PackageWorkflowSelection,
-    run: () => Promise<T>,
-    planName?: string,
-): Promise<T> {
-    const { selected, runSelected } = await preparePackageWorkflow(cwd, selection, planName);
-    const canonical = (expectedRevision?: number) => runSelected(run, expectedRevision);
-    if (projects.home.isOwner(selection.identity)) {
-        if (selected.metadata.references.legacyImport && !selected.metadata.workflow?.legacySettlement) {
-            const evidence = await (
-                await import("@runwield/plans/package-storage")
-            ).readPlanImportEvidence(selection.identity, selected.metadata.references.legacyImport);
-            const unfinished = evidence.attempts.some(
-                (attempt) => !["validated", "abandoned"].includes(attempt.status),
-            );
-            const retained = await (
-                await import("./retained-managed-execution.ts")
-            ).readRetainedManagedExecution(selection.identity, selected.metadata.planId);
-            if (unfinished && !retained?.cleanupComplete && !retained?.abandonmentComplete)
-                throw new Error("Imported execution requires its original execution owner.");
-        }
-        return await canonical();
-    }
-    return await continueImportedPackage(selection.identity, selected, run, canonical);
-}
-
 export async function capturePackageWorkflowInput(
     planName: PackagePlanTarget,
     nextDefinition?: PackageDefinition,
@@ -149,16 +118,6 @@ export async function releaseSettledPackageAttempt(planName: string): Promise<vo
 
 export async function packageController(plan: LoadedPlanPackage): Promise<WorkflowControllerState> {
     return await projectPlanFiles.forOwner(currentPackageProject()!).readController(plan);
-}
-
-/** Healthy workflow observations must remain available while a writer runs delivery or cleanup. */
-export async function readSettledWorkflowCatalog<T>(identity: ProjectIdentity, read: () => Promise<T>): Promise<T> {
-    try {
-        return await read();
-    } catch (error) {
-        if (!(error instanceof PlanPackageError) || error.kind !== "pending_recovery") throw error;
-        return await withPlanPackageCatalogRead(identity, read);
-    }
 }
 
 export async function readPackageWorkflowGeneration(planName: PackagePlanTarget) {

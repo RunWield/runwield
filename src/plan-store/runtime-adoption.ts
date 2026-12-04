@@ -1,8 +1,9 @@
+import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { projects, type HomeProjectOwner } from "@runwield/projects";
 import {
     validateManagedRuntimeContinuations,
     activateManagedRuntimeContinuations,
-} from "./retained-managed-execution.ts";
+} from "@runwield/plans/managed-retained-execution-files";
 import { mergeMissingSecretRecords, normalizeSecretStore } from "../shared/collaboration/secrets.ts";
 import { DatabaseSync } from "../shared/sqlite.ts";
 /** Laptop-owned staging for managed personal runtime. Publication and source retirement are separate receipts. */
@@ -18,7 +19,6 @@ import { openNativeFileLock } from "../shared/native-file-lock.ts";
 import {
     managedRuntimeDigest,
     validateManagedRuntimeTransfer,
-    assertManagedRuntimePath,
     type ManagedRuntimeTransfer,
 } from "../shared/project-runtime-managed.ts";
 interface DestinationTransfer {

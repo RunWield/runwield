@@ -250,7 +250,12 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         "list-plans": ["kind"],
         "list-plan-documents": ["kind"],
         "settle-retained-record": [...common, "attemptId"],
-        "read-retained-recording": ["kind", "reference", "pendingPublication"],
+        "read-retained-recording": [
+            "kind",
+            "reference",
+            "pendingPublication",
+            ...("attemptId" in command ? ["attemptId"] : []),
+        ],
         "prepare-retained-record": [...common, "attemptId", "pendingPublication", "sections"],
         "settle-retained-abandonment": [...common, "attemptId"],
         "settle-retained-cleanup": [...common, "attemptId"],
@@ -389,10 +394,17 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         (command.kind === "resolve-plan" ||
             command.kind === "read-archive" ||
             ((command.kind === "list-history" || command.kind === "show-history") && !("planId" in command)) ||
-            command.kind === "read-retained-execution") &&
+            command.kind === "read-retained-execution" ||
+            command.kind === "read-retained-recording") &&
         (typeof command.reference !== "string" || !command.reference || command.reference.length > 1024)
     )
         throw new Error("Invalid Plan reference.");
+    if (
+        command.kind === "read-retained-recording" &&
+        (typeof command.pendingPublication !== "boolean" ||
+            (command.attemptId !== undefined && (!identity(command.attemptId) || !isPlanId(command.reference))))
+    )
+        throw new Error("Invalid retained recording reference.");
     if (command.kind === "create-plan" || command.kind === "revise-plan" || command.kind === "author-plan") {
         const { input } = command;
         const allowed = ["contextMarkdown", "validationMarkdown", "definition", "parentPlan", "dependencies"];
@@ -998,9 +1010,18 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
         if (!("children" in result) || !Array.isArray(result.children))
             throw new Error("Invalid child authoring result.");
     } else if (request.command.kind === "read-retained-recording") {
+        if (!("retainedRecording" in result)) throw new Error("Invalid retained recording reply.");
+        const execution = result.retainedRecording?.execution;
         if (
-            !("retainedRecording" in result) ||
-            (result.retainedRecording && result.retainedRecording.execution.projectId !== request.binding.projectId)
+            result.retainedRecording &&
+            (!execution ||
+                execution.projectId !== request.binding.projectId ||
+                execution.repositoryId !== request.binding.repositoryId ||
+                (request.command.attemptId !== undefined &&
+                    (execution.planId !== request.command.reference ||
+                        execution.attempt?.id !== request.command.attemptId ||
+                        execution.attempt.planId !== execution.planId ||
+                        execution.attempt.planName !== execution.planName)))
         )
             throw new Error("Invalid retained recording reply.");
     } else if (request.command.kind === "read-retained-execution") {

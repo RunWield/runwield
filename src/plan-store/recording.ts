@@ -20,7 +20,7 @@ import {
 } from "../shared/work-records/package-recording.ts";
 /** Plan-side recording evidence. Work Record content and publication remain with their owners. */
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
-import { withPackageWorkflow } from "./workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { loadPublishedWorkRecordSource } from "./published-source.ts";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";

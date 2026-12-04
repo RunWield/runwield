@@ -1,5 +1,5 @@
 import { lstat as fsLstat, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import {
     PLAN_BACKUPS_DIR_NAME,
     PLAN_LOCKS_DIR_NAME,
@@ -289,4 +289,19 @@ export async function ensureRunWieldOwnedGitignoreBlock(
     const changed = content !== existing;
     if (changed) await fsWriteFile(gitignorePath, content);
     return { warnings, changed };
+}
+
+/** Bound a personal runtime path to its admitted storage root and refuse symlinks. */
+export async function assertManagedRuntimePath(path: string, root: string): Promise<void> {
+    const suffix = relative(root, path);
+    if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith("../"))
+        throw new Error("Runtime transfer leaves its owner.");
+    for (let cursor = path; ; cursor = dirname(cursor)) {
+        const stat = await fsLstat(cursor).catch((error) => {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+            throw error;
+        });
+        if (stat?.isSymbolicLink()) throw new Error("Personal runtime transfer contains a symbolic link.");
+        if (cursor === root) break;
+    }
 }

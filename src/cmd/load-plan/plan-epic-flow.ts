@@ -29,7 +29,7 @@ import {
     formatWorkRecordAutoGenerationResult,
 } from "../../shared/work-records/auto-generation.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../shared/work-records/mnemoteca-port.ts";
-import { defaultEpicBranchName, readLegacyEpicBranch } from "../../shared/workflow/epic-branch.ts";
+import { defaultEpicBranchName, readLegacyEpicBranch } from "@runwield/plans/epic-branch";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { TargetBranchSnapshotUnavailableError } from "@runwield/plans";
 import {

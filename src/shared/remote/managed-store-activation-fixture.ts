@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { getHomeDir } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
+import { projects } from "@runwield/projects";
+import { stageAbandonedRetainedAttempt } from "@runwield/plans/testing/retained-executions";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
 import { writeManagedStoreSshFixture } from "./managed-store-ssh-fixture.ts";
@@ -66,6 +68,10 @@ export async function qualifyManagedStoreActivation(
         const preparationHeaders: (string | null)[] = [];
         const rejectedCommands: string[] = [];
         let returnedHistoricalPull = false;
+        let olderAttempt: Awaited<ReturnType<typeof stageAbandonedRetainedAttempt>> | undefined;
+        let replayedRetainedRecord = false;
+        let settledRetainedRecordOperation: string | undefined;
+        let keptOlderAttempt = false;
         const executionConnection = Bun.serve({
             hostname: "127.0.0.1",
             port: 0,
@@ -75,11 +81,65 @@ export async function qualifyManagedStoreActivation(
                 if (url.pathname === "/project-store") {
                     const storeRequest: ProjectStoreRequest = await request.clone().json();
                     command = storeRequest.command;
+                    if (
+                        recordParent &&
+                        !olderAttempt &&
+                        !keptOlderAttempt &&
+                        command.kind === "read-retained-recording"
+                    ) {
+                        ok(command.attemptId, "The selected retained Recorder must request the exact attempt.");
+                        olderAttempt = await stageAbandonedRetainedAttempt(
+                            projects.home.inspect(storeRequest.binding.projectId, storeRequest.binding.repositoryId),
+                            command.reference,
+                            command.attemptId,
+                            temporary,
+                        );
+                    }
                     if (command.kind === "review-decision" && command.operationId === preparationOperationId) {
                         preparationHeaders.push(request.headers.get(PROJECT_STORE_REVIEW_ANSWER_HEADER));
                     }
                 }
-                const response = await fetch(new Request(new URL(url.pathname + url.search, endpoint), request));
+                if (olderAttempt && command?.kind === "settle-retained-cleanup")
+                    ok(
+                        settledRetainedRecordOperation,
+                        "The owner must acknowledge standalone recording before cleanup.",
+                    );
+                const ownerRequest = new Request(new URL(url.pathname + url.search, endpoint), request);
+                const replay =
+                    olderAttempt && command?.kind === "prepare-retained-record" && command.sections
+                        ? ownerRequest.clone()
+                        : undefined;
+                const response = await fetch(ownerRequest);
+                if (olderAttempt && command && response.ok) {
+                    if (replay) {
+                        const repeated = await fetch(replay);
+                        equal(repeated.status, response.status);
+                        deepEqual(await repeated.json(), await response.clone().json());
+                        replayedRetainedRecord = true;
+                    }
+                    if (
+                        command.kind === "prepare-retained-record" ||
+                        command.kind === "settle-retained-record" ||
+                        command.kind === "settle-retained-cleanup"
+                    ) {
+                        equal(command.attemptId, olderAttempt.activeAttemptId);
+                        await olderAttempt.assertUnchanged();
+                    }
+                    if (command.kind === "settle-retained-record") {
+                        const reply: ProjectStoreReply = await response.clone().json();
+                        ok("operationId" in reply.result && "status" in reply.result);
+                        equal(reply.result.operationId, command.operationId);
+                        equal(reply.result.status, "completed");
+                        equal(reply.result.revision, command.expectedRevision);
+                        settledRetainedRecordOperation = reply.result.operationId;
+                    }
+                    if (command.kind === "settle-retained-cleanup") {
+                        keptOlderAttempt = true;
+                        // Later qualification exercises unbound name lookup and canonical import as separate journeys.
+                        await olderAttempt.remove();
+                        olderAttempt = undefined;
+                    }
+                }
                 if (command && !response.ok) {
                     let kind: string = command.kind;
                     if (command.kind === "collaboration") {
@@ -165,6 +225,11 @@ export async function qualifyManagedStoreActivation(
                 `${new TextDecoder().decode(publicJourney.stderr)}\nRejected owner commands: ${rejectedCommands.join(", ")}`,
             );
             equal(returnedHistoricalPull, true);
+            if (recordParent) {
+                equal(replayedRetainedRecord, true);
+                ok(settledRetainedRecordOperation, "The fixture must observe the standalone recording receipt.");
+                equal(keptOlderAttempt, true);
+            }
             deepEqual(preparationHeaders, [null], "Preparing execution must not acknowledge a complete review");
             const publicResult: {
                 retainedRecordId: string;

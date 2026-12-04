@@ -8,7 +8,7 @@ import { projects } from "@runwield/projects";
 import { readFile, readdir, lstat, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { assertManagedRuntimePath } from "../project-runtime-managed.ts";
+import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { captureForegroundProcess } from "@runwield/resources/process";
 export interface ManagedRecreateIntent {

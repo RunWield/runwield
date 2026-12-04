@@ -4,7 +4,8 @@ import { dirname, join } from "node:path";
 import type { ProjectWorkRecord, ProjectWorkRecords } from "@runwield/plans/store";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 
-import { openPlanStoreForCheckout, openProjectPlanStore } from "./project-plans.ts";
+import { openPlanStoreForCheckout } from "./project-plans.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import { managedDocumentRoot } from "./managed.ts";
 import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
 import { validatedRetainedCheckoutSource } from "@runwield/plans/retained-checkout";

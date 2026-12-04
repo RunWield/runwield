@@ -1,3 +1,4 @@
+import { bindProjectPlanStoreOperations } from "./project-plan-authoring.ts";
 import type { ProjectId, ProjectRegistry, ProjectStoreIdentity } from "@runwield/projects";
 import type { PlanFrontMatter } from "./document.ts";
 import type { EpicArtifactName } from "./format/artifacts.ts";
@@ -180,6 +181,11 @@ export interface ProjectPlanStore {
     /** Revise the observed Plan generation and return the document this write committed. */
     revise(planId: PlanId, input: ReviseProjectPlan): Promise<ProjectPlanDocument>;
     editBody(planId: PlanId, input: EditProjectPlanBody): Promise<ProjectPlanDocument>;
+}
+
+/** Open a Project's Plan store from its registration or an already admitted owner. */
+export function openProjectPlanStore(projectId: ProjectId, options: ProjectPlanStoreOptions = {}): ProjectPlanStore {
+    return bindProjectPlanStoreOperations(projectId, options).store;
 }
 
 export { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";

@@ -9,7 +9,8 @@ import { workRecordFiles, withWorkRecordOwner } from "@runwield/plans/work-recor
 import { workRecords } from "@runwield/plans/work-records";
 import { restoreWorkRecordDocument } from "../shared/work-records/store.ts";
 import { recordAttrs, recordBody } from "../shared/work-records/test-fixtures/package-records.ts";
-import { openProjectPlanStore, workRecordsForCheckout } from "./index.ts";
+import { workRecordsForCheckout } from "./index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 
 test("project Work Record reads stay passive and resolve the same record ID within each owner", async () => {
     const first = await packageFixture();

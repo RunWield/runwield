@@ -3,6 +3,7 @@ import { readPublicationRegistryEntry, withWorktreeRegistryLock } from "@runwiel
 import { executionWorktreePathExists, readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import type { ProjectIdentity } from "@runwield/projects";
+import { isPlanId } from "@runwield/plan-storage-format";
 import { isPublicationAttemptCleanupComplete } from "@runwield/workflow-publication-format";
 import { canonicalizeStoredPlanName, PLANS_DIR_NAME, type PlanTextLoaded } from "./format.ts";
 import { pickControllerState } from "./controller-state.ts";
@@ -41,7 +42,9 @@ async function readImportedRecovery(
 ) {
     const reference = selected.metadata.references.legacyImport;
     if (!reference || selected.metadata.workflow?.legacySettlement) return;
-    const retained = await readPlanImportEvidence(identity, reference);
+    const planId = selected.metadata.planId;
+    if (!isPlanId(planId)) throw new Error("Imported execution Plan identity changed.");
+    const retained = await readPlanImportEvidence(identity, reference, planId);
     if (!retained.attempts.length && purpose === "continue") return;
     if (retained.repositoryId !== identity.repositoryId)
         throw new Error("Imported execution belongs to another repository.");
@@ -59,7 +62,7 @@ type OriginalWorktreeIdentity = Pick<
     "id" | "planId" | "planName" | "path" | "branch" | "baseBranch" | "baseCommit"
 >;
 
-function assertOriginalWorktree(prior: WorktreeRegistryEntry, live: OriginalWorktreeIdentity | null) {
+export function assertOriginalWorktree(prior: WorktreeRegistryEntry, live: OriginalWorktreeIdentity | null) {
     if (
         live &&
         (live.id !== prior.id ||

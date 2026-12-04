@@ -358,7 +358,7 @@ async function qualifyManagedFileEdit(phase: ManagedEditDisconnectPhase): Promis
 
 async function qualifyManagedReconnect(): Promise<void> {
     const { projects } = await import("@runwield/projects");
-    const { openProjectPlanStore } = await import("../../plan-store/index.ts");
+    const { openProjectPlanStore } = await import("@runwield/plans/store");
     const entered = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     const oldRoutes: string[] = [];
@@ -1156,7 +1156,7 @@ try {
             await runPlansCommand(["history", "show", "proposal", input.attemptId!]);
         }
     } else if (command === "managed-recovery-seed") {
-        const { openProjectPlanStore } = await import("../../plan-store/index.ts");
+        const { openProjectPlanStore } = await import("@runwield/plans/store");
         const { plans } = await import("@runwield/plans");
         const { projects } = await import("@runwield/projects");
         const planName = "recovery";

@@ -2,6 +2,10 @@
  * New private imports require a reviewed entry; consumer actions must use the public owner.
  */
 export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string; modules: readonly string[] }>> = {
+    "packages/plans/testing/retained-executions.ts": {
+        reason: "Stage and verify older managed attempts with the real owner and receipt in isolated qualification.",
+        modules: ["packages/plans/managed-retained-execution-location.ts", "packages/plans/operation-receipts.ts"],
+    },
     "src/plan-store/plan-question-approval.test.ts": {
         reason: "Check the review writer's settlement of answers in the original Plan document.",
         modules: ["src/plan-store/review.ts"],
@@ -425,6 +429,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
 
 /** Test-only targets include dependent fixtures, process and Golden qualification drivers. */
 export const PLAN_TEST_SUPPORT = new Set([
+    "packages/plans/testing/retained-executions.ts",
     "src/shared/work-records/test-fixtures/package-record-process.ts",
     "src/shared/remote/composed-replay-process.ts",
     "src/shared/remote/composed-store-fixture.ts",

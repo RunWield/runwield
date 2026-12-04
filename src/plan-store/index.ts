@@ -43,11 +43,9 @@ export {
 } from "../shared/workflow/execution-plan-file.ts";
 export { requiresPlanWorkflow } from "./access.ts";
 export { capturePackageWorkflowAccess as capturePlanReadContext } from "./workflows.ts";
-export { workflowEpicArtifacts } from "./artifacts.ts";
 export {
     resolveWorkflowPlanLocation,
     needsSessionPlanningWorktree,
-    PlanningNotStartedError,
     recoverMissingExecutionWorktreesForPlanLoading,
 } from "./location.ts";
 export {
@@ -221,8 +219,6 @@ export { savePlanBodyById } from "./queries.ts";
 
 export { readPlanMenuDocument } from "./queries.ts";
 
-export { readRetainedManagedExecution } from "./retained-managed-execution.ts";
-
 export { settleRetainedExecutionCleanup } from "./managed.ts";
 
 export { generateManagedRetainedRecord as generateRetainedPlanRecord } from "./managed.ts";
@@ -260,12 +256,7 @@ export { readExecutionRetention, type RetentionContext } from "./retention.ts";
 
 export { pendingPruneRequest, confirmPruneRequest } from "./prune-requests.ts";
 
-export {
-    openProjectPlanStore,
-    planDocumentsForCheckout,
-    listSelectablePlanDocuments,
-    openPlanStoreForCheckout,
-} from "./project-plans.ts";
+export { planDocumentsForCheckout, listSelectablePlanDocuments, openPlanStoreForCheckout } from "./project-plans.ts";
 export {
     openProjectPlanLifecycle,
     applyObservedPlanEvent,

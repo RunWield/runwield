@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { create, read } from "../testing/plan-package-fixture.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
-import { withPackageWorkflow } from "../../plan-store/workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { continueWorkflowValidation } from "./validation.ts";

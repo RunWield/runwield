@@ -16,19 +16,16 @@ import { rm as fsRm } from "node:fs/promises";
  */
 
 import { join, relative } from "node:path";
-import { parsePlanFrontMatter, projectPlanType, isPlannedChangeClassification } from "@runwield/plans/format";
+import { parsePlanFrontMatter, isPlannedChangeClassification } from "@runwield/plans/format";
 import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { TargetBranchSnapshotUnavailableError, type PlanFrontMatter } from "@runwield/plans";
+import type { PlanFrontMatter } from "@runwield/plans";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchRef, resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
-import { resolveExistingTargetSnapshot } from "@runwield/plans/project-plan-catalog";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { listPlanExecutionDocuments } from "@runwield/plans/checkout-execution";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
-/** Prefix for the branch RunWield names for an Epic when the author did not choose one. */
-export const EPIC_BRANCH_PREFIX = "epic/";
-
+import { defaultEpicBranchName, epicTargetBranch, isProjectEpic, isSequenceEpic } from "@runwield/plans/epic-branch";
 /** Child statuses that mean no execution has started, so the Epic can still adopt a branch. */
 const UNSTARTED_CHILD_STATUSES = new Set(["draft", "approved", "ready_for_work"]);
 
@@ -76,33 +73,6 @@ async function runGit(cwd: string, args: string[], env?: Record<string, string>)
     const result = await runGitResult(cwd, args, env);
     if (!result.success) throw new Error(`git ${args.join(" ")} failed: ${result.stderr || result.stdout}`.trim());
     return result.stdout;
-}
-
-/** The branch RunWield gives an Epic whose author did not choose one: `epic/<epic-name>`. */
-export function defaultEpicBranchName(epicPlanName: string): string {
-    const name = epicPlanName.trim().replace(/\.md$/, "").split("/").filter(Boolean).at(-1) || "";
-    const slug = name
-        .toLowerCase()
-        .replace(/[^a-z0-9._-]+/g, "-")
-        .replace(/^-+|-+$/g, "");
-    if (!slug) throw new Error(`Cannot name an Epic branch for ${epicPlanName}.`);
-    return `${EPIC_BRANCH_PREFIX}${slug}`;
-}
-
-function epicTargetBranch(attrs: Partial<PlanFrontMatter>): string {
-    return typeof attrs.targetBranch === "string" ? attrs.targetBranch.trim() : "";
-}
-
-function isProjectEpic(attrs: Partial<PlanFrontMatter> | undefined): boolean {
-    return attrs?.classification === "PROJECT";
-}
-
-function isSequenceEpic(attrs: Partial<PlanFrontMatter>): boolean {
-    try {
-        return projectPlanType(attrs) === "sequence";
-    } catch {
-        return false;
-    }
 }
 
 /**
@@ -312,25 +282,6 @@ async function localEpicChildren(primaryRoot: string, documentRoot: string, epic
         }
     }
     return children;
-}
-
-/** Read the landing of a legacy Epic from saved metadata or locally available refs. */
-export async function readLegacyEpicBranch(
-    projectRoot: string,
-    name: string,
-    attrs: PlanFrontMatter | undefined,
-): Promise<string> {
-    if (!attrs || !isProjectEpic(attrs)) return "";
-    const named = epicTargetBranch(attrs);
-    if (named || isSequenceEpic(attrs) || !(await isGitRepository(projectRoot))) return named;
-    const branch = defaultEpicBranchName(name);
-    try {
-        await resolveExistingTargetSnapshot(projectRoot, branch);
-        return branch;
-    } catch (error) {
-        if (error instanceof TargetBranchSnapshotUnavailableError && error.reason === "missing_ref") return "";
-        throw error;
-    }
 }
 
 /** Resolve an unnamed Epic landing at execution time without changing reviewed definitions. */

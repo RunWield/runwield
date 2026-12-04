@@ -1,3 +1,4 @@
+import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { planFixtureDocumentRoot } from "../testing/plan-state-fixture.ts";
 import { seedPlanController } from "../testing/plan-state-fixture.ts";
@@ -23,7 +24,7 @@ import { listEntries, refreshPlanningWorktreeBase, updateEntry } from "@runwield
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { inspectPlanFixtureView } from "../testing/plan-state-fixture.ts";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
-import { PlanningNotStartedError, resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { loadPlanActionEvidence } from "./plan-actions.ts";

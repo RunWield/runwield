@@ -1,15 +1,11 @@
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { plans } from "@runwield/plans";
 import { assertPackageWorkflowInput, capturePackageWorkflowInput } from "./workflows.ts";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
-import {
-    openProjectPlanStore,
-    readPlanDocuments,
-    savePlanDefinition,
-    withLocalPlanWorkflow,
-    operatePlanFile,
-} from "./index.ts";
+import { readPlanDocuments, savePlanDefinition, withLocalPlanWorkflow, operatePlanFile } from "./index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import {
     listFixturePlanHistory,
     readFixtureMilestone,
@@ -639,7 +635,6 @@ test("Epic publication keeps only the Markdown retained by its integration gate"
 test("another review can reconcile the journal only after its live owner releases the Plan", async () => {
     const { create, startDriver } = await import("../shared/testing/plan-package-fixture.ts");
     const { planPackageJournalDirectory } = await import("@runwield/plans/package-storage");
-    const { withPackageWorkflow } = await import("./workflows.ts");
     const fs = await import("node:fs/promises");
     const f = await packageFixture();
     try {

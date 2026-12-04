@@ -8,7 +8,6 @@ import {
 } from "@runwield/project-runtime/retained-worktrees";
 import { listPlanExecutionDocuments } from "@runwield/plans/checkout-execution";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { loadTargetPlan } from "@runwield/plans/project-plan-catalog";
 
 interface RegisteredExecutionAttempt {
     id: string;
@@ -29,13 +28,6 @@ export interface MissingExecutionWorktreeRecovery {
 export interface RecoveredExecutionWorktree {
     planName: string;
     branch: string;
-}
-
-/** Read recoverable execution evidence without recreating its checkout or changing refs. */
-export async function readMissingExecutionPlan(projectRoot: string, attempt: RegisteredExecutionAttempt) {
-    const source = await findMissingExecutionSnapshot(projectRoot, attempt, "read");
-    if (source.kind !== "recorded" && source.kind !== "rescue") return null;
-    return await loadTargetPlan(projectRoot, attempt.planName, source.commit);
 }
 
 /**

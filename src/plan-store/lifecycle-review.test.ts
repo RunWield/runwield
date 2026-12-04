@@ -19,13 +19,13 @@ import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture
 import {
     openPlanLifecycleForCheckout,
     openProjectPlanLifecycle,
-    openProjectPlanStore,
     planDocumentsForCheckout,
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
     withLocalPlanWorkflow,
 } from "./index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import {
     planReviewDocumentRevision,
     refreshPlanReviewVersion,

@@ -1,3 +1,4 @@
+import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
 import { projects } from "@runwield/projects";
 import { readSecretStore } from "../collaboration/secrets.ts";
 import { test } from "node:test";
@@ -180,7 +181,6 @@ test("managed adoption activates the original registered controller and refuses 
             const { createTestWorktreeAttempt } = await import("../worktree-test-helpers.ts");
             const { seedPlanController, planFixtureControllerPath } = await import("../testing/plan-state-fixture.ts");
             const { resolveProjectRuntimeLayout } = await import("@runwield/project-runtime/layout");
-            const { readRetainedManagedExecution } = await import("../../plan-store/index.ts");
             await rm(join(f.runtime, "controller"), { recursive: true });
             await rm(join(f.runtime, "collaboration-secrets.json"));
             const planId = crypto.randomUUID();

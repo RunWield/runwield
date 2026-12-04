@@ -12,7 +12,8 @@ import { EPIC_ARTIFACT_FILE_NAMES, canonicalPlanStatus } from "@runwield/plans/f
 import { plans } from "@runwield/plans";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
-import { resolveWorkflowPlanLocation, WorkflowPlanDocumentUnavailable } from "./location.ts";
+import { resolveWorkflowPlanLocation } from "./location.ts";
+import { WorkflowPlanDocumentUnavailable } from "@runwield/plans/retained-plan-location";
 import { controllerRecordPath, inspectControllerView, readControllerRecord } from "@runwield/plans/workflow-controller";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/retained-registry";
 import { inspectCheckoutWorktreeRegistry } from "@runwield/project-runtime/retained-worktrees";

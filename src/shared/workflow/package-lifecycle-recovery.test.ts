@@ -32,10 +32,11 @@ import { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lif
 import { importPlanPackages } from "../../plan-store/import-packages.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
-import { openProjectPlanStore, PreparedProjectStore, preparePlanWorkflow } from "../../plan-store/index.ts";
+import { PreparedProjectStore, preparePlanWorkflow } from "../../plan-store/index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import { hasRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
-import { withPackageWorkflow } from "../../plan-store/workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../git-test-fixture.ts";

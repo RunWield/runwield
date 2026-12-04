@@ -27,8 +27,9 @@ dependency direction, runtime boundaries, and source guides.
 The managed SSH bootstrap authenticates and revokes requests to the initiating laptop. It supplies Plans with a
 request function limited to Plan store inspection, admission, and operations. Plans checks the owner and checkout,
 keeps the connection bound to each open Project store, and retains mutation identities across reconnects. Ordinary
-consumers open the Project Plan store by Project ID. Existing application workflows still dispatch the laptop's
-higher-level Plan operations.
+consumers open the package's Project Plan store by Project ID. Plans binds documents, history, artifacts,
+Work Records, and publication copies to the same owner. The application admits command checkouts and dispatches
+the laptop's higher-level Plan workflows. [Project Plan Store](plans/runwield-package-architecture.md#project-bound-plan-store)
 
 A file edit keeps its Plan requests on the connection selected at entry. For a mixed `multi_file_edit`, the tool
 retains the source edits and their file identities before the laptop Plan write. A validated success reply lets the

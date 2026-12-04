@@ -32,7 +32,8 @@ import { test } from "node:test";
 import { create, packageFixture, tree } from "../shared/testing/plan-package-fixture.ts";
 import { recordPlanEvent, seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
-import { openProjectPlanLifecycle, openProjectPlanStore } from "./index.ts";
+import { openProjectPlanLifecycle } from "./index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import {
     archiveSavedPlan,
     restoreSavedPlan,

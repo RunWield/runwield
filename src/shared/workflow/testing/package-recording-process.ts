@@ -1,3 +1,4 @@
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
 /** Fresh process exercises actual validation with external Recorder and index transports. */
@@ -80,7 +81,6 @@ const operations = {
 };
 mock.module("node:fs/promises", () => ({ ...operations, default: operations }));
 const { readPlanPackage } = await import("@runwield/plans/package-storage");
-const { withPackageWorkflow } = await import("../../../plan-store/workflows.ts");
 const { runHostValidation } = await import("./run-host-validation.ts");
 const current = await readPlanPackage(config.selection.identity, { planId: config.selection.planId });
 if (current.kind !== "loaded") throw new Error(current.message);
