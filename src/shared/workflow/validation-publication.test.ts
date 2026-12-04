@@ -24,7 +24,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeSystemStatusEvent, SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
-import { createProgressRecord } from "./validation-emit.ts";
+import { createValidationProgress } from "@runwield/workflow/state";
 import { createGitPort } from "../git-port.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { buildVerifiedResult } from "./validation-publication.ts";
@@ -337,7 +337,9 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                     await removeWorktreeGitArtifacts({ projectRoot, path: worktree.path, force: true });
                                     assertEquals((await loadPlan(projectRoot, ownerName))?.attrs.workRecord, undefined);
                                 }
-                                session.setCurrentProgress(createProgressRecord({ kind: "workflow", stage: "merge" }));
+                                session.setCurrentProgress(
+                                    createValidationProgress({ kind: "workflow", stage: "merge" }),
+                                );
                                 const result = await buildVerifiedResult(
                                     {
                                         planName,

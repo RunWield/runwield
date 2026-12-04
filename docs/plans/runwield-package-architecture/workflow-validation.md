@@ -1,0 +1,62 @@
+# Workflow validation contract
+
+Workflow decides how a Plan proceeds through Mechanical Validation, Semantic Review and delivery. Plans owns the recorded attempt, checkpoint and user decisions. The interactive host binds Workflow's operations to a live Session. Attached and worker hosts can advance the same attempt through saved requests and reports. [Core validation requirements](../../prd/runwield-core-prd.md#execution-validation-and-recovery)
+
+## Decisions and state
+
+| Member | Inputs and results |
+| --- | --- |
+| `VALIDATION_STATUS_ORDER`, `PHASE_STATUS`, `validationPhaseForStatus(status, passedPhase?)` | Workflow sequences `implemented`, `validated_ci`, `reviewed` and `validated`. The phase map names the status each phase expects. For `implemented`, a saved semantic phase selects Semantic Review. Otherwise validation starts with Mechanical Validation. |
+| `CI_REPAIR_CYCLES`, `SEMANTIC_REVIEW_CYCLES`, `MAX_AGENT_MERGE_REPAIRS`, `MAX_PHASES_PER_CALL` | Limit automatic CI repairs, semantic review rounds, repairs to the same merge and phase changes in one call. |
+| `semanticReviewMode(round)` | Selects discovery for the first two rounds and verification after that. |
+| `UserActionPause`, `UserActionOption`, `UserActionChoice`, `ValidationInteractionTypes` | Describe what stopped, what the user can do, and optional details and choices. Validation can ask through a select, text or Code Review interaction. Recovery choices include Retry, Stop and Engineer follow-up when offered. |
+| `ValidationWorkflowState` | Carries the Plan and triage metadata, execution Agent and start flag, execution mode, Project and checkout paths, worktree ID and branch/base, baseline tree, continuation flag, validation and repair generations, semantic round and ledger, repair baseline and report, and Code Review cycle. `ActiveExecutionWorkflow` extends it with admitted Plan selection, package execution and collaboration state. |
+| `SemanticRoundState`, `ValidationPhaseName`, `ValidationPosition` | The next review uses the round number, ledger, repair baseline and last repair report. The phase name uses Plans' checkpoint vocabulary. The displayed position holds the phase and optional semantic repair wait. Recovery derives the phase from the saved Plan status and compatible checkpoint. |
+
+[Decisions](../../../packages/workflow/decisions.ts) · [State](../../../packages/workflow/state.ts) · [Saved checkpoint](../../../packages/plans/document-format/validation-checkpoint.ts)
+
+## Progress
+
+`ValidationProgressRecord` describes workflow or mechanical validation with a stage, an outcome and four check verdicts for CI, Semantic Review, Code Review and merge. It also carries optional cycle and repair counts, a message, Work Record failure and Plan name, and the delivery report. Check verdicts are pending, running, passed, failed, skipped or canceled.
+
+| Operation | Inputs and results |
+| --- | --- |
+| `createValidationProgress(values)` | Takes supplied fields and check verdicts, applies defaults, and returns the initial record. |
+| `updateValidationProgress(progress, patch)` | Merges partial check verdicts and other supplied fields into a fresh record. A null counter clears it. A missing or null message clears the previous message. |
+| `completeValidationProgress(progress, passed, message)` | Returns a verified or failed terminal record. A pending check becomes skipped. A running check becomes skipped on success or failed on failure. |
+
+The workflow loop and stand-alone mechanical validation use the same functions. Session Runtime carries the record in its event and context fields and validates the event before the host stores or displays it. The live Session can clear its display when work settles. [Progress](../../../packages/workflow/validation-progress.ts) · [Session event validation](../../../packages/session-runtime/events.ts) · [Live progress](../../../src/shared/workflow/validation-progress.ts)
+
+## Interactive host operations
+
+`ValidationSessionPort` defines what the validation loop can ask its host to do. The host implements the mechanics and returns typed outcomes. [Host contract](../../../packages/workflow/host-contract.ts)
+
+| Member | Inputs and results |
+| --- | --- |
+| `cwd`, `assertLive()`, `metricsSession` | Provide the host checkout, reject new effects after operation ownership is lost, and optionally identify the Session and segment for metrics. |
+| `getActiveWorkflow()`, `setActiveWorkflow(workflow)`, `releaseActiveAgent()` | Read or update the active validation state and release the selected Agent before publication. The interactive adapter writes working state to the live Session. |
+| `rememberPosition(planName, position)`, `clearPosition(planName)` | Report or clear the live position for this Plan. |
+| `getCurrentProgress()`, `setCurrentProgress(progress)`, `emitStatus(message, level, progress?)` | Read, remember or publish the display record. Before emitting a delivery report, the interactive host can register its artifact references. |
+| `emitAssistantMessage(agentName, text, options?)`, `getAgentDisplayName(agentName, projectRoot)` | Publish a typed assistant, workflow or review message and resolve the Agent's display name in the Project. |
+| `requestInteraction(request)` | Takes the interaction kind, prompt, optional choices or text defaults, and decision metadata. A Code Review request includes Plan name and content, diff, target branch and base ref for replay identity. The result carries the interaction outcome and value or feedback, with optional annotations and images. |
+| `registerActiveInteraction(id, abortController)`, `unregisterActiveInteraction(id)` | Allow the user to cancel a retry wait or validation operation through the host. |
+| `runIndependentRepairTurn(request)`, `continueLastRepairTurn(userRequest)` | Start a validation or publication repair with the Agent, instructions and checkout, or resume the most recent focused repair. Return completion, report and optional blocker text. Continuing without a matching turn returns absence. |
+| `runIsolatedAgentSession(request)` | Takes the Agent, instructions and checkout plus the variant's evidence. A reviewer gets the round mode, diff scope, observed reads, ledger and optional request identity. A feedback Engineer gets the diff and optional images and conversation flag. A Manual QA Agent gets the Project and child artifact destination. |
+| `handoffVerifiedPublication(projectRoot)`, `runPostVerificationHandoffs(params)` | Return control to the primary checkout after publication or run the post-verification work with the Plan name, content, Project root and optional pending-publication flag. |
+| `ValidationLocalCIPort.run({ cwd })` | Runs the Project's validation command in the execution checkout. Returns process exit code and output with an optional timeout flag, cancellation and output, or a classified operational failure and output. |
+
+Isolated Agent results include review verdict and diff coverage flags, repair completion and report, or Manual QA artifact status and optional path or warning. Each variant can report a classified operational failure. Accepted review detail uses Tools' verdict and findings vocabulary. A semantic repair handoff carries the generation, round, ledger, baseline, diff and findings for a pending repair. A feedback repair packet carries its diff, findings, reason, optional images and working context. The host runs the Agents and translates their tool results into these outcomes.
+
+The interactive composition enriches requests with the live Code Review conversation, guided-review presentation and surface-ready callback. It supplies the existing Work Record indexing subprocess to the Session adapter. The worker composition advances through saved host turns and uses the same typed CI result. Git, Plan lifecycle writes and Epic continuation still use application composition. [Session adapter](../../../src/shared/workflow/validation-session-adapter.ts) · [Worker composition](../../../src/shared/workflow/validation-host-composition.ts)
+
+## Saved host turns
+
+| Member | Inputs and results |
+| --- | --- |
+| `advanceHostValidation(options?)` | Advance the recorded attempt to the next reviewer, repair, decision or Recorder request, or return verified, paused or failed. |
+| `continueHostValidation(report, options?)`, `answerInteraction(answer, options?)` | Match the current request to a typed report or decision. A reviewer reports its outcome and coverage, a repair reports completion, and a Recorder submits its sections. A matching replay can recover the accepted outcome. |
+| `preflightHostValidation(response, options?)`, `readHostRepairDiff(identity)` | Check evidence before a host claims work or read the diff for the matching repair. The acceptance path checks evidence again before settling the attempt. |
+
+The `@runwield/workflow/interactions` entry point accepts `ValidationInteractionContext`. It carries the Plan name and content, current checkpoint, optional host turn, checkout and execution location, and the host's prompt and status operations. `requestInteraction` presents a live request or records a wait and accepts its matching answer. `pauseForUserAction` presents the recovery choices and returns the selected action. Both use the existing checkpoint writer, which compares attempt and owner identity and checks the Plan revision before it saves. [Interaction entry point](../../../packages/workflow/interactions.ts) · [Checkpoint writer](../../../src/shared/workflow/validation-host-state.ts)
+
+Plans records pending waits, candidate and attempt identity, and JSON interaction metadata. The interactive callback stays process-local when the request is saved. Workflow checks request identity and review evidence before it advances the attempt. Attached handles a lost Recorder acknowledgement by parsing the submitted sections through the Work Record owner when needed. [Saved host contract](../../../packages/workflow/host-contract.ts) · [Attached recovery](../../../src/shared/attached/coordinator.ts)

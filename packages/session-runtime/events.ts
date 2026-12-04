@@ -8,10 +8,14 @@ import type { ActiveModelState } from "@runwield/pi-ai";
 import type { ToolResult } from "@runwield/pi-ai/turn";
 import { isArtifactKind } from "@runwield/resources/artifact-kind";
 
-import type { DeliveryReport } from "@runwield/workflow/delivery-report";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import type { RuntimeInteractionOutcome, RuntimeInteractionType } from "./interactions.ts";
-import type { WorkflowProgressFact } from "@runwield/workflow/state";
+import type {
+    ValidationCheckResults,
+    ValidationProgressRecord as RuntimeValidationProgress,
+    WorkflowProgressFact,
+} from "@runwield/workflow/state";
+export type { ValidationProgressRecord as RuntimeValidationProgress } from "@runwield/workflow/state";
 
 export { mergePlanAssociations } from "./plan-association.ts";
 export { TUTORIAL_CONTEXT_VERSION } from "./tutorial-context-session.ts";
@@ -259,34 +263,6 @@ export type RuntimeToolEndEvent = RuntimeEventBase &
     RuntimeToolIdentity &
     ToolResult & { type: "tool_end"; isError: boolean; durationMs: number | null };
 
-/** Disposition of one validation check within a workflow. */
-export type RuntimeValidationCheckResult = "pending" | "running" | "passed" | "failed" | "skipped" | "canceled";
-
-/** Current reported disposition of each validation check. */
-export interface RuntimeValidationCheckResults {
-    ci: RuntimeValidationCheckResult;
-    semanticReview: RuntimeValidationCheckResult;
-    humanReview: RuntimeValidationCheckResult;
-    merge: RuntimeValidationCheckResult;
-}
-
-/** Progress and publication evidence displayed during workflow validation. */
-export interface RuntimeValidationProgress {
-    kind: "workflow" | "mechanical";
-    outcome: "running" | "paused" | "verified" | "failed";
-    stage: "cycle" | "ci" | "engineer_repair" | "semantic_review" | "human_review" | "merge" | "manual_qa" | "terminal";
-    checks: RuntimeValidationCheckResults;
-    cycle?: number;
-    maxCycles?: number;
-    totalCycle?: number;
-    repairAttempt?: number;
-    maxRepairAttempts?: number;
-    message?: string;
-    workRecordFailed?: boolean;
-    workRecordPlanName?: string;
-    deliveryReport?: DeliveryReport;
-}
-
 /** Publish a status message with its severity and optional validation progress. */
 export type RuntimeSystemStatusEvent = RuntimeEventBase & {
     type: "system_status";
@@ -518,7 +494,7 @@ type WithEventDefaults<Event extends SessionRuntimeEvent> = Event extends Sessio
 
 /** Semantic fields supplied by a producer before the Runtime applies event defaults. */
 export type RuntimeEventDraft = WithEventDefaults<SessionRuntimeEvent>;
-type ValidationCheck = keyof RuntimeValidationCheckResults;
+type ValidationCheck = keyof ValidationCheckResults;
 type ValidationCounter = "cycle" | "maxCycles" | "totalCycle" | "repairAttempt" | "maxRepairAttempts";
 type UsageMeasurement = Exclude<keyof RuntimeUsage, "contextWindow">;
 

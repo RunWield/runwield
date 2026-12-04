@@ -18,8 +18,13 @@ import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
-import { normalizeLedger, readValidationReviewState } from "@runwield/workflow/state";
-import type { ValidationPhaseName } from "./validation-ports.ts";
+import {
+    normalizeLedger,
+    readValidationReviewState,
+    type SemanticRoundState,
+    type ValidationPhaseName,
+    type ValidationWorkflowState,
+} from "@runwield/workflow/state";
 import type {
     PhaseContext,
     PlanEvent,
@@ -27,11 +32,9 @@ import type {
     PlanFrontMatter,
     RecordPlanEventArgs,
     RecordPlanEventResult,
-    SemanticRoundState,
     ValidationLoopArgs,
     ValidationPhaseResult,
 } from "./validation-types.ts";
-import type { ValidationWorkflowState } from "./validation-ports.ts";
 import { emitHalted } from "./validation-emit.ts";
 import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/decisions";
 

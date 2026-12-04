@@ -5,10 +5,7 @@ import { planAssociationAtTime } from "@runwield/session-runtime/transcript";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { recordWorkflowMetric } from "./metrics.ts";
 
-export interface OutcomeSession {
-    runwieldSessionId: string;
-    currentSegmentId?: string;
-}
+import type { OutcomeSession } from "@runwield/workflow/host-contract";
 
 export interface WorkflowOutcome {
     event: string;

@@ -1,3 +1,4 @@
+import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { projects } from "@runwield/projects";
 import { saveEpicIntegrationReview } from "../../plan-store/index.ts";
 import { capturePlanAccess, hasCanonicalPlanAccess, selectPlanAccess, withPlanAccess } from "../../plan-store/index.ts";
@@ -45,7 +46,7 @@ import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-cata
 import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
 import { ensureEpicBranch } from "./epic-branch.ts";
 import { defaultEpicBranchName } from "@runwield/plans/epic-branch";
-import type { LocalCIPort, LocalCIResult } from "./validation-local-ci.ts";
+import type { LocalCIPort } from "./validation-local-ci.ts";
 import { createValidationSessionPort, type SemanticReviewPort } from "./validation-session-adapter.ts";
 import {
     ReviewInspection,
@@ -61,15 +62,15 @@ import {
 import type { ReviewLedger, EpicIntegrationReviewState } from "@runwield/plans/controller-state";
 import { readEpicIntegrationReview } from "../../plan-store/index.ts";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
-import { SEMANTIC_REVIEW_CYCLES } from "./validation-types.ts";
+import { SEMANTIC_REVIEW_CYCLES } from "@runwield/workflow/decisions";
 import { formatCodeReviewAnnotations, normalizeHumanReview } from "./validation-human-review.ts";
 import {
     type ReviewerRoundMode,
     type ValidationReviewData,
-    ValidationInteractionTypes,
     type ValidationReviewOutcome,
-    type ValidationSessionPort,
-} from "./validation-ports.ts";
+} from "@runwield/workflow/host-contract";
+import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
+import { type ValidationSessionPort } from "./validation-types.ts";
 import type { EpicContinuationResolution } from "./epic-continuation.ts";
 
 import type { WorkRecordMnemotecaPort } from "../work-records/mnemoteca-port.ts";
@@ -460,7 +461,7 @@ function tail(text: string): string {
 async function runGateChecks(
     options: RunEpicIntegrationGateOptions,
     checkoutPath: string,
-): Promise<{ result: LocalCIResult; finding: GateFinding | null }> {
+): Promise<{ result: ValidationLocalCIResult; finding: GateFinding | null }> {
     const result = await options.localCIPort.run({
         hostedSession: options.hostedSession,
         cwd: checkoutPath,

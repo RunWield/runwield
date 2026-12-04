@@ -1,3 +1,8 @@
+import type {
+    ValidationLocalCIOptions,
+    ValidationLocalCIPort,
+    ValidationLocalCIResult,
+} from "@runwield/workflow/host-contract";
 import { normalizeToolResult } from "@runwield/pi-ai/turn";
 /**
  * @module shared/workflow/validation-local-ci
@@ -29,11 +34,7 @@ import {
 } from "@runwield/session-runtime/host";
 import { describeRuntimeTool, RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
-import {
-    buildValidationUserMessage,
-    classifyValidationOperationalError,
-    type ValidationOperationalFailure,
-} from "@runwield/workflow/decisions";
+import { buildValidationUserMessage, classifyValidationOperationalError } from "@runwield/workflow/decisions";
 
 export type ValidationCommandSettingsPolicy = "ordinary-project" | "exact-project";
 
@@ -114,17 +115,7 @@ async function askForValidationCommand(
     return newCommand;
 }
 
-/** Spawns the local validation step. */
-export type LocalCIResult =
-    | { kind: "completed"; exitCode: number; output: string; timedOut?: boolean }
-    | { kind: "canceled"; output: string }
-    | {
-          kind: "operational_failure";
-          failure: ValidationOperationalFailure;
-          output: string;
-      };
-
-export type ValidationCommandResult = LocalCIResult | { kind: "command_missing" };
+export type ValidationCommandResult = ValidationLocalCIResult | { kind: "command_missing" };
 
 export interface ValidationCommandOptions {
     cwd: string;
@@ -134,15 +125,12 @@ export interface ValidationCommandOptions {
     onCommandStart?: (command: string) => void | Promise<void>;
 }
 
-export interface LocalCIOptions {
+export interface LocalCIOptions extends ValidationLocalCIOptions {
     hostedSession: import("@runwield/session-runtime/host").HostedSession;
-    cwd: string;
     settingsPolicy?: ValidationCommandSettingsPolicy;
 }
 
-export interface LocalCIPort {
-    run(args: LocalCIOptions): Promise<LocalCIResult>;
-}
+export type LocalCIPort = ValidationLocalCIPort<LocalCIOptions>;
 
 /** Run configured validation without a Session, prompt, or runtime events. */
 export async function runValidationCommand({
@@ -198,7 +186,7 @@ export async function runLocalCI({
     hostedSession,
     cwd,
     settingsPolicy = "ordinary-project",
-}: LocalCIOptions): Promise<LocalCIResult> {
+}: LocalCIOptions): Promise<ValidationLocalCIResult> {
     if (!cwd) throw new Error("runLocalCI: cwd is required");
     if (!hostedSession) throw new Error("runLocalCI: hostedSession is required");
     const toolCallId = `validation-ci-${Date.now()}-${Math.random().toString(36).slice(2)}`;

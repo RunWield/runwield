@@ -11,7 +11,7 @@ import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { candidateIdentity } from "@runwield/workflow/decisions";
 import { makeValidationCheckpoint, applyRoundFindings, createLedger } from "@runwield/workflow/state";
-import { CI_REPAIR_CYCLES, SEMANTIC_REVIEW_CYCLES } from "./validation-types.ts";
+import { CI_REPAIR_CYCLES, SEMANTIC_REVIEW_CYCLES } from "@runwield/workflow/decisions";
 import { complete, coverage, type HostFixture, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 import { sessionScript } from "../../testing/validation-session-script.ts";
 

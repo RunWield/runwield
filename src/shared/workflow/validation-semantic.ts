@@ -20,6 +20,8 @@ import {
     renderResolvedItems,
     unaccountedOpenItems,
     makeValidationCheckpoint,
+    type SemanticRoundState,
+    type ValidationWorkflowState,
 } from "@runwield/workflow/state";
 import { loadEpicReviewContext, recordIntegrationNotes } from "../../plan-store/index.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
@@ -32,20 +34,17 @@ import {
     validationReviewerPauseMessage,
     normalizeReviewOutcome,
     reviewCompletionMetricDetails,
+    SEMANTIC_REVIEW_CYCLES,
+    semanticReviewMode,
+    ValidationInteractionTypes,
 } from "@runwield/workflow/decisions";
 import type {
     IsolatedAgentSessionOutcome,
+    ReviewFeedbackRepairPacket,
     ValidationReviewData,
     ValidationReviewOutcome,
-    ValidationWorkflowState,
-} from "./validation-ports.ts";
-import type {
-    PhaseContext,
-    ReviewFeedbackRepairPacket,
-    SemanticRoundState,
-    ValidationLoopArgs,
-    ValidationPhaseResult,
-} from "./validation-types.ts";
+} from "@runwield/workflow/host-contract";
+import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
 import {
     hasFinalHumanReviewDecision,
     readHumanReviewMetadata,
@@ -53,10 +52,8 @@ import {
     recordLifecycleEvent,
     resolvePhaseContext,
 } from "./validation-context.ts";
-import { SEMANTIC_REVIEW_CYCLES, semanticReviewMode } from "./validation-types.ts";
 import { clampCycle, emitHalted, emitProgress, emitStatus, repairBlockedReason } from "./validation-emit.ts";
 import { requestInteraction } from "@runwield/workflow/interactions";
-import { ValidationInteractionTypes } from "./validation-ports.ts";
 import { persistHumanReviewMetadata, runHumanReviewPhase } from "./validation-human-review.ts";
 import { runPublicationPhase } from "./validation-publication.ts";
 import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";

@@ -12,23 +12,12 @@ export interface TriageMeta extends Partial<PlanFrontMatter> {
     complexity?: "LOW" | "MEDIUM" | "HIGH";
 }
 
-/** Tracks the execution location, agent, collaboration choices, and validation state for one attempt. */
-export interface ActiveExecutionWorkflow {
+/** Execution facts and review state used while validating a Plan. */
+export interface ValidationWorkflowState {
     planName: string;
-    packageSelection?: PlanAccess;
-    packageInput?: PackageWorkflowInput;
-    packageAttemptId?: string;
     triageMeta: TriageMeta;
     executionAgent: "engineer" | "frontend-engineer";
     executionStarted?: boolean;
-    executionAttemptStartedAtMs?: number;
-    collaborationStyle?: "autonomous" | "pair";
-    collaborationRecommendation?: "autonomous" | "pair";
-    pairCheckpointCount?: number;
-    pairSwitchedToAutonomous?: boolean;
-    pairCapabilityLost?: boolean;
-    pairPauseReason?: "stop" | "canceled";
-    pairStopRequested?: boolean;
     executionMode?: "worktree" | "non_git_in_place";
     baselineTree?: string;
     projectRoot?: string;
@@ -42,14 +31,56 @@ export interface ActiveExecutionWorkflow {
     validationContinuation?: boolean;
     validationGeneration?: string;
     validationRepairGeneration?: string;
-    manualQaName?: string;
-    manualQaContext?: string;
     semanticRound?: number;
     reviewLedger?: ReviewLedger;
     repairBaselineTree?: string;
     lastRepairReport?: string;
     humanReviewCycle?: number;
 }
+
+/** Tracks the execution location, agent, collaboration choices, and validation state for one attempt. */
+export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
+    packageSelection?: PlanAccess;
+    packageInput?: PackageWorkflowInput;
+    packageAttemptId?: string;
+    executionAttemptStartedAtMs?: number;
+    collaborationStyle?: "autonomous" | "pair";
+    collaborationRecommendation?: "autonomous" | "pair";
+    pairCheckpointCount?: number;
+    pairSwitchedToAutonomous?: boolean;
+    pairCapabilityLost?: boolean;
+    pairPauseReason?: "stop" | "canceled";
+    pairStopRequested?: boolean;
+    manualQaName?: string;
+    manualQaContext?: string;
+}
+
+/** Review state used to validate the next semantic round. */
+export type SemanticRoundState = {
+    semanticRound: number;
+    reviewLedger: ReviewLedger;
+    repairBaselineTree: string;
+    lastRepairReport: string;
+};
+
+/** The current phase of an in-flight validation run. */
+export type ValidationPhaseName = ValidationCheckpointPhase;
+
+/** The phase and any semantic repair wait displayed for a live run. */
+export interface ValidationPosition {
+    phase: ValidationPhaseName;
+    awaiting?: "semantic_repair" | null;
+}
+
+export {
+    completeValidationProgress,
+    createValidationProgress,
+    updateValidationProgress,
+    type ValidationCheckResult,
+    type ValidationCheckResults,
+    type ValidationProgressPatch,
+    type ValidationProgressRecord,
+} from "./validation-progress.ts";
 
 /** Progress evidence from a stored attempt or a live Session. */
 export interface WorkflowProgressFact {

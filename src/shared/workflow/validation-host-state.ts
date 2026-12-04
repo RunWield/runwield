@@ -4,7 +4,7 @@ import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
 import { buildDiffInspectionSection } from "@runwield/workflow/review";
 import { readSemanticRound, recordLifecycleEvent } from "./validation-context.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { semanticReviewMode } from "./validation-types.ts";
+import { semanticReviewMode } from "@runwield/workflow/decisions";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
 import { type ValidationCheckpoint } from "@runwield/plans/controller-state";
 import { readValidationReviewState, type TriageMeta } from "@runwield/workflow/state";
@@ -12,12 +12,13 @@ import {
     sameHostIdentity,
     ValidationHostRejected,
     ValidationHostWait,
+    type ValidationCheckpointContext,
     type ValidationHostRequest,
     type ValidationHostResume,
 } from "@runwield/workflow/host-contract";
 
 export async function saveHostCheckpoint(
-    args: ValidationLoopArgs,
+    args: ValidationCheckpointContext,
     patch: Partial<ValidationCheckpoint>,
     expectedPlanContent?: string,
 ): Promise<void> {

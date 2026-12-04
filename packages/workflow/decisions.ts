@@ -263,3 +263,17 @@ export {
 } from "./validation-scope.ts";
 
 export { executionRoles, type PlanRuntimeAgent } from "./execution-roles.ts";
+
+export {
+    CI_REPAIR_CYCLES,
+    MAX_AGENT_MERGE_REPAIRS,
+    MAX_PHASES_PER_CALL,
+    PHASE_STATUS,
+    SEMANTIC_REVIEW_CYCLES,
+    VALIDATION_STATUS_ORDER,
+    ValidationInteractionTypes,
+    semanticReviewMode,
+    type UserActionChoice,
+    type UserActionOption,
+    type UserActionPause,
+} from "./validation-policy.ts";

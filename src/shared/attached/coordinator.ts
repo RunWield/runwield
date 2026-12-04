@@ -146,7 +146,8 @@ import {
 } from "./record-store.ts";
 import { getLockHostname, isLockHolderGone } from "@runwield/resources/locks";
 import {
-    hostRecorderSubmissionError,
+    type HostValidationReport,
+    type VerifiedHostValidationResult,
     sameHostIdentity,
     ValidationHostRejected,
 } from "@runwield/workflow/host-contract";
@@ -1764,6 +1765,21 @@ export async function openAttachedReviewRound(
         throw new Error("workflow_busy: Another RunWield process holds this workflow. Retry.");
     }
     return transaction.result;
+}
+
+/** Recover a Recorder submission's rejection after its carrier loses the acknowledgement. */
+async function hostRecorderSubmissionError(
+    submitted: Extract<HostValidationReport, { kind: "recorder" }> | undefined,
+    workRecord: VerifiedHostValidationResult["workRecord"],
+): Promise<string | undefined> {
+    if (!submitted) return;
+    const { parseRecorderSections } = await import("../work-records/generation.ts");
+    try {
+        parseRecorderSections(submitted.sections);
+    } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+    return workRecord?.status === "failed" ? workRecord.error : undefined;
 }
 
 type AttachedReviewDecisionResult = { outcome: AttachedReviewOutcome } | { rejection: string };

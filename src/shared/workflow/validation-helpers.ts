@@ -19,9 +19,9 @@ import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/d
 import {
     completeValidationProgress,
     createValidationProgress,
-    emitRunWieldSystemStatus,
     updateValidationProgress,
-} from "./validation-progress.ts";
+} from "@runwield/workflow/state";
+import { emitRunWieldSystemStatus } from "./validation-progress.ts";
 
 import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
 import { workflowEvents } from "@runwield/workflow/events";

@@ -1,3 +1,4 @@
+import type { ValidationCheckResults } from "@runwield/workflow/state";
 import { toolRegistry } from "@runwield/tools";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { createUiApiFixture } from "./ui-api-test-fixture.ts";
@@ -20,11 +21,7 @@ import {
     seedPlan as savePlan,
     seedPlanController as writeControllerState,
 } from "../../shared/testing/plan-state-fixture.ts";
-import {
-    RuntimeEventTypes,
-    type RuntimeValidationCheckResults,
-    type SessionRuntimeEvent,
-} from "@runwield/session-runtime/events";
+import { RuntimeEventTypes, type SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { presentTutorialEvent, restoreVerifiedTutorialRecap } from "./tutorial-guidance.ts";
 import { setCustomSetting } from "../../shared/settings.ts";
 
@@ -68,7 +65,7 @@ async function startTutorial(fixture: SessionViewFixture) {
     });
 }
 
-const CHECKS: RuntimeValidationCheckResults = {
+const CHECKS: ValidationCheckResults = {
     ci: "passed",
     semanticReview: "passed",
     humanReview: "skipped",

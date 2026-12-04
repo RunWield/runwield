@@ -2,7 +2,8 @@ import { createAgentRegistry } from "@runwield/agents";
 import { createGitPort } from "../git-port.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
 import { ValidationHostShutdown, type ValidationHostResume } from "@runwield/workflow/host-contract";
-import type { ValidationProgressRecord, ValidationSessionPort, ValidationWorkflowState } from "./validation-ports.ts";
+import type { ValidationProgressRecord, ValidationWorkflowState } from "@runwield/workflow/state";
+import type { ValidationSessionPort } from "./validation-types.ts";
 import type { ValidationLoopArgs } from "./validation-types.ts";
 
 interface HostTurnCompositionOptions {

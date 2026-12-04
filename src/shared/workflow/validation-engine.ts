@@ -29,10 +29,10 @@ import {
 } from "@runwield/workflow/decisions";
 import { runMechanicalValidationPhase } from "./validation-mechanical.ts";
 import { runSemanticReviewPhase, runValidatedReviewerPhase } from "./validation-semantic.ts";
-import type { ValidationPhaseName } from "./validation-ports.ts";
+import type { ValidationPhaseName } from "@runwield/workflow/state";
 import { decideValidationRecovery, readValidationRetryPolicy } from "./validation-recovery.ts";
 import type { ValidationLoopArgs, ValidationPhaseResult, WorkflowValidationResult } from "./validation-types.ts";
-import { MAX_PHASES_PER_CALL, PHASE_STATUS, VALIDATION_STATUS_ORDER } from "./validation-types.ts";
+import { MAX_PHASES_PER_CALL, PHASE_STATUS, VALIDATION_STATUS_ORDER } from "@runwield/workflow/decisions";
 import {
     openPublication,
     PUBLICATION_REVALIDATION_MESSAGE,

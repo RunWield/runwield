@@ -7,18 +7,8 @@
  * runs out of moves.
  */
 
-import {
-    type ValidationInteractionRequest,
-    ValidationInteractionTypes,
-} from "../../src/shared/workflow/validation-ports.ts";
-import type { ValidationInteractionResponse } from "../../src/shared/workflow/validation-ports.ts";
 import type { PendingHostDecision } from "@runwield/plans/controller-state";
-import type {
-    UserActionChoice,
-    UserActionPause,
-    ValidationLoopArgs,
-} from "../../src/shared/workflow/validation-types.ts";
-import { emitStatus } from "../../src/shared/workflow/validation-emit.ts";
+import { ValidationInteractionTypes, type UserActionChoice, type UserActionPause } from "./validation-policy.ts";
 import { buildValidationUserMessage } from "./validation-user-messages.ts";
 
 import {
@@ -27,8 +17,24 @@ import {
     ValidationHostRejected,
     ValidationHostWait,
     type HostValidationAnswer,
+    type ValidationCheckpointContext,
+    type ValidationInteractionRequest,
+    type ValidationInteractionRequestMetadata,
+    type ValidationInteractionResponse,
+    type ValidationSessionPort,
+    type ValidationHostTurn,
 } from "./host-contract.ts";
 import { saveHostCheckpoint } from "../../src/shared/workflow/validation-host-state.ts";
+
+/** The Plan and host state used to present or resume a validation decision. */
+export interface ValidationInteractionContext<
+    Metadata extends ValidationInteractionRequestMetadata = ValidationInteractionRequestMetadata,
+> extends ValidationCheckpointContext {
+    planContent: string;
+    hostTurn?: ValidationHostTurn;
+    session: ValidationCheckpointContext["session"] &
+        Pick<ValidationSessionPort<Metadata>, "requestInteraction" | "emitStatus">;
+}
 
 function isPauseDecision(answer: ValidationInteractionResponse | undefined): boolean {
     return answer?.outcome === "selected" && ["stop", "close"].includes(String(answer.value));
@@ -45,9 +51,9 @@ export function hostDecisionResponseDigest(answer: HostValidationAnswer["answer"
 }
 
 /** Ask the session for a decision or checkpoint a host request and resume with its matching answer. */
-export async function requestInteraction(
-    args: ValidationLoopArgs,
-    request: ValidationInteractionRequest,
+export async function requestInteraction<Metadata extends ValidationInteractionRequestMetadata>(
+    args: ValidationInteractionContext<Metadata>,
+    request: ValidationInteractionRequest<Metadata>,
 ): Promise<ValidationInteractionResponse> {
     if (!args.hostTurn) return await args.session.requestInteraction(request);
     const checkpoint = args.validationCheckpoint!;
@@ -120,7 +126,7 @@ export async function requestInteraction(
         return answer;
     }
     if (accepted) return accepted;
-    // Strip process-local callbacks before saving a browser wait.
+    // Save the host request as JSON. Live presentation callbacks are omitted.
     const hostRequest: PendingHostDecision =
         pending && sameHostIdentity(pending.identity, identity)
             ? pending
@@ -154,7 +160,10 @@ export async function requestInteraction(
  * is the safe answer: it never loops unattended and never guesses on the user's
  * behalf.
  */
-export async function pauseForUserAction(args: ValidationLoopArgs, pause: UserActionPause): Promise<UserActionChoice> {
+export async function pauseForUserAction<Metadata extends ValidationInteractionRequestMetadata>(
+    args: ValidationInteractionContext<Metadata>,
+    pause: UserActionPause,
+): Promise<UserActionChoice> {
     const message = buildValidationUserMessage({
         kind: "user_action",
         whatHappened: pause.whatHappened,
@@ -165,7 +174,7 @@ export async function pauseForUserAction(args: ValidationLoopArgs, pause: UserAc
         { value: "retry" as const, label: "Retry" },
         { value: "stop" as const, label: "Stop" },
     ];
-    emitStatus(args, message, "warning");
+    args.session.emitStatus(message, "warning");
     const response = await requestInteraction(args, {
         type: ValidationInteractionTypes.SELECT,
         prompt: message,

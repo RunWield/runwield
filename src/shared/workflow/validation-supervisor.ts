@@ -16,7 +16,8 @@ import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
 import { preparePlanValidationInput } from "../../plan-store/index.ts";
 
 import { preparePlanController } from "../../plan-store/index.ts";
-import { type OutcomeSession, recordWorkflowOutcome } from "./outcome-observations.ts";
+import { recordWorkflowOutcome } from "./outcome-observations.ts";
+import type { OutcomeSession } from "@runwield/workflow/host-contract";
 import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { runPlansDoctor } from "../../cmd/plans/doctor.ts";
