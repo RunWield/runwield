@@ -63,11 +63,11 @@ adapters live under `src/plan-store/` and `src/shared/`. [Boundary check](../../
 [Plan Store opener](../../src/plan-store/project-plans.ts) · [Remote model test](../../packages/pi-ai/remote-model-composition.test.ts)
 
 Workflow still uses host validation, publication, and recovery code under `src/shared/workflow/`. Session
-Runtime still uses the file store, Pi session construction, and managed integrations under `src/`. ACP uses
-Session Runtime and has tests that use app browser interactions. The Langfuse exporter has app-dependent
-integration tests. Move domain code to its owners and put host integration tests with their apps before
+Runtime still uses the file store, Pi session construction, and managed integrations under `src/`. ACP now has
+zero direct source or test references to root `src/`. Its remaining indirect references run through Session Runtime.
+The Langfuse exporter has app-dependent integration tests. Move the remaining dependencies to their owners before
 extending the independence check to these packages. [Workflow host binding](../../packages/workflow/project-host.ts) ·
-[Session Runtime](../../packages/session-runtime/hosted-session.ts) · [ACP integration test](../../packages/acp/interaction-mapper.test.ts)
+[Session Runtime](../../packages/session-runtime/hosted-session.ts) · [ACP connections](#acp-connections)
 
 For the app move, relocate the remaining command, presentation, and process entry points to `apps/` with
 their tests and assets. Update build, packaging, and release paths. Verify the compiled CLI, `wld --mode acp`
@@ -648,9 +648,237 @@ A Factory worker can use pi-durable to execute or resume a turn while reusing th
 
 ## ACP connections
 
-The ACP package connects clients and servers over caller-supplied byte streams. Client apps import `@runwield/acp/client` to register their ACP handlers and send typed SDK requests. The protocol entry exposes wire validation and RunWield extension codecs. [Client binding](../../packages/acp/client.ts) · [Protocol](../../packages/acp/protocol.ts)
+ACP connects clients and servers over caller-supplied byte streams. The package owns wire capability negotiation,
+request and event mapping, ACP Session IDs, and prompts in flight on a connection. Session Runtime owns the live
+Sessions, saved history, and durable Session IDs. Each host supplies its transport and decides how to start and
+stop its process.
 
-The server binding translates requests and Session Runtime events and owns the ACP IDs and outstanding prompts for each connection. The CLI wires in the interactive runtime and its local services, opens stdin and stdout, handles signals, and releases the resources it opened. [Server binding](../../packages/acp/server.ts) · [CLI entry](../../src/cmd/acp/index.ts)
+| Public entry | Exports |
+| ------------ | ------- |
+| [`@runwield/acp`](../../packages/acp/index.ts) | Both connection functions, both options types, `AcpTransport`, and the Runtime, command, model, and review contracts below. |
+| [`@runwield/acp/client`](../../packages/acp/client.ts) | `connectAcpClient`, `AcpClientOptions`, and `AcpTransport`. |
+| [`@runwield/acp/protocol`](../../packages/acp/protocol.ts) | The SDK wire version, schema checker, and steering exports below. |
+
+### Connections and options
+
+The server takes the Runtime and any local services the host supplies. The client registers the caller's SDK handlers
+before reading frames. The caller owns the streams on both sides. [Server binding](../../packages/acp/server.ts) ·
+[Server options](../../packages/acp/server-host.ts) · [Client binding](../../packages/acp/client.ts) ·
+[Transport](../../packages/acp/transport.ts)
+
+```ts
+declare function connectAcpServer(options: AcpServerOptions): AgentConnection;
+declare function connectAcpClient(options: AcpClientOptions): ClientConnection;
+
+interface AcpTransport {
+    readonly readable: ReadableStream<Uint8Array>;
+    readonly writable: WritableStream<Uint8Array>;
+}
+
+interface AcpServerOptions {
+    transport: AcpTransport;
+    runtime: AcpServerRuntime;
+    agentInfo?: InitializeResponse["agentInfo"];
+    terminalAuth?: Extract<AuthMethod, { type: "terminal" }>;
+    commandCatalog?: AcpCommandCatalog;
+    commands?: AcpServerCommandHost;
+    models?: AcpServerModelHost;
+    review?: AcpReviewServices;
+    describeProjectRefusal?(error: Error): JsonRecord | undefined;
+}
+
+interface AcpClientOptions {
+    transport: AcpTransport;
+    name?: string;
+    configure?(app: ClientApp): void;
+}
+```
+
+### Runtime operations
+
+`AcpServerRuntime` selects these 17 required methods from `SessionRuntime` and `InteractiveSessionRuntime`. The
+interactive snapshot includes host-specific fields and returns `null` when the Session is absent.
+[ACP Runtime contract](../../packages/acp/server-host.ts) · [Shared Runtime types](../../packages/session-runtime/contract.ts) ·
+[Interactive Runtime](../../packages/session-runtime/session-runtime.ts) · [Reads and replay](../../packages/session-runtime/runtime/reads.ts) ·
+[Queue](../../packages/session-runtime/runtime/queues.ts) · [Session lifecycle](../../packages/session-runtime/runtime/lifecycle.ts) ·
+[Thinking level](../../packages/session-runtime/runtime/agent-settings.ts)
+
+```ts
+interface AcpServerRuntime {
+    createSession(options: CreateSessionOptions): Promise<CreatedSession>;
+    resumeSession(options: ResumeSessionOptions & { sessionId: string }): Promise<ResumedSession>;
+    resumeSession(options: ResumeSessionOptions): Promise<ResumedSession | null>;
+    closeSessionWhenIdle(sessionId: string): Promise<CloseSessionResult>;
+    canArchiveSavedSessions(): boolean;
+    archiveSavedSession(persistedId: string): Promise<void>;
+
+    promptUserTurn(sessionId: string, options: UserPromptOptions): Promise<UserPromptResult>;
+    steerSession(
+        sessionId: string,
+        text: string,
+        images?: ImageAttachment[],
+        inputSurface?: NotificationSurface,
+    ): Promise<SteerSessionResult>;
+    queueNextTurnMessage(
+        sessionId: string,
+        text: string,
+        images?: ImageAttachment[],
+        options?: { deliverWhenAvailable?: boolean; inputSurface?: NotificationSurface },
+    ): SteerSessionResult;
+    cancelSession(sessionId: string): CancelSessionResult;
+
+    subscribeSessionEvents(sessionId: string, listener: SessionRuntimeEventListener): () => void;
+    getSessionSnapshot(sessionId: string): ReturnType<InteractiveSessionRuntime["getSessionSnapshot"]>;
+    replaySession(
+        sessionId: string,
+        options?: { signal?: AbortSignal },
+    ): Promise<{ ok: boolean; replayed: number; error?: string }>;
+
+    setInteractionAdapter(sessionId: string, adapter: RuntimeInteractionAdapter | null): SetInteractionAdapterResult;
+    answerInteraction(
+        sessionId: string,
+        interactionId: string,
+        response: RuntimeInteractionResponse,
+        source?: NotificationSurface,
+    ): boolean;
+
+    listSessionPromptTemplates(sessionId: string): Promise<PromptTemplateMeta[]>;
+    listSessionSkills(sessionId: string): Promise<SkillRecord[]>;
+    setSessionThinkingLevel(
+        sessionId: string,
+        thinkingLevel: ThinkingLevel,
+    ): RuntimeMutationResult | Promise<RuntimeMutationResult>;
+}
+```
+
+### Command and model services
+
+The catalog supplies built-ins and resolves name collisions. The command host executes a slash command or reopens
+a Plan review, and the invocation keeps output and Session replacements attached to the original prompt. The model
+host reports readiness and applies model choices. [Command catalog](../../packages/acp/event-mapper.ts) ·
+[Command and model hosts](../../packages/acp/server-host.ts) · [Model options](../../packages/acp/model-options.ts)
+
+```ts
+interface AcpCommandCatalog {
+    listBuiltins(): readonly AcpCommandDefinition[];
+    isReserved(name: string): boolean;
+}
+
+interface AcpCommandDefinition {
+    name: string;
+    description: string;
+    usage?: readonly string[];
+}
+
+interface AcpServerCommandHost {
+    execute(invocation: AcpCommandInvocation): Promise<void>;
+    reopenPlanReview(sessionId: string): Promise<{ message: string; url?: string | null }>;
+    recordBusyPlanReview?(sessionId: string): Promise<void>;
+}
+
+interface AcpCommandInvocation {
+    readonly commandName: string;
+    readonly args: string[];
+    readonly requestId?: string;
+    readonly runtimeSessionId: string;
+    readonly cancelled: boolean;
+    sendMessage(text: string, isError?: boolean): void;
+    replaceRuntimeSession(nextSessionId: string): void;
+}
+
+interface AcpServerModelHost {
+    isReady(cwd: string): boolean;
+    list(): Promise<readonly AcpModelOption[]>;
+    select(sessionId: string, model: string, provider: string): Promise<{ ok: boolean; error?: string }>;
+}
+
+interface AcpModelOption {
+    id: string;
+    name: string;
+    provider: string;
+    reasoning: boolean;
+}
+```
+
+### Review services
+
+The host starts the browser question and handles local review. The binding announces the browser URL and collects
+the Artifact Review decision. [Review contracts](../../packages/acp/interaction-mapper.ts) ·
+[Runtime interaction types](../../packages/session-runtime/interactions.ts)
+
+```ts
+interface AcpReviewServices {
+    startBrowserQuestionServer(options: AcpBrowserQuestionOptions): AcpBrowserQuestionServer;
+    requestLocalReviewInteraction(
+        interaction: RuntimeInteractionRequest,
+        signal: AbortSignal | undefined,
+        options: AcpReviewInteractionOptions,
+    ): Promise<RuntimeInteractionResponse>;
+}
+
+interface AcpBrowserQuestionOptions {
+    interaction: RuntimeInteractionRequest;
+    acpSessionId: string;
+    answerQuestion(request: Request): Response | Promise<Response>;
+}
+
+interface AcpBrowserQuestionServer {
+    url: string;
+    shutdown(options?: { drain?: boolean }): Promise<void>;
+}
+
+interface AcpReviewInteractionOptions {
+    onSurfaceReady(surface: string | RuntimeInteractionSurface): void | Promise<void>;
+    requestArtifactDecision(url: string): Promise<RuntimeInteractionResponse>;
+}
+```
+
+### Protocol helpers
+
+The schema checker returns a list of violations for a named ACP definition. The steering decoder rejects invalid
+envelopes with an SDK `RequestError` and preserves metadata on valid input.
+[Schema checker](../../packages/acp/schema-conformance.ts) · [Steering contract](../../packages/acp/steering-codec.ts)
+
+```ts
+declare const PROTOCOL_VERSION: 1;
+declare function findAcpSchemaViolations(definitionName: string, value: JsonValue): string[];
+
+declare const ACP_STEERING_METHOD: "_session/steering";
+type AcpParamsDecoder<Params> = Extract<ParamsParser<Params>, (...args: never[]) => Params>;
+declare const decodeAcpSteeringRequest: AcpParamsDecoder<AcpSteeringRequest>;
+
+interface AcpSteeringRequest {
+    sessionId: string;
+    prompt: JsonValue[];
+    _meta?: { steering?: { idleBehavior?: "promptRequired" } };
+}
+
+type AcpSteeringResponse =
+    | { outcome: "injected" }
+    | { outcome: "promptRequired"; reason: "questionPending" | "noRunningTurn" };
+```
+
+### Wire behavior and local ownership
+
+The server negotiates `initialize` and handles `session/new`, `session/load`, `session/prompt`, `_session/steering`,
+`session/cancel`, and `session/close`. It offers `session/delete` when saved Sessions can be archived and
+`session/set_config_option` when the host supplies model selection. It sends `session/update` notifications and uses
+the client's supported elicitation or chat for interaction answers. Closing the connection settles its own prompts
+and Sessions. The caller remains responsible for the Runtime. [Server binding](../../packages/acp/server.ts)
+
+The `wld --mode acp` app owns stdin, stdout, stderr diagnostics, process signals, and the lifetime of local resources.
+Its host binding opens and closes the file Session store and interactive Runtime, and supplies CLI command, model,
+authentication, Project admission, and browser review services. This keeps the binding usable with byte streams and
+host services chosen by another caller. [Stdio entry](../../src/cmd/acp/index.ts) · [Local host binding](../../src/cmd/acp/server.ts)
+
+Package tests cover wire schemas, codecs, Session mapping, events, and interactions. The app's wire suite covers
+Artifact Review over the actual local browser service. Its serialized-frame test helper also lives with the host
+fixtures. Keep ACP out of the transitive independence check until the Session Runtime dependencies close. The root
+and services types are reached through public Runtime entries that still reference local Session construction and
+storage. The event and interaction contracts also carry types from the local delivery-report, file Session storage,
+and guided review modules. [App wire suite](../../src/acp/server.test.ts) · [Frame helper](../../src/testing/acp-schema.ts) ·
+[Runtime entry](../../packages/session-runtime/index.ts) · [Runtime services](../../packages/session-runtime/services.ts) ·
+[Runtime events](../../packages/session-runtime/events.ts) · [Runtime interactions](../../packages/session-runtime/interactions.ts)
 
 ## MCP and app boundaries
 

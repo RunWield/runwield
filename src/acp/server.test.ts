@@ -230,6 +230,7 @@ interface AcpTestRunWieldMetadata {
     interactionType?: string;
     command?: string;
     reviewUrl?: string;
+    questionUrl?: string;
     validationProgress?: RuntimeValidationProgress;
 }
 
@@ -1662,6 +1663,67 @@ test("ACP /plan-review returns the live Plan Review URL while the original promp
                     }).catch(() => {});
                 }
             }
+            await closeTestServer(handle);
+        }
+    });
+});
+
+test("ACP no-form Artifact Review feedback rejects cross-origin submissions and cancels", async () => {
+    await withRuntimeCommandFixture("acp-artifact-feedback-", async (fixture) => {
+        const artifactPath = "docs/adr/artifact-review.md";
+        await fsMkdir(join(fixture.projectRoot, "docs/adr"), { recursive: true });
+        await fsWriteFile(join(fixture.projectRoot, artifactPath), "# Artifact Review\n");
+        fixture.setModelResponseFactory(() =>
+            fauxAssistantMessage(fauxToolCall("artifact_written", { path: artifactPath, kind: "adr" })),
+        );
+
+        const handle = startTestServer();
+        try {
+            await request(handle, {
+                jsonrpc: "2.0",
+                id: "initialize-no-form",
+                method: "initialize",
+                params: { protocolVersion: 1, clientCapabilities: {} },
+            });
+            const { sessionId } = await createSession(handle, fixture.projectRoot);
+            await chatPrompt(handle, sessionId, "/agent ideator");
+            const choice = await chatPrompt(handle, sessionId, "Register the ADR for review");
+            assertStringIncludes(joinedAgentText(choice.messages), "1. Review now");
+            assert(!choice.messages.some((message) => message.method === "elicitation/create"));
+
+            const promptId = "choose-artifact-review";
+            await sendMessage(handle, {
+                jsonrpc: "2.0",
+                id: promptId,
+                method: "session/prompt",
+                params: { sessionId, prompt: [{ type: "text", text: "1" }] },
+            });
+
+            let questionUrl: string | undefined;
+            for (let index = 0; index < 80; index++) {
+                const message = await readMessage(handle);
+                assert(message.id !== promptId, "The prompt must wait for Artifact Review feedback");
+                questionUrl = message.params?.update?._meta?.runwield?.questionUrl;
+                if (questionUrl) break;
+            }
+            assert(questionUrl, "ACP must publish the live Artifact Review feedback page");
+            const page = await fetch(questionUrl);
+            assertEquals(page.status, 200, await page.text());
+
+            const answerUrl = questionUrl.replace("/session-question", "/api/session-question/answer");
+            for (const origin of [undefined, "https://other.example"]) {
+                const rejected = await fetch(answerUrl, {
+                    method: "POST",
+                    headers: origin ? { origin } : undefined,
+                    body: new URLSearchParams({ answer: "Ada" }),
+                });
+                assertEquals(rejected.status, 403, await rejected.text());
+            }
+
+            await sendMessage(handle, { jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
+            const stopped = await readThroughResponse(handle, promptId);
+            assertEquals(stopped.response.result?.stopReason, "cancelled");
+        } finally {
             await closeTestServer(handle);
         }
     });
