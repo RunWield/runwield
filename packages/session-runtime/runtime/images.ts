@@ -1,9 +1,6 @@
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
 import { agentRegistry } from "@runwield/agents";
-import {
-    readPersistedManualModelState,
-    resolveResumeAgentName,
-} from "../../../src/shared/session/active-agent-session.ts";
+import { readPersistedManualModelState, resolveResumeAgentName } from "../session-agent-selection.ts";
 import { resolveModel } from "../../../src/shared/session/session.ts";
 import { resolvePromptTemplateSettings } from "../../../src/shared/session/prompt-template-settings.ts";
 import { resolveNamedInvocation } from "../../../src/shared/session/named-invocation.ts";

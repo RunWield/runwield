@@ -439,7 +439,8 @@ Consumers never infer identities or receive the host, hosted session, session ma
 | State                                             | Owner                                    | Persistence                                                                                                                         |
 | ------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Messages, model/thinking changes, session name    | Pi `SessionManager`                      | Append-only session stream                                                                                                          |
-| Active RunWield agent                             | Custom `runwield.active_agent` entry     | Session stream                                                                                                                      |
+| Active RunWield Agent                             | Session Runtime                          | Custom `runwield.active_agent` entry                                                                                                |
+| Explicit model choice                             | Session Runtime                          | Custom `runwield.manual_model` entry scoped to one root Agent activation                                                             |
 | Routing/complexity/Plan footer context            | Custom `runwield.workflow_context` entry | Session stream; execution start seeds it, and root segment swaps preserve/re-persist existing markers when the new stream lacks one |
 | Root `AgentSession` and subscribers               | `HostedSession`                          | Live memory only; rebuilt from persisted context                                                                                    |
 | Active execution workflow                         | `HostedSession`                          | Live memory and snapshot-only footer fallback; recovery evidence is separately stored in Plan front matter and worktree registry    |
@@ -449,6 +450,36 @@ Consumers never infer identities or receive the host, hosted session, session ma
 Session loading is guarded by both id and project root. A supplied file path must remain inside the encoded session
 directory for that project, and the opened `SessionManager` must report the requested cwd. Replay converts the current
 persisted branch into semantic runtime events before the adapter takes over live streaming.
+
+### Persisted Agent and model selection
+
+Session Runtime owns four operations for native Session selection at `@runwield/session-runtime/transcript`.
+Readers accept a transcript reader with `getBranch` or `getEntries`. They use the selected branch, including an empty
+one, and use all entries when a branch reader is unavailable. Writers accept the native Pi Session manager and skip
+writes when it is absent.
+
+- `readPersistedActiveAgentName(reader)` returns the latest nonblank `agentName` string from a
+  `runwield.active_agent` entry, with whitespace trimmed, or `null` when there is no such entry. It reads the saved
+  identity without a definition lookup.
+- `readPersistedManualModelState(reader, agentName?)` returns the explicit model choice for the current activation
+  as `{ provider, model }`, or `null` when no choice applies, including when the supplied Agent differs from the
+  recorded active Agent. Both fields are trimmed strings. An unspecified provider is the empty string. A choice
+  recorded before the first Agent marker carries into that initial activation. Changing Agent clears the choice, even
+  when the Session later returns to the original Agent. This reader normalizes recorded identities and may reject an
+  invalid Agent name during hydration.
+- `recordRootAgentSelection(manager, agentName, displayName?, model?)` returns no value. It records the canonical
+  `agentName` and optional nonblank `displayName` in `runwield.active_agent`. When supplied, its model contains a
+  provider ID and model ID as `{ provider, model }`. A changed provider or model appends Pi's native `model_change`.
+  Rebuilding with the same Agent and model skips duplicate entries.
+- `recordManualModelSelection(manager, provider, model)` returns no value. It appends the explicit choice to
+  `runwield.manual_model` as `{ provider, model }`, trimming both strings and skipping blank model IDs. A separate
+  marker keeps the override scoped to its Agent activation while native `model_change` records the effective model.
+
+Resume Agent lookup scans backward past markers with no usable Agent name and names the Agent registry cannot resolve.
+The registry resolves canonical identities and project definitions. Session Runtime recognizes workflow-only Slicer so
+it can rebuild the Epic-scoped session, and uses Router when no recorded Agent can resume. Replay and snapshot projection
+share the Agent marker decoder with hydration. Hydration reads the transcript directly because projection and live
+display state can lag behind a committed activation.
 
 ### Turn execution
 
@@ -1080,7 +1111,7 @@ Git behavior.
 | Core area                    | Principal test suites                                                                                                                 | Existing emphasis                                                                               |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | Hosted state and registry    | `hosted-session.test.ts`, `session-host.test.ts`                                                                                      | Ownership, isolation, disposal, active turn and interaction state                               |
-| Runtime lifecycle            | `session-runtime.test.ts`, `root-session.test.ts`, `active-agent-session.test.ts`, `workflow-context-session.test.ts`                 | Create/load/replay, prompt serialization, handoffs, close/cancel, persisted markers             |
+| Runtime lifecycle            | `session-runtime.test.ts`, `root-session.test.ts`, `session-agent-selection.test.ts`, `workflow-context-session.test.ts`             | Create/load/replay, prompt serialization, handoffs, close/cancel, persisted markers             |
 | Agent/Pi bridge              | `session-prompt.test.ts`, `session-subscribers.test.ts`, `agent-switching.test.ts`, `session-catalog.test.ts`                         | Root reuse/rebuild, event translation, prompt assembly, project-root catalog isolation          |
 | Agent workflow handler       | `agent-handler.test.ts`, `orchestrator.test.ts`, `decisions.test.ts`, `workflow-results` coverage inside workflow tests               | Current-turn outcome extraction, routing, dispatch, completion gates, semantic decisions        |
 | Plan persistence and state   | `plan-store.test.ts`, `plan-lifecycle.test.ts`, `src/ui/review/plan-review.test.ts`, `src/tools/__tests__/plan-written.test.ts`       | Front matter, hierarchy, identity, locks, transition matrix, readiness and submission outcomes  |
@@ -1105,6 +1136,7 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 | ----------------------------------------- | ----------------------------------------------------------------------------- |
 | Runtime API and turn loop                 | `packages/session-runtime/index.ts`                                       |
 | Per-session state                         | `packages/session-runtime/hosted-session.ts`                                        |
+| Persisted Agent and model selection       | `packages/session-runtime/session-agent-selection.ts`                         |
 | Session registry                          | `packages/session-runtime/host.ts`                                          |
 | Runtime event contract                    | `packages/session-runtime/events.ts`                                |
 | Interaction contract                      | `packages/session-runtime/interactions.ts`                          |

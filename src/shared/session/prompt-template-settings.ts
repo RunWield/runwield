@@ -1,5 +1,5 @@
 import { agentRegistry } from "@runwield/agents";
-import { readPersistedActiveAgentName, readPersistedManualModelState } from "./active-agent-session.ts";
+import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
 import {
     assertThinkingLevelBackendSupportedForInvocation,
     assertThinkingLevelSupportedForInvocation,

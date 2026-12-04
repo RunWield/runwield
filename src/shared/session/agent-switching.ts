@@ -4,7 +4,7 @@
  */
 
 import { createAgentHandler } from "./agent-handler.ts";
-import { readPersistedActiveAgentName, readPersistedManualModelState } from "./active-agent-session.ts";
+import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
 import { agentRegistry } from "@runwield/agents";
 import {
     appendDebugLog,

@@ -191,7 +191,10 @@ in-memory projections. Projection must not rerun a model turn, tool call, workfl
 effect. Normal resumes remain dormant and do not construct a writable root Agent Session until the user's next message.
 On that message, RunWield acquires the Session lock, hydrates the transcript, restores the last persisted Agent and
 model, and continues normally. Router and current configuration defaults are fallbacks only when the transcript does not
-contain an available choice.
+contain an available choice. The [Session selection contract](../architecture.md#persisted-agent-and-model-selection)
+keeps branch reads, marker parsing, and root selection writes in Session Runtime. The transcript carries both effective
+model changes and explicit overrides because an override belongs to one Agent activation. The Agent registry supplies
+canonical identities and definitions during hydration.
 
 An unfinished, explicitly submitted Plan approval has its own recovery path. On reattachment the original Session
 checks its saved submission reference with Plans. A confirmed decision resumes readiness. Only an explicit Run

@@ -5,10 +5,10 @@ import type { HostedSession } from "@runwield/session-runtime/host";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { isAcceptedRootTaskCompletionEntry } from "@runwield/workflow/completion-outbox";
-import { readPersistedActiveAgentName } from "./active-agent-session.ts";
 import {
     findExecutionPlanAssociationIndex,
     readExecutionWorkflowSnapshot,
+    readPersistedActiveAgentName,
     readPersistedWorkflowContext,
     readPlanAssociations,
 } from "@runwield/session-runtime/transcript";

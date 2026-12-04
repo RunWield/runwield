@@ -1,7 +1,7 @@
 import { resolvePersistedExecutionRootConfiguration } from "../../../src/shared/session/execution-workflow-recovery.ts";
 import { mkdirSync } from "node:fs";
 import { agentRegistry } from "@runwield/agents";
-import { recordManualModelSelection } from "../../../src/shared/session/active-agent-session.ts";
+import { recordManualModelSelection } from "../session-agent-selection.ts";
 import { resolveActiveWorkflowRuntimeAgent } from "../../../src/shared/workflow/execution-agent.ts";
 import { switchActiveAgent } from "../../../src/shared/session/agent-switching.ts";
 import {

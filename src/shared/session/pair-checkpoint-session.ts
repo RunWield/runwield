@@ -8,8 +8,7 @@ import type { HostedSession } from "@runwield/session-runtime/host";
 import { readRequestAttemptEntries, type RequestAttemptEntry } from "./request-dispatch.ts";
 import { compareWorkflowAttempts, workflowAttemptKey } from "@runwield/workflow/events";
 import { isAcceptedRootTaskCompletionEntry } from "@runwield/workflow/completion-outbox";
-import { readExecutionWorkflowSnapshot } from "@runwield/session-runtime/transcript";
-import { readPersistedActiveAgentName } from "./active-agent-session.ts";
+import { readExecutionWorkflowSnapshot, readPersistedActiveAgentName } from "@runwield/session-runtime/transcript";
 
 export const PAIR_CHECKPOINT_CUSTOM_TYPE = "runwield.pair_checkpoint";
 

@@ -7,7 +7,7 @@ import { stat as fsStat } from "node:fs/promises";
  */
 
 import { resolve } from "node:path";
-import { ACTIVE_AGENT_CUSTOM_TYPE, readActiveAgentFromEntry } from "../../src/shared/session/active-agent-session.ts";
+import { readActiveAgentMarker } from "./session-agent-selection.ts";
 import { readPersistedWorkflowContext } from "./workflow-context-session.ts";
 import { readPersistedTutorialContext } from "./tutorial-context-session.ts";
 import { readPlanAssociations } from "./plan-association.ts";
@@ -689,9 +689,8 @@ export function createReplayEvents(
             replayThinkingLevel = nextThinkingLevel;
             continue;
         }
-        if (value.type === "custom" && value.customType === ACTIVE_AGENT_CUSTOM_TYPE) {
-            const activeAgent = readActiveAgentFromEntry(value);
-            if (!activeAgent) continue;
+        const activeAgent = readActiveAgentMarker(entry);
+        if (activeAgent?.agentName) {
             let canonicalName;
             try {
                 canonicalName = agentRegistry.normalizeName(activeAgent.agentName);
@@ -1107,9 +1106,8 @@ export function summarizeProjectedEntries(entries: TranscriptRecord[]) {
         if ((value.type === "session" || value.type === "session_info") && typeof value.name === "string") {
             name = value.name;
         }
-        if (value.type === "custom" && value.customType === ACTIVE_AGENT_CUSTOM_TYPE) {
-            if (typeof value.data?.agentName === "string") activeAgent = value.data.agentName.trim().toLowerCase();
-        }
+        const activeAgentMarker = readActiveAgentMarker(entry);
+        if (activeAgentMarker) activeAgent = activeAgentMarker.agentName.toLowerCase();
         if (value.type === "model_change") {
             if (typeof value.modelId === "string") model = value.modelId;
             if (typeof value.provider === "string") provider = value.provider;
