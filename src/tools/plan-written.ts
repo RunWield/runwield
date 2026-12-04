@@ -922,14 +922,14 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                         ...reviewContextDetails(reviewResult),
                     };
                     publishAcceptedPlanOutcome(details, reviewResult.images);
+                    const feedbackRequest = (
+                        reviewResult.conversationTurn ? buildPlanConversationRequest : buildFeedbackRequestText
+                    )({ round: 1, planName, feedback: reviewResult.feedback });
+                    const revisionGuidance = reviewResult.revision
+                        ? `\n\nBefore revising, read the saved Plan at \`${planPath}\` to include any edits from the review. When you submit replacement prose with \`contextMarkdown\`, pass \`expectedRevision: ${JSON.stringify(reviewResult.revision)}\` exactly as shown.`
+                        : "";
                     return textResult(
-                        appendPlanAssociationFailure(
-                            (reviewResult.conversationTurn ? buildPlanConversationRequest : buildFeedbackRequestText)({
-                                round: 1,
-                                planName,
-                                feedback: reviewResult.feedback,
-                            }),
-                        ),
+                        appendPlanAssociationFailure(feedbackRequest + revisionGuidance),
                         details,
                         false,
                         reviewResult.images,
