@@ -29,7 +29,7 @@ import { isPlannedChangeClassification, isChildFeaturePlan, isProjectPlan } from
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../settings.ts";
-import type { WorkRecordMnemotecaPort } from "./mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { evaluateWorkRecordSource, generateWorkRecordForSource } from "./generation.ts";
 
 type WorkRecordSource = import("@runwield/plans/work-records").WorkRecordSource;

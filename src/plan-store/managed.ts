@@ -52,7 +52,6 @@ import { listManagedWorkRecords } from "@runwield/plans/managed-work-records";
 import { projects } from "@runwield/projects";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { mountedPersonalGlobalRoot, personalGlobalRoot } from "@runwield/resources/personal";
 import { readFile } from "node:fs/promises";
 import { operationDigest, operationHash, type SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import type { ManagedExecutionRecreationContext } from "./recovery.ts";
@@ -65,11 +64,6 @@ export async function admitManagedPlanCheckout(cwd: string): Promise<void> {
     await client(cwd, true);
 }
 
-export function managedDocumentRoot(cwd: string): string {
-    const inspected = projects.checkout.inspect(cwd);
-    if (inspected.kind !== "existing") throw new Error("Managed document requires admitted identity.");
-    return join(mountedPersonalGlobalRoot() ?? personalGlobalRoot(), "projects", inspected.identity.projectId, "plans");
-}
 export async function mutateManagedExecutionCheckpoint(
     cwd: string,
     command: Omit<Extract<ProjectStoreCommand, { kind: "execution-checkpoint" }>, "attemptId">,

@@ -1,3 +1,4 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { workRecords } from "@runwield/plans/work-records";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
@@ -5,7 +6,6 @@ import { recordingFixture } from "./testing/package-recording-fixture.ts";
 import { listWorkRecords } from "../work-records/store.ts";
 import { git } from "../git-test-fixture.ts";
 import { filterWorkRecordsForList } from "../work-records/list.ts";
-import { searchWorkRecords } from "../work-records/search.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { restoreWorkRecordDocument, findWorkRecordById } from "../work-records/store.ts";
 import { recordAttrs, recordBody } from "../work-records/test-fixtures/package-records.ts";
@@ -31,7 +31,7 @@ for (const boundary of ["locations", "supersession", "before_approval", "approva
                     (record) => record.attrs.status === "superseded" && record.attrs.supersededBy === successorId,
                 );
                 const current = filterWorkRecordsForList(records);
-                const found = await searchWorkRecords(f.root, "outcome", {
+                const found = await workRecordIndex.search(f.root, "outcome", {
                     mnemotecaPort: createWorkRecordMnemotecaFixture(),
                 });
                 equal(found.bootstrapped, true);
@@ -59,7 +59,7 @@ for (const boundary of ["locations", "supersession", "before_approval", "approva
                 equal(records[0].attrs.recordId, successorId);
                 for (const id of predecessors)
                     equal((await findWorkRecordById(f.root, id))?.attrs.supersededBy, successorId);
-                const found = await searchWorkRecords(f.root, "outcome", {
+                const found = await workRecordIndex.search(f.root, "outcome", {
                     mnemotecaPort: createWorkRecordMnemotecaFixture(),
                 });
                 equal(found.records.length, 1);
@@ -86,7 +86,8 @@ test("interrupted declared supersession preserves a later explicit relationship 
         equal(stopped.code, 86, stopped.text);
         const head = await git(f.remote, ["rev-parse", "main"]);
         await f.scope(async () => {
-            const { restoreWorkRecordDocument, replaceWorkRecord, findWorkRecordById } = await import("../work-records/store.ts");
+            const { restoreWorkRecordDocument, replaceWorkRecord, findWorkRecordById } =
+                await import("../work-records/store.ts");
             const { recordAttrs, recordBody } = await import("../work-records/test-fixtures/package-records.ts");
             const later = await restoreWorkRecordDocument(f.root, recordAttrs(), recordBody);
             const predecessor = await findWorkRecordById(f.root, predecessorId);

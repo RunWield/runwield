@@ -1,14 +1,11 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { PruneCopy, PruneResult, RetentionKind } from "@runwield/plans/maintenance";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
-import {
-    SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-    type WorkRecordMnemotecaPort,
-} from "../shared/work-records/mnemoteca-port.ts";
-import { pruneWorkRecordIndex } from "../shared/work-records/index-adapter.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { pruneEffect } from "./prune-effects.ts";
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
@@ -276,7 +273,7 @@ export async function localConfirmRetention(
                 const current = await state(cwd, await context());
                 async function finishRecord(recordId: string, copies: PruneCopy[]) {
                     await forgetWorkRecordLocations(recordId);
-                    const indexWarning = await pruneWorkRecordIndex(cwd, recordId, { mnemotecaPort });
+                    const indexWarning = await workRecordIndex.prune(cwd, recordId, { mnemotecaPort });
                     await effect!.write(recordId, copies, true);
                     return { deleted: true, copies, indexWarning };
                 }

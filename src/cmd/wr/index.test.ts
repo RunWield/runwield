@@ -1,5 +1,6 @@
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { projects } from "@runwield/projects";
+import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import process from "node:process";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
@@ -92,6 +93,21 @@ async function captureCommand(
     }
     return logs.join("\n");
 }
+
+test("wld wr search reports no matches for an empty admitted Project", async () => {
+    await withRuntimeCommandFixture("wr-search-empty-", async ({ projectRoot }) => {
+        process.chdir(projectRoot);
+        await enterProjectRuntime(projectRoot);
+        const output = await captureCommand(["search", "knowledge"], {
+            mnemotecaPort: {
+                run: () => {
+                    throw new Error("Unexpected Mnemoteca command.");
+                },
+            },
+        });
+        assertStringIncludes(output, "No matching current Work Records found.");
+    });
+});
 
 test("wld wr defaults to current Work Records from the project store", async () => {
     await withRuntimeCommandFixture("wr-list-current-", async ({ projectRoot }) => {

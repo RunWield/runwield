@@ -1,3 +1,4 @@
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
 /** Recover a changed, unpublished source without reusing stale validation evidence. */
 import {
     lstat as fsLstat,
@@ -16,7 +17,6 @@ import {
     recoverSealedPlanFormatting,
     restartPlanValidation,
     withPlanPublication,
-    workRecordsForCheckout,
 } from "../../src/plan-store/index.ts";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -134,7 +134,7 @@ async function sourceNeedsRevalidation(attempt: PublicationAttempt, head: string
     const recorder = source?.attrs.validationCheckpoint?.hostRecorder;
     if (!recordPath && source && recorder?.sections) {
         // The canonical record can be durable before generation saves its backlink.
-        const record = await workRecordsForCheckout(attempt.executionCwd).read(recorder.recordId);
+        const record = await workRecordCollections.forCheckout(attempt.executionCwd).read(recorder.recordId);
         if (record?.attrs.provenance?.sourcePlans?.includes(source.planId)) recordPath = record.relativePath;
     }
     for (const path of new Set(paths)) {

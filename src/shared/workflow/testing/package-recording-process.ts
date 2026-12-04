@@ -23,7 +23,7 @@ port.run = async (...args) => {
     if (config.boundary === "index" && args[0][0] === "add") process.exit(86);
     return await run(...args);
 };
-mock.module("../../work-records/mnemoteca-port.ts", () => ({ SYSTEM_WORK_RECORD_MNEMOTECA_PORT: port }));
+mock.module("@runwield/plans/work-record-mnemoteca", () => ({ SYSTEM_WORK_RECORD_MNEMOTECA_PORT: port }));
 const rename = fs.renameSync;
 mock.module("node:fs", () => ({
     ...fs,

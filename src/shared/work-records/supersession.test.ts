@@ -1,3 +1,4 @@
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { platform } from "node:process";
 import fs from "node:fs/promises";
@@ -197,8 +198,8 @@ test("supersession lock release does not remove a replacement owned by another t
         let releaseSync: (() => void) | undefined;
         const syncGate = new Promise<void>((resolve) => (releaseSync = resolve));
         let delayed = false;
-        const mnemotecaPort = {
-            async run(args: string[], options?: { cwd?: string }) {
+        const mnemotecaPort: WorkRecordMnemotecaPort = {
+            async run(args, options) {
                 if (!delayed && args[0] === "add") {
                     delayed = true;
                     signalSync?.();
@@ -268,8 +269,8 @@ test("concurrent supersession retains both canonical predecessor relations", asy
         let releaseFirstSync: (() => void) | undefined;
         const firstSyncGate = new Promise<void>((resolve) => (releaseFirstSync = resolve));
         let delayed = false;
-        const mnemotecaPort = {
-            async run(args: string[], options?: { cwd?: string }) {
+        const mnemotecaPort: WorkRecordMnemotecaPort = {
+            async run(args, options) {
                 if (!delayed && args[0] === "add") {
                     delayed = true;
                     signalFirstSync?.();

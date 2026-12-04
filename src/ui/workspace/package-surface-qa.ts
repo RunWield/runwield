@@ -1,3 +1,4 @@
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
 /** Disposable composed owner Workspace for package surface verification. */
 import { projects } from "@runwield/projects";
 import fs from "node:fs/promises";
@@ -11,7 +12,6 @@ import { restoreWorkRecordDocument } from "../../shared/work-records/store.ts";
 import { recordAttrs, recordBody } from "../../shared/work-records/test-fixtures/package-records.ts";
 import {
     prepareSequenceReviewPresentation,
-    registeredWorkRecords,
     prepareSequenceReviewVersion,
     validatePlanReviewSequence,
 } from "../../plan-store/index.ts";
@@ -108,7 +108,7 @@ await withPackageWorkflow(
         expectedRevision: plan.metadata.revision,
     },
     async () => {
-        if (!(await registeredWorkRecords(project.projectId, store.projects).list()).length)
+        if (!(await workRecordCollections.forRegistration(project.projectId, store.projects).list()).length)
             await restoreWorkRecordDocument(root, recordAttrs(), recordBody);
         startWorkspaceServer({ mode: "owner", host: "127.0.0.1", port, store });
         if (sequence) {

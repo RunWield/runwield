@@ -1,11 +1,7 @@
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { withLocalProjectAction, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import {
-    previewRecordRetention,
-    pendingPruneRequest,
-    confirmPruneRequest,
-    workRecordDisplayPath,
-    workRecordsForCheckout,
-} from "../../plan-store/index.ts";
+import { previewRecordRetention, pendingPruneRequest, confirmPruneRequest } from "../../plan-store/index.ts";
 import { workRecordOwnerLayout, WorkRecordReadError } from "@runwield/plans/work-record-files";
 import { importWorkRecords } from "../../shared/work-records/import.ts";
 /**
@@ -24,13 +20,10 @@ import {
     formatWorkRecordSearchResults,
     listWorkRecordSupersessionProposals,
     previewWorkRecordBackfill,
-    readWorkRecordById,
-    rebuildWorkRecordIndex,
     rejectWorkRecordSupersessionProposal,
     runWorkRecordBackfill,
-    searchWorkRecords,
 } from "../../shared/work-records/index.ts";
-import type { WorkRecordMnemotecaPort } from "../../shared/work-records/mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { startArtifactReadSurface } from "../../ui/review/review-launcher.ts";
 import { printCommandHelp } from "../help/index.ts";
@@ -85,7 +78,7 @@ function promptForBackfillConfirmation(message: string): boolean {
 }
 
 async function openWorkRecordReadSurface(
-    record: Awaited<ReturnType<typeof readWorkRecordById>>,
+    record: Awaited<ReturnType<typeof workRecordIndex.read>>,
     options: { noOpen?: boolean } = {},
 ): Promise<void> {
     const noOpen = options.noOpen === true;
@@ -124,7 +117,7 @@ function rejectUnknownFlags(parsed: ReturnType<typeof parseArgs>, allowedFlags: 
     }
 }
 
-function formatRebuildResult(result: Awaited<ReturnType<typeof rebuildWorkRecordIndex>>): string {
+function formatRebuildResult(result: Awaited<ReturnType<typeof workRecordIndex.rebuild>>): string {
     const lines = [
         `[RunWield] Rebuilt Work Record index: ${result.collection}`,
         `  canonical records: ${result.total}`,
@@ -358,7 +351,7 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
         if (!query) throw new Error("Usage: wld wr search <query> [--all]");
         console.log(
             formatWorkRecordSearchResults(
-                await searchWorkRecords(getCwd(), query, { includeAll: Boolean(parsed.all), mnemotecaPort }),
+                await workRecordIndex.search(getCwd(), query, { includeAll: Boolean(parsed.all), mnemotecaPort }),
             ),
         );
         return;
@@ -373,7 +366,7 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
         rejectUnknownFlags(parsed, ["no-open"]);
         if (parsed._.length !== 1) throw new Error("Usage: wld wr read <recordId> [--no-open]");
         await openWorkRecordReadSurface(
-            await readWorkRecordById(getCwd(), String(parsed._[0]), { accessMode: "all" }),
+            await workRecordIndex.read(getCwd(), String(parsed._[0]), { accessMode: "all" }),
             { noOpen: Boolean(parsed["no-open"]) },
         );
         return;
@@ -389,7 +382,7 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
         }
         rejectUnknownFlags(parsed);
         if (parsed._.length) throw new Error("Usage: wld wr index rebuild");
-        console.log(formatRebuildResult(await rebuildWorkRecordIndex(getCwd(), { mnemotecaPort })));
+        console.log(formatRebuildResult(await workRecordIndex.rebuild(getCwd(), { mnemotecaPort })));
         return;
     }
 
@@ -405,9 +398,9 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
     const owner = workRecordOwnerLayout();
     const cwd = getCwd();
     console.log(
-        formatWorkRecordList(await workRecordsForCheckout(cwd).list(), {
+        formatWorkRecordList(await workRecordCollections.forCheckout(cwd).list(), {
             includeAll: Boolean(parsed.all),
-            displayPath: owner ? (record) => workRecordDisplayPath(cwd, record) : undefined,
+            displayPath: owner ? (record) => workRecordCollections.displayPath(cwd, record) : undefined,
         }),
     );
     try {

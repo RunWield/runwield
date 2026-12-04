@@ -3,6 +3,7 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./testing/work-record-index": "./testing/work-record-index.ts",
         "./testing/retained-executions": "./testing/retained-executions.ts",
         ".": "./index.ts",
         "./format": "./format.ts",
@@ -81,6 +82,8 @@
         "./catalog-lifecycle": "./catalog-lifecycle.ts",
         "./controller-state": "./controller-state.ts",
         "./work-records": "./work-records.ts",
+        "./work-record-index": "./work-record-index.ts",
+        "./work-record-mnemoteca": "./work-record-mnemoteca.ts",
         "./work-record-files": "./work-record-files.ts"
     },
     "dependencies": {

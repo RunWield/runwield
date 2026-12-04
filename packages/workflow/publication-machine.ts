@@ -30,11 +30,8 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { getDeliveryCopyPolicy, shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../../src/shared/settings.ts";
 import { inspectCommitAtRef, inspectRemoteBranch } from "@runwield/project-runtime/publication-git";
 import { resolvePublicationUpstream as resolveRemoteTarget } from "@runwield/project-runtime/git-upstream";
-import {
-    SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-    type WorkRecordMnemotecaPort,
-} from "../../src/shared/work-records/mnemoteca-port.ts";
-import { indexPublishedWorkRecords } from "../../src/shared/publication-lifecycle.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { resolveProjectRoot } from "@runwield/project-runtime/checkout";
 import {
@@ -771,12 +768,12 @@ async function settlePublicationIndex(
         }
         await retainDeliveryCommit(projectRoot, projectRoot, attempt);
         if (await settleRetainedExecutionRecording(projectRoot, attempt)) return new Map();
-        return await indexPublishedWorkRecords(
+        return await workRecordIndex.syncPublished(
             projectRoot,
             projectRoot,
             head.stdout,
             paths,
-            port,
+            { mnemotecaPort: port },
             attempt.publishedCommit,
         );
     }
@@ -806,12 +803,12 @@ async function settlePublicationIndex(
         if (head.code !== 0) throw new Error("Published Work Record target cannot be read.");
         await retainDeliveryCommit(projectRoot, inspection, attempt);
         if (await settleRetainedExecutionRecording(projectRoot, attempt)) return new Map();
-        return await indexPublishedWorkRecords(
+        return await workRecordIndex.syncPublished(
             projectRoot,
             inspection,
             head.stdout,
             paths,
-            port,
+            { mnemotecaPort: port },
             attempt.publishedCommit,
         );
     } finally {

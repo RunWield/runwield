@@ -1,3 +1,4 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { readOwnerDeliverySources } from "@runwield/plans/published-sources";
 import { retainPublishedWorkRecordSource } from "@runwield/plans/published-recording-source";
 import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
@@ -71,11 +72,9 @@ import {
     settlePreparedPackageRecord,
 } from "../shared/work-records/package-recording.ts";
 import { findWorkRecordById } from "../shared/work-records/store.ts";
-import { searchWorkRecordDocumentsInOwner, searchWorkRecords } from "../shared/work-records/search.ts";
 import { workRecordFiles } from "@runwield/plans/work-record-files";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
-import { syncWorkRecordToIndex } from "../shared/work-records/index-adapter.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../shared/work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import {
     freezePlanPublicationPolicy,
     sealPackagePublication,
@@ -1041,7 +1040,7 @@ export class PreparedProjectStore {
                     return { recordResources: await workRecordFiles.forOwner(owner).list({ createDir: false }) };
                 if (command.kind === "record-query")
                     return {
-                        recordSearch: await searchWorkRecords(this.cwd, command.query, {
+                        recordSearch: await workRecordIndex.search(this.cwd, command.query, {
                             limit: command.limit,
                             accessMode: command.accessMode,
                             mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
@@ -1398,15 +1397,11 @@ export class PreparedProjectStore {
                     return { records: record ? [{ recordId: record.attrs.recordId, markdown: record.markdown }] : [] };
                 }
                 if (command.kind === "search-records") {
-                    const result = await searchWorkRecordDocumentsInOwner(this.cwd, command.query, {
-                        limit: command.limit,
-                        mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-                    });
                     return {
-                        records: result.records.map((record) => ({
-                            recordId: record.attrs.recordId,
-                            markdown: record.markdown,
-                        })),
+                        records: await workRecordIndex.searchEvidence(this.cwd, command.query, {
+                            limit: command.limit,
+                            mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                        }),
                     };
                 }
                 if (command.kind === "read-frozen") {
@@ -1927,7 +1922,7 @@ export class PreparedProjectStore {
                                 ) {
                                     if (!retained.attrs.provenance?.sourcePlans?.includes(command.planId))
                                         throw new Error("Retained Work Record has conflicting provenance.");
-                                    await syncWorkRecordToIndex(this.cwd, retained, {
+                                    await workRecordIndex.sync(this.cwd, retained, {
                                         mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                                     });
                                     return { revision: (await readPlanDocuments(command.planId)).revision };
@@ -1971,7 +1966,7 @@ export class PreparedProjectStore {
                                 const record = await findWorkRecordById(this.cwd, command.recordId);
                                 if (!record || !record.attrs.provenance?.sourcePlans?.includes(command.planId))
                                     throw new Error("Work Record does not belong to this Plan.");
-                                await syncWorkRecordToIndex(this.cwd, record, {
+                                await workRecordIndex.sync(this.cwd, record, {
                                     mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                                 });
                             } else if (command.kind === "settle-in-place") {

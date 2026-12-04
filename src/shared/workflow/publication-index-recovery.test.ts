@@ -1,3 +1,4 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
 
 import { workRecords } from "@runwield/plans/work-records";
@@ -20,7 +21,6 @@ import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
-import { syncWorkRecordToIndex } from "../work-records/index-adapter.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
@@ -77,7 +77,7 @@ test("remote delivery retains verification through index failure and recovers in
             const primaryHead = await git(root, ["rev-parse", "HEAD"]);
             const primaryPlan = await fsReadFile(join(root, planPath), "utf8");
             const index = createWorkRecordMnemotecaFixture();
-            await syncWorkRecordToIndex(
+            await workRecordIndex.sync(
                 root,
                 workRecords.documents.parse(await fsReadFile(join(root, predecessorPath), "utf8")),
                 {

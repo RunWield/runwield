@@ -42,7 +42,7 @@ type TriageMeta = import("@runwield/workflow/state").TriageMeta & Partial<PlanFr
 type ActiveExecutionWorkflow = import("@runwield/workflow/state").ActiveExecutionWorkflow;
 type HostedSession = import("@runwield/session-runtime/host").HostedSession;
 type GitPort = import("../git-port.ts").GitPort;
-type WorkRecordMnemotecaPort = import("../work-records/mnemoteca-port.ts").WorkRecordMnemotecaPort;
+type WorkRecordMnemotecaPort = import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort;
 
 /**
  * The public loop arguments, unchanged from before the split.

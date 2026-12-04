@@ -21,7 +21,7 @@ import { resolvePhaseContext } from "../workflow/validation-context.ts";
 import type { PhaseContext } from "../workflow/validation-types.ts";
 import { createValidationSessionPort } from "../workflow/validation-session-adapter.ts";
 import { createGitPort } from "../git-port.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
 import { remoteBackgroundTaskLogDirectory } from "./background-task-logs.ts";

@@ -1,4 +1,5 @@
-import { workRecordsForCheckout } from "../../plan-store/index.ts";
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { currentWorkRecordOwner, withWorkRecordMutation } from "@runwield/plans/work-record-files";
 import { platform } from "node:process";
 import { clearInterval, setInterval } from "node:timers";
@@ -14,8 +15,7 @@ import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { workRecords, type WorkRecordResource } from "@runwield/plans/work-records";
 import { listWorkRecords, replaceWorkRecord } from "./store.ts";
 import { supersedeWorkRecord } from "./lifecycle.ts";
-import { syncWorkRecordToIndex } from "./index-adapter.ts";
-import type { WorkRecordMnemotecaPort } from "./mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const LOCK_WAIT_TIMEOUT_MS = 5 * 60_000;
@@ -325,7 +325,7 @@ async function projectFreshCanonicalRecords(
         });
         for (const record of records) {
             try {
-                await syncWorkRecordToIndex(cwd, record, { mnemotecaPort });
+                await workRecordIndex.sync(cwd, record, { mnemotecaPort });
             } catch (error) {
                 failures.push(`${record.attrs.recordId}: ${error instanceof Error ? error.message : String(error)}`);
             }
@@ -426,7 +426,7 @@ async function applyWorkRecordSupersessionLocked(cwd: string, options: WorkRecor
 }
 
 export async function listWorkRecordSupersessionProposals(cwd: string): Promise<WorkRecordSupersessionProposalEntry[]> {
-    const records = await workRecordsForCheckout(cwd).list();
+    const records = await workRecordCollections.forCheckout(cwd).list();
     return records.flatMap((record) =>
         (record.attrs.supersessionProposal?.candidates || []).map((candidate) => ({
             successorRecordId: record.attrs.recordId,

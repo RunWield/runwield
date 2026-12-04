@@ -1,3 +1,4 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import type { DeliveryCopy } from "@runwield/plans/publication-copies";
 import type { HostRecorderState } from "@runwield/plans/controller-state";
 import { workRecords } from "@runwield/plans/work-records";
@@ -20,10 +21,9 @@ import {
 } from "./generation.ts";
 import { approveWorkRecord } from "./lifecycle.ts";
 import { applyWorkRecordSupersession } from "./supersession.ts";
-import { syncWorkRecordToIndex } from "./index-adapter.ts";
 import { retainWorkRecordLocation, workRecordDigest } from "./import.ts";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
-import type { WorkRecordMnemotecaPort } from "./mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 
 type Source = import("@runwield/plans/work-records").WorkRecordSource;
 type Options = import("./generation.ts").WorkRecordGenerationOptions;
@@ -207,7 +207,7 @@ export async function settlePreparedRecord(
         await requireOwnedWorkRecordFiles().writePreparation(preparation);
     }
     try {
-        await syncWorkRecordToIndex(cwd, record, { mnemotecaPort });
+        await workRecordIndex.sync(cwd, record, { mnemotecaPort });
     } catch (error) {
         return `Delivery is confirmed. Work Record index synchronization can retry: ${error instanceof Error ? error.message : String(error)}`;
     }

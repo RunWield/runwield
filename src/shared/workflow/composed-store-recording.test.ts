@@ -1,3 +1,4 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
@@ -14,7 +15,6 @@ import {
     readPlanPublicationReference,
     readRecordingPublication,
     listOwnedWorkRecords,
-    searchOwnedWorkRecords,
 } from "../../plan-store/index.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
@@ -22,8 +22,6 @@ import type { HostTurnValidationResult, ValidationHostResume } from "@runwield/w
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
-
-import { rebuildWorkRecordIndex } from "../work-records/index-adapter.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Recording composition\n" });
 const driver = new URL("./testing/composed-validation-process.ts", import.meta.url).pathname;
@@ -244,10 +242,10 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         equal(continued.historicalCwd, historicalCwd);
         equal((await listOwnedWorkRecords(moved))[0].attrs.recordId, recordId);
         const indexOptions = { mnemotecaPort: createWorkRecordMnemotecaFixture() };
-        const rebuilt = await rebuildWorkRecordIndex(moved, indexOptions);
+        const rebuilt = await workRecordIndex.rebuild(moved, indexOptions);
         equal(rebuilt.added, 1);
         equal(rebuilt.failed, 0);
-        const found = await searchOwnedWorkRecords(moved, "Retained delivery", indexOptions);
+        const found = await workRecordIndex.search(moved, "Retained delivery", indexOptions);
         equal(found.records.length, 1);
         equal(found.records[0].recordId, recordId);
         equal(found.records[0].path, records[0].path);

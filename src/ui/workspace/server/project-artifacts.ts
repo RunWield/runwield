@@ -1,11 +1,11 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { workRecords } from "@runwield/plans/work-records";
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import { readFile as fsReadFile, realpath as fsRealpath } from "node:fs/promises";
 /** @module ui/workspace/server/project-artifacts */
 
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { registeredWorkRecords, workRecordsForCheckout } from "../../../plan-store/index.ts";
 import type { ProjectRegistry } from "@runwield/projects";
-import { isCurrentWorkRecord, workRecordNotices } from "../../../shared/work-records/list.ts";
 
 export const PROJECT_ARTIFACT_TYPES = new Set(["work-record", "prd", "adr", "design-system", "domain-language"]);
 
@@ -85,10 +85,10 @@ export async function readProjectArtifact(
     if (!PROJECT_ARTIFACT_TYPES.has(type)) throw new Error("Artifact type is not supported.");
     if (type === "work-record") {
         const records = registration
-            ? registeredWorkRecords(registration.projectId, registration.registry)
-            : workRecordsForCheckout(root);
+            ? workRecordCollections.forRegistration(registration.projectId, registration.registry)
+            : workRecordCollections.forCheckout(root);
         const record = await records.read(sourceId);
-        if (!record || !isCurrentWorkRecord(record)) throw new Error("Work Record not found.");
+        if (!record || !workRecords.views.isCurrent(record)) throw new Error("Work Record not found.");
         const sourceLinks = record.attrs.provenance?.sourcePlans || [];
         return {
             kind: "work-record",
@@ -98,7 +98,7 @@ export async function readProjectArtifact(
             sourceLinks,
             notices: [
                 `Completion confidence: ${record.attrs.completionMode.replaceAll("_", " ")}.`,
-                ...workRecordNotices(record),
+                ...workRecords.views.notices(record),
             ],
         };
     }

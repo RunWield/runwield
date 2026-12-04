@@ -1,3 +1,4 @@
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import type { CreateProjectPlan, ReviseProjectPlan } from "@runwield/plans/store";
@@ -691,7 +692,6 @@ try {
         withLocalPlanWorkflow,
         stageValidationPassedInExecutionWorktree,
         settlePackagePublication,
-        workRecordsForCheckout,
     } = await import("../../plan-store/index.ts");
     const { readPublishedDeliverySources, readPublishedRecordMarkdown } =
         await import("@runwield/plans/published-sources");
@@ -1087,7 +1087,7 @@ try {
         console.log("verified");
     } else if (command === "manual-prune-seed" || command === "managed-prune" || command === "manual-prune-list") {
         const { runWorkRecordsCommand } = await import("../../cmd/wr/index.ts");
-        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
+        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
         const { setExactProjectCustomSetting } = await import("../settings.ts");
         if (!managed) process.env.SSH_CONNECTION = "192.0.2.2 54321 192.0.2.1 22";
         if (command === "manual-prune-seed") {
@@ -1103,7 +1103,9 @@ try {
             await runWorkRecordsCommand(["prune", "--yes"], { mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT });
         } else
             console.log(
-                JSON.stringify((await workRecordsForCheckout(input.cwd).list()).map((record) => record.attrs.recordId)),
+                JSON.stringify(
+                    (await workRecordCollections.forCheckout(input.cwd).list()).map((record) => record.attrs.recordId),
+                ),
             );
     } else if (
         command === "managed-close-plan" ||
@@ -1254,7 +1256,9 @@ try {
         equal((await loadPlan(input.cwd, "family/first"))?.attrs.status, "verified");
         console.log(
             JSON.stringify({
-                records: (await workRecordsForCheckout(input.cwd).list()).map((record) => record.attrs.recordId),
+                records: (await workRecordCollections.forCheckout(input.cwd).list()).map(
+                    (record) => record.attrs.recordId,
+                ),
             }),
         );
     } else if (command.endsWith("read")) {
@@ -1394,7 +1398,7 @@ try {
                 equal((await loadPlan(input.cwd, "family/first"))?.attrs.status, "reviewed");
                 await selectedPublicationCopies.seal("family/first", execution.worktreeId!, commit, "main", true);
                 const { autoGenerateWorkRecordForCompletedPlan } = await import("../work-records/auto-generation.ts");
-                const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
+                const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
                 const recordId = managed ? crypto.randomUUID() : undefined;
                 if (recordId) {
                     const { savePlanValidationCheckpoint } = await import("../../plan-store/index.ts");
@@ -1475,7 +1479,9 @@ try {
                     executionCwd: execution.executionCwd,
                     attemptId: execution.worktreeId,
                     sibling: (await loadPlan(input.cwd, "family/second"))?.markdown,
-                    records: (await workRecordsForCheckout(input.cwd).list()).map((record) => record.attrs.recordId),
+                    records: (await workRecordCollections.forCheckout(input.cwd).list()).map(
+                        (record) => record.attrs.recordId,
+                    ),
                 }),
             );
         }

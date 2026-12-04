@@ -152,24 +152,25 @@ test("project Work Record and publication operations are restricted to their nam
     const store = "src/plan-store/project-plans.ts";
     const recording = "src/plan-store/recording.ts";
     const publishedSource = "packages/plans/published-sources.ts";
-    const reads = "src/plan-store/work-record-readers.ts";
+    const reads = "src/cmd/wr/index.ts";
+    const search = "packages/plans/work-records/search.ts";
     const managed = "@runwield/plans/managed-work-records";
     const collections = "@runwield/plans/project-store-collections";
     const copies = "@runwield/plans/managed-publication";
     for (const [adapter, entry, member] of [
-        [reads, collections, "retainedCheckoutWorkRecords"],
+        [reads, collections, "workRecordCollections"],
         [recording, managed, "listManagedWorkRecords"],
-        [recording, managed, "searchManagedWorkRecords"],
+        [search, managed, "searchManagedWorkRecords"],
         [publishedSource, copies, "readManagedDeliveredPublication"],
     ]) {
         const named = `import { ${member} as operation } from "${entry}";`;
         const relative = adapter.startsWith("packages/plans/")
-            ? entry.replace("@runwield/plans/", "./") + ".ts"
-            : entry.replace("@runwield/", "../../packages/") + ".ts";
+            ? entry.replace("@runwield/plans/", search === adapter ? "../" : "./") + ".ts"
+            : entry.replace("@runwield/", adapter === reads ? "../../../packages/" : "../../packages/") + ".ts";
         equal(inspectPlanStoreImports(adapter, named).length, 0, named);
         equal(
             inspectPlanStoreImports(adapter, named.replace(entry, relative)).length,
-            adapter === publishedSource ? 0 : 1,
+            adapter === publishedSource || adapter === search ? 0 : 1,
             named,
         );
         equal(inspectPlanStoreImports(adapter, `await import("${entry}");`).length, 1, named);
@@ -192,7 +193,7 @@ test("project Work Record and publication operations are restricted to their nam
     );
     equal(inspectPlanStoreImports(store, collectionBinder).length, 1);
     equal(inspectPlanStoreImports(reads, collectionBinder).length, 1);
-    equal(inspectPlanStoreImports(store, `import { retainedCheckoutWorkRecords } from "${collections}";`).length, 1);
+    equal(inspectPlanStoreImports(store, `import { workRecordCollections } from "${collections}";`).length, 1);
     const create = `import { createManagedProjectWorkRecord } from "${managed}";`;
     equal(inspectPlanStoreImports("packages/plans/project-store-collections.ts", create).length, 0);
     equal(inspectPlanStoreImports(recording, create).length, 1);
@@ -206,8 +207,22 @@ test("project Work Record and publication operations are restricted to their nam
             .length,
         1,
     );
+    equal(
+        inspectPlanStoreImports(
+            "src/tools/example.ts",
+            'import { workRecordIndex } from "@runwield/plans/work-record-index";',
+        ).length,
+        0,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "src/tools/example.ts",
+            'import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";',
+        ).length,
+        1,
+    );
     const exported = Object.keys(await import("@runwield/plans/project-store-collections")).sort();
-    equal(exported.join(","), "bindProjectPlanStoreCollections,retainedCheckoutWorkRecords");
+    equal(exported.join(","), "bindProjectPlanStoreCollections,workRecordCollections");
 });
 
 test("direct lifecycle writes cannot be reexported through the Plan store", () => {

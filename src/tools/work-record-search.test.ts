@@ -1,12 +1,13 @@
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
+import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { restoreWorkRecordDocument } from "../shared/work-records/index.ts";
 import type { WorkRecordFrontMatter } from "@runwield/plans/work-records";
-import type { WorkRecordMnemotecaPort } from "../shared/work-records/mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { createWorkRecordMnemotecaFixture } from "../shared/work-records/test-fixtures/mnemoteca-port.ts";
 import { createWorkRecordSearchTool } from "./work-record-search.ts";
 
@@ -31,6 +32,28 @@ function recordAttrs(): WorkRecordFrontMatter {
         provenance: { sourcePlans: ["plan-1"] },
     };
 }
+
+test("work_record_search returns no matches for an empty admitted Project", async () => {
+    const cwd = await fsMkdtemp(join(tmpdir(), "work-record-search-empty-"));
+    try {
+        await enterProjectRuntime(cwd);
+        const tool = createWorkRecordSearchTool({
+            cwd,
+            accessMode: "all",
+            mnemotecaPort: {
+                run: () => {
+                    throw new Error("Unexpected Mnemoteca command.");
+                },
+            },
+        });
+        const result = await tool.execute("call", { query: "knowledge" }, undefined, undefined, EXTENSION_CONTEXT);
+        assertEquals(result.details?.records, []);
+        assertEquals(result.details?.staleRecordIds, []);
+        assertStringIncludes(resultText(result), "No matching Work Records found.");
+    } finally {
+        await fsRm(cwd, { recursive: true });
+    }
+});
 
 test("work_record_search indexes and hydrates canonical fixture records", async () => {
     const projectRoot = await fsMkdtemp(join(tmpdir(), "work-record-search-tool-"));

@@ -3,7 +3,7 @@ import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 import type { PublicationCopyEvidence } from "@runwield/plans/publication-copies";
 import { selectedPublicationCopies, withPlanPublication } from "../../src/plan-store/index.ts";
-import type { WorkRecordMnemotecaPort } from "../../src/shared/work-records/mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { withWorktreeRegistryLock } from "@runwield/project-runtime/publication-registry";
 import type {
     PublicationAttempt,

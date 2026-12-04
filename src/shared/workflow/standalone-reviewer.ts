@@ -9,7 +9,7 @@ import {
     resolveModel,
 } from "../session/session.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { createLedger } from "@runwield/workflow/state";
 import { systemLocalCIPort } from "./validation-local-ci.ts";
 import { runReviewerRound } from "./validation-semantic.ts";

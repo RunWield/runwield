@@ -47,7 +47,7 @@ import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
 import { continueWorkflowValidation } from "../workflow/validation.ts";
 import { createGitPort } from "../git-port.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
 import { configureRemoteReviewHost } from "../../ui/workspace/server/review-host.ts";
 import { configureGuideRunner } from "../../ui/workspace/routes/api/review-agent-handlers.ts";
