@@ -1,6 +1,7 @@
 # Work Record generation and explicit retry
 
-This contract is proposed for the [Recorder extraction](../runwield-package-architecture.md#recorder-generation-and-explicit-retry).
+The [passive backfill preview](#backfill-preview) is implemented. The recording and host operations are proposed for the
+[Recorder extraction](../runwield-package-architecture.md#recorder-generation-and-explicit-retry).
 [Published delivery sources](published-delivery-sources.md) describes the existing proof and settlement operations.
 The [Core Work Record requirements](../../prd/runwield-core-prd.md#work-records) and
 [delivery recovery requirements](../../prd/runwield-core-prd.md#execution-validation-and-recovery) govern both.
@@ -17,7 +18,7 @@ or managed workflow keeps its binding. An unselected checkout enters canonical w
 retained and legacy routes retain their admitted authority. Project discovery or a cwd alone grants no canonical
 write authority.
 
-The proposed `@runwield/plans/checkout-work-records` surface adds one recording operation and one passive preview.
+The `@runwield/plans/checkout-work-records` surface provides `previewBackfill`. The Recorder extraction adds `record`.
 
 ```ts
 checkoutWorkRecords.record(
@@ -45,7 +46,7 @@ type WorkRecordRecordingIntent =
           effectiveAutomatic: boolean;
       }
     | { kind: "retry"; planName: string }
-    | { kind: "legacy_backfill"; planName: string; sourceKind: WorkRecordBackfillSourceKind };
+    | { kind: "backfill"; reviewed: WorkRecordBackfillEligible };
 
 type WorkRecordRecordingOptions = {
     runRecorder: WorkRecordRecorder;
@@ -116,7 +117,7 @@ type WorkRecordRecordingResult = WorkRecordRecordingTarget &
 | `automatic.stage`                               | `completion` selects the normal completion path. `prepare_publication` asks for pending output for an existing validation preparation. Plans checks the actual attempt and phase before using candidate evidence. Its output can enter publication copies.                                                                                                                                                                                                                                                                     |
 | `automatic.effectiveAutomatic`                  | The Workflow-supplied effective automatic preference when the attempt has no frozen policy. An existing attempt's frozen setting wins. Existing independent Plan and Work Record copy choices travel with the attempt.                                                                                                                                                                                                                                                                                                         |
 | `retry`                                         | Reconcile the selected delivery and start a new Recorder turn only if the record still needs sections. Admitted package delivery requires matching retained input and proof. A historical checked checkout can restore a missing source. Legacy and retained in-place deliveries use their existing owner checks and saved evidence. Explicit retry bypasses automatic settings.                                                                                                                                               |
-| `legacy_backfill.sourceKind`                    | The active or archived source selected by explicit backfill discovery. Plans reopens it through the matching legacy owner, rechecks eligibility and assigns an anonymous archive a Plan ID under the checked catalog writer. An admitted active Plan goes through `retry` instead.                                                                                                                                                                                                                                             |
+| `backfill.reviewed`                             | The eligible row approved for recording. Plans verifies the current source, owner, and eligibility, then selects targeted retry or legacy recording. An anonymous source receives an ID only while the reviewed revision still matches under the identity write lock.                                                                                                                                                                                                                                                          |
 | `runRecorder`, `signal`                         | External Agent-turn callback and operation cancellation, bound by the native or connected host. The callback runs only when persisted evidence still needs sections. Plans uses the index for the admitted owner, including the authenticated personal owner in a managed launch.                                                                                                                                                                                                                                              |
 | `task.cwd`, `prompt`, `recordId`                | Execution location for the Agent, JSON task text built from the authoritative Plan family and the successor ID reserved by Plans. The task text preserves the source body, execution report, Plan Deviations and child evidence supplied today. Recorder and host cannot choose a successor ID.                                                                                                                                                                                                                                |
 | `task.declaredSupersedes`, `source`             | Canonical IDs declared by the Plan and a typed view for the connected host's evidence request. `source` identifies the recording owner. Paths are Plan and child evidence references in the current host's namespace. Scope and completion mode set the record's provenance and verification confidence. The optional reason, user note and timestamp are taken from the saved completion evidence.                                                                                                                            |
@@ -151,6 +152,7 @@ type WorkRecordBackfillSource = {
     sourceKind: WorkRecordBackfillSourceKind;
     planPath: string;
     planId?: PlanId;
+    anonymousRevision?: string;
 };
 
 type WorkRecordBackfillDisposition =
@@ -176,24 +178,36 @@ checkout Plan document reads for active and applicable archived Plans, collects 
 Work Records through the current owner's passive list with directory creation disabled. A read error from a malformed
 Work Record retains its existing `WorkRecordReadError` diagnostic for the command. The preview does not enter mutation
 scope, restore missing Plans, assign legacy IDs, reserve a record, launch a turn, or initialize an index. An anonymous
-legacy Plan can be eligible with `planId` absent. Identity assignment belongs to the checked writer after confirmation.
-[Current backfill preview](../../../src/shared/work-records/generation.ts)
+legacy Plan can be eligible with `planId` absent. Its `anonymousRevision` is an opaque digest of the reviewed
+document bytes. It survives preview serialization and the host passes it back unchanged. The checked writer verifies
+that revision under the lock that assigns the Plan ID after confirmation.
+[Current backfill preview](../../../packages/plans/work-records/backfill.ts)
 
 `planName` is the literal catalog name, `sourceKind` selects the active or archived listing and `planPath` is the
-display-relative Plan path. A skipped source has a reason such as an existing backlink, child-only ownership,
+display-relative Plan path. For an identified archive, Plans reads and writes by the listed ID and checks the
+literal archive name before using the document. A skipped source has a reason such as an existing backlink, child-only ownership,
 unsupported classification or incomplete status. For an eligible row, `scope` and `completionMode` describe its
-recording eligibility, and `route` tells the command to use targeted retry for an admitted active Plan or legacy backfill
-for the appropriate legacy catalog. `disposition` is the current estimate, based on a linkable canonical record with
+recording eligibility, and `route` tells the command to use targeted retry for an active Plan from the canonical
+catalog or an admitted managed retained execution. Explicit retained checkout sources and applicable archives use
+legacy backfill. `disposition` is the current estimate, based on a linkable canonical record with
 matching provenance, status, scope and completion mode. A link includes the existing record ID and its relative display
 path. A generate estimate means the preview found no linkable record. An admitted retry can still reconcile a durable
 preparation or fail for missing proof when it runs.
 
 The CLI counts eligible and skipped rows, splits eligible rows by disposition, groups skipped rows by reason, and
 displays the source name, kind, scope, confidence and relative path. Dry run ends after displaying the preview.
-After confirmation or `--yes`, the command refreshes candidates and calls the corresponding recording operation for
-each eligible row. The recorder reopens the admitted source, rechecks eligibility and proof, and reads the current
+After confirmation or `--yes`, the command passes the displayed eligible rows to recording. Recording checks their
+identities, routes, and eligibility against fresh owner reads. New rows need their own confirmation. Removal,
+replacement, or a change in eligibility produces a per-item failure. The recorder reopens the admitted source, rechecks eligibility and proof, and reads the current
 backlink and reservation before deciding to reconcile or generate. A preview row confers no write authority and an
 estimated link is never a requested record ID.
+
+The existing Recorder writer uses a private Plans adapter for checked active and legacy selection. An admitted retry
+checks the reviewed Plan ID against its literal name before recording. Legacy selection reopens the same catalog and
+rechecks eligibility before a confirmed write can assign an anonymous Plan ID. The adapter is restricted to the two
+existing Recorder host modules. Remove it after `checkoutWorkRecords.record` takes over generation and both modules
+use the scoped Workflow recording operations. The proposed `backfill(reviewed)` method carries the approved row
+into Plans, which verifies the selected name, identity or anonymous revision, catalog, and applicable retained attempt.
 
 ## Workflow and Recorder hosts
 
@@ -213,7 +227,7 @@ type WorkRecordRecordingHost = WorkRecordRecordingOptions & {
 type WorkRecordRecording = {
     automatic(planName: string, stage?: WorkRecordRecordingStage): Promise<WorkRecordResult>;
     retry(planName: string): Promise<WorkRecordResult>;
-    backfillLegacy(planName: string, sourceKind: WorkRecordBackfillSourceKind): Promise<WorkRecordResult>;
+    backfill(reviewed: WorkRecordBackfillEligible): Promise<WorkRecordResult>;
 };
 
 function openWorkRecordRecording(checkout: string, host: WorkRecordRecordingHost): WorkRecordRecording;
@@ -221,10 +235,10 @@ function formatWorkRecordRetryCommand(planName: string): string;
 ```
 
 `automatic(planName)` means normal completion. A publication preparation caller passes `"prepare_publication"`
-at its existing handoff. `retry(planName)` routes through the one deliberate retry. Confirmed backfill uses that same
-method on admitted active Plans and `backfillLegacy(planName, sourceKind)` for legacy or archived sources. Backfill
-preview calls the Plans read directly without opening a Recorder scope. Dry runs, confirmation and presentation stay
-at the command edge.
+at its existing handoff. `retry(planName)` routes through the one deliberate retry. For confirmed backfill, the host
+passes each displayed and approved row to `backfill(reviewed)`. Workflow passes the row to Plans, which rechecks the
+owner and chooses the recording path. The preview calls Plans directly without opening a Recorder scope. Dry runs,
+confirmation and presentation stay at the command edge.
 
 The host's optional `localIndexProcess` binds the existing external `WorkRecordMnemotecaPort` at local owner
 composition. Local CLI and validation composition can pass the existing process override once. Plans uses
@@ -292,7 +306,7 @@ receipt of submitted sections. Neither Recorder transport requires a raw host tr
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [TUI completion](../../../src/ui/tui/chat-input-controller.ts)                                                                                                                                 | Retry through the existing Session Runtime method. Generated, linked or `skipped/existing_backlink` clears the retry prompt. Cancel keeps delivered code and releases the interaction.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | [Workspace owner Session API](../../../src/ui/workspace/routes/owner-session-api.ts) and [continuation](../../../src/ui/workspace/server/session-continuation.ts)                              | Keep registration and committed Session generation checks, including saved evidence lookup when the primary Plan is missing or stale. Use the same Session Runtime retry. A stale Session generation cannot borrow another delivery's authority.                                                                                                                                                                                                                                                                                                                                                                                        |
-| [CLI retry and backfill](../../../src/cmd/wr/index.ts)                                                                                                                                         | Retry a literal Plan name and keep shell syntax, printing and supersession choices at the command edge. Backfill calls `checkoutWorkRecords.previewBackfill(checkout)` for its read-only dry run and confirmation, then calls `recording.retry(planName)` for each admitted active item or `recording.backfillLegacy(planName, sourceKind)` for each eligible legacy/archive item. Per-item reporting stays at the edge. Plans owns discovery and eligibility and rechecks on write.                                                                                                                                                    |
+| [CLI retry and backfill](../../../src/cmd/wr/index.ts)                                                                                                                                         | Retry a literal Plan name and keep shell syntax, printing and supersession choices at the command edge. Backfill calls `checkoutWorkRecords.previewBackfill(checkout)` for its read-only dry run and confirmation, then passes each approved row to `recording.backfill(reviewed)`. Plans reopens the source through its owner and verifies the name, identity or anonymous revision, and eligibility before choosing the recording path. Per-item reporting stays at the edge.                                                                                                                                                         |
 | [Plan hold](../../../src/cmd/load-plan/plan-hold.ts), [Epic flow](../../../src/cmd/load-plan/plan-epic-flow.ts), [Workspace Plan completion](../../../src/ui/workspace/server/plan-adapter.ts) | Keep their current completion triggers, timing and progress. Use the native recording scope's `automatic(planName)` method. QA and interactive supersession remain with the host.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | [ACP commands](../../../src/cmd/acp/commands.ts) and [ACP server](../../../packages/acp/server.ts)                                                                                             | Shared native slash, validation and completion paths reach the same Workflow functions. ACP adds no Work Record RPC. Connect travels through the existing external host request/resume path.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | [Publication validation](../../../src/shared/workflow/validation-publication.ts) and [native handoffs](../../../src/shared/workflow/validation-helpers.ts)                                     | Use `automatic(planName, "prepare_publication")` at the existing sealed-input and retained in-place preparation handoffs. Call the existing publication and settlement operations with proof. Prepared copy bytes stay frozen. An already prepared or settled record can replay with no turn.                                                                                                                                                                                                                                                                                                                                           |

@@ -1,3 +1,5 @@
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { platform } from "node:process";
@@ -26,7 +28,7 @@ import {
     rejectWorkRecordSupersession,
     WorkRecordSupersessionRollbackError,
 } from "@runwield/plans/work-record-supersession";
-import { generateWorkRecordForSource, previewWorkRecordBackfill } from "./index.ts";
+import { recordBackfillSource } from "./index.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 
@@ -463,41 +465,43 @@ test("rollback failure reports original error and every uncertain canonical path
 test("a replay that fails supersession preserves the successor published by another writer", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "recording-replay-"));
     try {
-        const predecessor = await restoreWorkRecordDocument(
-            cwd,
-            attrs(PREDECESSOR_ID),
-            "# Old\n\n## Summary\n\nOld work.",
-        );
-        const planId = "plan-replayed-successor";
-        await seedPlan(cwd, "successor", "# Successor", {
-            planId,
-            classification: "PLANNED_CHANGE",
-            status: "verified",
-            supersedes: [PREDECESSOR_ID],
+        await withRetainedPlanFixture(cwd, async () => {
+            const predecessor = await restoreWorkRecordDocument(
+                cwd,
+                attrs(PREDECESSOR_ID),
+                "# Old\n\n## Summary\n\nOld work.",
+            );
+            const planId = "plan-replayed-successor";
+            await seedPlan(cwd, "successor", "# Successor", {
+                planId,
+                classification: "PLANNED_CHANGE",
+                status: "verified",
+                supersedes: [PREDECESSOR_ID],
+            });
+            const source = (await checkoutWorkRecords.previewBackfill(cwd)).eligible[0];
+            let peerId = "";
+            const outcome = await recordBackfillSource(cwd, source, {
+                runRecorderStep: async (prompt) => {
+                    const request: { successorRecordId: string } = JSON.parse(prompt);
+                    peerId = request.successorRecordId;
+                    await restoreWorkRecordDocument(
+                        cwd,
+                        {
+                            ...attrs(peerId),
+                            scope: "planned_change",
+                            origin: "internal",
+                            provenance: { sourcePlans: [planId] },
+                        },
+                        "# Published by peer\n\n## Summary\n\nPeer result.",
+                    );
+                    await fsRm(predecessor.path);
+                    return { title: "Retry", summary: "Retry result." };
+                },
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            });
+            assertEquals(outcome.status, "failed");
+            assertEquals((await findWorkRecordById(cwd, peerId))?.title, "Published by peer");
         });
-        const source = (await previewWorkRecordBackfill(cwd)).eligible[0];
-        let peerId = "";
-        const outcome = await generateWorkRecordForSource(cwd, source, {
-            runRecorderStep: async (prompt) => {
-                const request: { successorRecordId: string } = JSON.parse(prompt);
-                peerId = request.successorRecordId;
-                await restoreWorkRecordDocument(
-                    cwd,
-                    {
-                        ...attrs(peerId),
-                        scope: "planned_change",
-                        origin: "internal",
-                        provenance: { sourcePlans: [planId] },
-                    },
-                    "# Published by peer\n\n## Summary\n\nPeer result.",
-                );
-                await fsRm(predecessor.path);
-                return { title: "Retry", summary: "Retry result." };
-            },
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
-        assertEquals(outcome.status, "failed");
-        assertEquals((await findWorkRecordById(cwd, peerId))?.title, "Published by peer");
     } finally {
         await fsRm(cwd, { recursive: true });
     }
@@ -508,41 +512,43 @@ test("generation preserves its successor when supersession rollback is incomplet
         const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
         const originalRename = fs.rename;
         try {
-            await restoreWorkRecordDocument(cwd, attrs(PREDECESSOR_ID), "# Old\n\n## Summary\n\nOld work.", {
-                fileName: "old.md",
-            });
-            await seedPlan(cwd, "successor", "# Successor\n\n## Plan\n\nReplace old work.", {
-                planId: "plan-successor",
-                classification: "PLANNED_CHANGE",
-                complexity: "LOW",
-                summary: "Replacement result.",
-                affectedPaths: [],
-                createdAt: "2026-08-02T00:00:00.000Z",
-                status: "verified",
-                supersedes: [PREDECESSOR_ID],
-            });
-            const source = (await previewWorkRecordBackfill(cwd)).eligible[0];
-            let calls = 0;
-            fs.rename = (oldpath, newpath) => {
-                calls += 1;
-                if (calls >= 2) return Promise.reject(new Error(`injected generation rename failure ${calls}`));
-                return originalRename(oldpath, newpath);
-            };
-            let successorId = "";
-            const outcome = await generateWorkRecordForSource(cwd, source, {
-                now: () => new Date("2026-08-03T00:00:00.000Z"),
-                runRecorderStep: (prompt) => {
-                    const request: { successorRecordId: string } = JSON.parse(prompt);
-                    successorId = request.successorRecordId;
-                    return Promise.resolve({ title: "Successor", summary: "Replacement complete." });
-                },
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            });
+            await withRetainedPlanFixture(cwd, async () => {
+                await restoreWorkRecordDocument(cwd, attrs(PREDECESSOR_ID), "# Old\n\n## Summary\n\nOld work.", {
+                    fileName: "old.md",
+                });
+                await seedPlan(cwd, "successor", "# Successor\n\n## Plan\n\nReplace old work.", {
+                    planId: "plan-successor",
+                    classification: "PLANNED_CHANGE",
+                    complexity: "LOW",
+                    summary: "Replacement result.",
+                    affectedPaths: [],
+                    createdAt: "2026-08-02T00:00:00.000Z",
+                    status: "verified",
+                    supersedes: [PREDECESSOR_ID],
+                });
+                const source = (await checkoutWorkRecords.previewBackfill(cwd)).eligible[0];
+                let calls = 0;
+                fs.rename = (oldpath, newpath) => {
+                    calls += 1;
+                    if (calls >= 2) return Promise.reject(new Error(`injected generation rename failure ${calls}`));
+                    return originalRename(oldpath, newpath);
+                };
+                let successorId = "";
+                const outcome = await recordBackfillSource(cwd, source, {
+                    now: () => new Date("2026-08-03T00:00:00.000Z"),
+                    runRecorderStep: (prompt) => {
+                        const request: { successorRecordId: string } = JSON.parse(prompt);
+                        successorId = request.successorRecordId;
+                        return Promise.resolve({ title: "Successor", summary: "Replacement complete." });
+                    },
+                    mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                });
 
-            assertEquals(outcome.status, "failed");
-            assertStringIncludes(outcome.error || "", "rollback was incomplete");
-            assertStringIncludes(outcome.error || "", "work-records/2026-08-03-successor.md");
-            assertEquals((await findWorkRecordById(cwd, successorId))?.attrs.recordId, successorId);
+                assertEquals(outcome.status, "failed");
+                assertStringIncludes(outcome.error || "", "rollback was incomplete");
+                assertStringIncludes(outcome.error || "", "work-records/2026-08-03-successor.md");
+                assertEquals((await findWorkRecordById(cwd, successorId))?.attrs.recordId, successorId);
+            });
         } finally {
             fs.rename = originalRename;
             await fsRm(cwd, { recursive: true });

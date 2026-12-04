@@ -1,15 +1,20 @@
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { projects } from "@runwield/projects";
+import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { spyOn } from "bun:test";
 import { workRecordFiles } from "@runwield/plans/work-record-files";
-import { readdir, readFile } from "node:fs/promises";
+import * as nodeFs from "node:fs";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import {
     workRecords,
     type GeneratedWorkRecordSections,
     type WorkRecordFrontMatter,
 } from "@runwield/plans/work-records";
-import { seedPlan, seedPlanState } from "../testing/plan-state-fixture.ts";
+import { holdPlanFixtureCatalogLock, seedPlan, seedPlanState } from "../testing/plan-state-fixture.ts";
+import { tree } from "../testing/plan-package-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
 
@@ -21,13 +26,8 @@ import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../testing/assertions.ts";
 import { deleteWorkRecord, findWorkRecordById, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
-import {
-    formatWorkRecordList,
-    generateWorkRecordForSource,
-    parseRecorderSections,
-    previewWorkRecordBackfill,
-    runWorkRecordBackfill,
-} from "./index.ts";
+import { formatWorkRecordList, recordBackfillSource, parseRecorderSections, runWorkRecordBackfill } from "./index.ts";
+import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 
@@ -241,18 +241,53 @@ test("Work Record backfill previews eligible sources, child skips, and existing 
             { fileName: "2026-07-14-already.md" },
         );
 
-        const preview = await previewWorkRecordBackfill(cwd);
+        const preview = await checkoutWorkRecords.previewBackfill(cwd);
 
-        assertEquals(preview.eligible.map((source) => source.name).sort(), ["already-recorded", "epic", "standalone"]);
+        assertEquals(preview.eligible.map((source) => source.planName).sort(), [
+            "already-recorded",
+            "epic",
+            "standalone",
+        ]);
         assertEquals(
-            preview.eligible.find((source) => source.name === "already-recorded")?.existingRecord?.attrs.recordId,
-            "33333333-3333-4333-8333-333333333333",
+            preview.eligible.find((source) => source.planName === "already-recorded"),
+            {
+                planName: "already-recorded",
+                sourceKind: "active",
+                planPath: "docs/plans/already-recorded.md",
+                planId: "plan-existing",
+                route: "retry",
+                scope: "planned_change",
+                completionMode: "verified",
+                disposition: {
+                    kind: "link_existing",
+                    recordId: "33333333-3333-4333-8333-333333333333",
+                    recordPath: "work-records/2026-07-14-already.md",
+                },
+            },
         );
         assertEquals(
-            preview.eligible.find((source) => source.name === "epic")?.children?.map((child) => child.name),
-            ["epic/01-child"],
+            preview.eligible.find((source) => source.planName === "epic"),
+            {
+                planName: "epic",
+                sourceKind: "active",
+                planPath: "docs/plans/epic.md",
+                planId: "plan-epic",
+                route: "retry",
+                scope: "epic",
+                completionMode: "done_enough",
+                disposition: { kind: "generate" },
+            },
         );
-        assertEquals(preview.skipped.find((source) => source.name === "epic/01-child")?.skipReason, "child_feature");
+        assertEquals(
+            preview.skipped.find((source) => source.planName === "epic/01-child"),
+            {
+                planName: "epic/01-child",
+                sourceKind: "active",
+                planPath: "docs/plans/epic/01-child.md",
+                planId: "plan-child",
+                reason: "child_feature",
+            },
+        );
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -261,38 +296,40 @@ test("Work Record backfill previews eligible sources, child skips, and existing 
 test("Work Record generation writes a record and active Plan backlink", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "standalone", "# Standalone\n\n## Plan\n\nBody", {
-            planId: "plan-standalone",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Built standalone feature.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-        });
-        const preview = await previewWorkRecordBackfill(cwd);
-        let requestedId: string | undefined;
-        const outcome = await generateWorkRecordForSource(cwd, preview.eligible[0], {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: (prompt) => {
-                const request: { successorRecordId: string } = JSON.parse(prompt);
-                requestedId = request.successorRecordId;
-                return Promise.resolve({
-                    title: "Standalone Outcome",
-                    summary: "Completed the standalone feature.",
-                    futurePlanningNotes: "Reuse this seam.",
-                });
-            },
-        });
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "standalone", "# Standalone\n\n## Plan\n\nBody", {
+                planId: "plan-standalone",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Built standalone feature.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+            });
+            const preview = await checkoutWorkRecords.previewBackfill(cwd);
+            let requestedId: string | undefined;
+            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: (prompt) => {
+                    const request: { successorRecordId: string } = JSON.parse(prompt);
+                    requestedId = request.successorRecordId;
+                    return Promise.resolve({
+                        title: "Standalone Outcome",
+                        summary: "Completed the standalone feature.",
+                        futurePlanningNotes: "Reuse this seam.",
+                    });
+                },
+            });
 
-        assertEquals(outcome.status, "generated");
-        assertEquals(outcome.recordId, requestedId);
-        const record = await findWorkRecordById(cwd, outcome.recordId!);
-        assertEquals(record?.attrs.provenance?.sourcePlans, ["plan-standalone"]);
-        const plan = await checkoutPlanDocuments.open(cwd).load("standalone");
-        assertEquals(plan?.attrs.workRecord?.recordId, outcome.recordId);
-        assertEquals(plan?.attrs.status, "verified");
+            assertEquals(outcome.status, "generated");
+            assertEquals(outcome.recordId, requestedId);
+            const record = await findWorkRecordById(cwd, outcome.recordId!);
+            assertEquals(record?.attrs.provenance?.sourcePlans, ["plan-standalone"]);
+            const plan = await checkoutPlanDocuments.open(cwd).load("standalone");
+            assertEquals(plan?.attrs.workRecord?.recordId, outcome.recordId);
+            assertEquals(plan?.attrs.status, "verified");
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -301,57 +338,60 @@ test("Work Record generation writes a record and active Plan backlink", async ()
 test("backfill reconciles the checkpointed identity when another record cites the same Plan", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        const planId = "recording-checkpoint-plan";
-        const planName = "recording-checkpoint";
-        const recordId = "43214321-4321-4321-8321-432143214321";
-        await seedPlan(cwd, planName, "# Recorder checkpoint", {
-            planId,
-            classification: "PLANNED_CHANGE",
-            status: "verified",
-        });
-        const plan = (await checkoutPlanDocuments.open(cwd).load(planName))!;
-        await seedPlanState(
-            cwd,
-            planName,
-            {
-                validationCheckpoint: {
-                    version: 1,
-                    attemptId: "attempt",
-                    generation: "generation",
-                    expectedStatus: "verified",
-                    nextPhase: "delivery",
-                    state: "ready",
-                    updatedAt: "2026-07-16T00:00:00.000Z",
-                    hostRecorder: {
-                        recordId,
-                        invalidSubmissions: 0,
-                        request: {
-                            kind: "recorder",
-                            identity: { attemptId: "attempt", generation: "generation" },
-                            prompt: "Record the outcome.",
-                            cwd,
+        await withRetainedPlanFixture(cwd, async () => {
+            const planId = "recording-checkpoint-plan";
+            const planName = "recording-checkpoint";
+            const recordId = "43214321-4321-4321-8321-432143214321";
+            await seedPlan(cwd, planName, "# Recorder checkpoint", {
+                planId,
+                classification: "PLANNED_CHANGE",
+                status: "verified",
+            });
+            const plan = (await checkoutPlanDocuments.open(cwd).load(planName))!;
+            await seedPlanState(
+                cwd,
+                planName,
+                {
+                    validationCheckpoint: {
+                        version: 1,
+                        attemptId: "attempt",
+                        generation: "generation",
+                        expectedStatus: "verified",
+                        nextPhase: "delivery",
+                        state: "ready",
+                        updatedAt: "2026-07-16T00:00:00.000Z",
+                        hostRecorder: {
+                            recordId,
+                            invalidSubmissions: 0,
+                            request: {
+                                kind: "recorder",
+                                identity: { attemptId: "attempt", generation: "generation" },
+                                prompt: "Record the outcome.",
+                                cwd,
+                            },
                         },
                     },
                 },
-            },
-            plan.attrs,
-            { expectedRevision: plan.revision },
-        );
-        const attrs = { ...INTERNAL_ATTRS, provenance: { sourcePlans: [planId] } };
-        await restoreWorkRecordDocument(cwd, attrs, BODY, { fileName: "a-other.md" });
-        await restoreWorkRecordDocument(cwd, { ...attrs, recordId }, BODY, { fileName: "z-checkpointed.md" });
+                plan.attrs,
+                { expectedRevision: plan.revision },
+            );
+            const attrs = { ...INTERNAL_ATTRS, provenance: { sourcePlans: [planId] } };
+            await restoreWorkRecordDocument(cwd, attrs, BODY, { fileName: "a-other.md" });
+            await restoreWorkRecordDocument(cwd, { ...attrs, recordId }, BODY, { fileName: "z-checkpointed.md" });
 
-        assertEquals(
-            (await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.validationCheckpoint?.hostRecorder?.recordId,
-            recordId,
-        );
-        const result = await runWorkRecordBackfill(cwd, {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            runRecorderStep: () => Promise.reject(new Error("A persisted matching record needs no Recorder turn.")),
+            assertEquals(
+                (await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.validationCheckpoint?.hostRecorder
+                    ?.recordId,
+                recordId,
+            );
+            const result = await runWorkRecordBackfill(cwd, {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                runRecorderStep: () => Promise.reject(new Error("A persisted matching record needs no Recorder turn.")),
+            });
+            assertEquals(result.outcomes[0]?.status, "linked");
+            assertEquals(result.outcomes[0]?.recordId, recordId);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.workRecord?.recordId, recordId);
         });
-        assertEquals(result.outcomes[0]?.status, "linked");
-        assertEquals(result.outcomes[0]?.recordId, recordId);
-        assertEquals((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.workRecord?.recordId, recordId);
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -360,32 +400,36 @@ test("backfill reconciles the checkpointed identity when another record cites th
 test("generation discards a previewed Work Record that was deleted before recording", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        const planId = "stale-preview-plan";
-        await seedPlan(cwd, "stale-preview", "# Stale preview", {
-            planId,
-            classification: "PLANNED_CHANGE",
-            status: "verified",
-        });
-        const removed = await restoreWorkRecordDocument(
-            cwd,
-            { ...INTERNAL_ATTRS, provenance: { sourcePlans: [planId] } },
-            BODY,
-        );
-        const source = (await previewWorkRecordBackfill(cwd)).eligible[0];
-        assertEquals(source.existingRecord?.attrs.recordId, removed.attrs.recordId);
-        await deleteWorkRecord(cwd, removed);
+        await withRetainedPlanFixture(cwd, async () => {
+            const planId = "stale-preview-plan";
+            await seedPlan(cwd, "stale-preview", "# Stale preview", {
+                planId,
+                classification: "PLANNED_CHANGE",
+                status: "verified",
+            });
+            const removed = await restoreWorkRecordDocument(
+                cwd,
+                { ...INTERNAL_ATTRS, provenance: { sourcePlans: [planId] } },
+                BODY,
+            );
+            const source = (await checkoutWorkRecords.previewBackfill(cwd)).eligible[0];
+            assertEquals(
+                source.disposition.kind === "link_existing" && source.disposition.recordId,
+                removed.attrs.recordId,
+            );
+            await deleteWorkRecord(cwd, removed);
 
-        const outcome = await generateWorkRecordForSource(cwd, source, {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            runRecorderStep: recorderResponse({ title: "New result", summary: "Completed the plan." }),
+            const outcome = await recordBackfillSource(cwd, source, {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                runRecorderStep: recorderResponse({ title: "New result", summary: "Completed the plan." }),
+            });
+            assertEquals(outcome.status, "generated");
+            assertEquals(await findWorkRecordById(cwd, removed.attrs.recordId), null);
+            assertEquals(
+                (await checkoutPlanDocuments.open(cwd).load(source.planName))?.attrs.workRecord?.recordId,
+                outcome.recordId,
+            );
         });
-        assertEquals(outcome.status, "generated");
-        assertEquals(outcome.source.existingRecord, undefined);
-        assertEquals(await findWorkRecordById(cwd, removed.attrs.recordId), null);
-        assertEquals(
-            (await checkoutPlanDocuments.open(cwd).load(source.name))?.attrs.workRecord?.recordId,
-            outcome.recordId,
-        );
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -394,50 +438,54 @@ test("generation discards a previewed Work Record that was deleted before record
 test("backfill retries an interrupted Recorder turn with the original store reservation", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        const planId = "interrupted-recording-plan";
-        await seedPlan(cwd, "interrupted-recording", "# Interrupted recording", {
-            planId,
-            classification: "PLANNED_CHANGE",
-            status: "verified",
-        });
-        const requestedIds: string[] = [];
-        const mnemotecaPort = createWorkRecordMnemotecaFixture();
-        const admitted = projects.checkout.inspect(cwd);
-        if (admitted.kind !== "existing") throw new Error("Expected an admitted Project.");
-        const internal = workRecordFiles.forOwner(admitted.identity).layout.internal;
-        let persistedId = "";
-        const first = await runWorkRecordBackfill(cwd, {
-            mnemotecaPort,
-            runRecorderStep: async (prompt) => {
-                const request: { successorRecordId: string } = JSON.parse(prompt);
-                requestedIds.push(request.successorRecordId);
-                const files = await readdir(internal, { recursive: true });
-                const receipts = files.filter(
-                    (file) => file.endsWith(".json") && file.split(/[\\/]/).includes("recording-creations"),
-                );
-                assertEquals(receipts.length, 1);
-                const receipt: { recordId: string } = JSON.parse(await readFile(join(internal, receipts[0]), "utf8"));
-                persistedId = receipt.recordId;
-                throw new Error("Recorder stopped before its first write.");
-            },
-        });
-        assertEquals(first.outcomes[0]?.status, "failed");
-        assertEquals(requestedIds.length, 1);
-        assertEquals(await findWorkRecordById(cwd, requestedIds[0]), null);
-        await restoreWorkRecordDocument(cwd, { ...INTERNAL_ATTRS, provenance: { sourcePlans: [planId] } }, BODY);
+        await withRetainedPlanFixture(cwd, async () => {
+            const planId = "interrupted-recording-plan";
+            await seedPlan(cwd, "interrupted-recording", "# Interrupted recording", {
+                planId,
+                classification: "PLANNED_CHANGE",
+                status: "verified",
+            });
+            const requestedIds: string[] = [];
+            const mnemotecaPort = createWorkRecordMnemotecaFixture();
+            const admitted = projects.checkout.inspect(cwd);
+            if (admitted.kind !== "existing") throw new Error("Expected an admitted Project.");
+            const internal = workRecordFiles.forOwner(admitted.identity).layout.internal;
+            let persistedId = "";
+            const first = await runWorkRecordBackfill(cwd, {
+                mnemotecaPort,
+                runRecorderStep: async (prompt) => {
+                    const request: { successorRecordId: string } = JSON.parse(prompt);
+                    requestedIds.push(request.successorRecordId);
+                    const files = await readdir(internal, { recursive: true });
+                    const receipts = files.filter(
+                        (file) => file.endsWith(".json") && file.split(/[\\/]/).includes("recording-creations"),
+                    );
+                    assertEquals(receipts.length, 1);
+                    const receipt: { recordId: string } = JSON.parse(
+                        await readFile(join(internal, receipts[0]), "utf8"),
+                    );
+                    persistedId = receipt.recordId;
+                    throw new Error("Recorder stopped before its first write.");
+                },
+            });
+            assertEquals(first.outcomes[0]?.status, "failed");
+            assertEquals(requestedIds.length, 1);
+            assertEquals(await findWorkRecordById(cwd, requestedIds[0]), null);
+            await restoreWorkRecordDocument(cwd, { ...INTERNAL_ATTRS, provenance: { sourcePlans: [planId] } }, BODY);
 
-        const retry = await runWorkRecordBackfill(cwd, {
-            mnemotecaPort,
-            runRecorderStep: (prompt) => {
-                const request: { successorRecordId: string } = JSON.parse(prompt);
-                requestedIds.push(request.successorRecordId);
-                return Promise.resolve({ title: "Recovered result", summary: "Completed the plan." });
-            },
+            const retry = await runWorkRecordBackfill(cwd, {
+                mnemotecaPort,
+                runRecorderStep: (prompt) => {
+                    const request: { successorRecordId: string } = JSON.parse(prompt);
+                    requestedIds.push(request.successorRecordId);
+                    return Promise.resolve({ title: "Recovered result", summary: "Completed the plan." });
+                },
+            });
+            assertEquals(persistedId, requestedIds[0]);
+            assertEquals(requestedIds, [requestedIds[0], requestedIds[0]]);
+            assertEquals(retry.outcomes[0]?.status, "generated");
+            assertEquals(retry.outcomes[0]?.recordId, requestedIds[0]);
         });
-        assertEquals(persistedId, requestedIds[0]);
-        assertEquals(requestedIds, [requestedIds[0], requestedIds[0]]);
-        assertEquals(retry.outcomes[0]?.status, "generated");
-        assertEquals(retry.outcomes[0]?.recordId, requestedIds[0]);
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -446,43 +494,48 @@ test("backfill retries an interrupted Recorder turn with the original store rese
 test("Work Record generation always includes confirmed Plan Deviations", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "deviated", "# Deviated\n\n## Plan\n\nReplace nav.", {
-            planId: "plan-deviated",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Built deviated feature.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-            planDeviations: [
-                {
-                    id: "call-1",
-                    supersededRequirement: "Replace nav.",
-                    replacementRequirement: "Keep current nav.",
-                    reason: "The user chose continuity.",
-                    approvedAt: "2026-09-10T00:00:00.000Z",
-                },
-            ],
-        });
-        const preview = await previewWorkRecordBackfill(cwd);
-        const outcome = await generateWorkRecordForSource(cwd, preview.eligible[0], {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: recorderResponse({
-                title: "Deviated Outcome",
-                summary: "Completed with the confirmed user direction.",
-            }),
-        });
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "deviated", "# Deviated\n\n## Plan\n\nReplace nav.", {
+                planId: "plan-deviated",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Built deviated feature.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+                planDeviations: [
+                    {
+                        id: "call-1",
+                        supersededRequirement: "Replace nav.",
+                        replacementRequirement: "Keep current nav.",
+                        reason: "The user chose continuity.",
+                        approvedAt: "2026-09-10T00:00:00.000Z",
+                    },
+                ],
+            });
+            const preview = await checkoutWorkRecords.previewBackfill(cwd);
+            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: recorderResponse({
+                    title: "Deviated Outcome",
+                    summary: "Completed with the confirmed user direction.",
+                }),
+            });
 
-        assertEquals(outcome.status, "generated");
-        const record = await findWorkRecordById(cwd, outcome.recordId!);
-        assertStringIncludes(record?.body || "", "## Deviations from Plan");
-        assertStringIncludes(record?.sections["Deviations from Plan"] || "", "Superseded requirement: Replace nav.");
-        assertStringIncludes(
-            record?.sections["Deviations from Plan"] || "",
-            "Replacement requirement: Keep current nav.",
-        );
-        assertStringIncludes(record?.sections["Deviations from Plan"] || "", "Reason: The user chose continuity.");
+            assertEquals(outcome.status, "generated");
+            const record = await findWorkRecordById(cwd, outcome.recordId!);
+            assertStringIncludes(record?.body || "", "## Deviations from Plan");
+            assertStringIncludes(
+                record?.sections["Deviations from Plan"] || "",
+                "Superseded requirement: Replace nav.",
+            );
+            assertStringIncludes(
+                record?.sections["Deviations from Plan"] || "",
+                "Replacement requirement: Keep current nav.",
+            );
+            assertStringIncludes(record?.sections["Deviations from Plan"] || "", "Reason: The user chose continuity.");
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -491,59 +544,64 @@ test("Work Record generation always includes confirmed Plan Deviations", async (
 test("Work Record generation includes confirmed child Plan Deviations in Epic records", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "epic", "# Epic\n\n## Plan\n\nParent body.", {
-            planId: "plan-epic-deviated",
-            classification: "PROJECT",
-            complexity: "MEDIUM",
-            summary: "Epic with child deviation.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-            epicCompletionMode: "done_enough",
-        });
-        await seedPlan(cwd, "epic/01-child", "# Child\n\n## Plan\n\nReplace nav.", {
-            planId: "plan-child-deviated",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Child feature.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-            parentPlan: "epic",
-            order: 1,
-            planDeviations: [
-                {
-                    id: "call-child",
-                    supersededRequirement: "Replace child nav.",
-                    replacementRequirement: "Keep child nav.",
-                    approvedAt: "2026-09-10T00:00:00.000Z",
-                },
-            ],
-        });
-        await syncEpicChildPlanDeviations(cwd, "epic/01-child");
-        const source = (await previewWorkRecordBackfill(cwd)).eligible.find((candidate) => candidate.name === "epic");
-        if (!source) throw new Error("Expected Epic source.");
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "epic", "# Epic\n\n## Plan\n\nParent body.", {
+                planId: "plan-epic-deviated",
+                classification: "PROJECT",
+                complexity: "MEDIUM",
+                summary: "Epic with child deviation.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+                epicCompletionMode: "done_enough",
+            });
+            await seedPlan(cwd, "epic/01-child", "# Child\n\n## Plan\n\nReplace nav.", {
+                planId: "plan-child-deviated",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Child feature.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+                parentPlan: "epic",
+                order: 1,
+                planDeviations: [
+                    {
+                        id: "call-child",
+                        supersededRequirement: "Replace child nav.",
+                        replacementRequirement: "Keep child nav.",
+                        approvedAt: "2026-09-10T00:00:00.000Z",
+                    },
+                ],
+            });
+            await syncEpicChildPlanDeviations(cwd, "epic/01-child");
+            const source = (await checkoutWorkRecords.previewBackfill(cwd)).eligible.find(
+                (candidate) => candidate.planName === "epic",
+            );
+            if (!source) throw new Error("Expected Epic source.");
 
-        const outcome = await generateWorkRecordForSource(cwd, source, {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: recorderResponse({ title: "Epic Outcome", summary: "Completed the Epic." }),
-        });
+            const outcome = await recordBackfillSource(cwd, source, {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: recorderResponse({ title: "Epic Outcome", summary: "Completed the Epic." }),
+            });
 
-        assertEquals(outcome.status, "generated");
-        const record = await findWorkRecordById(cwd, outcome.recordId!);
-        assertEquals(
-            (record?.sections["Deviations from Plan"] || "").split("Replacement requirement: Keep child nav.").length,
-            2,
-        );
-        assertStringIncludes(
-            record?.sections["Deviations from Plan"] || "",
-            "Superseded requirement: Replace child nav.",
-        );
-        assertStringIncludes(
-            record?.sections["Deviations from Plan"] || "",
-            "Replacement requirement: Keep child nav.",
-        );
+            assertEquals(outcome.status, "generated");
+            const record = await findWorkRecordById(cwd, outcome.recordId!);
+            assertEquals(
+                (record?.sections["Deviations from Plan"] || "").split("Replacement requirement: Keep child nav.")
+                    .length,
+                2,
+            );
+            assertStringIncludes(
+                record?.sections["Deviations from Plan"] || "",
+                "Superseded requirement: Replace child nav.",
+            );
+            assertStringIncludes(
+                record?.sections["Deviations from Plan"] || "",
+                "Replacement requirement: Keep child nav.",
+            );
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -564,35 +622,37 @@ test("Work Record generation rejects missing and self Recorder proposals before 
     for (const testCase of cases) {
         const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
         try {
-            await seedPlan(cwd, testCase.name, `# ${testCase.name}\n\n## Plan\n\nBody`, {
-                planId: `plan-${testCase.name}`,
-                classification: "PLANNED_CHANGE",
-                complexity: "LOW",
-                summary: "Proposal validation fixture.",
-                affectedPaths: [],
-                createdAt: "2026-07-14T00:00:00.000Z",
-                status: "verified",
-            });
-            const source = (await previewWorkRecordBackfill(cwd)).eligible[0];
-            let successorId = "";
-            const outcome = await generateWorkRecordForSource(cwd, source, {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                runRecorderStep: (prompt) => {
-                    const request: { successorRecordId: string } = JSON.parse(prompt);
-                    successorId = request.successorRecordId;
-                    return Promise.resolve({
-                        title: "Invalid Proposal Outcome",
-                        summary: "Must not be written.",
-                        supersessionProposals: [
-                            { recordId: testCase.candidateId ?? successorId, reason: "Material correction." },
-                        ],
-                    });
-                },
-            });
+            await withRetainedPlanFixture(cwd, async () => {
+                await seedPlan(cwd, testCase.name, `# ${testCase.name}\n\n## Plan\n\nBody`, {
+                    planId: `plan-${testCase.name}`,
+                    classification: "PLANNED_CHANGE",
+                    complexity: "LOW",
+                    summary: "Proposal validation fixture.",
+                    affectedPaths: [],
+                    createdAt: "2026-07-14T00:00:00.000Z",
+                    status: "verified",
+                });
+                const source = (await checkoutWorkRecords.previewBackfill(cwd)).eligible[0];
+                let successorId = "";
+                const outcome = await recordBackfillSource(cwd, source, {
+                    mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                    runRecorderStep: (prompt) => {
+                        const request: { successorRecordId: string } = JSON.parse(prompt);
+                        successorId = request.successorRecordId;
+                        return Promise.resolve({
+                            title: "Invalid Proposal Outcome",
+                            summary: "Must not be written.",
+                            supersessionProposals: [
+                                { recordId: testCase.candidateId ?? successorId, reason: "Material correction." },
+                            ],
+                        });
+                    },
+                });
 
-            assertEquals(outcome.status, "failed");
-            assertStringIncludes(outcome.error || "", testCase.error);
-            assertEquals(await findWorkRecordById(cwd, successorId), null);
+                assertEquals(outcome.status, "failed");
+                assertStringIncludes(outcome.error || "", testCase.error);
+                assertEquals(await findWorkRecordById(cwd, successorId), null);
+            });
         } finally {
             await cleanupTempProject(cwd);
         }
@@ -602,41 +662,43 @@ test("Work Record generation rejects missing and self Recorder proposals before 
 test("Work Record generation preserves canonical state when the external index is unavailable", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "index-unavailable", "# Index Unavailable\n\n## Plan\n\nBody", {
-            planId: "plan-index-unavailable",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Built while the derived index was unavailable.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-        });
-        const source = (await previewWorkRecordBackfill(cwd)).eligible[0];
-        const outcome = await generateWorkRecordForSource(cwd, source, {
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: recorderResponse({
-                title: "Index Unavailable Outcome",
-                summary: "The canonical Work Record still exists.",
-            }),
-            mnemotecaPort: {
-                run: () =>
-                    Promise.resolve({
-                        success: false,
-                        code: 1,
-                        stdout: new Uint8Array(),
-                        stderr: new TextEncoder().encode("fixture index unavailable"),
-                    }),
-            },
-        });
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "index-unavailable", "# Index Unavailable\n\n## Plan\n\nBody", {
+                planId: "plan-index-unavailable",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Built while the derived index was unavailable.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+            });
+            const source = (await checkoutWorkRecords.previewBackfill(cwd)).eligible[0];
+            const outcome = await recordBackfillSource(cwd, source, {
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: recorderResponse({
+                    title: "Index Unavailable Outcome",
+                    summary: "The canonical Work Record still exists.",
+                }),
+                mnemotecaPort: {
+                    run: () =>
+                        Promise.resolve({
+                            success: false,
+                            code: 1,
+                            stdout: new Uint8Array(),
+                            stderr: new TextEncoder().encode("fixture index unavailable"),
+                        }),
+                },
+            });
 
-        assertEquals(outcome.status, "generated");
-        if (!("indexWarning" in outcome)) throw new Error("Expected an index warning");
-        assertStringIncludes(outcome.indexWarning || "", "fixture index unavailable");
-        assertEquals((await findWorkRecordById(cwd, outcome.recordId!))?.attrs.recordId, outcome.recordId);
-        assertEquals(
-            (await checkoutPlanDocuments.open(cwd).load("index-unavailable"))?.attrs.workRecord?.recordId,
-            outcome.recordId,
-        );
+            assertEquals(outcome.status, "generated");
+            if (!("indexWarning" in outcome)) throw new Error("Expected an index warning");
+            assertStringIncludes(outcome.indexWarning || "", "fixture index unavailable");
+            assertEquals((await findWorkRecordById(cwd, outcome.recordId!))?.attrs.recordId, outcome.recordId);
+            assertEquals(
+                (await checkoutPlanDocuments.open(cwd).load("index-unavailable"))?.attrs.workRecord?.recordId,
+                outcome.recordId,
+            );
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -645,34 +707,39 @@ test("Work Record generation preserves canonical state when the external index i
 test("Work Record generation distills the task completion report into the summary", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        const executionReport = "- Implemented the settings save action.\n- Verification passed: deno task ci.";
-        await seedPlan(cwd, "reported", "# Reported\n\n## Plan\n\nBody", {
-            planId: "plan-reported",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Built reported feature.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-            executionReport,
-        });
-        const preview = await previewWorkRecordBackfill(cwd);
-        const outcome = await generateWorkRecordForSource(cwd, preview.eligible[0], {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: recorderResponse({
-                title: "Reported Outcome",
-                summary: `Completed with evidence: ${executionReport}`,
-            }),
-        });
+        await withRetainedPlanFixture(cwd, async () => {
+            const executionReport = "- Implemented the settings save action.\n- Verification passed: deno task ci.";
+            await seedPlan(cwd, "reported", "# Reported\n\n## Plan\n\nBody", {
+                planId: "plan-reported",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Built reported feature.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+                executionReport,
+            });
+            const preview = await checkoutWorkRecords.previewBackfill(cwd);
+            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: (prompt) => {
+                    const { source }: { source: { executionReport?: string } } = JSON.parse(prompt);
+                    return Promise.resolve({
+                        title: "Reported Outcome",
+                        summary: `Completed with evidence: ${source.executionReport ?? ""}`,
+                    });
+                },
+            });
 
-        assertEquals(outcome.status, "generated");
-        const record = await findWorkRecordById(cwd, outcome.recordId!);
-        assertStringIncludes(record?.summary || "", "Completed with evidence");
-        assertStringIncludes(record?.summary || "", "Implemented the settings save action.");
-        assertStringIncludes(record?.summary || "", "Verification passed: deno task ci.");
-        assertEquals(record?.sections["Execution Report"], undefined);
-        assertEquals(record?.body.includes("## Execution Report"), false);
+            assertEquals(outcome.status, "generated");
+            const record = await findWorkRecordById(cwd, outcome.recordId!);
+            assertStringIncludes(record?.summary || "", "Completed with evidence");
+            assertStringIncludes(record?.summary || "", "Implemented the settings save action.");
+            assertStringIncludes(record?.summary || "", "Verification passed: deno task ci.");
+            assertEquals(record?.sections["Execution Report"], undefined);
+            assertEquals(record?.body.includes("## Execution Report"), false);
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -681,27 +748,29 @@ test("Work Record generation distills the task completion report into the summar
 test("Work Record generation includes deterministic Plan record requirements", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        const required = "The generated Work Record must include the approved delivery decision.";
-        await seedPlan(cwd, "required-note", `# Required note\n\n## Work Record Requirements\n\n${required}\n`, {
-            planId: "plan-required-note",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Built the requested feature.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-        });
-        const preview = await previewWorkRecordBackfill(cwd);
-        const outcome = await generateWorkRecordForSource(cwd, preview.eligible[0], {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: recorderResponse({ title: "Required Outcome", summary: "Completed." }),
-        });
+        await withRetainedPlanFixture(cwd, async () => {
+            const required = "The generated Work Record must include the approved delivery decision.";
+            await seedPlan(cwd, "required-note", `# Required note\n\n## Work Record Requirements\n\n${required}\n`, {
+                planId: "plan-required-note",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Built the requested feature.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+            });
+            const preview = await checkoutWorkRecords.previewBackfill(cwd);
+            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: recorderResponse({ title: "Required Outcome", summary: "Completed." }),
+            });
 
-        assertEquals(outcome.status, "generated");
-        const record = await findWorkRecordById(cwd, outcome.recordId!);
-        assertEquals(record?.sections["Required Record Notes"], required);
-        assertStringIncludes(record?.markdown || "", required);
+            assertEquals(outcome.status, "generated");
+            const record = await findWorkRecordById(cwd, outcome.recordId!);
+            assertEquals(record?.sections["Required Record Notes"], required);
+            assertStringIncludes(record?.markdown || "", required);
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -710,25 +779,27 @@ test("Work Record generation includes deterministic Plan record requirements", a
 test("Work Record generation discloses skipped verification reason fallback", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "closed", "# Closed\n\n## Plan\n\nBody", {
-            planId: "plan-closed",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Closed work.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "closed_without_verification",
-        });
-        const result = await runWorkRecordBackfill(cwd, {
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: recorderResponse({ title: "Closed", summary: "Implemented and accepted manually." }),
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "closed", "# Closed\n\n## Plan\n\nBody", {
+                planId: "plan-closed",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Closed work.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "closed_without_verification",
+            });
+            const result = await runWorkRecordBackfill(cwd, {
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: recorderResponse({ title: "Closed", summary: "Implemented and accepted manually." }),
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            });
 
-        assertEquals(result.outcomes[0].status, "generated");
-        const record = await findWorkRecordById(cwd, result.outcomes[0].recordId!);
-        assertStringIncludes(record?.summary || "", "RunWield Workflow Validation was skipped");
-        assertStringIncludes(record?.summary || "", "Reason not specified.");
+            assertEquals(result.outcomes[0].status, "generated");
+            const record = await findWorkRecordById(cwd, result.outcomes[0].recordId!);
+            assertStringIncludes(record?.summary || "", "RunWield Workflow Validation was skipped");
+            assertStringIncludes(record?.summary || "", "Reason not specified.");
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -737,34 +808,38 @@ test("Work Record generation discloses skipped verification reason fallback", as
 test("Work Record generation preserves User Verification attribution and note", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "user-verified", "# User Verified\n\n## Plan\n\nBody", {
-            planId: "plan-user-verified",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "User accepted work.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "user_verified",
-            userVerifiedAt: "2026-07-15T00:00:00.000Z",
-            userVerificationNote: "Checked in staging with Alice.",
-        });
-        const result = await runWorkRecordBackfill(cwd, {
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: recorderResponse({ title: "User Verified", summary: "Implemented feature." }),
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "user-verified", "# User Verified\n\n## Plan\n\nBody", {
+                planId: "plan-user-verified",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "User accepted work.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "user_verified",
+                userVerifiedAt: "2026-07-15T00:00:00.000Z",
+                userVerificationNote: "Checked in staging with Alice.",
+            });
+            const result = await runWorkRecordBackfill(cwd, {
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: recorderResponse({ title: "User Verified", summary: "Implemented feature." }),
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            });
 
-        assertEquals(result.outcomes[0].status, "generated");
-        const record = await findWorkRecordById(cwd, result.outcomes[0].recordId!);
-        assertEquals(record?.attrs.completionMode, "user_verified");
-        assertStringIncludes(record?.summary || "", "The user attested verification");
-        assertStringIncludes(record?.summary || "", "Checked in staging with Alice.");
-        assertEquals(
-            workRecords.views
-                .hydrate(record!)
-                .notices.includes("NOTICE: verification was attested by the user, not RunWield Workflow Validation."),
-            true,
-        );
+            assertEquals(result.outcomes[0].status, "generated");
+            const record = await findWorkRecordById(cwd, result.outcomes[0].recordId!);
+            assertEquals(record?.attrs.completionMode, "user_verified");
+            assertStringIncludes(record?.summary || "", "The user attested verification");
+            assertStringIncludes(record?.summary || "", "Checked in staging with Alice.");
+            assertEquals(
+                workRecords.views
+                    .hydrate(record!)
+                    .notices.includes(
+                        "NOTICE: verification was attested by the user, not RunWield Workflow Validation.",
+                    ),
+                true,
+            );
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -773,26 +848,28 @@ test("Work Record generation preserves User Verification attribution and note", 
 test("Work Record backfill updates archived Plan backlinks", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "archived-source", "# Archived Source\n\n## Plan\n\nBody", {
-            planId: "plan-archived",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Archived completed feature.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-        });
-        await archivePlan(cwd, "archived-source", { now: "2026-07-15T00:00:00.000Z" });
-        const result = await runWorkRecordBackfill(cwd, {
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: recorderResponse({ title: "Archived Source", summary: "Archived completed feature." }),
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "archived-source", "# Archived Source\n\n## Plan\n\nBody", {
+                planId: "plan-archived",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Archived completed feature.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+            });
+            await archivePlan(cwd, "archived-source", { now: "2026-07-15T00:00:00.000Z" });
+            const result = await runWorkRecordBackfill(cwd, {
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: recorderResponse({ title: "Archived Source", summary: "Archived completed feature." }),
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            });
 
-        assertEquals(result.outcomes[0].status, "generated");
-        const archived = await checkoutPlanDocuments.open(cwd).archived("archived-source");
-        assertEquals(archived?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
-        assertEquals(archived?.attrs.archivedAt, "2026-07-15T00:00:00.000Z");
+            assertEquals(result.outcomes[0].status, "generated");
+            const archived = await checkoutPlanDocuments.open(cwd).archived("archived-source");
+            assertEquals(archived?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
+            assertEquals(archived?.attrs.archivedAt, "2026-07-15T00:00:00.000Z");
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -801,37 +878,39 @@ test("Work Record backfill updates archived Plan backlinks", async () => {
 test("Work Record backfill retries failed Plan backlinks", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "retry", "# Retry\n\n## Plan\n\nBody", {
-            planId: "plan-retry",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Retry failed Work Record generation.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-            workRecord: {
-                status: "failed",
-                lastAttemptAt: "2026-07-15T00:00:00.000Z",
-                error: "Recorder exploded",
-            },
-        });
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "retry", "# Retry\n\n## Plan\n\nBody", {
+                planId: "plan-retry",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Retry failed Work Record generation.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+                workRecord: {
+                    status: "failed",
+                    lastAttemptAt: "2026-07-15T00:00:00.000Z",
+                    error: "Recorder exploded",
+                },
+            });
 
-        const preview = await previewWorkRecordBackfill(cwd);
-        assertEquals(
-            preview.eligible.map((source) => source.name),
-            ["retry"],
-        );
-        const result = await runWorkRecordBackfill(cwd, {
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: recorderResponse({ title: "Retry Outcome", summary: "Retry succeeded." }),
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+            const preview = await checkoutWorkRecords.previewBackfill(cwd);
+            assertEquals(
+                preview.eligible.map((source) => source.planName),
+                ["retry"],
+            );
+            const result = await runWorkRecordBackfill(cwd, {
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: recorderResponse({ title: "Retry Outcome", summary: "Retry succeeded." }),
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            });
 
-        assertEquals(result.outcomes[0].status, "generated");
-        const plan = await checkoutPlanDocuments.open(cwd).load("retry");
-        assertEquals(plan?.attrs.workRecord?.status, "generated");
-        assertEquals(plan?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
-        assertEquals(plan?.attrs.workRecord?.error, undefined);
+            assertEquals(result.outcomes[0].status, "generated");
+            const plan = await checkoutPlanDocuments.open(cwd).load("retry");
+            assertEquals(plan?.attrs.workRecord?.status, "generated");
+            assertEquals(plan?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
+            assertEquals(plan?.attrs.workRecord?.error, undefined);
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -840,27 +919,29 @@ test("Work Record backfill retries failed Plan backlinks", async () => {
 test("Work Record generation rejects empty structured sections and records failure backlink", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "empty", "# Empty\n\n## Plan\n\nBody", {
-            planId: "plan-empty",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Empty output.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-        });
-        const preview = await previewWorkRecordBackfill(cwd);
-        const outcome = await generateWorkRecordForSource(cwd, preview.eligible[0], {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: recorderResponse({ title: "", summary: "" }),
-        });
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "empty", "# Empty\n\n## Plan\n\nBody", {
+                planId: "plan-empty",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Empty output.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+            });
+            const preview = await checkoutWorkRecords.previewBackfill(cwd);
+            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: recorderResponse({ title: "", summary: "" }),
+            });
 
-        assertEquals(outcome.status, "failed");
-        const plan = await checkoutPlanDocuments.open(cwd).load("empty");
-        assertEquals(plan?.attrs.status, "verified");
-        assertEquals(plan?.attrs.workRecord?.status, "failed");
-        assertStringIncludes(plan?.attrs.workRecord?.error || "", "non-empty title");
+            assertEquals(outcome.status, "failed");
+            const plan = await checkoutPlanDocuments.open(cwd).load("empty");
+            assertEquals(plan?.attrs.status, "verified");
+            assertEquals(plan?.attrs.workRecord?.status, "failed");
+            assertStringIncludes(plan?.attrs.workRecord?.error || "", "non-empty title");
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -869,27 +950,29 @@ test("Work Record generation rejects empty structured sections and records failu
 test("Work Record generation records failure backlink without changing terminal status", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "bad", "# Bad\n\n## Plan\n\nBody", {
-            planId: "plan-bad",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Bad generated output.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-        });
-        const preview = await previewWorkRecordBackfill(cwd);
-        const outcome = await generateWorkRecordForSource(cwd, preview.eligible[0], {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: () => Promise.reject(new Error("Recorder exploded")),
-        });
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "bad", "# Bad\n\n## Plan\n\nBody", {
+                planId: "plan-bad",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Bad generated output.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+            });
+            const preview = await checkoutWorkRecords.previewBackfill(cwd);
+            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: () => Promise.reject(new Error("Recorder exploded")),
+            });
 
-        assertEquals(outcome.status, "failed");
-        const plan = await checkoutPlanDocuments.open(cwd).load("bad");
-        assertEquals(plan?.attrs.status, "verified");
-        assertEquals(plan?.attrs.workRecord?.status, "failed");
-        assertStringIncludes(plan?.attrs.workRecord?.error || "", "Recorder exploded");
+            assertEquals(outcome.status, "failed");
+            const plan = await checkoutPlanDocuments.open(cwd).load("bad");
+            assertEquals(plan?.attrs.status, "verified");
+            assertEquals(plan?.attrs.workRecord?.status, "failed");
+            assertStringIncludes(plan?.attrs.workRecord?.error || "", "Recorder exploded");
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -908,7 +991,7 @@ test("Work Record backfill preview does not create docs/work-records", async () 
             status: "verified",
         });
 
-        const preview = await previewWorkRecordBackfill(cwd);
+        const preview = await checkoutWorkRecords.previewBackfill(cwd);
 
         assertEquals(preview.eligible.length, 1);
         await assertRejects(() => fsStat(`${cwd}/docs/work-records`), Error, "ENOENT");
@@ -917,48 +1000,262 @@ test("Work Record backfill preview does not create docs/work-records", async () 
     }
 });
 
+test("legacy backfill previews an anonymous archive and assigns its identity on recording", async () => {
+    const cwd = await fsMkdtemp(join(tmpdir(), "archive-backfill-preview-"));
+    try {
+        await withRetainedPlanFixture(cwd, async () => {
+            const directory = join(cwd, "docs", "plans", "archived");
+            await mkdir(directory, { recursive: true });
+            const archive = join(directory, "anonymous.md");
+            await fsWriteFile(
+                archive,
+                `---
+classification: PLANNED_CHANGE
+status: verified
+archivedAt: "2026-07-15T00:00:00.000Z"
+---
+# Anonymous legacy Plan
+`,
+            );
+            const before = await tree(cwd);
+            const existingIndex = process.env.MNEMOTECA_DB_PATH!;
+            await assertRejects(() => fsStat(existingIndex), Error, "ENOENT");
+
+            const preview = await checkoutWorkRecords.previewBackfill(cwd);
+            assertEquals(typeof preview.eligible[0].anonymousRevision, "string");
+            assertEquals(preview, {
+                eligible: [
+                    {
+                        planName: "anonymous",
+                        sourceKind: "archived",
+                        planPath: "docs/plans/archived/anonymous.md",
+                        anonymousRevision: preview.eligible[0].anonymousRevision,
+                        route: "legacy_backfill",
+                        scope: "planned_change",
+                        completionMode: "verified",
+                        disposition: { kind: "generate" },
+                    },
+                ],
+                skipped: [],
+            });
+            assertEquals(await tree(cwd), before);
+            await assertRejects(() => fsStat(existingIndex), Error, "ENOENT");
+
+            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                runRecorderStep: recorderResponse({ title: "Archived Outcome", summary: "Completed the legacy Plan." }),
+            });
+            assertEquals(outcome.status, "generated");
+            const recorded = await checkoutPlanDocuments.open(cwd).archived("anonymous");
+            if (!recorded?.attrs.planId) throw new Error("Confirmed backfill did not assign the archive a Plan ID.");
+            assertEquals(recorded.attrs.workRecord?.recordId, outcome.recordId);
+            assertEquals((await findWorkRecordById(cwd, outcome.recordId!))?.attrs.provenance?.sourcePlans, [
+                recorded.attrs.planId,
+            ]);
+        });
+    } finally {
+        await cleanupTempProject(cwd);
+    }
+});
+
+for (const sourceKind of ["active", "archived"] as const) {
+    test(`recording an anonymous ${sourceKind} Plan checks its reviewed revision after waiting for the write lock`, async () => {
+        await withProcessGlobalTestLock(async () => {
+            const cwd = await fsMkdtemp(join(tmpdir(), "locked-backfill-revision-"));
+            try {
+                await withRetainedPlanFixture(cwd, async () => {
+                    const plans = join(cwd, "docs", "plans");
+                    const directory = sourceKind === "archived" ? join(plans, "archived") : plans;
+                    await mkdir(directory, { recursive: true });
+                    const path = join(directory, "anonymous.md");
+                    const before = "---\nclassification: PLANNED_CHANGE\nstatus: verified\n---\n# Original\n";
+                    const replacement = before.replace("# Original", "# Replaced");
+                    await fsWriteFile(path, before);
+                    const [reviewed] = (await checkoutWorkRecords.previewBackfill(cwd)).eligible;
+                    if (!reviewed?.anonymousRevision)
+                        throw new Error("Preview omitted the anonymous document revision.");
+
+                    const lockPath = resolveProjectRuntimeLayout(cwd).selected.planCatalogLockPath;
+                    const locked = Promise.withResolvers<void>();
+                    const contended = Promise.withResolvers<void>();
+                    const replacing = holdPlanFixtureCatalogLock(cwd, async () => {
+                        locked.resolve();
+                        await contended.promise;
+                        await fsWriteFile(path, replacement);
+                    });
+                    await locked.promise;
+                    const actualOpen = nodeFs.openSync;
+                    const watch = spyOn(nodeFs, "openSync").mockImplementation((path, flags, mode) => {
+                        if (path === lockPath && typeof flags === "number" && flags & nodeFs.constants.O_EXCL)
+                            contended.resolve();
+                        return actualOpen(path, flags, mode);
+                    });
+                    const deadline = Promise.withResolvers<never>();
+                    const timeout = setTimeout(
+                        () => deadline.reject(new Error("Backfill did not reach the catalog lock.")),
+                        5_000,
+                    );
+                    let recorderCalls = 0;
+                    const mnemotecaPort = createWorkRecordMnemotecaFixture();
+                    const recording = recordBackfillSource(cwd, reviewed, {
+                        mnemotecaPort,
+                        runRecorderStep: () => {
+                            recorderCalls++;
+                            return Promise.resolve({ title: "Unexpected", summary: "The Recorder ran." });
+                        },
+                    });
+                    try {
+                        await Promise.race([
+                            contended.promise,
+                            deadline.promise,
+                            recording.then((result) => {
+                                throw new Error(
+                                    `Recording settled without reaching the catalog lock: ${JSON.stringify(result)}`,
+                                );
+                            }),
+                        ]);
+                        await replacing;
+                        const result = await recording;
+                        assertEquals(result.status, "failed");
+                        assertStringIncludes(result.error || "", "The reviewed anonymous Plan changed");
+                        assertEquals(await readFile(path, "utf8"), replacement);
+                        assertEquals(recorderCalls, 0);
+                        assertEquals(mnemotecaPort.snapshot(), []);
+                    } finally {
+                        clearTimeout(timeout);
+                        contended.resolve();
+                        watch.mockRestore();
+                        await Promise.all([replacing, recording]);
+                    }
+                });
+            } finally {
+                await cleanupTempProject(cwd);
+            }
+        });
+    });
+}
+
+test("backfill rechecks a later Plan's completion mode after recording an earlier item", async () => {
+    const cwd = await fsMkdtemp(join(tmpdir(), "backfill-per-item-eligibility-"));
+    try {
+        await withRetainedPlanFixture(cwd, async () => {
+            for (const name of ["first", "second"]) {
+                await seedPlan(cwd, name, `# ${name}`, {
+                    planId: `plan-${name}`,
+                    classification: "PLANNED_CHANGE",
+                    status: "verified",
+                });
+            }
+            const rows = (await checkoutWorkRecords.previewBackfill(cwd)).eligible;
+            const reviewed = ["first", "second"].map((name) => rows.find(({ planName }) => planName === name)!);
+            const calls: string[] = [];
+            const result = await runWorkRecordBackfill(
+                cwd,
+                {
+                    mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                    runRecorderStep: async (prompt) => {
+                        const { source }: { source: { name: string } } = JSON.parse(prompt);
+                        calls.push(source.name);
+                        if (source.name === "first") {
+                            const second = (await checkoutPlanDocuments.open(cwd).load("second"))!;
+                            await seedPlanState(
+                                cwd,
+                                "second",
+                                { status: "closed_without_verification" },
+                                {},
+                                { expectedRevision: second.revision },
+                            );
+                        }
+                        return { title: "First outcome", summary: "Completed the first Plan." };
+                    },
+                },
+                reviewed,
+            );
+            assertEquals(calls, ["first"]);
+            assertEquals(
+                result.outcomes.map(({ status }) => status),
+                ["generated", "failed"],
+            );
+            assertStringIncludes(result.outcomes[1].error || "", "recording eligibility changed");
+            const second = await checkoutPlanDocuments.open(cwd).load("second");
+            assertEquals(second?.attrs.status, "closed_without_verification");
+            assertEquals(second?.attrs.workRecord, undefined);
+        });
+    } finally {
+        await cleanupTempProject(cwd);
+    }
+});
+
 test("Work Record backfill ignores non-linkable existing records and generates approved internal record", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "standalone", "# Standalone\n\n## Plan\n\nBody", {
-            planId: "plan-needs-approved",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Needs approved internal record.",
-            affectedPaths: [],
-            createdAt: "2026-07-14T00:00:00.000Z",
-            status: "verified",
-        });
-        await restoreWorkRecordDocument(
-            cwd,
-            {
-                ...INTERNAL_ATTRS,
-                recordId: "99999999-9999-4999-8999-999999999999",
-                status: "draft",
-                origin: "external",
-                provenance: { sourcePlans: ["plan-needs-approved"] },
-            },
-            "# Draft External\n\n## Summary\n\nNot approved internal history.",
-            { fileName: "2026-07-14-draft-external.md" },
-        );
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "standalone", "# Standalone\n\n## Plan\n\nBody", {
+                planId: "plan-needs-approved",
+                classification: "PLANNED_CHANGE",
+                complexity: "LOW",
+                summary: "Needs approved internal record.",
+                affectedPaths: [],
+                createdAt: "2026-07-14T00:00:00.000Z",
+                status: "verified",
+            });
+            const matchingProvenance = { sourcePlans: ["plan-needs-approved"] };
+            const external = await restoreWorkRecordDocument(
+                cwd,
+                {
+                    ...INTERNAL_ATTRS,
+                    recordId: "99999999-9999-4999-8999-999999999999",
+                    origin: "external",
+                    provenance: matchingProvenance,
+                },
+                "# Approved External\n\n## Summary\n\nApproved external history.",
+                { fileName: "2026-07-14-approved-external.md" },
+            );
+            const draft = await restoreWorkRecordDocument(
+                cwd,
+                {
+                    ...INTERNAL_ATTRS,
+                    recordId: "77777777-7777-4777-8777-777777777777",
+                    status: "draft",
+                    provenance: matchingProvenance,
+                },
+                "# Draft Internal\n\n## Summary\n\nUnapproved internal history.",
+                { fileName: "2026-07-14-draft-internal.md" },
+            );
+            assertEquals(
+                (await findWorkRecordById(cwd, external.attrs.recordId))?.attrs.provenance,
+                matchingProvenance,
+            );
+            assertEquals((await findWorkRecordById(cwd, draft.attrs.recordId))?.attrs.provenance, matchingProvenance);
 
-        const preview = await previewWorkRecordBackfill(cwd);
-        assertEquals(preview.eligible[0].existingRecord, undefined);
-        const result = await runWorkRecordBackfill(cwd, {
-            now: () => new Date("2026-07-16T00:00:00.000Z"),
-            runRecorderStep: recorderResponse({
-                title: "Approved Internal",
-                summary: "Generated approved internal record.",
-            }),
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+            await restoreWorkRecordDocument(
+                cwd,
+                {
+                    ...INTERNAL_ATTRS,
+                    provenance: { sourcePlans: ["PLAN-NEEDS-APPROVED"] },
+                },
+                "# Different Plan ID case\n\n## Summary\n\nDoes not belong to this Plan.",
+            );
+            const preview = await checkoutWorkRecords.previewBackfill(cwd);
+            assertEquals(preview.eligible[0].disposition, { kind: "generate" });
+            const result = await runWorkRecordBackfill(cwd, {
+                now: () => new Date("2026-07-16T00:00:00.000Z"),
+                runRecorderStep: recorderResponse({
+                    title: "Approved Internal",
+                    summary: "Generated approved internal record.",
+                }),
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            });
 
-        assertEquals(result.outcomes[0].status, "generated");
-        const plan = await checkoutPlanDocuments.open(cwd).load("standalone");
-        assertEquals(plan?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
-        const generated = await findWorkRecordById(cwd, result.outcomes[0].recordId!);
-        assertEquals(generated?.attrs.status, "approved");
-        assertEquals(generated?.attrs.origin, "internal");
+            assertEquals(result.outcomes[0].status, "generated");
+            const plan = await checkoutPlanDocuments.open(cwd).load("standalone");
+            assertEquals(plan?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
+            const generated = await findWorkRecordById(cwd, result.outcomes[0].recordId!);
+            assertEquals(generated?.attrs.status, "approved");
+            assertEquals(generated?.attrs.origin, "internal");
+            assertEquals((await findWorkRecordById(cwd, external.attrs.recordId))?.markdown, external.markdown);
+            assertEquals((await findWorkRecordById(cwd, draft.attrs.recordId))?.markdown, draft.markdown);
+        });
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -1466,14 +1763,13 @@ test("Work Record generation preserves child Ticket References when assigning ac
                 status: "verified",
                 tickets: [{ url: "https://example.com/tickets/CHILD-NO-ID" }],
             });
-            const source = (await previewWorkRecordBackfill(cwd)).eligible.find(
-                (candidate) => candidate.name === "epic-without-plan-id",
+            const source = (await checkoutWorkRecords.previewBackfill(cwd)).eligible.find(
+                (candidate) => candidate.planName === "epic-without-plan-id",
             );
             if (!source) throw new Error("Expected active Epic source");
-            assertEquals(source.planId, "");
-            assertEquals(source.children?.length, 1);
+            assertEquals(source.planId, undefined);
 
-            const outcome = await generateWorkRecordForSource(cwd, source, {
+            const outcome = await recordBackfillSource(cwd, source, {
                 runRecorderStep: recorderResponse({ title: "Epic Without Plan ID", summary: "Done." }),
                 mnemotecaPort: createWorkRecordMnemotecaFixture(),
             });
@@ -1492,57 +1788,61 @@ test("Work Record generation preserves child Ticket References when assigning ac
 test("Work Record generation snapshots standalone and Epic Ticket References deterministically", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await seedPlan(cwd, "standalone", "# Standalone", {
-            planId: "plan-standalone",
-            status: "verified",
-            tickets: [{ url: "https://example.com/tickets/STAND-1", label: "standalone" }],
-        });
-        const standalone = (await previewWorkRecordBackfill(cwd)).eligible.find(
-            (source) => source.name === "standalone",
-        );
-        if (!standalone) throw new Error("Expected standalone source");
-        const standaloneOutcome = await generateWorkRecordForSource(cwd, standalone, {
-            runRecorderStep: recorderResponse({ title: "Standalone", summary: "Done." }),
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
-        assertEquals(standaloneOutcome.status, "generated");
-        assertEquals((await findWorkRecordById(cwd, standaloneOutcome.recordId!))?.attrs.tickets, [
-            { url: "https://example.com/tickets/STAND-1", label: "standalone" },
-        ]);
+        await withRetainedPlanFixture(cwd, async () => {
+            await seedPlan(cwd, "standalone", "# Standalone", {
+                planId: "plan-standalone",
+                status: "verified",
+                tickets: [{ url: "https://example.com/tickets/STAND-1", label: "standalone" }],
+            });
+            const standalone = (await checkoutWorkRecords.previewBackfill(cwd)).eligible.find(
+                (source) => source.planName === "standalone",
+            );
+            if (!standalone) throw new Error("Expected standalone source");
+            const standaloneOutcome = await recordBackfillSource(cwd, standalone, {
+                runRecorderStep: recorderResponse({ title: "Standalone", summary: "Done." }),
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            });
+            assertEquals(standaloneOutcome.status, "generated");
+            assertEquals((await findWorkRecordById(cwd, standaloneOutcome.recordId!))?.attrs.tickets, [
+                { url: "https://example.com/tickets/STAND-1", label: "standalone" },
+            ]);
 
-        await seedPlan(cwd, "epic", "# Epic", {
-            classification: "PROJECT",
-            planId: "plan-epic",
-            status: "verified",
-            epicCompletionMode: "done_enough",
-            tickets: [{ url: "https://example.com/tickets/DUP", label: "epic" }],
+            await seedPlan(cwd, "epic", "# Epic", {
+                classification: "PROJECT",
+                planId: "plan-epic",
+                status: "verified",
+                epicCompletionMode: "done_enough",
+                tickets: [{ url: "https://example.com/tickets/DUP", label: "epic" }],
+            });
+            await seedPlan(cwd, "epic/02-child", "# Child 2", {
+                planId: "plan-child-2",
+                parentPlan: "epic",
+                order: 2,
+                status: "draft",
+                tickets: [{ url: "https://example.com/tickets/CHILD-2" }],
+            });
+            await seedPlan(cwd, "epic/01-child", "# Child 1", {
+                planId: "plan-child-1",
+                parentPlan: "epic",
+                order: 1,
+                status: "verified",
+                tickets: [{ url: "https://example.com/tickets/DUP", label: "child" }],
+            });
+            const epic = (await checkoutWorkRecords.previewBackfill(cwd)).eligible.find(
+                (source) => source.planName === "epic",
+            );
+            if (!epic) throw new Error("Expected Epic source");
+            const epicOutcome = await recordBackfillSource(cwd, epic, {
+                runRecorderStep: recorderResponse({ title: "Epic", summary: "Done." }),
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            });
+            assertEquals(epicOutcome.status, "generated");
+            assertEquals((await findWorkRecordById(cwd, epicOutcome.recordId!))?.attrs.tickets, [
+                { url: "https://example.com/tickets/DUP", label: "epic" },
+                { url: "https://example.com/tickets/CHILD-2" },
+            ]);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/01-child"))?.attrs.workRecord, undefined);
         });
-        await seedPlan(cwd, "epic/02-child", "# Child 2", {
-            planId: "plan-child-2",
-            parentPlan: "epic",
-            order: 2,
-            status: "draft",
-            tickets: [{ url: "https://example.com/tickets/CHILD-2" }],
-        });
-        await seedPlan(cwd, "epic/01-child", "# Child 1", {
-            planId: "plan-child-1",
-            parentPlan: "epic",
-            order: 1,
-            status: "verified",
-            tickets: [{ url: "https://example.com/tickets/DUP", label: "child" }],
-        });
-        const epic = (await previewWorkRecordBackfill(cwd)).eligible.find((source) => source.name === "epic");
-        if (!epic) throw new Error("Expected Epic source");
-        const epicOutcome = await generateWorkRecordForSource(cwd, epic, {
-            runRecorderStep: recorderResponse({ title: "Epic", summary: "Done." }),
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
-        assertEquals(epicOutcome.status, "generated");
-        assertEquals((await findWorkRecordById(cwd, epicOutcome.recordId!))?.attrs.tickets, [
-            { url: "https://example.com/tickets/DUP", label: "epic" },
-            { url: "https://example.com/tickets/CHILD-2" },
-        ]);
-        assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/01-child"))?.attrs.workRecord, undefined);
     } finally {
         await cleanupTempProject(cwd);
     }

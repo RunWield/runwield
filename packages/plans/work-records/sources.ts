@@ -7,7 +7,8 @@ import {
     readPlanDeviations,
     type PlanFrontMatter,
 } from "../format.ts";
-import type { PlanTextLoaded } from "../project-plan-catalog.ts";
+import type { CheckoutPlanDocuments } from "../checkout-plan-documents.ts";
+import type { ArchivedPlanEntry, PlanTextLoaded } from "../project-plan-catalog.ts";
 import type { WorkRecordSource } from "../work-records.ts";
 
 type ActiveWorkRecordPlan = Pick<PlanTextLoaded, "path" | "markdown" | "attrs" | "body">;
@@ -19,6 +20,26 @@ export function buildActiveWorkRecordSource(name: string, loaded: ActiveWorkReco
         relativePath: `docs/plans/${name}.md`,
         path: loaded.path,
         planId: loaded.attrs.planId || "",
+        attrs: loaded.attrs,
+        planDeviations: readPlanDeviations(loaded.attrs.planDeviations),
+        body: loaded.body,
+        markdown: loaded.markdown,
+    };
+}
+
+/** Reopen the listed archive without interpreting its literal name as another Plan's ID. */
+export async function loadArchiveWorkRecordSource(
+    plans: CheckoutPlanDocuments,
+    { name, planId, relativePath }: ArchivedPlanEntry,
+): Promise<WorkRecordSource | null> {
+    const loaded = await plans.archived(planId ?? name, planId !== undefined);
+    if (!loaded || loaded.name !== name || loaded.attrs.planId !== planId) return null;
+    return {
+        sourceKind: "archived",
+        name,
+        relativePath,
+        path: loaded.path,
+        planId: planId || "",
         attrs: loaded.attrs,
         planDeviations: readPlanDeviations(loaded.attrs.planDeviations),
         body: loaded.body,

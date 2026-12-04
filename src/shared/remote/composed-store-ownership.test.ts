@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
-import { readFile, stat, lstat, writeFile, rm } from "node:fs/promises";
+import { mkdir, readFile, stat, lstat, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { PlanId } from "@runwield/plans";
 import type { ControllerRecord } from "@runwield/plans/controller-state";
@@ -207,6 +207,7 @@ test("managed Workflow rejects a retained reply for a different Plan when its do
                 planName: seed.original.planName,
             };
             let controller = savedController;
+            const recordingRequests: ProjectStoreRequest["command"][] = [];
             proxy = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
                 const path = new URL(request.url).pathname;
                 const body = await request.text();
@@ -225,6 +226,10 @@ test("managed Workflow rejects a retained reply for a different Plan when its do
                             ],
                         },
                     });
+                }
+                if (submitted?.command.kind === "read-retained-recording") {
+                    recordingRequests.push(submitted.command);
+                    return new Response("The retained attempt has no confirmed delivery proof.", { status: 409 });
                 }
                 if (submitted?.command.kind === "read-retained-execution") {
                     return Response.json({
@@ -270,6 +275,29 @@ test("managed Workflow rejects a retained reply for a different Plan when its do
             retainedOwner = "foreign-owner";
             await rejects(observe, /Retained workflow belongs to a different execution checkout/);
             equal(await readFile(seed.registryPath, "utf8"), before);
+
+            retainedOwner = personalOwner.identity;
+            for (const root of [fixture.root, seed.original.path]) {
+                const plans = join(root, "docs", "plans");
+                await mkdir(plans, { recursive: true });
+                await writeFile(
+                    join(plans, `${seed.original.planName}.md`),
+                    `---\nplanId: ${seed.planId}\nclassification: PLANNED_CHANGE\nstatus: verified\n---\n# Retained Plan\n`,
+                );
+            }
+            const backfill = JSON.parse(await fixture.run("managed-retained-backfill", port, options));
+            equal(backfill.eligible[0]?.route, "retry", JSON.stringify(backfill));
+            equal(backfill.outcomes[0]?.status, "failed", JSON.stringify(backfill));
+            equal(backfill.recorderCalls, 0);
+            equal(backfill.outcomes[0]?.error, "Project store request refused (409); retain its operation identity.");
+            deepEqual(recordingRequests, [
+                {
+                    kind: "read-retained-recording",
+                    reference: seed.planId,
+                    attemptId: seed.attemptId,
+                    pendingPublication: false,
+                },
+            ]);
         } finally {
             await proxy?.shutdown();
             await fixture.cleanup();
