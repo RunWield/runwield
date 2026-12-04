@@ -115,7 +115,7 @@ export async function runRemoteView(): Promise<void> {
     const clearPlanStore = await activateRemoteProjectOwner(config);
     const { configureRemoteSettingsConnection } = await import("./settings-bridge.ts");
     configureRemoteSettingsConnection(config.connection);
-    const { configureRemoteMcpConnection } = await import("./mcp-bridge.ts");
+    const { configureRemoteMcpConnection } = await import("@runwield/session-runtime/mcp/host");
     const clearMcp = configureRemoteMcpConnection(config.connection);
     const { configureRemoteMemoryConnection } = await import("./memory-bridge.ts");
     const clearMemory = configureRemoteMemoryConnection({ ...config.connection, collection: config.memoryCollection });

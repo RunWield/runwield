@@ -12,6 +12,7 @@ import { processLines } from "./remote-runtime-lines.ts";
 import { configureRemotePersonalResources } from "./personal-resources.ts";
 import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
+import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { SessionHost } from "@runwield/session-runtime/host";
@@ -52,6 +53,7 @@ configureRemotePersonalResources({
     personalOwner: { kind: "managed-remote", identity: input.laptopHome },
 });
 configureRemoteSettingsConnection(input.connection);
+const clearMcp = configureRemoteMcpConnection(input.connection);
 const clearModels = await configureRemoteModelConnection(input.connection);
 const host = new SessionHost();
 const runtime = new SessionRuntime({
@@ -245,5 +247,6 @@ try {
     else await withRetainedPlanReadFixture(input.cwd, runScenario);
 } finally {
     await runtime.closeAllSessionsWhenIdle();
+    await clearMcp();
     clearModels();
 }

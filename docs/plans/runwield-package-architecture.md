@@ -801,6 +801,10 @@ Native hosts use the existing same-account operation socket. Workspace uses the 
 
 Session Runtime owns [request attempts and Pair checkpoints](runwield-package-architecture/session-request-attempts-and-pair-checkpoints.md). The request-attempt journal preserves the original request identity across retries. The Pair journal records the report, its Workflow attempt, and the later user request that resolves it. Hosts bind these operations to their existing turn, tool, and recovery flows.
 
+Session Runtime owns [MCP configuration and admission](runwield-package-architecture/session-mcp-admission.md).
+Native hosts supply an authenticated laptop connection for managed SSH. Pi-AI installs and manages the tools for the
+effective server selection.
+
 Workspace's legacy SQLite adapter consumes Session Runtime's activation and catalog contracts through the persistence entry. It retains its existing storage formats and receipt handling. [Activation and catalog ownership](runwield-package-architecture/session-persistence.md#activation-and-catalog-ownership)
 
 A Factory worker can use pi-durable to execute or resume a turn while reusing the RunWield model registry, effective Agent prompts, tool definitions, and Workflow rules. For the Router recipe, the worker accepts the admitted input through ACP and returns the accepted `triage_report`. That operation needs neither an interactive session host nor a UI subscription. The pi-durable execution adapter and pod-recovery qualification are future Factory work.

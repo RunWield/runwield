@@ -2916,7 +2916,8 @@ GET/SSE and DELETE requests retain their normal behavior.
 **Requirement: Run MCP servers on their owning machine.** Personal definitions come from the laptop, not the remote
 user’s home. Personal servers run on the laptop with home cwd, minimal inherited environment, and configured environment
 values. Project servers run remotely with the Session execution cwd after normal safety, whole-entry replacement, and
-disable checks. Unsafe project files do not suppress valid personal entries. Personal executable definitions,
+disable checks. Unsafe project files and files whose Git index or ignore rules cannot be verified do not suppress
+valid personal entries. Personal executable definitions,
 arguments, and configured secrets are not sent as remote configuration. One remote Session-owned Pi integration handles
 both origins, including discovery, naming, resources, live updates, progress, results, cancellation, and reconnect.
 `/mcp` shows each server’s real status and `laptop` or `remote`; `/mcp reconnect <server>` restarts its owning transport
@@ -2939,8 +2940,14 @@ server-supported absolute arguments for deliberate laptop-checkout access.
 - Given personal and project MCP tools, a root turn calls their actual laptop and remote processes and receives native
   results. Root Agent handoffs retain access; Delegated and isolated Agents inherit none. Shared local Memory does not
   change personal home cwd.
-- Given project replacement or disable of a personal name, the personal process never starts. Failed startup or empty
-  inventory leaves the root eligible for later discovery or reconnect without a model request.
+- Given project replacement or disable of a personal name, the personal process never starts. A replacement uses only
+  the project executable, arguments, and configured environment. Failed startup or empty inventory leaves the root
+  eligible for later discovery or reconnect without a model request.
+- Given revocation during personal MCP discovery, the laptop withholds a catalog whose admission ended during its
+  configuration read. The remote Session rejects any catalog that arrives after its connection was disposed, even
+  when a new connection has already attached.
+- Given an ignored project file whose index cannot be checked, the Session skips the project file and retains the
+  personal definition. A fresh resolution after the Git check recovers applies the safe project replacement.
 - Given an admitted cooperative personal call, cancellation reaches the laptop through native notifications. A queued
   cancellation dispatches no call; a non-cooperative server can finish an already accepted external effect.
 - Given loss or Session disposal, owned laptop processes, pending starts, and transport streams close, pending calls

@@ -1,8 +1,23 @@
 import { type JsonRpcMessage, type McpTransport, parseJsonRpcMessage } from "@earendil-works/pi-mcp";
 import { createMcpStdioTransport } from "@runwield/pi-ai/mcp";
-import { getHomeDir } from "../../constants.ts";
-import { type JsonMap, type McpServerDefinition, readPersonalMcpConfig } from "../mcp/config.ts";
-import type { RemoteSettingsConnection } from "./settings-bridge.ts";
+import { getHomeDir } from "@runwield/resources/home";
+import type { JsonValue } from "@runwield/parsing/jsonc";
+import { type AdmittedMcpServer, type McpWarning, readPersonalMcpConfig } from "./config.ts";
+
+/** Loopback control endpoint established by the managed SSH handshake. */
+export interface RemoteMcpConnection {
+    /** Port forwarded over the owning SSH connection. */
+    port: number;
+    /** Bearer credential for that connection's laptop control service. */
+    credential: string;
+}
+
+const PERSONAL_CONFIG_WARNING = "Personal MCP configuration could not be loaded.";
+
+function laptopServer(name: string): AdmittedMcpServer {
+    // The existing Pi and SSH contracts carry a stdio shape. Only the name crosses SSH.
+    return { name, source: "global", location: "laptop", command: "", args: [], env: {} };
+}
 
 const MAX_MESSAGE = 16 * 1024 * 1024;
 const MAX_BODY = MAX_MESSAGE + 4096;
@@ -76,10 +91,30 @@ export class LaptopMcpBridge {
         return entry.closing;
     }
 
+    /** Serve discovery or one transport operation while the control host grants access. */
     async handle(request: Request, admitted: () => boolean): Promise<Response> {
+        const path = new URL(request.url).pathname;
+        if (path === "/mcp/config") {
+            if (this.closed || !admitted()) return new Response(null, { status: 403 });
+            if (request.method !== "GET") return new Response(null, { status: 405 });
+            try {
+                const config = await readPersonalMcpConfig();
+                if (this.closed || !admitted()) return new Response(null, { status: 403 });
+                return Response.json({
+                    servers: config.servers.map((server) => laptopServer(server.name)),
+                    warnings: config.warnings.map(({ stage }) => ({
+                        source: "global",
+                        stage,
+                        message: PERSONAL_CONFIG_WARNING,
+                    })),
+                });
+            } catch {
+                return new Response(null, { status: 503 });
+            }
+        }
         const match =
             /^\/mcp\/transport\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(open|send|close)$/.exec(
-                new URL(request.url).pathname,
+                path,
             );
         if (!match || request.method !== "POST") return new Response(null, { status: 404 });
         const [, id, action] = match;
@@ -188,36 +223,96 @@ export class LaptopMcpBridge {
         }
     }
 
+    /** Revoke discovery and transport starts, then await owned process shutdown. */
     async close(): Promise<void> {
         this.closed = true;
         await Promise.all([...this.entries.values()].map((entry) => this.closeEntry(entry)));
     }
 }
 
-let connection: RemoteSettingsConnection | undefined;
-const clients = new Set<RemoteMcpTransport>();
-
-/** Each connection attempt uses a new relay transport for an admitted laptop server. */
-export function remoteMcpTransportFor(servers: readonly McpServerDefinition[]) {
-    const laptopNames = new Set(servers.filter((server) => server.location === "laptop").map((server) => server.name));
-    return (name: string): McpTransport | undefined =>
-        laptopNames.has(name) ? new RemoteMcpTransport(name) : undefined;
+interface AttachedMcpConnection {
+    endpoint: RemoteMcpConnection;
+    clients: Set<RemoteMcpTransport>;
+    revoked: boolean;
 }
 
-/** Configure after handshake; clearing also closes all remote-owned transports. */
-export function configureRemoteMcpConnection(value: RemoteSettingsConnection): () => Promise<void> {
-    if (connection) throw new Error("Remote MCP connection already configured");
-    connection = { ...value };
-    return async () => {
+let connection: AttachedMcpConnection | undefined;
+
+/** Attach an authenticated SSH control endpoint. The returned disposer revokes its selections and transports. */
+export function configureRemoteMcpConnection(endpoint: RemoteMcpConnection): () => Promise<void> {
+    if (
+        connection ||
+        !Number.isInteger(endpoint.port) ||
+        endpoint.port < 1 ||
+        endpoint.port > 65535 ||
+        !/^[a-f0-9]{64}$/.test(endpoint.credential)
+    ) {
+        throw new Error("Invalid remote MCP connection");
+    }
+    const attached: AttachedMcpConnection = { endpoint: { ...endpoint }, clients: new Set(), revoked: false };
+    connection = attached;
+    let closing: Promise<void> | undefined;
+    return () => {
+        if (closing) return closing;
+        attached.revoked = true;
         connection = undefined;
-        await Promise.all([...clients].map((client) => client.close()));
+        closing = Promise.all([...attached.clients].map((client) => client.close())).then(() => {});
+        return closing;
     };
 }
 
+interface ForwardedMcpConfig {
+    servers: AdmittedMcpServer[];
+    warnings: McpWarning[];
+    transportFor(name: string): McpTransport;
+}
+
+/** Read the laptop catalog and bind later transport opens to that same connection. */
+export async function readForwardedMcpConfig(): Promise<ForwardedMcpConfig | undefined> {
+    const attached = connection;
+    if (!attached) return undefined;
+    const { port, credential } = attached.endpoint;
+    const response = await fetch(`http://127.0.0.1:${port}/mcp/config`, {
+        headers: { Authorization: `Bearer ${credential}` },
+        signal: AbortSignal.timeout(4_000),
+    });
+    if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`Laptop MCP configuration failed (${response.status})`);
+    }
+    const result: JsonValue = await response.json();
+    if (
+        !result ||
+        typeof result !== "object" ||
+        Array.isArray(result) ||
+        !Array.isArray(result.servers) ||
+        !Array.isArray(result.warnings)
+    ) {
+        throw new Error("Invalid laptop MCP configuration");
+    }
+    const servers = result.servers.map((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry) || typeof entry.name !== "string") {
+            throw new Error("Invalid laptop MCP configuration");
+        }
+        return laptopServer(entry.name);
+    });
+    const warnings = result.warnings.map((entry): McpWarning => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+            throw new Error("Invalid laptop MCP configuration");
+        }
+        const { stage } = entry;
+        if (stage !== "file" && stage !== "permissions" && stage !== "parse") {
+            throw new Error("Invalid laptop MCP configuration");
+        }
+        return { source: "global", stage, message: PERSONAL_CONFIG_WARNING };
+    });
+    if (attached.revoked) throw failure();
+    return { servers, warnings, transportFor: (name) => new RemoteMcpTransport(attached, name) };
+}
+
 /** A Pi transport, not a tool API. Every failure ends this protocol lifetime; no sends are retried. */
-export class RemoteMcpTransport implements McpTransport {
+class RemoteMcpTransport implements McpTransport {
     private readonly id = crypto.randomUUID();
-    private readonly connection: RemoteSettingsConnection;
     private readonly abort = new AbortController();
     private readonly messages = new Set<Parameters<McpTransport["onMessage"]>[0]>();
     private readonly errors = new Set<Parameters<McpTransport["onError"]>[0]>();
@@ -229,10 +324,12 @@ export class RemoteMcpTransport implements McpTransport {
     private started = false;
     private closing?: Promise<void>;
 
-    constructor(private readonly name: string) {
-        if (!connection) throw failure();
-        this.connection = { ...connection };
-        clients.add(this);
+    constructor(
+        private readonly connection: AttachedMcpConnection,
+        private readonly name: string,
+    ) {
+        if (connection.revoked) throw failure();
+        connection.clients.add(this);
     }
 
     onMessage(listener: Parameters<McpTransport["onMessage"]>[0]): () => void {
@@ -249,12 +346,18 @@ export class RemoteMcpTransport implements McpTransport {
     }
 
     private async request(action: string, body: string, signal: AbortSignal): Promise<Response> {
-        const response = await fetch(`http://127.0.0.1:${this.connection.port}/mcp/transport/${this.id}/${action}`, {
-            method: "POST",
-            headers: { Authorization: `Bearer ${this.connection.credential}`, "Content-Type": "application/json" },
-            body,
-            signal,
-        });
+        const response = await fetch(
+            `http://127.0.0.1:${this.connection.endpoint.port}/mcp/transport/${this.id}/${action}`,
+            {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${this.connection.endpoint.credential}`,
+                    "Content-Type": "application/json",
+                },
+                body,
+                signal,
+            },
+        );
         if (!response.ok) {
             await response.body?.cancel();
             throw failure();
@@ -293,7 +396,7 @@ export class RemoteMcpTransport implements McpTransport {
                     buffer = buffer.slice(newline + 1);
                     if (!line) continue;
                     if (encoder.encode(line).length > MAX_MESSAGE) throw failure();
-                    const value: JsonMap = JSON.parse(line);
+                    const value: JsonValue = JSON.parse(line);
                     const message = parseJsonRpcMessage(value);
                     if (this.closed) return;
                     for (const listener of this.messages) listener(message);
@@ -347,7 +450,7 @@ export class RemoteMcpTransport implements McpTransport {
         if (this.closing) return this.closing;
         this.closed = true;
         this.abort.abort();
-        clients.delete(this);
+        this.connection.clients.delete(this);
         this.closing = this.request("close", "{}", AbortSignal.timeout(4_000)).then(
             () => {},
             () => {},

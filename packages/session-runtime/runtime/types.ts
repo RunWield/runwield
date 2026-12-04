@@ -1,6 +1,6 @@
 import type { RuntimeAgentSession } from "./support.ts";
 import type { SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { McpServerDefinition } from "../../../src/shared/mcp/config.ts";
+import type { McpRequestServer } from "../mcp/host.ts";
 import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
 import type { MinimalSessionManagerLike } from "../host.ts";
 import type { ImageAttachment, RuntimeQueuedMessage } from "../events.ts";
@@ -72,7 +72,7 @@ export interface RuntimeContextCapacity {
 /** The default agent leaves the first turn's explicit agent preference unset. */
 export type CreateSessionOptions = PublicCreateSessionOptions &
     ({ selectDefaultAgent?: never } | { selectDefaultAgent: true; agentName?: never }) & {
-        mcpServers?: McpServerDefinition[];
+        mcpServers?: McpRequestServer[];
     };
 
 export interface PromptSessionOptions extends UserPromptOptions {
@@ -117,7 +117,7 @@ export interface PromptSessionResult {
 export interface UserPromptResult extends PromptSessionResult, PublicUserPromptResult {}
 
 export interface ResumeSessionOptions extends PublicResumeSessionOptions {
-    mcpServers?: McpServerDefinition[];
+    mcpServers?: McpRequestServer[];
 }
 
 export type RuntimeRootSessionManager = SessionManager & { dispose?(): void };

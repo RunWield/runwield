@@ -3,53 +3,61 @@ import { platform } from "node:process";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { type Stats } from "node:fs";
 import { lstat as fsLstat, readFile as fsReadFile } from "node:fs/promises";
-import { parse as parseJsonc } from "@runwield/parsing/jsonc";
+import { type JsonRecord, type JsonValue, parse as parseJsonc } from "@runwield/parsing/jsonc";
 import { join } from "node:path";
-import { remotePersonalResourcesActive } from "../remote/personal-resources.ts";
-import { readRemotePersonalMcpConfig } from "../remote/settings-bridge.ts";
-import { getHomeDir } from "../../constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 
+/** The preference layer that supplied a server or warning. */
 export type McpSourceKind = "global" | "project" | "request";
-export type JsonScalar = string | number | boolean | null;
-export type JsonValue = JsonScalar | JsonValue[] | { [key: string]: JsonValue };
-export type JsonMap = { [key: string]: JsonValue };
 
-export interface McpServerDefinition {
+/** A host-validated stdio definition supplied for the lifetime of one Session. */
+export interface McpRequestServer {
+    /** Case-sensitive name used for merging and passed to Pi for discovery. */
     name: string;
+    /** Executable to launch on the owning machine. */
     command: string;
+    /** Arguments in process order. */
     args: string[];
+    /** Environment overrides for the child process. */
     env: Record<string, string>;
-    source: McpSourceKind;
-    location?: "local" | "laptop" | "remote";
 }
 
+/** A server with its host-selected origin and optional SSH placement. */
+export interface AdmittedMcpServer extends McpRequestServer {
+    /** Preference layer that supplied this complete definition. */
+    source: McpSourceKind;
+    /** For managed SSH, which machine starts the process. */
+    location?: "laptop" | "remote";
+}
+
+/** A redacted problem with a rejected config layer or definition. */
 export interface McpWarning {
+    /** Layer that was being read or merged. */
     source: McpSourceKind;
+    /** The configuration file for local warnings, when applicable. */
     filePath?: string;
+    /** Name of a request server skipped during merge, when applicable. */
     serverName?: string;
-    stage: string;
+    /** The policy check or merge step that produced this warning. */
+    stage: "file" | "permissions" | "parse" | "git" | "merge";
+    /** Safe diagnostic text for the Session surface. */
     message: string;
-}
-
-export interface ResolveMcpConfigOptions {
-    cwd: string;
-    requestServers?: McpServerDefinition[];
-}
-
-export interface ResolveMcpConfigResult {
-    servers: McpServerDefinition[];
-    warnings: McpWarning[];
 }
 
 interface ParsedServerEntry {
     disabled: boolean;
-    definition?: Omit<McpServerDefinition, "source" | "location">;
+    definition?: McpRequestServer;
+}
+
+interface PersonalMcpConfig {
+    servers: AdmittedMcpServer[];
+    warnings: McpWarning[];
 }
 
 const MCP_FILE_NAME = "mcp.json";
 const PROJECT_RELATIVE_MCP_PATH = ".wld/mcp.json";
 
-function isJsonMap(value: JsonValue): value is JsonMap {
+function isJsonMap(value: JsonValue | undefined): value is JsonRecord {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
@@ -62,7 +70,7 @@ function isOwnerOnlyMode(mode: number | null): boolean {
 
 function warning(
     source: McpSourceKind,
-    stage: string,
+    stage: McpWarning["stage"],
     message: string,
     filePath?: string,
     serverName?: string,
@@ -77,15 +85,6 @@ async function safeFileInfo(path: string): Promise<Stats | null> {
     } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
         throw error;
-    }
-}
-
-async function runGit(cwd: string, args: string[]): Promise<boolean> {
-    try {
-        const output = await captureForegroundProcess("git", { cwd, args });
-        return output.code === 0;
-    } catch {
-        return false;
     }
 }
 
@@ -107,39 +106,41 @@ async function isSafeProjectMcpFile(
             warning: warning("project", "permissions", "Project MCP configuration must use mode 0600.", filePath),
         };
     }
-    const tracked = await runGit(projectRoot, ["ls-files", "--error-unmatch", "--", PROJECT_RELATIVE_MCP_PATH]);
-    if (tracked) {
-        return {
-            ok: false,
-            warning: warning(
-                "project",
-                "git",
-                "Project MCP configuration is tracked or staged; it was skipped.",
-                filePath,
-            ),
-        };
+    try {
+        const index = await captureForegroundProcess("git", {
+            cwd: projectRoot,
+            args: ["ls-files", "--cached", "-z", "--", PROJECT_RELATIVE_MCP_PATH],
+        });
+        if (index.code !== 0) throw new Error("Git index unavailable");
+        if (index.stdout.length) {
+            return {
+                ok: false,
+                warning: warning(
+                    "project",
+                    "git",
+                    "Project MCP configuration is tracked or staged; it was skipped.",
+                    filePath,
+                ),
+            };
+        }
+        const ignored = await captureForegroundProcess("git", {
+            cwd: projectRoot,
+            args: ["check-ignore", "--no-index", "--", PROJECT_RELATIVE_MCP_PATH],
+        });
+        if (ignored.code === 0) return { ok: true };
+        if (ignored.code === 1) {
+            return {
+                ok: false,
+                warning: warning("project", "git", "Project MCP configuration must be ignored by Git.", filePath),
+            };
+        }
+    } catch {
+        // A failed Git query cannot prove the file is safe to load.
     }
-    const staged = await runGit(projectRoot, [
-        "ls-files",
-        "--cached",
-        "--error-unmatch",
-        "--",
-        PROJECT_RELATIVE_MCP_PATH,
-    ]);
-    if (staged) {
-        return {
-            ok: false,
-            warning: warning("project", "git", "Project MCP configuration is staged; it was skipped.", filePath),
-        };
-    }
-    const ignored = await runGit(projectRoot, ["check-ignore", "--no-index", "--", PROJECT_RELATIVE_MCP_PATH]);
-    if (!ignored) {
-        return {
-            ok: false,
-            warning: warning("project", "git", "Project MCP configuration must be ignored by Git.", filePath),
-        };
-    }
-    return { ok: true };
+    return {
+        ok: false,
+        warning: warning("project", "git", "Project MCP configuration could not be checked by Git.", filePath),
+    };
 }
 
 function readStringArray(value: JsonValue | undefined, filePath: string, serverName: string, field: string): string[] {
@@ -206,7 +207,7 @@ async function readConfigFile(
     }
     try {
         const text = await fsReadFile(path, "utf8");
-        const parsed = parseJsonc(text) as JsonValue;
+        const parsed = parseJsonc(text);
         if (!isJsonMap(parsed)) throw new Error(`${path} must contain an object`);
         const servers = parsed.mcpServers;
         if (servers === undefined) return { entries: new Map() };
@@ -220,69 +221,20 @@ async function readConfigFile(
     }
 }
 
-export function getGlobalMcpConfigPath(): string {
-    return join(getHomeDir(), ".wld", MCP_FILE_NAME);
+/** Resolve project policy at the primary checkout even when the Session runs in a linked worktree. */
+export async function readProjectMcpConfig(cwd: string) {
+    const primaryRoot = projects.checkout.primaryRoot(cwd);
+    const filePath = join(primaryRoot, PROJECT_RELATIVE_MCP_PATH);
+    const safety = await isSafeProjectMcpFile(primaryRoot, filePath);
+    return safety.ok
+        ? await readConfigFile(filePath, "project")
+        : { entries: new Map<string, ParsedServerEntry>(), warning: safety.warning };
 }
 
-export function getProjectMcpConfigPath(cwd: string): string {
-    return join(projects.checkout.primaryRoot(cwd), PROJECT_RELATIVE_MCP_PATH);
-}
-
-export async function resolveMcpConfig(options: ResolveMcpConfigOptions): Promise<ResolveMcpConfigResult> {
-    const warnings: McpWarning[] = [];
-    const resolved = new Map<string, McpServerDefinition>();
-    const remote = remotePersonalResourcesActive();
-    const personal = remote ? await readRemotePersonalMcpConfig() : await readPersonalMcpConfig();
-    warnings.push(...personal.warnings);
-    for (const server of personal.servers) {
-        resolved.set(server.name, { ...server, ...(remote ? { location: "laptop" as const } : {}) });
-    }
-
-    const primaryRoot = projects.checkout.primaryRoot(options.cwd);
-    const projectPath = join(primaryRoot, PROJECT_RELATIVE_MCP_PATH);
-    const projectSafety = await isSafeProjectMcpFile(primaryRoot, projectPath);
-    if (projectSafety.warning) warnings.push(projectSafety.warning);
-    if (projectSafety.ok) {
-        const projectFile = await readConfigFile(projectPath, "project");
-        if (projectFile.warning) warnings.push(projectFile.warning);
-        for (const [name, entry] of projectFile.entries) {
-            if (entry.disabled) resolved.delete(name);
-            else if (entry.definition) {
-                resolved.set(name, {
-                    ...entry.definition,
-                    source: "project",
-                    ...(remote ? { location: "remote" as const } : {}),
-                });
-            }
-        }
-    }
-
-    for (const requestServer of options.requestServers || []) {
-        if (resolved.has(requestServer.name)) {
-            warnings.push(
-                warning(
-                    "request",
-                    "merge",
-                    "Request MCP server name duplicates configured server; request server was skipped.",
-                    undefined,
-                    requestServer.name,
-                ),
-            );
-            continue;
-        }
-        resolved.set(requestServer.name, {
-            ...requestServer,
-            source: "request",
-            ...(remote ? { location: "remote" as const } : {}),
-        });
-    }
-    return { servers: Array.from(resolved.values()), warnings };
-}
-
-/** Laptop-owned personal definitions, with the same file safety checks as local MCP. */
-export async function readPersonalMcpConfig(): Promise<ResolveMcpConfigResult> {
-    const file = await readConfigFile(getGlobalMcpConfigPath(), "global");
-    const servers: McpServerDefinition[] = [];
+/** Load enabled personal definitions from the current machine's own account. */
+export async function readPersonalMcpConfig(): Promise<PersonalMcpConfig> {
+    const file = await readConfigFile(join(getHomeDir(), ".wld", MCP_FILE_NAME), "global");
+    const servers: AdmittedMcpServer[] = [];
     for (const entry of file.entries.values()) {
         if (entry.definition && !entry.disabled) servers.push({ ...entry.definition, source: "global" });
     }
