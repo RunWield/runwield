@@ -1224,6 +1224,13 @@ shared automatic-recovery rules. Session-save reconciliation follows the
 
 - Given an edit or publication attempt whose result was not saved on the laptop before loss, reconnect checks available
   evidence and reports its actual or uncertain result without blindly repeating the action.
+- Given a saved delivery result, reconnect releases the execution owner only if current delivery evidence names that
+  active Plan and attempt. When delivery is still current, the next ordinary managed turn uses the admitted Project
+  path and resumes the latest selectable Agent unless the user selects another. Reopened work, a rewound publication
+  target, and newer saved execution ownership survive recovery.
+- Given a saved clear that ends a Session's execution, the next ordinary turn returns to its admitted directory and
+  selectable Agent even when the old checkout still exists. Overlapping Session reads preserve the newer clear. A
+  Session that never owned execution keeps its chosen directory and Agent.
 - Given completed personal-data saves and remote edits, reconnect retains both without a remote profile merge-back.
 
 **Requirement: Ask only for an outcome-level decision or a genuine external prerequisite.** When the user must act,
@@ -1820,7 +1827,13 @@ handoff, and validation repair. The focused Validation Repair Engineer also has 
 not grant authority to write without an active execution Plan and checkout, or after execution pauses or stops.
 Execution ownership is durable from the first execution turn, before any Pair checkpoint. The next writable turn
 restores it automatically under the Session Writer Lock. An explicit clear, pause, or Stop survives restore and
-compaction; missing cached state must not undo those decisions.
+compaction; missing cached state must not undo those decisions. A legacy Pair report can restore its checkpoint only
+after its saved attempt and checkout match the live execution. Older records without a durable attempt ID must agree on
+the recorded Plan ID and execution start or baseline. A replaced or abandoned attempt's report stays in Session history.
+
+**Acceptance: Restore a legacy Pair checkpoint.** A saved report and decision with the matching recorded Plan ID,
+checkout, and legacy baseline can restore the Pair prompt and final assent. If the same Plan name, checkout, and
+baseline are reused without a recorded Plan ID, the saved report and decision stay in history.
 
 **Requirement: Explicit Plan Deviation confirmation and durability.**
 

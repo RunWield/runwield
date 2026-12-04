@@ -1,6 +1,13 @@
-import { completeValidationProgress } from "@runwield/workflow/state";
-import type { WorkflowContext } from "@runwield/session-runtime/events";
+import {
+    completeValidationProgress,
+    recordedExecutionAttemptId,
+    type ActiveExecutionWorkflow,
+} from "@runwield/workflow/state";
+import type { WorkflowContext } from "./workflow-context-session.ts";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { parseProjectId } from "@runwield/projects";
 
 // Legacy transcripts lack accepted progress. Reconcile only confirmed same-Plan delivery,
 // including after a metadata-only activation; neither Plan nor transcript is rewritten.
@@ -23,7 +30,6 @@ export async function reconcileRemoteWorkflow(
     if (!context?.planId || !context.validationProgress || context.validationProgress.outcome === "verified")
         return await reconcileLegacyCompletion(cwd, context);
     if (!["running", "paused"].includes(context.validationProgress.outcome)) return context;
-    const { withProjectRuntimeReadScope } = await import("@runwield/project-runtime/layout");
     return await withProjectRuntimeReadScope(async () => {
         const { transitionRecovery } = await import("@runwield/plans/transition-recovery");
         const { readCheckoutWorktrees } = await import("@runwield/project-runtime/retained-worktrees");
@@ -72,5 +78,42 @@ export async function reconcileRemoteWorkflow(
                           "The interrupted result is uncertain. Remote evidence does not prove completion. No workflow was repeated.",
                   },
         };
+    });
+}
+
+/** Release only the active owner covered by the current Plan's settled delivery. */
+export async function currentRemoteDeliveryOwnsExecution(
+    cwd: string,
+    projectId: string,
+    context: WorkflowContext | null,
+    workflow: ActiveExecutionWorkflow,
+): Promise<boolean> {
+    const planId = workflow.triageMeta?.planId;
+    const attemptId = recordedExecutionAttemptId(workflow);
+    if (!planId || !attemptId || context?.planId !== planId || context.validationProgress?.outcome !== "verified")
+        return false;
+    return await withProjectRuntimeReadScope(async () => {
+        try {
+            const selected = await openCheckoutWorkflow({
+                cwd,
+                planId,
+                planName: workflow.planName,
+                projectId: parseProjectId(projectId),
+            });
+            const inPlace =
+                workflow.executionMode === "non_git_in_place" || workflow.nonGitInPlace || workflow.inPlaceAttemptId;
+            const progress = await selected.readProgress({ attemptId, confirmDelivery: !inPlace });
+            if (progress?.planId !== planId || progress.attemptId !== attemptId || progress.status !== "verified")
+                return false;
+            if (!inPlace) return progress.confirmedDelivery?.completionMode === "publication";
+            const { state } = await selected.resumeAttempt({ attemptId });
+            return (
+                state.triageMeta.status === "verified" &&
+                state.triageMeta.deliveryEvidence?.mode === "non_git_in_place" &&
+                recordedExecutionAttemptId(state) === attemptId
+            );
+        } catch {
+            return false;
+        }
     });
 }

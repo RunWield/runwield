@@ -2,7 +2,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { plans } from "@runwield/plans";
 import { projects } from "@runwield/projects";
 import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
-import { openCheckoutWorkflow } from "./checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import process from "node:process";
 import { planFixtureJournalDirectory, seedPlan, seedPlanController } from "../testing/plan-state-fixture.ts";

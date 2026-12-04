@@ -592,6 +592,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ),
     );
     const mcpHostFile = session && join(session.directory, "mcp", "host.ts");
+    const sessionRecoveryFiles = new Set(
+        session &&
+            ["execution-workflow-recovery.ts", "workflow-context-recovery.ts"].map((file) =>
+                join(session.directory, file),
+            ),
+    );
+    const workflow = byName.get("@runwield/workflow");
+    const workflowCheckout = workflow && join(workflow.directory, "checkout.ts");
     const fileDependencies = new Map<string, ModuleDependency[]>();
     const configPaths = new Set(
         files.filter((file) => /(?:^|\/)tsconfig\.json$/.test(file)).map((file) => resolve(root, file)),
@@ -807,6 +815,19 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Session MCP admission is available only to native hosts.",
                     });
                 }
+                if (
+                    path === "@runwield/session-runtime/workflow-recovery" ||
+                    path === "@runwield/workflow/checkout" ||
+                    destinations.some(
+                        (destination) => sessionRecoveryFiles.has(destination) || destination === workflowCheckout,
+                    )
+                ) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Checkout Workflow recovery is available only to native hosts.",
+                    });
+                }
             }
             for (const destination of destinations) {
                 const existing = edges.get(destination);
@@ -891,6 +912,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     join(boundary.directory, "hosted-session.ts"),
                     join(root, "packages", "workflow", "state.ts"),
                 ]);
+                // Recovery consumes established host contracts. The checkout start and publication
+                // mutation graphs still have their own application adapters.
+                const recoveryHostContracts = new Set([
+                    ...nativeHostDependencies,
+                    ...(workflow
+                        ? [join(workflow.directory, "checkout.ts"), join(workflow.directory, "publication-runtime.ts")]
+                        : []),
+                ]);
                 const productionFiles = new Set(files.filter((file) => isPublicFile(boundary, file)));
                 for (const file of productionFiles) {
                     for (const { target } of fileDependencies.get(file) ?? []) {
@@ -939,6 +968,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         fileDependencies,
                         (target) => !nativeHostDependencies.has(target),
                     ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => sessionRecoveryFiles.has(file)),
+                        fileDependencies,
+                        (target) => !recoveryHostContracts.has(target),
+                    ),
                     // Follow test-only imports until they reach code used by an existing production entry point.
                     ...checkRootSourceDependencies(
                         root,
@@ -954,13 +991,25 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 const independentEntries = ["plan-actions.ts", "validation-host-evidence.ts"].map((entry) =>
                     join(boundary.directory, entry),
                 );
-                return checkRootSourceDependencies(
-                    root,
-                    rootSource,
-                    boundary,
-                    files.filter((file) => independentEntries.includes(file)),
-                    fileDependencies,
-                );
+                return [
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => independentEntries.includes(file)),
+                        fileDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => file === workflowCheckout),
+                        fileDependencies,
+                        (target) =>
+                            target !== join(boundary.directory, "project-host.ts") &&
+                            target !== join(boundary.directory, "legacy-checkout.ts"),
+                    ),
+                ];
             }
             if (!INDEPENDENT_PACKAGES.has(boundary.name)) return [];
             return [

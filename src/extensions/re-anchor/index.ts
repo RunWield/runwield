@@ -86,7 +86,7 @@ async function resolveReAnchorContext(options: ReAnchorOptions): Promise<ReAncho
                     const id = recorded ?? approval?.reviewAttemptId;
                     const planId = activeWorkflow.triageMeta.planId;
                     if ((id || approval) && planId) {
-                        const { openCheckoutWorkflow } = await import("../../shared/workflow/checkout-workflow.ts");
+                        const { openCheckoutWorkflow } = await import("@runwield/workflow/checkout");
                         const workflow = await openCheckoutWorkflow({ cwd: executionCwd, planName, planId });
                         const progress = await workflow.readProgress({
                             attemptId: id,

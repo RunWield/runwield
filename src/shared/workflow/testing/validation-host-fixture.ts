@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { openCheckoutWorkflow } from "../checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../../testing/plan-state-fixture.ts";
 import { rememberNonGitExecutionConsent } from "../../non-git-execution-consent.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";

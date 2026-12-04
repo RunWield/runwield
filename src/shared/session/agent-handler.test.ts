@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
-import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { assertEquals, assertExists, assertRejects } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 

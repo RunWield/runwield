@@ -6,7 +6,7 @@ import { runActiveAgentTurn } from "../session/agent-switching.ts";
 import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
 import { buildEngineerRequest } from "./workflow-prompts.ts";
 import { claimPendingTaskCompletion } from "@runwield/workflow/completion-outbox";
-import { pairCheckpointMatchesWorkflow, readCurrentPairCheckpoint } from "@runwield/session-runtime/pair-checkpoints";
+import { pairCheckpointForWorkflow, readCurrentPairCheckpoint } from "@runwield/session-runtime/pair-checkpoints";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -60,9 +60,7 @@ export async function runEngineerWithPlan(
     const pauseReason = hostedSession.getActiveExecutionWorkflow?.()?.pairPauseReason;
     const currentPairCheckpoint = readCurrentPairCheckpoint(hostedSession);
     const pairCheckpoint =
-        currentPairCheckpoint && workflow && pairCheckpointMatchesWorkflow(currentPairCheckpoint, workflow)
-            ? currentPairCheckpoint
-            : null;
+        currentPairCheckpoint && workflow ? pairCheckpointForWorkflow(currentPairCheckpoint, workflow) : null;
     const activeOwnerSession = hostedSession.getActiveSteeringTargetSession?.() || null;
     const rootOwnerSession = hostedSession.getRootAgentSession() || null;
     const acceptedCompletion = !pauseReason
@@ -158,9 +156,7 @@ export async function runEngineerWithSegmentHandoff({ continuation, sessionManag
     const pauseReason = hostedSession.getActiveExecutionWorkflow?.()?.pairPauseReason;
     const currentPairCheckpoint = readCurrentPairCheckpoint(hostedSession);
     const pairCheckpoint =
-        currentPairCheckpoint && workflow && pairCheckpointMatchesWorkflow(currentPairCheckpoint, workflow)
-            ? currentPairCheckpoint
-            : null;
+        currentPairCheckpoint && workflow ? pairCheckpointForWorkflow(currentPairCheckpoint, workflow) : null;
     const activeOwnerSession = hostedSession.getActiveSteeringTargetSession?.() || null;
     const rootOwnerSession = hostedSession.getRootAgentSession() || null;
     const acceptedCompletion = !pauseReason

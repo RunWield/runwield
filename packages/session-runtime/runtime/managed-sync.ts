@@ -4,7 +4,7 @@ import { projectAggregateTranscript } from "../session-transcript-manifest.ts";
 import { dirname } from "node:path";
 import { normalizeTutorialContext } from "../tutorial-context-session.ts";
 import { normalizeWorkflowContext } from "../workflow-context-session.ts";
-import { reconcileLegacyCompletion } from "../../../src/shared/session/workflow-context-recovery.ts";
+import { reconcileLegacyCompletion } from "../workflow-context-recovery.ts";
 
 import { isSameManagedSyncState, restorePublishedSessionProjectRoot } from "./support.ts";
 import type { ManagedSyncOptions } from "./types.ts";

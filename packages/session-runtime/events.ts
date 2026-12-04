@@ -15,9 +15,10 @@ import type { RuntimeInteractionOutcome, RuntimeInteractionType } from "./intera
 import type {
     ValidationCheckResults,
     ValidationProgressRecord as RuntimeValidationProgress,
-    WorkflowProgressFact,
 } from "@runwield/workflow/state";
 export type { ValidationProgressRecord as RuntimeValidationProgress } from "@runwield/workflow/state";
+import type { WorkflowContext } from "./workflow-context-session.ts";
+export type { WorkflowContext };
 
 export { mergePlanAssociations } from "./plan-association.ts";
 export { TUTORIAL_CONTEXT_VERSION } from "./tutorial-context-session.ts";
@@ -41,27 +42,6 @@ export interface RuntimeMessageImage {
 /** Display category supplied with every tool event. */
 export type RuntimeToolKind =
     "read" | "edit" | "delete" | "move" | "search" | "execute" | "think" | "fetch" | "switch_mode" | "other";
-
-/** Workflow context projected in a Session. It reflects workflow state for display. */
-export type WorkflowContext = {
-    routingIntent?: string;
-    complexity?: string;
-    summary?: string;
-    planName?: string;
-    parentPlan?: string;
-    planId?: string;
-    status?: string;
-    classification?: string;
-    progressFacts?: WorkflowProgressFact[];
-    validationProgress?: RuntimeValidationProgress;
-    canRun?: boolean;
-    canResume?: boolean;
-    canRecover?: boolean;
-    liveQuestion?: boolean;
-    livePlanReview?: boolean;
-    liveCodeReview?: boolean;
-    liveReviewUrl?: string;
-};
 
 /** A keyboard shortcut and its label for display. */
 export interface RuntimeKeyboardHelpItem {

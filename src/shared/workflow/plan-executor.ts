@@ -7,7 +7,7 @@ import {
 } from "@runwield/workflow/completion-outbox";
 import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
-import { openCheckoutWorkflow } from "./checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseProjectId } from "@runwield/projects";
 import { executionRoles, type PostExecutionReport } from "@runwield/workflow/decisions";
 import { readFrozenPlanExecutionDocuments } from "../../plan-store/index.ts";

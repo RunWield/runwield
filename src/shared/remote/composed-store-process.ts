@@ -3,7 +3,7 @@ import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
-import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import type { CreateProjectPlan, ReviseProjectPlan } from "@runwield/plans/store";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { mkdir, stat, writeFile, readFile, mkdtemp, rename, symlink, unlink, link, readdir } from "node:fs/promises";

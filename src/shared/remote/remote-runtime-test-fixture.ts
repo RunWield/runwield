@@ -131,7 +131,7 @@ export interface RuntimeFixture extends RuntimeCommandFixture {
     modelRequests: RuntimeModelRequest[];
     mcpTraffic: CapturedMcpTraffic[];
     policy: RuntimeProxyPolicy;
-    start(): Promise<RuntimeProcess>;
+    start(cwd?: string): Promise<RuntimeProcess>;
     dropConnection(): Promise<void>;
 }
 export interface RuntimeProcess {
@@ -417,7 +417,7 @@ export async function withRemoteRuntimeFixture(
                     async dropConnection() {
                         await service.close();
                     },
-                    async start() {
+                    async start(cwd = remoteProject) {
                         if (service.status().closed) {
                             service = startService();
                             baseUrl = `http://127.0.0.1:${service.port}`;
@@ -440,7 +440,7 @@ export async function withRemoteRuntimeFixture(
                                 resources,
                                 laptopHome: local.homeDir,
                                 memoryCollection,
-                                cwd: remoteProject,
+                                cwd,
                                 review,
                                 planSource: options.planSource,
                             },

@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { openCheckoutWorkflow } from "./checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import type { ReviewerSubAgentMode } from "@runwield/agents";
 import type { HostValidationMetric } from "./testing/validation-host-fixture.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";

@@ -397,6 +397,7 @@ test("task_completed records a final Pair checkpoint before accepting completion
         executionAgent: "frontend-engineer",
         executionStarted: true,
         executionAttemptStartedAtMs: 1000,
+        executionCwd: TASK_PROJECT_ROOT,
         collaborationStyle: "pair",
         pairCheckpointCount: 1,
     });
@@ -459,6 +460,7 @@ test("a later revision revokes final Pair assent", async () => {
         executionAgent: "frontend-engineer",
         executionStarted: true,
         executionAttemptStartedAtMs: 1000,
+        executionCwd: TASK_PROJECT_ROOT,
         collaborationStyle: "pair",
         pairCheckpointCount: 0,
     });
@@ -510,6 +512,7 @@ test("final Pair assent cannot authorize a different execution attempt", async (
         executionAgent: "frontend-engineer",
         executionStarted: true,
         executionAttemptStartedAtMs: 1000,
+        executionCwd: TASK_PROJECT_ROOT,
         collaborationStyle: "pair",
         pairCheckpointCount: 0,
     };
@@ -557,6 +560,7 @@ for (const outcome of ["succeeded", "failed", "externally_blocked"] satisfies Br
                 executionAgent: "frontend-engineer",
                 executionStarted: true,
                 executionAttemptStartedAtMs: 1000,
+                executionCwd: TASK_PROJECT_ROOT,
                 collaborationStyle: "pair",
                 pairCheckpointCount: 2,
                 pairSwitchedToAutonomous: true,

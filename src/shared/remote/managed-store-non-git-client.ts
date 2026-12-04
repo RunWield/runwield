@@ -2,7 +2,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { ProjectStoreClient, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
-import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanWrittenTool } from "../../tools/plan-written.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";

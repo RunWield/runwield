@@ -10,7 +10,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import type { ReviewDecision } from "../../ui/workspace/routes/api/review-handlers.ts";
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 import { NO_OPEN_BROWSER_PORT } from "../browser-port.ts";
-import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { create, packageFixture, read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";

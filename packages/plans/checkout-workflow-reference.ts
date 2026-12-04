@@ -1,9 +1,9 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { validatedRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { plans } from "@runwield/plans";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { currentPackageProject } from "./project-workflow-scope.ts";
+import { validatedRetainedCheckoutSource } from "./retained-checkout.ts";
+import { plans } from "./index.ts";
 import { projects, type ProjectId, type ProjectStoreIdentity } from "@runwield/projects";
-import { bindProjectWorkflowPlans, PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
+import { bindProjectWorkflowPlans, PlanAccessMismatchError } from "./project-store-binding.ts";
 
 /** Identify a saved Plan or a legacy name at a host checkout. */
 export interface CheckoutWorkflowReference {

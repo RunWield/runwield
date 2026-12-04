@@ -10,27 +10,48 @@ export interface ExecutionWorkflowSnapshot {
 /** Durable execution ownership, including an explicit clear tombstone. */
 export const EXECUTION_WORKFLOW_CUSTOM_TYPE = "runwield.execution_workflow";
 
-export function readExecutionWorkflowSnapshot(
-    manager: SessionTranscriptReader | null,
-): ExecutionWorkflowSnapshot | undefined {
+function* executionWorkflowSnapshots(manager: SessionTranscriptReader | null) {
     const entries = manager?.getBranch?.() || manager?.getEntries?.() || [];
     for (let i = entries.length - 1; i >= 0; i--) {
         const entry = entries[i] as CustomEntry<ExecutionWorkflowSnapshot>;
         if (entry.type !== "custom" || entry.customType !== EXECUTION_WORKFLOW_CUSTOM_TYPE) continue;
-        // A malformed marker also forbids legacy inference.
         const data = entry.data;
-        if (data?.version !== 1 || !data.workflow) return { version: 1, workflow: null };
-        const workflow = data.workflow;
+        const workflow = data?.workflow;
+        const snapshot: ExecutionWorkflowSnapshot = { version: 1, workflow: null };
+        // A malformed marker also forbids legacy inference.
         if (
-            typeof workflow.planName !== "string" ||
-            (!workflow.planName && workflow.triageMeta?.classification !== "QUICK_FIX") ||
-            !["engineer", "frontend-engineer"].includes(workflow.executionAgent)
+            data?.version === 1 &&
+            workflow &&
+            typeof workflow.planName === "string" &&
+            (workflow.planName || workflow.triageMeta?.classification === "QUICK_FIX") &&
+            ["engineer", "frontend-engineer"].includes(workflow.executionAgent)
         ) {
-            return { version: 1, workflow: null };
+            snapshot.workflow = workflow;
         }
-        return { version: 1, workflow };
+        yield { snapshot, explicitClear: data?.version === 1 && workflow === null };
     }
-    return undefined;
+}
+
+export function readExecutionWorkflowSnapshot(
+    manager: SessionTranscriptReader | null,
+): ExecutionWorkflowSnapshot | undefined {
+    return executionWorkflowSnapshots(manager).next().value?.snapshot;
+}
+
+/** An explicit clear retires execution only if the saved branch previously named an owner. */
+export function observeExecutionWorkflow(manager: SessionTranscriptReader | null) {
+    const snapshots = executionWorkflowSnapshots(manager);
+    const latest = snapshots.next().value;
+    let clearsExecution = false;
+    if (latest?.explicitClear) {
+        for (const prior of snapshots) {
+            if (prior.snapshot.workflow) {
+                clearsExecution = true;
+                break;
+            }
+        }
+    }
+    return { snapshot: latest?.snapshot, clearsExecution };
 }
 
 /** Append to a transcript while its caller owns the Session writer lock. */

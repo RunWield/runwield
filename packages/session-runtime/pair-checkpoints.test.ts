@@ -18,10 +18,11 @@ import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 
 const workflow: ActiveExecutionWorkflow = {
     planName: "visual-plan",
-    triageMeta: { classification: "PLANNED_CHANGE" },
+    triageMeta: { planId: "visual-plan-stable-id", classification: "PLANNED_CHANGE" },
     executionAgent: "frontend-engineer",
     executionStarted: true,
     executionAttemptStartedAtMs: 1234,
+    executionCwd: tmpdir(),
     collaborationStyle: "pair",
     pairCheckpointCount: 0,
 };

@@ -1,8 +1,11 @@
-import { openHostProjectWorkflows, type HostWorkflow } from "@runwield/workflow/project-host";
-import { openWorkflow } from "@runwield/workflow/legacy-checkout";
-import { resolveCheckoutWorkflowReference, type CheckoutWorkflowReference } from "../../plan-store/index.ts";
+import { openHostProjectWorkflows, type HostWorkflow } from "./project-host.ts";
+import { openWorkflow } from "./legacy-checkout.ts";
+import {
+    resolveCheckoutWorkflowReference,
+    type CheckoutWorkflowReference,
+} from "@runwield/plans/checkout-workflow-reference";
 
-/** Resolve legacy checkout and Plan references at the application boundary. */
+/** Open a Workflow in the admitted Project or its legacy checkout. */
 export async function openCheckoutWorkflow(reference: CheckoutWorkflowReference): Promise<HostWorkflow> {
     const { cwd, planName } = reference;
     const { identity, projectId, planId } = await resolveCheckoutWorkflowReference(reference);

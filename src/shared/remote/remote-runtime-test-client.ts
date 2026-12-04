@@ -94,6 +94,7 @@ export interface RuntimeClientCommand {
         | "reload"
         | "blocker"
         | "turn"
+        | "continue-turn"
         | "turn-start"
         | "cancel"
         | "load"
@@ -103,6 +104,7 @@ export interface RuntimeClientCommand {
         | "image-read"
         | "resume-command"
         | "load-start"
+        | "sync-start"
         | "close-session"
         | "snapshots"
         | "image-preflight-turn";
@@ -222,6 +224,7 @@ const report = (kind: string, ok?: boolean, error?: string) => {
             workflowContext: snapshot?.workflowContext,
             tutorialContext: snapshot?.tutorialContext,
             activeWorkflow: runtime.getRuntimeActiveExecutionWorkflow(sessionId),
+            activeAgent: runtime.getEffectiveAgentName(sessionId),
             piSessionId: snapshot?.sessionManagerId,
             planAssociations: snapshot?.planAssociations,
             canReopen: snapshot?.workflowContext?.canReopenPlanReview,
@@ -813,6 +816,14 @@ async function runCommands() {
                     ),
                 );
                 report("load-started", true);
+            } else if (command.kind === "sync-start") {
+                pending.push(
+                    runtime.synchronizeManagedSession(sessionId).then(
+                        (result) => report("sync", result.ok),
+                        (error: Error) => report("sync", false, String(error)),
+                    ),
+                );
+                report("sync-started", true);
             } else if (command.kind === "close-session") {
                 pending.push(
                     runtime.closeSession(command.sessionId || "").then(
@@ -850,6 +861,7 @@ async function runCommands() {
                         selectedId,
                         notices,
                         workflowContext: snapshot?.workflowContext,
+                        activeWorkflow: runtime.getRuntimeActiveExecutionWorkflow(sessionId),
                         savedId: snapshot?.managed?.runwieldSessionId,
                     }),
                 );
@@ -900,7 +912,8 @@ async function runCommands() {
                 const result = await runtime
                     .promptUserTurn(sessionId, {
                         initialRequest: command.text || "Read and write the remote project.",
-                        agentName: command.agentName || "remote-runtime",
+                        agentName:
+                            command.agentName || (command.kind === "continue-turn" ? undefined : "remote-runtime"),
                         initialImages: command.image
                             ? [
                                   {

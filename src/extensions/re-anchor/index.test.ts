@@ -18,7 +18,7 @@ import { reservePlanExecution, savePlanProse } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { rememberNonGitExecutionConsent } from "../../shared/non-git-execution-consent.ts";
-import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 
 interface ContextResult {
     messages?: AgentMessage[];

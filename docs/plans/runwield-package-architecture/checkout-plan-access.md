@@ -52,6 +52,8 @@ needed. [Retained approval receipts](../../../src/plan-store/approval-readiness.
 
 ### Execution and recovery
 
+[Checkout Workflow recovery](session-workflow-recovery.md) resolves the saved reference through Plans before Workflow opens the attempt.
+
 | Operation                                               | Contract                                                                                                                                                                    |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `readExecutionAttemptId(cwd, planId)`                   | Passively reads the current reservation ID, if any, without taking a workflow admission. Used for current lookup, never as a substitute for the identity of a saved report. |

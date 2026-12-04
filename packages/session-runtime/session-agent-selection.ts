@@ -1,5 +1,6 @@
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
+import { PersonalResourcePathError } from "@runwield/resources/personal";
 import type { SessionTranscriptReader, TranscriptRecord } from "./transcript-records.ts";
 
 const ACTIVE_AGENT_CUSTOM_TYPE = "runwield.active_agent";
@@ -126,10 +127,13 @@ export function readPersistedModelState(sessionManager: SessionManager | undefin
     return null;
 }
 
-/** Resolve the latest resumable activation against project Agent definitions. */
-export async function resolveResumeAgentName(sessionManager: SessionManager | undefined): Promise<string> {
+/** Resolve the latest resumable activation, or the latest selectable Agent after a workflow releases the root. */
+export async function resolveResumeAgentName(
+    sessionManager: SessionManager | undefined,
+    ordinaryProjectRoot?: string,
+): Promise<string> {
     const entries = getSessionEntries(sessionManager);
-    const projectRoot = sessionManager?.getCwd?.();
+    const projectRoot = ordinaryProjectRoot || sessionManager?.getCwd?.();
 
     for (let i = entries.length - 1; i >= 0; i--) {
         const agentName = readAgentNameFromEntry(entries[i]);
@@ -139,12 +143,17 @@ export async function resolveResumeAgentName(sessionManager: SessionManager | un
         // intentionally lives outside top-level Agent discovery. The Runtime
         // reconstructs its Epic-scoped definition and tools when this marker is
         // resumed, so do not skip back to the preceding Architect marker here.
-        if (agentName.trim().toLowerCase() === primaryAgentIds.SLICER) return primaryAgentIds.SLICER;
+        if (agentName.trim().toLowerCase() === primaryAgentIds.SLICER) {
+            if (ordinaryProjectRoot) continue;
+            return primaryAgentIds.SLICER;
+        }
 
         try {
             const agentDefinition = await agentRegistry.get(agentName, projectRoot || undefined);
+            if (ordinaryProjectRoot && agentDefinition.workflowOnly) continue;
             return agentDefinition.name;
-        } catch (_e) {
+        } catch (error) {
+            if (error instanceof PersonalResourcePathError) throw error;
             // Keep scanning so a corrupt/stale marker does not hide the last
             // valid active agent recorded in this session.
         }

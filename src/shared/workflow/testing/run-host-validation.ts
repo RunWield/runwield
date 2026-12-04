@@ -1,4 +1,4 @@
-import { openCheckoutWorkflow } from "../checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import type { ValidationHostResume } from "@runwield/workflow/host-contract";
 
 interface RunHostValidationOptions {
