@@ -70,3 +70,8 @@ export {
 } from "./plan-session-lookup.ts";
 export { readCommittedSessionExport } from "./session-export.ts";
 export type { SessionExport, SessionExportDocument, SessionExportTimelineEvent } from "./session-export.ts";
+export {
+    extractAssistantOutput,
+    readLatestTaskCompletedMessage,
+    type AgentOutputMessage,
+} from "./session-agent-output.ts";

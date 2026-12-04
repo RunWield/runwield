@@ -37,7 +37,6 @@ import type { TranscriptRecord } from "./session-transcript-projection.ts";
 
 import { setCurrentValidationProgress } from "../../src/shared/workflow/validation-progress.ts";
 import { isAbsolute } from "node:path";
-import { MAX_DELEGATED_READERS } from "../../src/constants.ts";
 import { normalizePlanAssociation, PLAN_ASSOCIATION_CUSTOM_TYPE } from "./plan-association.ts";
 import {
     applyTutorialContextUpdate,
@@ -56,9 +55,11 @@ import { RuntimeEventTypes } from "./events.ts";
 import { emitHostedSessionRuntimeEvent } from "./event-publication.ts";
 import { clearPairCheckpoint } from "../../src/shared/session/pair-checkpoint-session.ts";
 import { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
-import { BackgroundTasks } from "../../src/shared/session/background-tasks.ts";
+import { BackgroundTasks } from "./background-tasks.ts";
 import { clearBackgroundSteeringForCompletion } from "./runtime/background-steering.ts";
 import { PlanReviewConversationOwner } from "../../src/shared/session/plan-review-conversation.ts";
+
+const MAX_DELEGATED_READERS = 3;
 
 export type { ThinkingLevel };
 

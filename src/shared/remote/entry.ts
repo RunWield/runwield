@@ -173,7 +173,7 @@ export async function runRemoteView(): Promise<void> {
                 clearModels?.();
                 stopTUI?.();
             } finally {
-                const { disposeRemoteBackgroundTaskLogs } = await import("./background-task-logs.ts");
+                const { disposeRemoteBackgroundTaskLogs } = await import("@runwield/session-runtime/background-tasks");
                 disposeRemoteBackgroundTaskLogs();
             }
         }

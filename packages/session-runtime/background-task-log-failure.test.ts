@@ -1,9 +1,9 @@
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { deepStrictEqual as assertEquals, match } from "node:assert/strict";
 import { join } from "node:path";
-import { getHomeDir } from "../../constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { HostedSession } from "@runwield/session-runtime/host";
 
 test("an unwritable log location fails before spawning and frees the slot", async () => {
@@ -18,7 +18,7 @@ test("an unwritable log location fails before spawning and frees the slot", asyn
             session.backgroundTasks.startShell({ command: "echo should-not-run", cwd }).task_id,
         );
         assertEquals(status.state, "failed");
-        assertStringIncludes(status.error ?? "", "Task failed");
+        match(status.error ?? "", /Task failed/);
         assertEquals(session.backgroundTasks.activeCount, 0);
     } finally {
         await session.backgroundTasks.cancelAllAndSuppress();

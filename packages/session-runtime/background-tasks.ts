@@ -1,14 +1,13 @@
-import type { BackgroundTaskState } from "@runwield/session-runtime/events";
-import { type FileHandle, open } from "node:fs/promises";
-import { mkdir as fsMkdir } from "node:fs/promises";
+import { mkdir as fsMkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { getHomeDir } from "../../constants.ts";
-import { remoteBackgroundTaskLogDirectory } from "../remote/background-task-logs.ts";
+import { getHomeDir } from "@runwield/resources/home";
+import { remoteBackgroundTaskLogDirectory } from "./background-task-logs.ts";
 import { spawnForegroundShell } from "@runwield/resources/process";
-import { extractAssistantOutput } from "../workflow/workflow-results.ts";
-import type { DelegatedAgentSessionOptions } from "../../tools/delegate-agent.ts";
-import type { HostedSession } from "@runwield/session-runtime/host";
+import { extractAssistantOutput } from "./session-agent-output.ts";
+import type { DelegatedAgentSessionOptions } from "./delegated-agent.ts";
+import type { HostedSession } from "./hosted-session.ts";
 
+export type BackgroundTaskState = "running" | "completed" | "failed" | "cancelled" | "timed_out";
 export type BackgroundTaskKind = "shell" | "delegate";
 export interface BackgroundTaskStatus {
     task_id: string;
@@ -22,6 +21,17 @@ export interface BackgroundTaskStatus {
     error?: string;
     output?: string;
 }
+
+export interface BackgroundShellOptions {
+    command: string;
+    cwd: string;
+    timeoutMs?: number;
+}
+
+export type BackgroundDelegateOptions = Omit<
+    DelegatedAgentSessionOptions,
+    "hostedSession" | "signal" | "background" | "taskId"
+>;
 
 interface TaskRecord {
     status: BackgroundTaskStatus;
@@ -261,7 +271,7 @@ export class BackgroundTasks {
         }
     }
 
-    startShell(options: { command: string; cwd: string; timeoutMs?: number }): BackgroundTaskStatus {
+    startShell(options: BackgroundShellOptions): BackgroundTaskStatus {
         if (!options.command?.trim()) throw new Error("A nonempty shell command is required.");
         if (
             options.timeoutMs !== undefined &&
@@ -274,10 +284,7 @@ export class BackgroundTasks {
         return this.snapshot(record);
     }
 
-    private async runShell(
-        record: TaskRecord,
-        options: { command: string; cwd: string; timeoutMs?: number },
-    ): Promise<void> {
+    private async runShell(record: TaskRecord, options: BackgroundShellOptions): Promise<void> {
         let out: FileHandle | undefined;
         let err: FileHandle | undefined;
         let shell: ReturnType<typeof spawnForegroundShell> | undefined;
@@ -342,7 +349,7 @@ export class BackgroundTasks {
     }
 
     /** Execute the read-only child without registering it as a foreground sub-agent. */
-    startDelegate(options: Omit<DelegatedAgentSessionOptions, "signal" | "background">): BackgroundTaskStatus {
+    startDelegate(options: BackgroundDelegateOptions): BackgroundTaskStatus {
         const record = this.reserve("delegate");
         let release: () => void;
         try {
@@ -364,13 +371,13 @@ export class BackgroundTasks {
                     finalState = "cancelled";
                     return;
                 }
-                const { runIsolatedAgentSession } = await import("./session.ts");
+                const { runIsolatedAgentSession } = await import("./runtime/isolated-agent.ts");
                 const messages = await runIsolatedAgentSession({
                     ...options,
+                    hostedSession: this.session,
                     background: true,
                     signal: record.controller.signal,
                     taskId: record.status.task_id,
-                    parentToolCallId: options.parentToolCallId,
                 });
                 if (record.controller.signal.aborted) {
                     finalState = "cancelled";

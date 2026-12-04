@@ -7,40 +7,11 @@
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, JsonValue, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { JsonValue } from "@earendil-works/pi-ai";
+import type { AgentOutputMessage } from "@runwield/session-runtime/transcript";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { ReviewAdvisory, ReviewFinding } from "@runwield/tools";
-
-/** Older transcripts may omit tool-result metadata or use legacy assistant content. */
-type LegacyTranscriptToolResult = Pick<ToolResultMessage, "role" | "toolName" | "details"> &
-    Partial<Pick<ToolResultMessage, "content">>;
-
-interface LegacyTranscriptAssistant extends Pick<AssistantMessage, "role"> {
-    content: JsonValue;
-}
-
-type WorkflowTranscriptMessage = AgentMessage | LegacyTranscriptToolResult | LegacyTranscriptAssistant;
-
-/** Legacy message content is inspected without changing the existing field checks. */
-interface RawTextBlock {
-    type?: string;
-    text?: unknown;
-    content?: unknown;
-    contentText?: unknown;
-}
-
-interface RawTaskCompletedDetails {
-    message?: unknown;
-}
-
-interface RawMessageDetails {
-    details?: unknown;
-}
-
-interface RawMessageContent {
-    content?: unknown;
-}
 
 interface RawImageBlock {
     type?: unknown;
@@ -90,83 +61,6 @@ export interface PlanOutcomeResult {
 export interface WorkflowTaskCompletedReport {
     completed: boolean;
     message: string;
-}
-
-function extractText(value: unknown): string {
-    if (typeof value === "string") return value.trim();
-    if (!value || typeof value !== "object") return "";
-
-    if (Array.isArray(value)) {
-        return value.map(extractText).filter(Boolean).join("\n").trim();
-    }
-
-    const block = value as RawTextBlock;
-    if (typeof block.text === "string") return block.text.trim();
-    if (typeof block.contentText === "string") return block.contentText.trim();
-    if (block.type === "tool_result") return extractText(block.content);
-    return "";
-}
-
-function extractTaskCompletedMessage(details: unknown): string | null {
-    if (!details || typeof details !== "object") return null;
-    const message = (details as RawTaskCompletedDetails).message;
-    return typeof message === "string" && message.trim() ? message.trim() : null;
-}
-
-/**
- * Read the latest task_completed report message from a message stream.
- */
-export function readLatestTaskCompletedMessage(messages: AgentMessage[], fromIndex?: number): string | null {
-    const start = fromIndex != null && fromIndex <= messages.length ? fromIndex : 0;
-    for (let i = messages.length - 1; i >= start; i--) {
-        const msg = messages[i];
-        if (
-            msg &&
-            "role" in msg &&
-            msg.role === "toolResult" &&
-            "toolName" in msg &&
-            msg.toolName === "task_completed"
-        ) {
-            return extractTaskCompletedMessage((msg as RawMessageDetails).details);
-        }
-    }
-    return null;
-}
-
-/**
- * Extract the last text output from the agent's assistant messages.
- * Scans messages in reverse, checking all content blocks to handle cases where
- * tool_use blocks appear alongside text.
- * Falls back to the latest task_completed message because execution agents often
- * report their summary through the terminal tool call instead of a final text
- * response.
- */
-export function extractAssistantOutput(messages: WorkflowTranscriptMessage[]): string | null {
-    let taskCompletedMessage: string | null = null;
-
-    for (let i = messages.length - 1; i >= 0; i--) {
-        const msg = messages[i];
-
-        if (
-            !taskCompletedMessage &&
-            msg &&
-            "role" in msg &&
-            msg.role === "toolResult" &&
-            "toolName" in msg &&
-            msg.toolName === "task_completed"
-        ) {
-            taskCompletedMessage = extractTaskCompletedMessage((msg as RawMessageDetails).details);
-        }
-
-        if (!("role" in msg) || msg.role !== "assistant") continue;
-
-        const text = extractText((msg as RawMessageContent).content);
-        if (text) {
-            return text;
-        }
-    }
-
-    return taskCompletedMessage;
 }
 
 /**
@@ -220,10 +114,7 @@ export function readLatestReviewOutcome(messages: AgentMessage[], fromIndex?: nu
  * When `fromIndex` is provided, only messages at or after that index are searched,
  * preventing stale outcomes from earlier turns from being picked up.
  */
-export function readLatestPlanOutcome(
-    messages: WorkflowTranscriptMessage[],
-    fromIndex?: number,
-): PlanOutcomeResult | null {
+export function readLatestPlanOutcome(messages: AgentOutputMessage[], fromIndex?: number): PlanOutcomeResult | null {
     const start = fromIndex != null ? fromIndex : 0;
     for (let i = messages.length - 1; i >= start; i--) {
         const msg = messages[i];
@@ -231,7 +122,7 @@ export function readLatestPlanOutcome(
             const details = readWorkflowResultDetails(msg.details);
             const outcome = details?.outcome;
             if (outcome) {
-                const images = readToolResultImages((msg as RawMessageContent).content);
+                const images = readToolResultImages(msg.content);
                 return {
                     outcome: outcome as PlanOutcome,
                     planName: details.planName as string | undefined,

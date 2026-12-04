@@ -8,8 +8,8 @@ import {
     drainSessionCompactionMetrics,
     getConfiguredAgentModel,
     getRootSessionRebuildOptions,
-    runIsolatedAgentSession,
 } from "../../../src/shared/session/session.ts";
+import { runIsolatedAgentSession } from "./isolated-agent.ts";
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { assertModelExecutionBackendSupported, getModelRegistry, parseProviderModel } from "@runwield/pi-ai";

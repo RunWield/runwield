@@ -5,8 +5,7 @@ import {
     abortActiveSession as abortActiveSessionFn,
     steerRootSessionWithTarget,
 } from "../../../src/shared/session/session.ts";
-import { formatBackgroundTaskCompletion } from "../../../src/shared/session/background-tasks.ts";
-import type { BackgroundTaskStatus } from "../../../src/shared/session/background-tasks.ts";
+import { formatBackgroundTaskCompletion } from "../background-tasks.ts";
 import { resolveNamedInvocation } from "../../../src/shared/session/named-invocation.ts";
 import { withNamedInvocationDisplayMessage } from "../named-invocation-record.ts";
 import { RuntimeEventTypes } from "../events.ts";
@@ -185,7 +184,7 @@ export class RuntimeTurns {
         if (!session) return;
         const tasks = session.backgroundTasks;
         while (!session.disposed && tasks.pendingCompletions().length > 0) {
-            const result: BackgroundTaskStatus = tasks.pendingCompletions()[0];
+            const result = tasks.pendingCompletions()[0];
             const id = result.task_id;
             if (this.managedOperations.hasOperation(sessionId) || session.isTurnActive()) {
                 const root = getRuntimeRootAgentSession(session);

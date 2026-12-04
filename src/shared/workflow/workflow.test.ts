@@ -26,7 +26,8 @@ import { assertEquals, assertRejects, assertStringIncludes, assertExists } from 
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
-import { extractAssistantOutput, readLatestPlanOutcome, runPlanningAgent } from "./workflow.ts";
+import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
+import { readLatestPlanOutcome, runPlanningAgent } from "./workflow.ts";
 import { HostedSession, type SessionRuntimeEventSink } from "@runwield/session-runtime/host";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { loadCanonicalExecutionPlanSource } from "../../plan-store/index.ts";

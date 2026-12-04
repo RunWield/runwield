@@ -7,7 +7,7 @@ import { createPlanWrittenTool } from "../../tools/plan-written.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { equal, ok, rejects } from "node:assert/strict";
 import { writeFile, readFile } from "node:fs/promises";
-import { remoteBackgroundTaskLogDirectory } from "./background-task-logs.ts";
+import { remoteBackgroundTaskLogDirectory } from "@runwield/session-runtime/background-tasks";
 import { join } from "node:path";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";

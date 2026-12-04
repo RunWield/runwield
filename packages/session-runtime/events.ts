@@ -1,3 +1,5 @@
+import type { BackgroundTaskState } from "./background-tasks.ts";
+
 /**
  * @module @runwield/session-runtime/events
  * Adapter-neutral SessionRuntime event vocabulary.
@@ -60,9 +62,6 @@ export type WorkflowContext = {
     liveCodeReview?: boolean;
     liveReviewUrl?: string;
 };
-
-/** Current state of a background task. */
-export type BackgroundTaskState = "running" | "completed" | "failed" | "cancelled" | "timed_out";
 
 /** A keyboard shortcut and its label for display. */
 export interface RuntimeKeyboardHelpItem {
