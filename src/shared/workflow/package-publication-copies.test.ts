@@ -300,7 +300,7 @@ for (const scenario of ["changed", "unchanged", "externally-edited"] as const) {
 test("retained Markdown preserves BOM and CRLF bytes in copies and Recorder source", async () => {
     const { publicationFixture } = await import("./testing/package-publication-fixture.ts");
     const { captureForegroundProcess } = await import("@runwield/resources/process");
-    const { loadPublishedWorkRecordSource } = await import("../../plan-store/index.ts");
+    const { preparePublishedWorkRecordSource } = await import("../../plan-store/index.ts");
     const { decodePackageMarkdown } = await import("@runwield/plans/format");
     const { assertDeliveryCopies } = await import("@runwield/plans/publication-copies");
     throws(() => decodePackageMarkdown(new Uint8Array([0xff])));
@@ -322,7 +322,7 @@ test("retained Markdown preserves BOM and CRLF bytes in copies and Recorder sour
             deepEqual(blob.stdout, new TextEncoder().encode(text));
         }
         await f.scope(async () =>
-            equal((await loadPublishedWorkRecordSource(f.root, "one"))?.body, documents["context.md"]),
+            equal((await preparePublishedWorkRecordSource(f.root, "one"))?.body, documents["context.md"]),
         );
     } finally {
         await f.cleanup();

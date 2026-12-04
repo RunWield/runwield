@@ -1,7 +1,7 @@
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import {
     readPlanExecutionAttemptId,
     readPlanPublicationReference,
-    readPublishedDeliverySources,
     requiresPlanWorkflow,
     resolveWorkflowPlanLocation,
     withLocalPlanWorkflow,

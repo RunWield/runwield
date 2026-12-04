@@ -1,5 +1,6 @@
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import type { PlanFrontMatter } from "@runwield/plans";
-import { readPublishedDeliverySources } from "../../src/plan-store/index.ts";
+
 import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
 import { hasApplicablePublicationReceipt } from "./publication-receipt.ts";
 import type { VerifiedHostValidationResult } from "./host-contract.ts";

@@ -1127,7 +1127,13 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
     } else if (request.command.kind === "read-recording-context") {
         if (!("recording" in result)) throw new Error("Invalid recording context reply.");
     } else if (request.command.kind === "read-delivery-sources") {
-        if (!("sources" in result) || result.sources.delivered.planId !== request.command.planId)
+        if (
+            !("sources" in result) ||
+            result.sources.delivered.planId !== request.command.planId ||
+            result.sources.delivered.recordingAttemptId !== request.command.reference.attemptId ||
+            (result.sources.workRecordOwner &&
+                result.sources.workRecordOwner.recordingAttemptId !== request.command.reference.attemptId)
+        )
             throw new Error("Invalid recording source reply.");
     } else if (request.command.kind === "read-documents") {
         if (
@@ -1142,6 +1148,7 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
         if (
             !("manifest" in result) ||
             result.manifest.planId !== request.command.planId ||
+            result.manifest.attemptId !== request.command.reference.attemptId ||
             result.manifest.inputId !== request.command.reference.inputId ||
             !Array.isArray(result.manifest.copies)
         )

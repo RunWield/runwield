@@ -1,3 +1,4 @@
+import { readManagedRecordingContext } from "@runwield/plans/managed-publication";
 import { SharedSpaceGoneError } from "@runwield/plans/plan-server";
 import { isMaintainerLinkTarget, parseMaintainerPullLink } from "@runwield/plans/collaboration-pull";
 import type {
@@ -193,23 +194,6 @@ export async function sealManagedPublication(
     });
 }
 
-export async function settleManagedPublication(
-    root: string,
-    reference: import("@runwield/plans/publication-copies").PackagePublicationReference,
-) {
-    return await withManagedProjectConnection(async () => {
-        const plan = await readManagedPlan(root, reference.planId);
-        if (!plan) throw new Error("Publication Plan is unavailable.");
-        await mutateManagedPlan(root, {
-            kind: "settle-publication",
-            operationId: randomUUID(),
-            planId: reference.planId,
-            expectedRevision: plan.revision,
-            reference,
-        });
-    });
-}
-
 export async function settleManagedInPlace(planName: string): Promise<void> {
     return await withManagedProjectConnection(async () => {
         const plan = await loadManagedWorkflowPlan(planName);
@@ -290,52 +274,6 @@ export async function assertManagedPublicationOwner(
     });
 }
 
-export async function readManagedRecordingContext(
-    planName: string,
-    automatic: boolean,
-    pendingPublication = false,
-): Promise<import("@runwield/plans/work-records").PlanRecordingContext | undefined> {
-    return await withManagedProjectConnection(async () => {
-        const cwd = managedExecutionRoot();
-        const plan = await readManagedPlan(cwd, planName);
-        if (!plan?.attrs.planId) throw new Error("Recording Plan is unavailable.");
-        const result = (
-            await (
-                await client(cwd, true)
-            ).execute({ kind: "read-recording-context", planId: plan.attrs.planId, automatic, pendingPublication })
-        ).result;
-        if (!("recording" in result)) throw new Error("Recording context is unavailable.");
-        return result.recording ?? undefined;
-    });
-}
-function mountedRecordingSource(
-    cwd: string,
-    source: import("@runwield/plans/work-records").WorkRecordSource,
-): import("@runwield/plans/work-records").WorkRecordSource {
-    return {
-        ...source,
-        path: managedLocator(cwd, source.path),
-        children: source.children?.map((child) => mountedRecordingSource(cwd, child)),
-    };
-}
-export async function readManagedDeliverySources(
-    cwd: string,
-    reference: import("@runwield/plans/publication-copies").PackagePublicationReference,
-    confirmed: boolean,
-): Promise<import("@runwield/plans/work-records").PublishedDeliverySources> {
-    const result = (
-        await (
-            await client(cwd, true)
-        ).execute({ kind: "read-delivery-sources", planId: reference.planId, reference, confirmed })
-    ).result;
-    if (!("sources" in result)) throw new Error("Recording sources are unavailable.");
-    return {
-        delivered: mountedRecordingSource(cwd, result.sources.delivered),
-        workRecordOwner: result.sources.workRecordOwner
-            ? mountedRecordingSource(cwd, result.sources.workRecordOwner)
-            : undefined,
-    };
-}
 export async function generateManagedPreparedRecord(
     cwd: string,
     source: import("@runwield/plans/work-records").WorkRecordSource,

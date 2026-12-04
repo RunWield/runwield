@@ -1,10 +1,11 @@
+import { readPublishedDeliverySources, readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
-import { readPublishedRecordMarkdown, readPublishedDeliverySources } from "../../plan-store/index.ts";
+
 import { advancePublicationAttempt, createPublicationAttempt } from "@runwield/workflow/publication";
 import {
     writeDeliveryEvidenceArtifacts,
@@ -265,6 +266,10 @@ test("record attachment uses exact confirmed publication, never pending or later
                 assertEquals(await readPublishedRecordMarkdown(root, { ...attempt, phase }, path), approved);
                 assertEquals(
                     await readPublishedRecordMarkdown(root, { ...attempt, phase, publishedCommit: "missing" }, path),
+                    null,
+                );
+                assertEquals(
+                    await readPublishedRecordMarkdown(`${root}/absent-checkout`, { ...attempt, phase }, path),
                     null,
                 );
             }

@@ -366,7 +366,7 @@ export async function runRemotePublicationProof(): Promise<void> {
               });
         if (input.recordingSource && input.execution) {
             const { readPublishedDeliverySources, readPublishedRecordMarkdown } =
-                await import("../../plan-store/index.ts");
+                await import("@runwield/plans/published-sources");
             const sources = await readPublishedDeliverySources(input.cwd, {
                 ...proof,
                 artifactCommit: input.candidateOnly ? proof.validatedCommit : proof.publishedCommit,

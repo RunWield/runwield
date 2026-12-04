@@ -1,3 +1,4 @@
+import { publishedWorkRecordFailed } from "@runwield/plans/published-sources";
 import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 import type { PublicationCopyEvidence } from "@runwield/plans/publication-copies";
@@ -20,7 +21,6 @@ import {
     proveManagedPublication,
     proveRetainedManagedPublication,
     publicationRootForAttempt,
-    publishedWorkRecordFailed,
     readPublicationForResume,
     reconcileStoredPublication,
     startPublicationAttempt,

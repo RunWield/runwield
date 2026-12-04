@@ -18,6 +18,9 @@ const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
 const projectStoreCollections = "packages/plans/project-store-collections.ts";
 const projectPlanCatalog = "packages/plans/project-plan-catalog.ts";
+const publishedSources = "packages/plans/published-sources.ts";
+const publishedRecordingSource = "packages/plans/published-recording-source.ts";
+const recordingAdapter = "src/plan-store/recording.ts";
 const workflowObservations = "packages/plans/workflow-observations.ts";
 const activePlanCatalog = "packages/plans/active-plan-catalog.ts";
 const checkoutPlanRead = "packages/plans/checkout-plan-read.ts";
@@ -324,7 +327,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
         [managedPlanHistory]: ["managedPlanClient", "mutateManagedPlan", "readPagedStoreText"],
         [managedWorkRecords]: ["executeManagedMutation", "managedLocator", "managedPlanClient"],
-        [managedPublication]: ["managedPlanClient"],
+        [managedPublication]: ["managedLocator", "managedPlanClient", "mutateManagedPlan", "readManagedPlan"],
         [managedPlanAdapter]: [
             "readManagedRetainedExecution",
             "writeManagedRetainedController",
@@ -356,7 +359,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/managed-execution-recreate.ts": ["readManagedExecution"],
         "src/plan-store/publication.ts": ["readManagedExecution"],
         [planWorkflows]: ["readManagedExecution"],
-        "src/plan-store/published-source.ts": ["readManagedPlan"],
+        [publishedRecordingSource]: ["readManagedPlan"],
         "src/plan-store/resolution.ts": ["readManagedRetainedExecution", "readManagedPlan"],
         "src/plan-store/resources.ts": ["readManagedPlan"],
         "src/plan-store/review-snapshots.ts": ["captureManagedReviewInput", "readManagedPlan"],
@@ -402,9 +405,30 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [projectPlanAuthoring]: ["bindProjectPlanStoreCollections"],
         "src/plan-store/work-record-readers.ts": ["retainedCheckoutWorkRecords"],
     },
+    [publishedRecordingSource]: {
+        "src/plan-store/project-service.ts": ["retainPublishedWorkRecordSource"],
+        "src/plan-store/publication.ts": ["retainPublishedWorkRecordSource"],
+        "src/plan-store/recording-source-repair.ts": [
+            "inspectPublishedWorkRecordSource",
+            "readRestoredCheckoutWorkRecordSource",
+        ],
+        "src/shared/workflow/validation-publication.ts": ["retainPublishedWorkRecordSource"],
+        "src/ui/workspace/delivery-record-retry.integration.test.ts": [
+            "inspectPublishedWorkRecordSource",
+            "retainPublishedWorkRecordSource",
+        ],
+    },
     [managedPublication]: {
         [publicationInput]: ["readManagedPublication"],
-        "src/plan-store/published-source.ts": ["readManagedPublication"],
+        [publishedSources]: ["readManagedDeliveredPublication", "readManagedDeliverySources"],
+        [publishedRecordingSource]: [
+            "readManagedDeliverySources",
+            "readManagedRecordingContext",
+            "settleManagedPublication",
+        ],
+        [managedPlanAdapter]: ["readManagedRecordingContext"],
+        [recordingAdapter]: ["readManagedRecordingContext", "settleManagedPublication"],
+        "src/plan-store/publication.ts": ["settleManagedPublication"],
     },
     [managedPlanHistory]: {
         "packages/plans/local-history.ts": [
@@ -466,6 +490,7 @@ const privateMembers = new Set([
     "packages/plans/checkout-rollback.ts",
     activePlanCatalog,
     workflowObservations,
+    publishedSources,
     checkoutPlanRead,
     targetPlanRead,
     "packages/plans/checkout-locks.ts",
@@ -1368,6 +1393,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             target !== projectStoreSurface &&
             target !== publicationCopiesSurface &&
             target !== workflowObservations &&
+            target !== publishedSources &&
             target !== pureSurface &&
             target !== transitionRecovery &&
             !(target === managedStoreHost && isManagedHostImport(file, node)) &&

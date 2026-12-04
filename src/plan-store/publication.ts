@@ -1,3 +1,6 @@
+import { settleManagedPublication } from "@runwield/plans/managed-publication";
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import { retainPublishedWorkRecordSource } from "@runwield/plans/published-recording-source";
 import type { PublicationOwnerClaim } from "@runwield/plans/publication-copies";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
@@ -7,7 +10,6 @@ import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/ma
 import {
     freezeManagedPublicationPolicy,
     sealManagedPublication,
-    settleManagedPublication,
     assertManagedPublicationOwner,
     settleManagedInPlace,
     loadManagedWorkflowPlan,
@@ -17,7 +19,7 @@ import type { WorkRecordMnemotecaPort } from "../shared/work-records/mnemoteca-p
 import { getDeliveryCopyPolicy, shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../shared/settings.ts";
 import { preparedPackageRecordCopy, settlePreparedPackageRecord } from "../shared/work-records/package-recording.ts";
 /** Package input and settlement at the existing publication state-machine boundary. */
-import { retainPublishedWorkRecordSource, readPublishedDeliverySources } from "./published-source.ts";
+
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import {
     capturePlanPackageInput,

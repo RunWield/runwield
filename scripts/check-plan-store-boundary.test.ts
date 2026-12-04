@@ -151,7 +151,7 @@ test("managed Plan authoring and retry helpers are available only to named adapt
 test("project Work Record and publication operations are restricted to their named adapters", async () => {
     const store = "src/plan-store/project-plans.ts";
     const recording = "src/plan-store/recording.ts";
-    const publishedSource = "src/plan-store/published-source.ts";
+    const publishedSource = "packages/plans/published-sources.ts";
     const reads = "src/plan-store/work-record-readers.ts";
     const managed = "@runwield/plans/managed-work-records";
     const collections = "@runwield/plans/project-store-collections";
@@ -160,12 +160,18 @@ test("project Work Record and publication operations are restricted to their nam
         [reads, collections, "retainedCheckoutWorkRecords"],
         [recording, managed, "listManagedWorkRecords"],
         [recording, managed, "searchManagedWorkRecords"],
-        [publishedSource, copies, "readManagedPublication"],
+        [publishedSource, copies, "readManagedDeliveredPublication"],
     ]) {
         const named = `import { ${member} as operation } from "${entry}";`;
-        const relative = entry.replace("@runwield/", "../../packages/") + ".ts";
+        const relative = adapter.startsWith("packages/plans/")
+            ? entry.replace("@runwield/plans/", "./") + ".ts"
+            : entry.replace("@runwield/", "../../packages/") + ".ts";
         equal(inspectPlanStoreImports(adapter, named).length, 0, named);
-        equal(inspectPlanStoreImports(adapter, named.replace(entry, relative)).length, 1, named);
+        equal(
+            inspectPlanStoreImports(adapter, named.replace(entry, relative)).length,
+            adapter === publishedSource ? 0 : 1,
+            named,
+        );
         equal(inspectPlanStoreImports(adapter, `await import("${entry}");`).length, 1, named);
         equal(inspectPlanStoreImports(adapter, `import.meta.resolve("${entry}");`).length, 1, named);
         equal(inspectPlanStoreImports(adapter, `import * as operations from "${entry}";`).length, 1, named);

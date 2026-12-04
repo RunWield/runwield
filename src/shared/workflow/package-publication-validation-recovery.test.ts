@@ -1,3 +1,4 @@
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import { test } from "node:test";
@@ -11,7 +12,6 @@ import { setExactProjectCustomSetting } from "../settings.ts";
 
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { readPublishedDeliverySources } from "../../plan-store/index.ts";
 
 for (const boundary of ["artifact_effect", "copy_write"]) {
     test(`validation restart reconciles ${boundary} before deciding whether code changed`, async () => {

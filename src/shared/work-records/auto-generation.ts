@@ -1,4 +1,10 @@
-import { workRecords } from "@runwield/plans/work-records";
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import {
+    attachEpicChildren,
+    buildActiveWorkRecordSource,
+    isTerminalWorkRecordParent,
+    workRecords,
+} from "@runwield/plans/work-records";
 import {
     readPlanRecordingContext,
     generateRetainedPlanRecord,
@@ -11,7 +17,6 @@ import {
     settlePlanPreparedRecord as settlePreparedPackageRecord,
 } from "../../plan-store/index.ts";
 import { findWorkRecordById } from "./store.ts";
-import { readPublishedDeliverySources } from "../../plan-store/index.ts";
 
 /**
  * @module shared/work-records/auto-generation
@@ -25,12 +30,7 @@ import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../settings.ts";
 import type { WorkRecordMnemotecaPort } from "./mnemoteca-port.ts";
-import {
-    attachEpicChildren,
-    buildActiveWorkRecordSource,
-    evaluateWorkRecordSource,
-    generateWorkRecordForSource,
-} from "./generation.ts";
+import { evaluateWorkRecordSource, generateWorkRecordForSource } from "./generation.ts";
 
 type WorkRecordSource = import("@runwield/plans/work-records").WorkRecordSource;
 type WorkRecordSupersessionCandidate = import("@runwield/plans/work-records").WorkRecordSupersessionCandidate;
@@ -61,17 +61,6 @@ interface TargetedWorkRecordSource {
     source?: WorkRecordSource;
     skipReason?: string;
     targetPlanName?: string;
-}
-
-type WorkRecordParentState = Pick<import("@runwield/plans").PlanFrontMatter, "status" | "epicCompletionMode">;
-
-/** The parent must be terminal before a child completion can record its Epic. */
-export function isTerminalWorkRecordParent(attrs: WorkRecordParentState): boolean {
-    return (
-        (["verified", "closed_without_verification"].includes(attrs.status) &&
-            attrs.epicCompletionMode === "done_enough") ||
-        attrs.status === "user_verified"
-    );
 }
 
 function conciseError(value: Error | string): string {
@@ -207,7 +196,7 @@ async function generateTargetedWorkRecord(
     }
 
     try {
-        const { loadPublishedWorkRecordSource } = await import("../../plan-store/index.ts");
+        const { preparePublishedWorkRecordSource } = await import("../../plan-store/index.ts");
         const publishedReference = recording?.publishedReference;
         if (recording && !automatic && !publishedReference)
             throw new Error(
@@ -229,7 +218,7 @@ async function generateTargetedWorkRecord(
             }
         }
 
-        const published = automatic ? null : await loadPublishedWorkRecordSource(cwd, planName);
+        const published = automatic ? null : await preparePublishedWorkRecordSource(cwd, planName);
         const frozen = preparation
             ? await readPublishedDeliverySources(cwd, {
                   packageInput: preparation,

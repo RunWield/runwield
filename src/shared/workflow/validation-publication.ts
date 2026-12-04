@@ -1,3 +1,5 @@
+import { readPublishedDeliverySources, readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
+import { retainPublishedWorkRecordSource } from "@runwield/plans/published-recording-source";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
 import { preparePlanInPlacePublication } from "../../plan-store/index.ts";
@@ -26,11 +28,7 @@ import {
     getDeliveryCopyPolicy,
     shouldAutoGenerateWorkRecordsOnPlanCompletion,
 } from "../settings.ts";
-import {
-    readPublishedRecordMarkdown,
-    readPublishedDeliverySources,
-    retainPublishedWorkRecordSource,
-} from "../../plan-store/index.ts";
+
 /**
  * @module shared/workflow/validation-publication
  * The publication phase: merging the validated worktree into the target branch

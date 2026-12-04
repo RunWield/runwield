@@ -1,4 +1,5 @@
-import { readPublishedRecordMarkdown } from "../../plan-store/index.ts";
+import { readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
+
 import { workRecords } from "@runwield/plans/work-records";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";

@@ -53,6 +53,8 @@
         "./history": "./history.ts",
         "./local-history": "./local-history.ts",
         "./review-markdown": "./review-markdown.ts",
+        "./published-recording-source": "./published-recording-source.ts",
+        "./published-sources": "./published-sources.ts",
         "./publication-copies": "./publication-copies.ts",
         "./publication-recovery": "./publication-recovery.ts",
         "./publication-files": "./publication-files.ts",
