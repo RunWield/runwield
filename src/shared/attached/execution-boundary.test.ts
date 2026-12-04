@@ -55,14 +55,28 @@ test("Attached invokes the shared preparation and completion authorities, not wo
     assertEquals(/event\s*:\s*["']readiness_passed["']/.test(coordinator), false);
 });
 
+function importsModelBackend(source: string): boolean {
+    const specifiers = source.matchAll(/\b(?:from\s+|import\s*(?:\(\s*)?|require\s*\(\s*)["']([^"']+)["']/g);
+    return Array.from(specifiers).some(
+        ([, specifier]) =>
+            specifier !== "@runwield/pi-ai/settings" && /execution-backend|claude-cli|pi-ai/.test(specifier),
+    );
+}
+
+test("Attached's import check permits the canonical settings entry and catches model imports", () => {
+    assertEquals(importsModelBackend('import { getSettingsDir } from "@runwield/pi-ai/settings";'), false);
+    assertEquals(importsModelBackend('import { modelSelection } from "@runwield/pi-ai";'), true);
+    assertEquals(importsModelBackend('await import("@runwield/pi-ai/turn");'), true);
+    assertEquals(importsModelBackend('import { query } from "./claude-cli.ts";'), true);
+});
+
 test("Attached carriers neither construct a RunWield model session nor invoke a model execution backend", async () => {
     for (const text of [...(await sources(attachedDir)), ...(await sources(claudeDir))]) {
         assertEquals(
-            /new\s+(?:HostedSession|AgentSession)\s*\(|createAgentSession\s*\(|(?:start|run)AgentTurn\s*\(|from\s+["'][^"']*(?:execution-backend|claude-cli|pi-ai)[^"']*["']/.test(
-                text,
-            ),
+            /new\s+(?:HostedSession|AgentSession)\s*\(|createAgentSession\s*\(|(?:start|run)AgentTurn\s*\(/.test(text),
             false,
         );
+        assertEquals(importsModelBackend(text), false);
         assertEquals(/new\s+Deno\.Command\s*\(\s*["'](?:claude|pi)["']/.test(text), false);
     }
 });

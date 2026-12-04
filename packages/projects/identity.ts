@@ -37,7 +37,7 @@ import {
     sessionStoragePath,
 } from "@runwield/session-files";
 import { encodeCwdForSessionDir } from "./directory-key.ts";
-import { resolvePrimaryCheckoutRoot } from "./checkout.ts";
+import { normalizeGitWorktreeList, resolvePrimaryCheckoutRoot } from "./checkout.ts";
 import { preferredRegisteredProjectId } from "./legacy-registration-identity.ts";
 
 export type { ProjectPersonalOwner } from "@runwield/resources/personal";
@@ -276,7 +276,7 @@ export function checkoutIdAt(admin: string): string | null {
 }
 function gitWorktreeRoots(cwd: string): string[] {
     // Git lists the main worktree first. Use NUL separators so paths can contain newlines.
-    return git(cwd, ["worktree", "list", "--porcelain", "-z"])!
+    return normalizeGitWorktreeList(git(cwd, ["worktree", "list", "--porcelain", "-z"])!)
         .split("\0")
         .filter((record) => record.startsWith("worktree "))
         .map((record) => record.slice(9));

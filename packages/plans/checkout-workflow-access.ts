@@ -99,9 +99,18 @@ async function selectLocalPlanWorkflow(
     const store = inspectLocalHomeStore(cwd);
     if (store.kind === "managed-remote" || store.kind === "retained-checkout") return undefined;
     if (store.kind === "empty") throw new Error("No saved Plans. Use wld plans import <file-or-folder> first.");
-    return await readSettledWorkflowCatalog(store.identity, () =>
-        lookupLocalPlanWorkflow(store.identity, reference, byId),
-    );
+    let owner = store.identity;
+    if (!projects.home.isOwner(owner)) {
+        const primaryRoot = projects.checkout.primaryRoot(owner.checkoutRoot);
+        if (primaryRoot !== owner.checkoutRoot) {
+            const primary = projects.checkout.inspect(primaryRoot);
+            if (primary.kind !== "existing" || !samePackageWorkflowOwner(primary.identity, owner))
+                throw new PlanAccessMismatchError("The execution checkout no longer belongs to the Project owner.");
+            owner = primary.identity;
+        }
+    }
+    // A workflow can remove its own execution checkout during publication.
+    return await readSettledWorkflowCatalog(owner, () => lookupLocalPlanWorkflow(owner, reference, byId));
 }
 
 /** Select a local binding for a host that has already decided how to route managed access. */

@@ -47,16 +47,19 @@ export function writeJsonAtomically<Value>(path: string, value: Value): void {
 /** Replace a private file with durable, complete text or bytes. */
 export function writeTextAtomically(path: string, text: string | Uint8Array): void {
     ensurePrivateDir(dirname(path));
-    replaceTextAtomically(path, text, 0o600);
+    writeReplacement(path, text);
 }
 
 /** Publish complete text or bytes in an existing directory with the caller's file permissions. */
 export function replaceTextAtomically(path: string, text: string | Uint8Array, mode: number): void {
+    writeReplacement(path, text, mode);
+}
+
+function writeReplacement(path: string, text: string | Uint8Array, replacementMode?: number): void {
     const temporaryPath = `${path}.tmp-${randomUUID()}`;
-    const file = openSync(temporaryPath, "wx", mode);
+    const file = openSync(temporaryPath, "wx", 0o600);
     try {
         try {
-            fchmodSync(file, mode);
             const bytes = typeof text === "string" ? new TextEncoder().encode(text) : text;
             let written = 0;
             while (written < bytes.byteLength) {
@@ -64,6 +67,7 @@ export function replaceTextAtomically(path: string, text: string | Uint8Array, m
                 if (count === 0) throw new Error("Atomic JSON write made no progress");
                 written += count;
             }
+            if (replacementMode !== undefined) fchmodSync(file, replacementMode);
             fsyncSync(file);
         } finally {
             closeSync(file);
@@ -75,6 +79,7 @@ export function replaceTextAtomically(path: string, text: string | Uint8Array, m
         }
         syncParentDirectory(path);
     } finally {
-        rmSync(temporaryPath, { force: true });
+        // Private writes retain failed replacement evidence with the original creation mode.
+        if (replacementMode !== undefined) rmSync(temporaryPath, { force: true });
     }
 }

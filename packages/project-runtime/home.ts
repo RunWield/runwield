@@ -175,7 +175,7 @@ export function homeProjectRuntimeLayout(identity: ProjectIdentity): ProjectRunt
     };
 }
 function readGitWorktreeList(primary: string): string {
-    return git(primary, ["worktree", "list", "--porcelain", "-z"]);
+    return projects.checkout.normalizeWorktreeList(git(primary, ["worktree", "list", "--porcelain", "-z"]));
 }
 
 interface GitWorktreeEntry {
