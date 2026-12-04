@@ -38,6 +38,8 @@ export type WorkflowDecisionReason =
 export interface WorkflowDecisionPayload {
     planName?: string;
     triageMeta?: Partial<PlanFrontMatter>;
+    approval?: PlanWrittenEventPayload["approval"];
+    decompositionApproval?: PlanWrittenEventPayload["decompositionApproval"];
     reviewFeedback?: string;
     reviewImages?: PlanWrittenEventPayload["images"];
     agentName?: string;
@@ -102,6 +104,7 @@ export function decidePostPlanning(
             planName: planOutcome.planName,
             triageMeta: planOutcome.triageMeta || fallbackTriageMeta || {},
         };
+        if (planOutcome.approval) payload.approval = planOutcome.approval;
         if (planOutcome.feedback) payload.reviewFeedback = planOutcome.feedback;
         if (planOutcome.images?.length) payload.reviewImages = planOutcome.images;
         return decision("execute_plan", payload);
@@ -121,6 +124,7 @@ export function decidePostPlanning(
         };
         if (planOutcome.feedback) payload.reviewFeedback = planOutcome.feedback;
         if (planOutcome.images?.length) payload.reviewImages = planOutcome.images;
+        if (planOutcome.decompositionApproval) payload.decompositionApproval = planOutcome.decompositionApproval;
         return decision("start_slicer", payload);
     }
 
@@ -223,3 +227,53 @@ export function decidePostExecution(
         error: executionResult.error,
     });
 }
+
+export {
+    buildPlanRecoveryUserMessage,
+    buildValidationRecoveryNotice,
+    buildValidationUserMessage,
+    planRecoveryMessage,
+    validationMergeRepairMessage,
+    validationPhasePauseMessage,
+    validationReviewerPauseMessage,
+    validationUserMessage,
+    type PlanRecoveryMessageKey,
+    type PlanRecoveryMessageRequest,
+    type ValidationMessageRequest,
+    type ValidationRecoveryNotice,
+    type ValidationUserMessageKey,
+} from "./validation-user-messages.ts";
+
+export {
+    classifyValidationOperationalError,
+    type GitPublicationErrorKind,
+    type ProviderErrorKind,
+    type ValidationOperationalErrorSource,
+    type ValidationOperationalFailure,
+    type ValidationOperation,
+} from "./validation-operational-errors.ts";
+
+export { normalizeReviewOutcome, reviewCompletionMetricDetails } from "./review-outcome.ts";
+export {
+    candidateIdentity,
+    hasImplementationDiff,
+    requiresImplementationDiff,
+    shouldContinueParentEpicAfterValidation,
+    shouldRunWorkflowValidation,
+} from "./validation-scope.ts";
+
+export { executionRoles, type PlanRuntimeAgent } from "./execution-roles.ts";
+
+export {
+    CI_REPAIR_CYCLES,
+    MAX_AGENT_MERGE_REPAIRS,
+    MAX_PHASES_PER_CALL,
+    PHASE_STATUS,
+    SEMANTIC_REVIEW_CYCLES,
+    VALIDATION_STATUS_ORDER,
+    ValidationInteractionTypes,
+    semanticReviewMode,
+    type UserActionChoice,
+    type UserActionOption,
+    type UserActionPause,
+} from "./validation-policy.ts";

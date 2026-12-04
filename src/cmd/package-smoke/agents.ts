@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { agentRegistry } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 
 function digest(text: string): string {
     return createHash("sha256").update(text).digest("hex");

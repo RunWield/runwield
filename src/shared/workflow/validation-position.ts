@@ -10,14 +10,7 @@
 
 import type { HostedSession } from "@runwield/session-runtime/host";
 
-/** The phase currently shown for a live validation run. */
-export type ValidationPhaseName = "mechanical" | "semantic" | "delivery";
-
-export type ValidationPosition = {
-    phase: ValidationPhaseName;
-    /** Presentation-only note for UI code that wants to show a semantic repair wait. */
-    awaiting?: "semantic_repair" | null;
-};
+import type { ValidationPosition } from "@runwield/workflow/state";
 
 /**
  * Positions per session, per Plan.
@@ -26,7 +19,7 @@ export type ValidationPosition = {
  * session alive. Keyed by Plan name inside, because a Project drives several Plans
  * through the same session and one child's position is not another's.
  */
-const POSITIONS = new WeakMap<object, Map<string, ValidationPosition>>();
+const POSITIONS = new WeakMap<HostedSession, Map<string, ValidationPosition>>();
 
 export function rememberValidationPosition(
     hostedSession: HostedSession | undefined,

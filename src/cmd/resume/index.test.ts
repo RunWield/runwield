@@ -1,14 +1,32 @@
-import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
+import {
+    cp as fsCp,
+    readFile as fsReadFile,
+    rename as fsRename,
+    rm as fsRm,
+    writeFile as fsWriteFile,
+} from "node:fs/promises";
 import { test } from "node:test";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
+import { getCwd } from "../../constants.ts";
+import process from "node:process";
+import { join } from "node:path";
+import { projects } from "@runwield/projects";
+import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
+import { agentRegistry } from "@runwield/agents";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
-import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
+import {
+    createInteractiveSessionRuntime as createSessionRuntime,
+    resolveSessionContinuation,
+    SESSION_CHECKOUT_UNAVAILABLE,
+} from "@runwield/session-runtime/services";
+import { startInteractiveSession } from "../../ui/tui/chat-session.ts";
+import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { getRunWieldSessionDir } from "../../shared/session/root-session.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { __resetSettingsForTests } from "../../shared/settings.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { getResumeModelSelection, runResumeCommand } from "./index.ts";
@@ -91,10 +109,14 @@ function userMessage(text: string) {
     };
 }
 
-function seedPersistedSession(projectRoot: string, content = "continue the fixture work"): SeededSession {
+function seedPersistedSession(
+    projectRoot: string,
+    content = "continue the fixture work",
+    includeHistoricalModel = true,
+): SeededSession {
     const id = crypto.randomUUID();
     const manager = SessionManager.create(projectRoot, getRunWieldSessionDir(projectRoot), { id });
-    manager.appendModelChange(FIXTURE_PROVIDER, FIXTURE_MODEL);
+    if (includeHistoricalModel) manager.appendModelChange(FIXTURE_PROVIDER, FIXTURE_MODEL);
     manager.appendCustomEntry("runwield.active_agent", { agentName: "Router" });
     const chunks = content.match(/[\s\S]{1,12000}/g) || [content];
     for (const chunk of chunks) {
@@ -138,7 +160,7 @@ test("runResumeCommand loads, replaces, and replays a real persisted session", a
             });
 
             assertEquals(runtime.getSessionSnapshot(replacementId)?.sessionManagerId, seeded.id);
-            assertEquals(runtime.getSessionSnapshot(replacementId)?.activeAgent, AGENTS.ROUTER);
+            assertEquals(runtime.getSessionSnapshot(replacementId)?.activeAgent, agentRegistry.ids.primary.ROUTER);
             assertEquals(ui.clears, 1);
             assertEquals(ui.messages, ["Conversation restored."]);
         } finally {
@@ -339,6 +361,205 @@ test("runResumeCommand offers compaction from real transcript size and fixture s
             store.close();
         }
     });
+});
+
+test("resume without a historical model uses the selected Project model window and threshold", async () => {
+    await withRuntimeCommandFixture(
+        "resume-project-default-",
+        async ({ homeDir, projectRoot, alternateRoot }) => {
+            assertEquals(getCwd(), alternateRoot);
+            await setCustomSetting("defaultModel", "smaller-window", "project", projectRoot);
+            await setCustomSetting("compactOnResumeThresholdPercent", 10, "project", projectRoot);
+            await setCustomSetting("compactOnResumeThresholdPercent", 100, "project", alternateRoot);
+            const seeded = seedPersistedSession(projectRoot, "large fixture context ".repeat(2000), false);
+            const store = openOwnerCoordinationStore({ dbPath: `${homeDir}/owner.sqlite3` });
+            const runtime = createSessionRuntime({ sessionStore: store });
+            const current = await runtime.createSession({ cwd: projectRoot });
+            const ui = makeUi([seeded.path, "cancel"]);
+            try {
+                assertEquals(
+                    (
+                        await runtime.inspectResumableSession({
+                            cwd: projectRoot,
+                            sessionId: seeded.id,
+                            sessionPath: seeded.path,
+                        })
+                    ).model,
+                    null,
+                );
+                assertEquals(
+                    getResumeModelSelection({ provider: "unavailable", modelId: "old" }, projectRoot).contextWindow,
+                    40_000,
+                );
+                await runResumeCommand([], {
+                    uiAPI: ui.uiAPI,
+                    editor: ui.editor,
+                    sessionId: current.sessionId,
+                    sessionRuntime: runtime,
+                    replaceRuntimeSession: () => {
+                        throw new Error("Canceled resume replaced the Session");
+                    },
+                });
+                const compact = ui.selectOffers[1]?.options.find((option) => option.value === "compact");
+                assertStringIncludes(compact?.label ?? "", `of ${(40_000).toLocaleString()} tokens`);
+                assertEquals(ui.editor.disableSubmit, false);
+            } finally {
+                runtime.closeAllSessions();
+                store.close();
+            }
+        },
+        { additionalModels: [{ id: "smaller-window", name: "Smaller Window", contextWindow: 40_000 }] },
+    );
+});
+
+const resumeCloneSource = defineCommittedGitFixture();
+
+test("resume prepares and opens the selected saved checkout across admitted clones", async () => {
+    await withRuntimeCommandFixture(
+        "resume-selected-clone-",
+        async ({ homeDir, projectRoot, alternateRoot }) => {
+            const source = await resumeCloneSource.checkout();
+            const store = openOwnerCoordinationStore({ dbPath: `${homeDir}/owner.sqlite3` });
+            const runtime = createSessionRuntime({ sessionStore: store });
+            try {
+                await git(source, ["clone", source, projectRoot]);
+                await git(source, ["clone", source, alternateRoot]);
+                const launcher = await projects.checkout.admit(projectRoot);
+                assert(launcher.kind === "existing");
+                const target = await projects.checkout.admit(alternateRoot);
+                assert(target.kind === "pending");
+                const linked = await projects.checkout.admit(alternateRoot, {
+                    choice: { kind: "link", projectId: launcher.identity.projectId, candidates: target.candidates },
+                });
+                assert(linked.kind === "existing");
+
+                await setCustomSetting("compactOnResumeThresholdPercent", 100, "project", projectRoot);
+                await setCustomSetting("compactOnResumeThresholdPercent", 10, "project", alternateRoot);
+                await setCustomSetting("defaultModel", "selected-clone", "project", alternateRoot);
+                const seeded = seedPersistedSession(alternateRoot, "large fixture context ".repeat(2000), false);
+                const current = await runtime.createSession({
+                    cwd: projectRoot,
+                    deferPersistenceUntilFirstMessage: true,
+                });
+
+                assertEquals(store.findSessionByLocator({ transcriptPath: seeded.path }), null);
+                process.chdir(projectRoot);
+                const withdrawnRoot = join(homeDir, "withdrawn-checkout");
+                await fsRename(alternateRoot, withdrawnRoot);
+                for (const selection of [[], [seeded.path]]) {
+                    const ui = makeUi([...selection]);
+                    await runResumeCommand([], {
+                        uiAPI: ui.uiAPI,
+                        editor: ui.editor,
+                        sessionId: current.sessionId,
+                        sessionRuntime: runtime,
+                        replaceRuntimeSession: () => {
+                            throw new Error("An unavailable checkout was resumed");
+                        },
+                    });
+                    assertEquals(ui.selectOffers.length, 1);
+                    assertEquals(ui.messages, selection.length === 0 ? [] : [SESSION_CHECKOUT_UNAVAILABLE]);
+                    assertEquals(ui.editor.disableSubmit, false);
+                    assertEquals(store.findSessionByLocator({ transcriptPath: seeded.path }), null);
+                }
+                assertEquals(await resolveSessionContinuation(projectRoot), { kind: "checkout_unavailable" });
+                await assertRejects(
+                    () =>
+                        startInteractiveSession(null, { browser: NO_OPEN_BROWSER_PORT, sessionStartMode: "continue" }),
+                    Error,
+                    SESSION_CHECKOUT_UNAVAILABLE,
+                );
+                await fsRename(withdrawnRoot, alternateRoot);
+
+                let opened = false;
+                for (const decision of ["cancel", "resume", "cancel"]) {
+                    const ui = makeUi([seeded.path, decision]);
+                    let replacement = "";
+                    await runResumeCommand([], {
+                        uiAPI: ui.uiAPI,
+                        editor: ui.editor,
+                        sessionId: current.sessionId,
+                        sessionRuntime: runtime,
+                        replaceRuntimeSession: (id) => {
+                            replacement = id;
+                        },
+                    });
+                    const compact = ui.selectOffers[1]?.options.find((option) => option.value === "compact");
+                    assertStringIncludes(compact?.label ?? "", `of ${(40_000).toLocaleString()} tokens`);
+                    if (decision === "resume") {
+                        assert(replacement);
+                        assertEquals(runtime.getSessionSnapshot(replacement)?.cwd, alternateRoot);
+                        await runtime.closeSession(replacement);
+                        opened = true;
+                    } else {
+                        assertEquals(replacement, "");
+                        assertEquals(ui.editor.disableSubmit, false);
+                        if (!opened) assertEquals(store.findSessionByLocator({ transcriptPath: seeded.path }), null);
+                    }
+                }
+
+                // Move the real checkout and then restore its old path from a copy with the same IDs.
+                const movedRoot = join(homeDir, "moved-checkout");
+                process.chdir(projectRoot);
+                await fsRename(alternateRoot, movedRoot);
+                assert((await projects.checkout.admit(movedRoot)).kind === "existing");
+                await fsCp(movedRoot, alternateRoot, { recursive: true });
+                const restored = projects.checkout.inspect(alternateRoot);
+                assert(restored.kind === "existing");
+                assertEquals(restored.identity.checkoutId, linked.identity.checkoutId);
+                await setCustomSetting("defaultModel", FIXTURE_MODEL, "project", alternateRoot);
+                await setCustomSetting("compactOnResumeThresholdPercent", 100, "project", alternateRoot);
+
+                const ui = makeUi([seeded.path, "resume"]);
+                let movedSessionId = "";
+                await runResumeCommand([], {
+                    uiAPI: ui.uiAPI,
+                    editor: ui.editor,
+                    sessionId: current.sessionId,
+                    sessionRuntime: runtime,
+                    replaceRuntimeSession: (id) => {
+                        movedSessionId = id;
+                    },
+                });
+                const compact = ui.selectOffers[1]?.options.find((option) => option.value === "compact");
+                assertStringIncludes(compact?.label ?? "", `of ${(40_000).toLocaleString()} tokens`);
+                assertEquals(runtime.getSessionSnapshot(movedSessionId)?.cwd, movedRoot);
+                await runtime.closeSession(movedSessionId);
+
+                // A backup with the same IDs does not re-admit the currently missing checkout.
+                const recoveredRoot = join(homeDir, "recovered-checkout");
+                await fsRename(movedRoot, recoveredRoot);
+                const missing = makeUi([seeded.path]);
+                await runResumeCommand([], {
+                    uiAPI: missing.uiAPI,
+                    editor: missing.editor,
+                    sessionId: current.sessionId,
+                    sessionRuntime: runtime,
+                    replaceRuntimeSession: () => {
+                        throw new Error("The restored backup was resumed");
+                    },
+                });
+                assertEquals(missing.selectOffers.length, 1);
+                assertEquals(missing.messages, [SESSION_CHECKOUT_UNAVAILABLE]);
+                await assertRejects(() => runResumeCommand([seeded.id]), Error, SESSION_CHECKOUT_UNAVAILABLE);
+                await assertRejects(
+                    () => runtime.resumeSession({ cwd: projectRoot, sessionId: seeded.id, sessionPath: seeded.path }),
+                    Error,
+                    SESSION_CHECKOUT_UNAVAILABLE,
+                );
+
+                assert((await projects.checkout.admit(recoveredRoot)).kind === "existing");
+                const continuation = await resolveSessionContinuation(projectRoot, seeded.id);
+                assert(continuation?.kind === "available");
+                assertEquals(continuation.resumeCwd, recoveredRoot);
+            } finally {
+                runtime.closeAllSessions();
+                store.close();
+                await fsRm(source, { recursive: true, force: true });
+            }
+        },
+        { additionalModels: [{ id: "selected-clone", name: "Selected Checkout Model", contextWindow: 40_000 }] },
+    );
 });
 
 test("runResumeCommand compacts a real loaded session through the faux model boundary", async () => {

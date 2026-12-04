@@ -5,7 +5,7 @@ import { SYSTEM_BROWSER_PORT } from "../../shared/browser-port.ts";
  */
 
 import { getCwd } from "../../constants.ts";
-import { setDefaultModelSelection } from "../../shared/session/model-selection.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { type ChatView, createChatView } from "./chat-view.ts";
 import { runSharedModelSetup } from "./model-setup.ts";
 import { initTUI, stopTUI } from "./tui.ts";
@@ -34,7 +34,7 @@ export async function runTerminalAuthSetup(argv: string[] = []): Promise<Termina
             getSessionId: () => "terminal-auth-setup",
             suppressStartupHeader: false,
             setActiveModel: async (model, provider) => {
-                await setDefaultModelSelection(projectRoot, model, provider);
+                await modelPreferences.setDefaultModel(projectRoot, model, provider);
                 return {
                     status: "deferred",
                     message: `Saved ${provider ? `${provider}/${model}` : model} as the default model.`,

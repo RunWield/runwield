@@ -3,13 +3,14 @@
  * Adapter-neutral active Agent switch transaction.
  */
 
+import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
 import { createAgentHandler } from "./agent-handler.ts";
-import { readPersistedActiveAgentName, readPersistedManualModelState } from "./active-agent-session.ts";
-import { agentRegistry } from "./agent-registry.ts";
+import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
+import { agentRegistry } from "@runwield/agents";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     appendDebugLog,
     ensureRootAgentSession,
-    getConfiguredAgentModel,
     getRootSessionSwitchState,
     markRootAgentSwitch,
     runRootTurn,
@@ -23,9 +24,9 @@ import type { SessionManager, ToolDefinition } from "@earendil-works/pi-coding-a
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
-import type { McpServerDefinition } from "../mcp/config.ts";
-import type { ManagedOperationCapability } from "./managed-operation.ts";
-import type { RequestDispatchKind } from "./request-dispatch.ts";
+import type { McpRequestServer } from "@runwield/session-runtime/mcp/host";
+import type { ManagedOperationCapability } from "@runwield/session-runtime/host";
+import type { RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 
 export interface AgentSwitchOptions {
     agentName: string;
@@ -39,6 +40,7 @@ export interface AgentSwitchOptions {
     triageMeta?: TriageMeta;
     subAgentDefinition?: Parameters<typeof ensureRootAgentSession>[0]["subAgentDefinition"];
     customTools?: ToolDefinition[];
+    usePairCheckpointTool?: boolean;
     mcpRootTools?: ToolDefinition[];
     mcpIntegration?: McpIntegration;
     toolNames?: string[];
@@ -47,7 +49,7 @@ export interface AgentSwitchOptions {
     debugLogPath?: string;
     releaseActiveWorkflow?: boolean;
     managedOperationCapability?: ManagedOperationCapability;
-    mcpServers?: McpServerDefinition[];
+    mcpServers?: McpRequestServer[];
 }
 
 export interface AgentSwitchResult {
@@ -59,6 +61,7 @@ export interface AgentSwitchResult {
 
 export interface ActiveAgentTurnOptions extends Omit<
     AgentSwitchOptions,
+    | "usePairCheckpointTool"
     | "thinkingLevelOverride"
     | "reloadMcpTools"
     | "mcpRootTools"
@@ -141,6 +144,9 @@ export async function switchActiveAgent(
         options.managedOperationCapability || hostedSession.getManagedOperationCapability?.() || undefined;
     const agentName = String(options?.agentName || "").trim();
     if (!agentName) throw new Error("switchActiveAgent requires an agentName");
+    const customTools = options.usePairCheckpointTool
+        ? [createPairCheckpointTool({ hostedSession })]
+        : options.customTools;
     const activeTransitionId = hostedSession.getAgentTransitionId?.() || null;
     const ownsTransition = !activeTransitionId;
     const transitionId = activeTransitionId || hostedSession.beginAgentTransition();
@@ -174,14 +180,16 @@ export async function switchActiveAgent(
     const cwdProvided = Object.hasOwn(options, "cwd") && typeof options.cwd === "string" && options.cwd.length > 0;
     const requestedCwd = cwdProvided ? String(options.cwd) : "";
     const configuredModel =
-        modelOverride === undefined ? getConfiguredAgentModel(agentName, requestedCwd || hostedSession.cwd) : undefined;
+        modelOverride === undefined
+            ? modelPreferences.forAgent(requestedCwd || hostedSession.cwd, agentName).model
+            : undefined;
     const requestedModel = modelOverride ?? configuredModel;
     const modelChanged = requestedModel !== undefined && requestedModel !== effectiveModel;
     const effectiveCwd = rootSwitchState?.cwd ?? previousSwitch?.cwd ?? hostedSession.cwd;
     const cwdChanged = cwdProvided && options.cwd !== effectiveCwd;
     const customRootConfigurationProvided = Boolean(
         options.subAgentDefinition ||
-        options.customTools ||
+        customTools ||
         options.mcpRootTools ||
         options.toolNames ||
         options.triageMeta ||
@@ -198,7 +206,7 @@ export async function switchActiveAgent(
         images: options.images,
         triageMeta: options.triageMeta,
         subAgentDefinition: options.subAgentDefinition,
-        customTools: options.customTools,
+        customTools,
         mcpRootTools: options.mcpRootTools,
         mcpIntegration: options.mcpIntegration,
         toolNames: options.toolNames,
@@ -241,7 +249,7 @@ export async function switchActiveAgent(
     try {
         handler = createAgentHandler(agentName, {
             hostedSession,
-            customTools: options.customTools,
+            customTools,
         });
     } catch (error) {
         completeOwnedTransition();

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -7,15 +8,15 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "../settings.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { git } from "../git-test-fixture.ts";
 import type { IsolatedAgentSessionOptions, SemanticReviewPort } from "./validation-session-adapter.ts";
-import { parseDiffFiles } from "./review-diff-tool.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
-import { checkpointExecutionWorktree } from "../worktree.ts";
+import { checkpointExecutionWorktree } from "@runwield/project-runtime/test-fixtures";
 import { recordIntegrationNotes, syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
 import { readEpicDeliveryState, reconcileEpicDelivery, runEpicIntegrationGate } from "./epic-integration.ts";
 import {
@@ -49,7 +50,7 @@ test("a validated child with pending publication does not complete the Epic", as
             ],
         );
         assertEquals(reconciled.gateReady, false);
-        assertEquals((await loadPlan(repo, "epic"))?.attrs.status, "ready_for_work");
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.status, "ready_for_work");
     });
 });
 
@@ -61,7 +62,7 @@ test("delivering the last child to the Epic branch makes the Epic implemented", 
         const reconciled = await reconcileEpicDelivery(repo, "epic");
 
         assertEquals(reconciled.gateReady, true);
-        const epic = await loadPlan(repo, "epic");
+        const epic = await checkoutPlanDocuments.open(repo).load("epic");
         assertEquals(epic?.attrs.status, "implemented");
         assert(epic?.attrs.implementedAt);
     });
@@ -87,7 +88,7 @@ test("the integration gate validates the exact Epic branch head", async () => {
         });
 
         assertEquals(result, { kind: "passed", commit: head });
-        const epic = await loadPlan(repo, "epic");
+        const epic = await checkoutPlanDocuments.open(repo).load("epic");
         assertEquals(epic?.attrs.status, "reviewed");
         assertEquals(epic?.attrs.validatedCommit, head);
         // Checks and review ran in the gate's own checkout of that commit, which is gone afterwards.
@@ -181,7 +182,7 @@ test("a new commit on the Epic branch makes a passed gate stale", async () => {
 
         assertEquals(reconciled.status, "implemented");
         assertEquals(reconciled.gateReady, true);
-        assertEquals((await loadPlan(repo, "epic"))?.attrs.validatedCommit, undefined);
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.validatedCommit, undefined);
     });
 });
 
@@ -224,7 +225,7 @@ test("integration findings produce a report and a draft repair child on the Epic
 
         if (result.kind !== "findings") throw new Error(`Expected findings, got ${result.kind}`);
         assertEquals(result.commit, head);
-        const epic = await loadPlan(repo, "epic");
+        const epic = await checkoutPlanDocuments.open(repo).load("epic");
         assertEquals(epic?.attrs.status, "implemented");
         assertEquals(epic?.attrs.epicIntegrationReport, "docs/plans/epic/integration-report.md");
         const report = await fsReadFile(join(repo, "docs/plans/epic/integration-report.md"), "utf8");
@@ -233,7 +234,7 @@ test("integration findings produce a report and a draft repair child on the Epic
         // The repair child is an ordinary draft under the Epic, already on the Epic branch for Planner.
         const repairName = result.repairChild.childPlanName || "";
         assertEquals(result.repairChild.kind, "plan");
-        const repair = await loadPlan(repo, repairName);
+        const repair = await checkoutPlanDocuments.open(repo).load(repairName);
         assertEquals(repair?.attrs.status, "draft");
         assertEquals(repair?.attrs.parentPlan, "epic");
         assertEquals(repair?.attrs.targetBranch, "epic/epic");
@@ -262,7 +263,7 @@ test("the gate does not run before every child is delivered", async () => {
         });
 
         assertEquals(result.kind, "not_ready");
-        assertEquals((await loadPlan(repo, "epic"))?.attrs.status, "ready_for_work");
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.status, "ready_for_work");
     });
 });
 
@@ -330,7 +331,7 @@ test("a reviewed Epic becomes verified only after its checked work reaches the f
         // The user's external merge is the boundary; the integration gate never merges it.
         await git(repo, ["merge", "--no-ff", "epic/epic", "-m", "Deliver Epic"]);
         assertEquals((await reconcileEpicDelivery(repo, "epic")).status, "verified");
-        assertEquals((await loadPlan(repo, "epic"))?.attrs.status, "verified");
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.status, "verified");
     });
 });
 
@@ -431,8 +432,8 @@ test("failed gate setup pauses without checks, review, or a repair child", async
         if (result.kind === "paused") assertStringIncludes(result.reason, "setup-failed");
         assertEquals(checkCwds, []);
         assertEquals(reviewerCalls, []);
-        assertEquals((await loadPlan(repo, "epic"))?.attrs.status, "implemented");
-        assertEquals(await loadPlan(repo, "epic/03-repair-integration-findings"), null);
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.status, "implemented");
+        assertEquals(await checkoutPlanDocuments.open(repo).load("epic/03-repair-integration-findings"), null);
         assertEquals((await git(repo, ["worktree", "list"])).split("\n").length, 1);
     });
 });
@@ -500,7 +501,7 @@ test("child deviations and Integration Notes travel through delivery to the bran
     return await withRetainedPlanFixture(repo, async () => {
         await setCustomSetting("codereview", "none", "project", repo);
         await deliverSecondChild(repo);
-        const primaryBefore = (await loadPlan(repo, "epic"))!.markdown;
+        const primaryBefore = (await checkoutPlanDocuments.open(repo).load("epic"))!.markdown;
         const executionRoot = `${repo}-child`;
         await git(repo, ["worktree", "add", "-b", "worktree/deviation", executionRoot, "epic/epic"]);
         await enterProjectRuntime(executionRoot);
@@ -542,9 +543,9 @@ test("child deviations and Integration Notes travel through delivery to the bran
             await recordIntegrationNotes(executionRoot, "epic", "epic/01-first", [
                 { check: "First is usable without second", where: "first.js" },
             ]);
-            assertEquals((await loadPlan(repo, "epic"))?.markdown, primaryBefore);
+            assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.markdown, primaryBefore);
             // A lost projection is rebuilt before checkpointing, just as publication does.
-            const epic = (await loadPlan(executionRoot, "epic"))!;
+            const epic = (await checkoutPlanDocuments.open(executionRoot).load("epic"))!;
             await fsWriteFile(epic.path, primaryBefore);
             assertEquals(await syncEpicChildPlanDeviations(executionRoot, "epic/01-first"), "docs/plans/epic.md");
             await recordIntegrationNotes(executionRoot, "epic", "epic/01-first", [
@@ -562,7 +563,7 @@ test("child deviations and Integration Notes travel through delivery to the bran
             const branchDoc = await git(repo, ["show", "epic/epic:docs/plans/epic.md"]);
             assertStringIncludes(branchDoc, "Replacement requirement: Ship first only; omit the second outcome.");
             assertStringIncludes(branchDoc, "First is usable without second");
-            assertEquals((await loadPlan(repo, "epic"))?.markdown, primaryBefore);
+            assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.markdown, primaryBefore);
 
             const calls: ReviewerCall[] = [];
             const { hostedSession } = gateSession();

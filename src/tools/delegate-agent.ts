@@ -9,39 +9,20 @@ import { join } from "node:path";
 import { toolRegistry, type DelegationMode } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { AGENTS, agentRegistry } from "../shared/session/agent-registry.ts";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { formatProviderModelReference } from "@runwield/pi-ai";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import type { DelegatedAuthority, DelegatedRoleId, DelegatedSubAgentDefinitionId } from "@runwield/agents";
+import {
+    agentRegistry,
+    type DelegatedAuthority,
+    type DelegatedRoleId,
+    type DelegatedSubAgentDefinitionId,
+} from "@runwield/agents";
 import type { BashAllowedCommands } from "../shared/bash-command-policy.ts";
-import { extractAssistantOutput } from "../shared/workflow/workflow-results.ts";
+import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
+import type { BackgroundTaskState, RunDelegatedAgentSession } from "@runwield/session-runtime/background-tasks";
 
 const delegateAgent = toolRegistry.get("delegate_agent");
-
-export interface DelegatedAgentSessionOptions {
-    hostedSession: HostedSession;
-    agentName: string;
-    userRequest: string;
-    cwd: string;
-    subAgentDefinition: {
-        id: DelegatedSubAgentDefinitionId;
-        options: { delegatedRole: DelegatedRoleId };
-    };
-    toolNames: string[];
-    inheritedBashAllowedCommands?: BashAllowedCommands;
-    includeEditFallback: boolean;
-    modelOverride?: string;
-    thinkingLevelOverride?: ThinkingLevel;
-    projectStateContext: string;
-    background?: boolean;
-    signal?: AbortSignal;
-    parentToolCallId?: string;
-    parentExecutionId?: string;
-    taskId?: string;
-}
-
-type RunIsolatedAgentSession = (opts: DelegatedAgentSessionOptions) => Promise<AgentMessage[]>;
 
 interface DelegateAgentToolOptions {
     hostedSession: HostedSession;
@@ -50,7 +31,7 @@ interface DelegateAgentToolOptions {
     bashAllowedCommands?: BashAllowedCommands;
     /** Modes the parent Agent may delegate with; absent allows every mode. */
     delegationModes?: readonly DelegationMode[];
-    runIsolatedAgentSession: RunIsolatedAgentSession;
+    runIsolatedAgentSession: RunDelegatedAgentSession;
     modelOverride?: string;
     thinkingLevelOverride?: ThinkingLevel;
 }
@@ -80,7 +61,7 @@ export interface DelegateAgentDetails {
     roleAuthorityCeiling?: DelegatedAuthority;
     output?: string;
     task_id?: string;
-    state?: import("@runwield/session-runtime/events").BackgroundTaskState;
+    state?: BackgroundTaskState;
     log_path?: string;
     tools?: string[];
     changedPaths?: string[] | null;
@@ -329,8 +310,7 @@ export function createDelegateAgentTool(opts: DelegateAgentToolOptions) {
                 try {
                     signal?.throwIfAborted();
                     const status = opts.hostedSession.backgroundTasks.startDelegate({
-                        hostedSession: opts.hostedSession,
-                        agentName: AGENTS.DELEGATED,
+                        agentName: agentRegistry.ids.primary.DELEGATED,
                         userRequest,
                         cwd: opts.cwd,
                         subAgentDefinition: { id: definitionId, options: { delegatedRole: role.id } },
@@ -364,7 +344,7 @@ export function createDelegateAgentTool(opts: DelegateAgentToolOptions) {
                 signal?.throwIfAborted?.();
                 const messages = await opts.runIsolatedAgentSession({
                     hostedSession: opts.hostedSession,
-                    agentName: AGENTS.DELEGATED,
+                    agentName: agentRegistry.ids.primary.DELEGATED,
                     userRequest,
                     cwd: opts.cwd,
                     subAgentDefinition: {

@@ -13,7 +13,7 @@ import {
     type ExecutionRecoveryRequest,
     type ExecutionRecreation,
     type RecoveryExecutionRecord,
-} from "./project-store-wire.ts";
+} from "./execution.ts";
 
 interface ExecutionRecoveryHost {
     projectId: string;

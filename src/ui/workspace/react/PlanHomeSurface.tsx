@@ -260,7 +260,7 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
                                 planId: `${payload.planId}:${document.resource}`,
                                 workspaceKey: payload.documentUrl,
                                 body: document.body,
-                                bodyHash: document.revision,
+                                bodyHash: document.bodyHash || document.revision,
                                 revision: document.revision,
                                 capabilities: { bodyEditing: document.writable },
                                 documentUrl: `${payload.documentUrl}/${encodeURIComponent(document.resource)}`,

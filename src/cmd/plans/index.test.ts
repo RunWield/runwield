@@ -1,3 +1,5 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { seedPlanAttemptReference } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import process from "node:process";
@@ -10,11 +12,11 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { archivePlan } from "../../plan-store/index.ts";
-import { listFixturePlanHistory, loadArchivedPlan, loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+
+import { archivePlan, listFixturePlanHistory } from "../../shared/testing/plan-query-fixture.ts";
 
 import { runPlansCommand } from "./index.ts";
-import { addEntry } from "../../shared/worktree-registry.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { join } from "node:path";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
@@ -331,8 +333,8 @@ plansTest("plans archive executes the real archive transaction", async ({ projec
 
     await captureOutput(() => runPlansCommand(["archive", "completed", "--reason", "shipped"]));
 
-    assertEquals(await loadPlan(projectRoot, "completed"), null);
-    assertEquals((await loadArchivedPlan(projectRoot, "completed"))?.attrs.archiveReason, "shipped");
+    assertEquals(await checkoutPlanDocuments.open(projectRoot).load("completed"), null);
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).archived("completed"))?.attrs.archiveReason, "shipped");
 });
 
 plansTest("plans read serves real fixture markdown through the artifact surface", async ({ projectRoot }) => {
@@ -365,7 +367,7 @@ plansTest("Plans list and read preserve unimported sources without live discover
     await fsWriteFile(join(legacy, "source.txt"), "Legacy input\n");
     const output = (await captureOutput(() => runPlansCommand([]))).join("\n");
     assertEquals(output.includes("Pending source"), false);
-    assertEquals(await loadPlan(projectRoot, "pending"), null);
+    assertEquals(await checkoutPlanDocuments.open(projectRoot).load("pending"), null);
     assertEquals(await fsReadFile(planPath, "utf8"), markdown);
     assertEquals(await fsReadFile(join(projectRoot, ".gitignore"), "utf8"), "user-owned-rule\n");
     assertEquals(await fsReadFile(join(legacy, "source.txt"), "utf8"), "Legacy input\n");
@@ -378,8 +380,9 @@ plansTest("Plans list and read preserve unimported sources without live discover
 });
 
 plansTest("plans history lists and shows the approved documents and restores their prose", async ({ projectRoot }) => {
-    const { authorLocalPlan, recordPlanEvent, savePlanProse } = await import("../../plan-store/index.ts");
-    await authorLocalPlan(projectRoot, {
+    const { savePlanProse } = await import("../../plan-store/index.ts");
+    const { recordPlanEvent } = await import("../../shared/testing/plan-state-fixture.ts");
+    await authorCheckoutPlan(projectRoot, {
         planName: "proposal",
         contextMarkdown: "# Approved\n",
         validationMarkdown: "Check it\n",
@@ -397,5 +400,5 @@ plansTest("plans history lists and shows the approved documents and restores the
     assertStringIncludes(shown, "validation.md");
     assertStringIncludes(shown, "# Approved");
     await captureOutput(() => runPlansCommand(["history", "restore", history.planId, version]));
-    assertEquals((await loadPlan(projectRoot, "proposal"))!.body, "# Approved\n");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("proposal"))!.body, "# Approved\n");
 });

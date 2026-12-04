@@ -232,7 +232,7 @@ jobs:
             - name: Print Golden failure logs
               if: failure()
               run: |
-                  for log in /tmp/*-failure-*.log; do
+                  for log in /tmp/*-failure-*.log .ci-cache/golden-*-report/failure-evidence/*.json; do
                     if [[ -f "$log" ]]; then
                       echo "::group::$log"
                       cat "$log"
@@ -248,6 +248,7 @@ jobs:
                   include-hidden-files: true
                   path: |
                       /tmp/*-failure-*.log
+                      .ci-cache/golden-*-report/failure-evidence/*.json
                   if-no-files-found: ignore
 
     ci:

@@ -1,11 +1,13 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { mkdir, readFile, writeFile, lstat, rm, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { importPlans, savePlanProse, withLocalPlanWorkflow } from "../../plan-store/index.ts";
-import { listPlans, loadPlan } from "../testing/plan-query-fixture.ts";
+import { importPlans, savePlanProse } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import {
     reachPlanning,
@@ -18,6 +20,7 @@ import { executionInput, completionInput } from "../attached/execution-test-fixt
 import { ensureReviewHosted, stopHostedAttachedReviews } from "../attached/review-host.ts";
 import { NO_OPEN_BROWSER_PORT } from "../browser-port.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Composed migration\n" });
 
@@ -44,7 +47,7 @@ test("imported Epic sibling edits survive execution and another host resumes the
         await writeFile(join(getRunWieldRuntimeDir(root), "internal/debug/repair"), "unfinished repair\0bytes");
         await git(root, ["add", "README.md", "docs", ".wld/settings.json", ".wld/agents"]);
         await git(root, ["commit", "-m", "Legacy Epic and local preferences"]);
-        deepEqual(await listPlans(root), []);
+        deepEqual(await checkoutPlanDocuments.open(root).list(), []);
         await enterProjectRuntime(root);
         equal(
             await readFile(join(resolveProjectRuntimeLayout(root).primary.debugRoot, "repair"), "utf8"),
@@ -52,8 +55,8 @@ test("imported Epic sibling edits survive execution and another host resumes the
         );
         equal((await importPlans(root, join(root, "docs/plans"))).kind, "committed");
         await importPlans(root, join(root, "docs/plans"));
-        equal((await listPlans(root)).length, 3);
-        equal((await loadPlan(root, "family/second"))?.attrs.parentPlan, "family");
+        equal((await checkoutPlanDocuments.open(root).list()).length, 3);
+        equal((await checkoutPlanDocuments.open(root).load("family/second"))?.attrs.parentPlan, "family");
 
         const { planning } = await reachPlanning(root);
         const prepared = await runOperation("start_planning", root, {
@@ -71,18 +74,18 @@ test("imported Epic sibling edits survive execution and another host resumes the
         const hosted = await ensureReviewHosted(root, submitted.workflow, NO_OPEN_BROWSER_PORT);
         ok(hosted);
         const url = new URL(hosted.url);
-        const first = await loadPlan(root, "family/first");
-        ok(first);
+        const { documentRevision, reviewRevision } = await readReviewPagePayload(url);
+        ok(documentRevision);
         const stale = await fetch(new URL(`/api/review/decision${url.search}`, url), {
             method: "POST",
-            body: JSON.stringify({ documentRevision: "stale", reviewRevision: 0, approvalAction: "run" }),
+            body: JSON.stringify({ documentRevision: "stale", reviewRevision, approvalAction: "run" }),
         });
         equal(stale.status, 409, await stale.text());
         const approved = await fetch(new URL(`/api/review/decision${url.search}`, url), {
             method: "POST",
             body: JSON.stringify({
-                documentRevision: first.revision,
-                reviewRevision: 0,
+                documentRevision,
+                reviewRevision,
                 approvalAction: "run",
                 executionAgent: "engineer",
                 collaborationRecommendation: "autonomous",
@@ -95,15 +98,15 @@ test("imported Epic sibling edits survive execution and another host resumes the
         ok(started.ok && started.workflow.nextAction.kind === "implementation", JSON.stringify(started));
         const active = started.workflow;
         ok(active.nextAction.kind === "implementation");
-        const sibling = await loadPlan(root, "family/second");
+        const sibling = await checkoutPlanDocuments.open(root).load("family/second");
         ok(sibling);
         await savePlanProse(root, "family/second", "# Sibling\n\nUnpublished sentinel scope.\n", sibling.revision);
-        const later = await withLocalPlanWorkflow(root, "family/second", () =>
+        const later = await checkoutPlanAccess.withWorkflow(root, "family/second", () =>
             prepareSessionPlanningWorktree(root, "family/second"),
         );
         ok(later.plan?.markdown.includes("Unpublished sentinel scope."));
         equal(later.plan?.attrs.planId, "second-id");
-        equal((await loadPlan(root, "family/second"))?.attrs.status, "draft");
+        equal((await checkoutPlanDocuments.open(root).load("family/second"))?.attrs.status, "draft");
 
         // The second host discovers the saved workflow without receiving its ID.
         const evidence = { ...EVIDENCE, host: "codex", hostVersion: "0.164.0-alpha.11.1" };
@@ -131,8 +134,8 @@ test("imported Epic sibling edits survive execution and another host resumes the
         ok(completed.result.ok, JSON.stringify(completed.result));
         equal(completed.result.workflow.state, "implemented");
         equal(
-            (await loadPlan(root, "family/first"))?.attrs.worktreeId,
-            (await loadPlan(execution, "family/first"))?.attrs.worktreeId,
+            (await checkoutPlanDocuments.open(root).load("family/first"))?.attrs.worktreeId,
+            (await checkoutPlanDocuments.open(execution).load("family/first"))?.attrs.worktreeId,
         );
         for (const [path, text] of sources) equal(await readFile(path, "utf8"), text);
         equal(await readFile(join(root, ".wld/settings.json"), "utf8"), settings);

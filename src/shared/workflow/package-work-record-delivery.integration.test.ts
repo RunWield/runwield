@@ -4,8 +4,8 @@ import { equal, ok } from "node:assert/strict";
 import { recordingFixture } from "./testing/package-recording-fixture.ts";
 import { read } from "../testing/plan-package-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { listWorkRecords } from "../work-records/store.ts";
-import { withWorkRecordOwner } from "../work-records/owner.ts";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
+import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { git } from "../git-test-fixture.ts";
 
 for (const policy of [
@@ -58,9 +58,9 @@ test("ordinary Recorder shares retained preparation and canonical settlement", a
         const { fauxAssistantMessage, fauxToolCall } = await import("@earendil-works/pi-ai");
         const { HostedSession } = await import("@runwield/session-runtime/host");
         const { runValidationAttempt } = await import("./validation-supervisor.ts");
-        const { loadPackageWorkflowPlan } = await import("../../plan-store/workflows.ts");
-        const { createGitPort } = await import("../git-port.ts");
-        const { systemLocalCIPort } = await import("./validation-local-ci.ts");
+        const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
+        const { createGitPort } = await import("@runwield/project-runtime/git-port");
+        const { sessionMechanicalValidation } = await import("@runwield/session-runtime/mechanical-validation");
         const { attachRecorder, makeUi } = await import("./validation-test-helpers.ts");
         const { createWorkRecordMnemotecaFixture } = await import("../work-records/test-fixtures/mnemoteca-port.ts");
         const f = await recordingFixture({ plans: false, workRecords: false });
@@ -94,7 +94,7 @@ test("ordinary Recorder shares retained preparation and canonical settlement", a
                             hostedSession: hosted,
                             executionContext: f.workflow,
                             git: createGitPort(),
-                            localCI: systemLocalCIPort,
+                            localCI: sessionMechanicalValidation,
                             workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                         },
                     },

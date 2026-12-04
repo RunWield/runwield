@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import {
@@ -12,10 +13,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { getDeclaredPlanStatus } from "@runwield/plans/format";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { createTestWorktreeAttempt, makeRepo } from "../../shared/worktree-test-helpers.ts";
-import { removeWorktreeGitArtifacts } from "../../shared/worktree.ts";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 
 test("load-plan reads the execution Plan without recreating a missing primary Plan", async () => {
@@ -46,7 +46,7 @@ test("load-plan reads the execution Plan without recreating a missing primary Pl
             assertEquals(result.plan.path, join(worktree.path, "docs", "plans", `${planName}.md`));
             assertEquals(result.plan.attrs.planId, planId);
             assertStringIncludes(result.plan.markdown, "Execution copy wins.");
-            assertEquals(await loadPlan(projectRoot, planName), null);
+            assertEquals(await checkoutPlanDocuments.open(projectRoot).load(planName), null);
         } finally {
             if (worktree) {
                 await removeWorktreeGitArtifacts({ projectRoot, path: worktree.path, force: true }).catch(() => {});

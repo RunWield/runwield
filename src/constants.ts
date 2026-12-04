@@ -7,25 +7,12 @@ export { CLI_BIN } from "./shared/cli-name.ts";
  */
 
 import { join } from "node:path";
-import { cwd } from "node:process";
 import { RUNWIELD_SOURCE_ROOT } from "../runtime-root.ts";
 
-export { describeUnsandboxedTestRun, getHomeDir, isTestModulePath } from "@runwield/resources/home";
+export { describeUnsandboxedTestRun, getCwd, getHomeDir, isTestModulePath } from "@runwield/resources/home";
 
 /** Fallback source-run invocation used in contributor docs and local dev. */
 export const DEV_CLI_RUN = "bun src/cli.ts";
-
-/**
- * Primary project root used for RunWield metadata, settings, and command state.
- *
- * A function for the same reason as getHomeDir: Deno.cwd() is process-global and
- * each test realm loads this module at an arbitrary moment, so a `const` snapshot
- * could capture another test file's temporary chdir and keep it forever. Nothing
- * in production chdirs, so this reads identically there.
- */
-export function getCwd() {
-    return cwd();
-}
 
 /**
  * Resolve a bundled passive resource for file APIs, not module imports.
@@ -41,9 +28,6 @@ export const PROMPT_TEMPLATES_DIR = resolveBundledResourcePath("prompt-templates
 
 /** Directory containing bundled default skill definitions. */
 export const SKILLS_DIR = resolveBundledResourcePath("skills");
-
-/** Directory containing bundled model preset definitions. */
-export const MODEL_PRESETS_DIR = resolveBundledResourcePath("model-presets");
 
 /** Path to the bundled sleep memory-maintenance prompt. */
 export const SLEEP_PROMPT_PATH = resolveBundledResourcePath("cmd", "sleep", "prompt.md");
@@ -91,9 +75,3 @@ export const PLAN_UI_TOKEN_HEADER = "x-runwield-workspace-token";
 
 /** User-facing label for the Plans Workspace subcommand. */
 export const PLAN_UI_COMMAND_LABEL = "plans ui";
-
-/** Git branch prefix for isolated execution worktrees. */
-export const WORKTREE_BRANCH_PREFIX = "worktree/";
-
-/** Max concurrent read-only Delegated Agent Sessions per HostedSession. */
-export const MAX_DELEGATED_READERS = 3;

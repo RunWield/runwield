@@ -1,3 +1,5 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import type { SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { legacyPlanFixturePath } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
@@ -21,9 +23,9 @@ import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { SESSION_COMPLETE_GUIDANCE } from "../../shared/workflow/plan-review-recovery.ts";
 import { createPlanWrittenTool, type PlanWrittenToolResult } from "../plan-written.ts";
 import type { TriageMeta } from "@runwield/workflow/state";
-import { applySharedPlanReviewDecision } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
-import { addEntry as addRegistryEntry } from "../../shared/worktree-registry.ts";
+import { applySharedPlanReviewDecision } from "../../shared/testing/plan-query-fixture.ts";
+
+import { addEntry as addRegistryEntry } from "@runwield/project-runtime/test-fixtures";
 import { join } from "node:path";
 import { type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
@@ -31,8 +33,7 @@ import {
     type RuntimeInteractionRequest,
     type RuntimeInteractionResponse,
 } from "@runwield/session-runtime/interactions";
-import { type PlanApprovalAction } from "../../shared/workflow/plan-approval.ts";
-import { type SharedPlanReviewDecision } from "../../plan-store/index.ts";
+import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 
 type InteractionMetadata = NonNullable<RuntimeInteractionResponse["_meta"]>;
 
@@ -136,35 +137,38 @@ ${options.parentPlan ? `parentPlan: ${options.parentPlan}\n` : ""}---
             // rejects a stale revision, so a made-up string would fail the write.
             const reviewedName = meta?.planName || "runtime-boundary";
             const reviewedCwd = meta?.cwd || cwd;
-            return loadPlan(reviewedCwd, reviewedName).then(async (plan) => {
-                const revision = plan?.revision;
-                const scripted = reviewResponses.shift() || options.reviewResponse;
-                if (scripted) {
-                    if (scripted._meta?.approved && plan?.attrs.status === "draft") {
-                        const accepted = await applySharedPlanReviewDecision({
-                            cwd: reviewedCwd,
-                            planName: reviewedName,
-                            planPath: plan.path,
-                            planWithFrontMatter: plan.markdown,
-                            planRevision: plan.revision,
-                            originalAttrs: plan.attrs,
-                            trustedClassification: plan.attrs.classification,
-                            decision: scripted._meta,
-                        });
-                        return { ...scripted, _meta: { ...scripted._meta, ...accepted } };
+            return checkoutPlanDocuments
+                .open(reviewedCwd)
+                .load(reviewedName)
+                .then(async (plan) => {
+                    const revision = plan?.revision;
+                    const scripted = reviewResponses.shift() || options.reviewResponse;
+                    if (scripted) {
+                        if (scripted._meta?.approved && plan?.attrs.status === "draft") {
+                            const accepted = await applySharedPlanReviewDecision({
+                                cwd: reviewedCwd,
+                                planName: reviewedName,
+                                planPath: plan.path,
+                                planWithFrontMatter: plan.markdown,
+                                planRevision: plan.revision,
+                                originalAttrs: plan.attrs,
+                                trustedClassification: plan.attrs.classification,
+                                decision: scripted._meta,
+                            });
+                            return { ...scripted, _meta: { ...scripted._meta, ...accepted } };
+                        }
+                        return scripted._meta ? { ...scripted, _meta: { revision, ...scripted._meta } } : scripted;
                     }
-                    return scripted._meta ? { ...scripted, _meta: { revision, ...scripted._meta } } : scripted;
-                }
-                return {
-                    outcome: "accepted",
-                    _meta: {
-                        approved: true,
-                        revision,
-                        approvalAction:
-                            options.approvalAction || (options.classification === "PROJECT" ? "decompose" : "run"),
-                    },
-                };
-            });
+                    return {
+                        outcome: "accepted",
+                        _meta: {
+                            approved: true,
+                            revision,
+                            approvalAction:
+                                options.approvalAction || (options.classification === "PROJECT" ? "decompose" : "run"),
+                        },
+                    };
+                });
         },
     });
     const tool = createPlanWrittenTool({
@@ -180,7 +184,7 @@ ${options.parentPlan ? `parentPlan: ${options.parentPlan}\n` : ""}---
         },
     });
     /** Read the Plan the tool actually wrote. */
-    const readPlan = (name = "runtime-boundary") => loadPlan(cwd, name);
+    const readPlan = (name = "runtime-boundary") => checkoutPlanDocuments.open(cwd).load(name);
     return { tool, hostedSession, events, interactionRequests, readPlan, cwd };
 }
 
@@ -265,7 +269,7 @@ test("plan_written ignores legacy plans/ files and requires docs/plans/", async 
                     _meta: {
                         approved: true,
                         approvalAction: "run",
-                        revision: (await loadPlan(cwd, "runtime-boundary"))?.revision,
+                        revision: (await checkoutPlanDocuments.open(cwd).load("runtime-boundary"))?.revision,
                     },
                 }),
             });
@@ -369,7 +373,7 @@ collaborationRecommendation: sometimes
             assertEquals(result.details?.reason, "invalid_collaboration_recommendation");
             assertEquals(reviewRequested, false);
             // Rejected before review, so nothing may have advanced the Plan.
-            assertEquals((await loadPlan(cwd, "runtime-boundary"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("runtime-boundary"))?.attrs.status, "draft");
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -517,7 +521,7 @@ test("plan_written compares a revised Plan with the first reviewed Plan", async 
         assertEquals(reviewRequests.length, 2);
         const initialReview = recordedReviewMetadata(reviewRequests[0]);
         const revisedReview = recordedReviewMetadata(reviewRequests[1]);
-        const savedPlan = await loadPlan(cwd, "runtime-boundary");
+        const savedPlan = await checkoutPlanDocuments.open(cwd).load("runtime-boundary");
         assertExists(savedPlan);
         assertEquals(initialReview.planId, savedPlan.attrs.planId);
         assertEquals(revisedReview.planId, savedPlan.attrs.planId);
@@ -625,8 +629,11 @@ Live execution copy.
             recordedReviewMetadata(interactionRequests[0]).planPath,
             legacyPlanFixturePath(executionDir, "runtime-boundary"),
         );
-        assertEquals((await loadPlan(executionDir, "runtime-boundary"))?.attrs.status, "ready_for_work");
-        assertEquals((await loadPlan(cwd, "runtime-boundary"))?.attrs.status, "approved");
+        assertEquals(
+            (await checkoutPlanDocuments.open(executionDir).load("runtime-boundary"))?.attrs.status,
+            "ready_for_work",
+        );
+        assertEquals((await checkoutPlanDocuments.open(cwd).load("runtime-boundary"))?.attrs.status, "approved");
     });
 });
 
@@ -666,7 +673,7 @@ status: approved
                     _meta: {
                         approved: true,
                         approvalAction: "run",
-                        revision: (await loadPlan(cwd, "runtime-boundary"))?.revision,
+                        revision: (await checkoutPlanDocuments.open(cwd).load("runtime-boundary"))?.revision,
                     },
                 }),
             });
@@ -682,7 +689,10 @@ status: approved
             assertEquals(result.details?.triageMeta?.workKind, "DOCUMENTATION");
             // Readiness was recorded by the real lifecycle, which is what makes the
             // returned meta above a statement about a Plan that actually moved.
-            assertEquals((await loadPlan(cwd, "runtime-boundary"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(cwd).load("runtime-boundary"))?.attrs.status,
+                "ready_for_work",
+            );
         } finally {
             await fsRm(cwd, { recursive: true });
         }

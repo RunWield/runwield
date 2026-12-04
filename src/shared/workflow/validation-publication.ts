@@ -1,67 +1,66 @@
+import { formatWorkRecordRetryCommand } from "../work-records/auto-generation.ts";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { readPublishedDeliverySources, readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
+import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
 import { preparePlanInPlacePublication } from "../../plan-store/index.ts";
-import { preparePlanGeneratedArtifacts } from "../../plan-store/index.ts";
-import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
-import {
-    settlePackageInPlace,
-    selectedPublicationCopies,
-    publicationCopiesForCheckout,
-} from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { settlePackageInPlace } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { stat as fsStat } from "node:fs/promises";
-import { completeInPlaceWorkRecord } from "../work-records/in-place-completion.ts";
 import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
 import { runHostRecorder } from "./validation-host-recorder.ts";
 import { syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
 import { effectiveDeliveryBranch, type PublicationAttempt } from "@runwield/workflow/publication";
 import {
-    readDeliveryEvidence,
+    writeDeliveryEvidenceArtifacts,
     saveDeliveredPlanEvidence,
     saveDeliveredWorkRecordEvidence,
     savePublicationEvidence,
-} from "./delivery-evidence.ts";
+} from "@runwield/workflow/delivery-evidence";
 import { relative } from "node:path";
-import { buildDeliveryReport } from "./delivery-report.ts";
-import {
-    getCodeReviewMode,
-    getGuidedReviewMode,
-    getDeliveryCopyPolicy,
-    shouldAutoGenerateWorkRecordsOnPlanCompletion,
-} from "../settings.ts";
-import { readPublishedDeliverySources, retainPublishedWorkRecordSource } from "../../plan-store/index.ts";
+import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
+import { getCodeReviewMode, getGuidedReviewMode } from "../settings.ts";
+
 /**
  * @module shared/workflow/validation-publication
  * The publication phase: merging the validated worktree into the target branch
  * through the durable publication state machine, settling the worktree registry, running
  * post-verification handoffs, and building the verified result.
  *
- * Ordering invariant: prepareEpicChildManualQaArtifact runs before checkpointExecutionWorktree
+ * Ordering invariant: prepareEpicChildManualQaArtifact runs before the publication checkpoint
  * so the durable Epic Manual QA artifact is sealed into child delivery.
  */
 
 import { isPlannedChangeClassification } from "@runwield/plans/format";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { logValidationFailure } from "./validation-state-errors.ts";
-import { withPlanPublication } from "../../plan-store/index.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { resolveTargetedWorkRecordSource } from "../work-records/auto-generation.ts";
-import { workflowEpicArtifacts } from "../../plan-store/index.ts";
-import { checkpointExecutionWorktree, resolveTargetBranchName } from "../worktree.ts";
+
+import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
+import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
+import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
-import { findById as findWorktreeRegistryEntryById } from "../worktree-registry.ts";
-import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
-import { shouldContinueParentEpicAfterValidation } from "./validation-scope.ts";
+import {
+    shouldContinueParentEpicAfterValidation,
+    buildValidationUserMessage,
+    classifyValidationOperationalError,
+    validationUserMessage,
+    type GitPublicationErrorKind,
+    type ValidationOperationalFailure,
+} from "@runwield/workflow/decisions";
 import type {
-    HumanReviewMetadata,
     PhaseContext,
     PublicationOutcome,
     ValidationLoopArgs,
     ValidationPhaseResult,
 } from "./validation-types.ts";
 import type { EpicContinuationResolution } from "./epic-continuation.ts";
-import { MAX_AGENT_MERGE_REPAIRS } from "./validation-types.ts";
+import { MAX_AGENT_MERGE_REPAIRS } from "@runwield/workflow/decisions";
 import {
     annotatePublicationStage,
     describeMergePause,
@@ -75,14 +74,9 @@ import {
     type PublicationStage,
 } from "./validation-merge-repair.ts";
 import { recordLifecycleEvent } from "./validation-context.ts";
-import { completeProgressRecord, emitProgress, emitStatus, updateProgressRecord } from "./validation-emit.ts";
+import { completeValidationProgress, updateValidationProgress } from "@runwield/workflow/state";
+import { emitProgress, emitStatus } from "./validation-emit.ts";
 import { pauseForUserAction } from "@runwield/workflow/interactions";
-import { buildValidationUserMessage, validationUserMessage } from "./validation-user-messages.ts";
-import {
-    classifyValidationOperationalError,
-    type GitPublicationErrorKind,
-    type ValidationOperationalFailure,
-} from "./validation-operational-errors.ts";
 import {
     decideValidationRecovery,
     readValidationRetryPolicy,
@@ -92,7 +86,8 @@ import {
 
 type DeliveryEvidence = import("@runwield/plans").DeliveryEvidence;
 type WorktreeDeliveryEvidence = import("@runwield/plans").WorktreeDeliveryEvidence;
-type ManualQaPreparationResult = { kind: "ready" } | { kind: "blocked"; outcome: PublicationOutcome };
+type ManualQaPreparationResult =
+    { kind: "ready"; relativePath?: string } | { kind: "blocked"; outcome: PublicationOutcome };
 
 function firstMarkdownHeading(markdown: string, fallback: string): string {
     const heading = markdown.split(/\r?\n/).find((line) => /^#\s+\S/.test(line));
@@ -159,14 +154,16 @@ async function prepareEpicChildManualQaArtifact(
     projectRoot: string,
 ): Promise<ManualQaPreparationResult> {
     if (args.hostTurn) return { kind: "ready" };
-    await preparePlanGeneratedArtifacts(args.planName);
-    const plan = await planDocumentsForCheckout(cwd)
+    await checkoutPlanPublication.prepareGeneratedArtifacts(args.planName);
+    const plan = await checkoutPlanDocuments
+        .open(cwd)
         .load(args.planName)
         .catch(() => null);
     const parentPlan =
         typeof plan?.attrs.parentPlan === "string" && plan.attrs.parentPlan.trim() ? plan.attrs.parentPlan.trim() : "";
     if (!parentPlan) return { kind: "ready" };
-    const parent = await planDocumentsForCheckout(cwd)
+    const parent = await checkoutPlanDocuments
+        .open(cwd)
         .load(parentPlan)
         .catch(() => null);
     if (parent?.attrs.classification !== "PROJECT") return { kind: "ready" };
@@ -179,7 +176,7 @@ async function prepareEpicChildManualQaArtifact(
             buildValidationUserMessage({ kind: "qa_ready", path: existing.relativePath, existed: true }),
             "info",
         );
-        return { kind: "ready" };
+        return { kind: "ready", relativePath: existing.relativePath };
     }
 
     let attempt = 1;
@@ -209,7 +206,7 @@ async function prepareEpicChildManualQaArtifact(
         try {
             outcome = await args.session.runIsolatedAgentSession({
                 kind: "manual_qa",
-                agentName: AGENTS.OPERATOR,
+                agentName: agentRegistry.ids.primary.OPERATOR,
                 userRequest,
                 cwd,
                 manualQa,
@@ -238,7 +235,7 @@ async function prepareEpicChildManualQaArtifact(
                 }),
                 "info",
             );
-            return { kind: "ready" };
+            return { kind: "ready", relativePath: outcome.relativePath };
         }
         if (outcome.outcome === "operational_failure") {
             const decision = decideValidationRecovery({
@@ -268,14 +265,14 @@ async function prepareEpicChildManualQaArtifact(
 export async function runPublicationPhase(
     args: ValidationLoopArgs,
     context: PhaseContext,
-    humanReviewMetadata: HumanReviewMetadata,
+    humanReviewMetadata: PlanHumanReviewMetadata,
 ): Promise<PublicationOutcome> {
     for (let attempt = 1; ; attempt += 1) {
         try {
             args.session.assertLive();
             await preparePlanWorkflow(context.projectRoot, args.planName);
             args.session.releaseActiveAgent();
-            const outcome = await withPlanPublication(
+            const outcome = await checkoutPlanPublication.withScope(
                 context.projectRoot,
                 args.planName,
                 async () => await runLockedPublicationPhase(args, context, humanReviewMetadata),
@@ -337,7 +334,7 @@ export async function runPublicationPhase(
 async function runLockedPublicationPhase(
     args: ValidationLoopArgs,
     context: PhaseContext,
-    humanReviewMetadata: HumanReviewMetadata,
+    humanReviewMetadata: PlanHumanReviewMetadata,
 ): Promise<PublicationOutcome> {
     if (context.nonGitInPlace || !context.worktreeBranch) {
         const manualQa = await prepareEpicChildManualQaArtifact(
@@ -346,27 +343,53 @@ async function runLockedPublicationPhase(
             context.projectRoot,
         );
         if (manualQa.kind === "blocked") return manualQa.outcome;
+        const recording =
+            args.hostTurn &&
+            !checkoutPlanAccess.hasCanonicalAccess() &&
+            isPlannedChangeClassification(args.triageMeta?.classification)
+                ? await runHostRecorder(args, context.executionCwd || context.projectRoot, true)
+                : undefined;
+        const workRecordSource = context.nonGitInPlace
+            ? recording?.recordingPlanId && recording.recordingPlanId !== args.triageMeta.planId
+                ? { planId: recording.recordingPlanId, recordId: recording.recordId }
+                : await checkoutWorkRecords.bindRetainedInPlaceSource(
+                      context.executionCwd || context.projectRoot,
+                      args.planName,
+                  )
+            : undefined;
         const deliveryEvidence: DeliveryEvidence = context.nonGitInPlace
-            ? { version: 1, mode: "non_git_in_place" }
+            ? { version: 1, mode: "non_git_in_place", ...(workRecordSource && { workRecordSource }) }
             : null;
-        if (args.hostTurn && !hasCanonicalPlanAccess())
-            await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot, true);
         await recordLifecycleEvent(args, context.projectRoot, "validation_passed", "reviewed", undefined, {
             executionMode: context.nonGitInPlace ? "non_git_in_place" : undefined,
             deliveryEvidence,
-            pendingPublication: Boolean(hasCanonicalPlanAccess()),
+            pendingPublication: Boolean(checkoutPlanAccess.hasCanonicalAccess()),
             ...humanReviewMetadata,
         });
-        if (await preparePlanInPlacePublication(args.planName)) {
-            await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot, true);
-            await settlePackageInPlace(args.planName, args.workRecordMnemotecaPort);
+        const inPlace = await preparePlanInPlacePublication(context.executionCwd || context.projectRoot, args.planName);
+        if (inPlace) {
+            if (inPlace.recordingPending)
+                await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot, true);
+            if (!args.triageMeta.planId) throw new Error("In-place delivery requires its selected Plan ID.");
+            await settlePackageInPlace(
+                context.projectRoot,
+                args.planName,
+                args.workRecordMnemotecaPort,
+                args.triageMeta.planId,
+                undefined,
+                inPlace.policy,
+            );
             return { recorded: true, result: await buildVerifiedResult(args, context.projectRoot) };
         }
         if (args.hostTurn) {
-            await completeInPlaceWorkRecord(
+            await checkoutWorkRecords.settleInPlace(
                 context.executionCwd || context.projectRoot,
                 args.planName,
                 args.workRecordMnemotecaPort,
+                {
+                    expectedPlanId: args.triageMeta.planId,
+                    expectedAttemptId: args.triageMeta.inPlaceAttemptId ?? undefined,
+                },
             );
         } else await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot);
         return { recorded: true, result: await buildVerifiedResult(args, context.projectRoot) };
@@ -375,7 +398,7 @@ async function runLockedPublicationPhase(
     // Review and artifact generation can outlive the phase's initial Plan read.
     // Reload the execution document under the publication lock before selecting
     // a target or sealing commits.
-    const executionPlan = await planDocumentsForCheckout(context.executionCwd).load(args.planName);
+    const executionPlan = await checkoutPlanDocuments.open(context.executionCwd).load(args.planName);
     const requestedTarget = executionPlan ? effectiveDeliveryBranch(executionPlan.attrs) : undefined;
     const worktreeBaseBranch = requestedTarget
         ? await resolveTargetBranchName(context.projectRoot, requestedTarget)
@@ -395,9 +418,6 @@ async function runLockedPublicationPhase(
         return outcome;
     }
 
-    // A remotely verified publication spends its execution attempt. The registry
-    // entry remains the only publication authority until cleanup completes.
-    const cleanupMergedWorktrees = true;
     const planPath = `docs/plans/${args.planName}.md`;
     // Captured once, as plain strings: the guards above narrowed both, but TypeScript
     // drops that narrowing inside the hoisted helpers below.
@@ -409,10 +429,8 @@ async function runLockedPublicationPhase(
     const worktreeId = context.worktreeId;
     const publication = openPublication(context.projectRoot);
     const attemptReference = publication.attempt(worktreeId);
-    const storedAttempt = worktreeId
-        ? await findWorktreeRegistryEntryById(context.projectRoot, context.worktreeId).catch(() => null)
-        : null;
-    let publicationAttempt: PublicationAttempt | null = storedAttempt?.publication || (await attemptReference.load());
+    let publicationAttempt: PublicationAttempt | null = await attemptReference.load();
+    const checkoutWorktree = (await openHostCheckoutWorktrees(context.projectRoot)).forAttempt(worktreeId);
     if (publicationAttempt && publicationAttempt.targetBranch !== targetBranch) {
         const message = buildValidationUserMessage({
             kind: "publication_target_changed",
@@ -433,11 +451,14 @@ async function runLockedPublicationPhase(
             .catch(() => false);
         if (!exists) repairMergeWorktreePath = undefined;
     }
+    let runtimeOwnsRepair = ["detached_merge_conflict", "current_checkout_merge_conflict"].includes(
+        publicationAttempt?.failure?.kind || "",
+    );
     let agentRepairs = args.hostTurn ? args.validationCheckpoint?.publicationRepairs || 0 : 0;
     // A restarted validation can inherit a repair checkout that is still inside
     // Git's merge transaction. Normalize it before attempting another merge.
     let pendingFinalizeFailure: PublicationFailure | undefined;
-    if (repairMergeWorktreePath) {
+    if (repairMergeWorktreePath && !runtimeOwnsRepair) {
         try {
             await finalizeMergeRepair(repairMergeWorktreePath);
         } catch (caught) {
@@ -464,6 +485,9 @@ async function runLockedPublicationPhase(
         const nextRepairMergeWorktreePath = getMergeWorktreePath(failure);
         if (nextRepairMergeWorktreePath) {
             repairMergeWorktreePath = nextRepairMergeWorktreePath;
+            runtimeOwnsRepair = ["detached_merge_conflict", "current_checkout_merge_conflict"].includes(
+                getMergeFailureKind(failure) || "",
+            );
         }
         const failureKind = getMergeFailureKind(failure);
         const operationalFailure = classifyValidationOperationalError({
@@ -582,7 +606,7 @@ async function runLockedPublicationPhase(
             // The user may have staged resolutions, left unstaged repair files, or
             // committed some/all of the repair themselves. Normalize every one of
             // those valid states before publication reads the repaired candidate.
-            if (repairMergeWorktreePath) {
+            if (repairMergeWorktreePath && !runtimeOwnsRepair) {
                 try {
                     if (await finalizeMergeRepair(repairMergeWorktreePath)) continue;
                 } catch (caught) {
@@ -694,28 +718,43 @@ async function runLockedPublicationPhase(
             }
         }
         if (!publicationAttempt) {
-            await atStage(
-                "candidate_checkpoint",
-                async () => await ensureRunWieldOwnedGitignoreBlock(context.executionCwd),
-            );
-            const targetHeadAtSeal = await args.git.branchHead(context.projectRoot, targetBranch);
+            const targetHead = await args.git.branchHead(context.projectRoot, targetBranch);
             await atStage(
                 "candidate_checkpoint",
                 async () => await syncEpicChildPlanDeviations(context.executionCwd, args.planName),
             );
+            const registered = await checkoutWorktree.read();
+            const planId = requireWorktreePlanId(executionPlan?.attrs.planId ?? registered?.planId);
+            if (
+                !registered ||
+                registered.planId !== planId ||
+                registered.branch !== executionBranch ||
+                registered.planName !== args.planName
+            )
+                throw new Error("The validation candidate belongs to a different execution attempt.");
+            const checkpointId =
+                executionPlan?.attrs.validationCheckpoint?.generation ??
+                args.validationCheckpoint?.generation ??
+                "legacy";
             const candidate = await atStage(
                 "candidate_checkpoint",
                 async () =>
-                    await checkpointExecutionWorktree({
-                        worktreePath: context.executionCwd,
-                        branch: executionBranch,
-                        planName: args.planName,
+                    await checkoutWorktree.checkpoint({
+                        phase: "candidate",
+                        checkpointId,
+                        planId,
                         planDescription: args.triageMeta?.summary,
-                        mergeTargetRef: targetHeadAtSeal,
+                        mergeTargetRef: targetHead,
+                        targetBranch,
+                        reviewedIdentity:
+                            executionPlan?.attrs.validationCheckpoint?.candidateIdentity ??
+                            args.validationCheckpoint?.candidateIdentity,
                     }),
             );
+            const targetHeadAtSeal = candidate.targetCommit ?? targetHead;
+            if (!candidate.commit) throw new Error("Validation checkpoint did not record a Git commit.");
             args.session.assertLive();
-            if (hasCanonicalPlanAccess())
+            if (checkoutPlanAccess.hasCanonicalAccess())
                 await stageValidationPassedInExecutionWorktree({
                     projectRoot: context.projectRoot,
                     executionCwd: context.executionCwd,
@@ -726,33 +765,31 @@ async function runLockedPublicationPhase(
                         deliveryEvidence: {
                             version: 1,
                             mode: "worktree_merge",
-                            executionCommit: candidate.executionCommit,
+                            executionCommit: candidate.commit,
                             targetBranch,
                             targetHeadBeforeMerge: targetHeadAtSeal,
                         },
                     },
                 });
-            if (hasCanonicalPlanAccess()) {
-                await selectedPublicationCopies.freezePolicy(args.planName, worktreeId, {
-                    ...getDeliveryCopyPolicy(context.executionCwd),
-                    autoGenerateRecords: shouldAutoGenerateWorkRecordsOnPlanCompletion(context.executionCwd),
-                });
-                await selectedPublicationCopies.seal(
+            const publicationPolicy = workflowExecutionPreferences.read(context.executionCwd).publication;
+            if (checkoutPlanAccess.hasCanonicalAccess()) {
+                const recordingPending = await checkoutPlanPublication.prepareRecording(
                     args.planName,
                     worktreeId,
-                    candidate.executionCommit,
+                    candidate.commit,
                     targetBranch,
-                    true,
+                    publicationPolicy,
                 );
-                await runPostVerificationHandoffs(args, context.executionCwd, true);
+                if (recordingPending) await runPostVerificationHandoffs(args, context.executionCwd, true);
             }
             publicationAttempt = await attemptReference.start({
                 planName: args.planName,
                 targetBranch,
                 executionBranch,
                 executionCwd: context.executionCwd,
-                validatedCommit: candidate.executionCommit,
+                validatedCommit: candidate.commit,
                 targetHeadAtSeal,
+                publicationPolicy,
             });
         }
 
@@ -783,7 +820,8 @@ async function runLockedPublicationPhase(
                             triageMeta: args.triageMeta,
                             executionMode: "worktree",
                             deliveryEvidence,
-                            cleanupMergedWorktrees,
+                            // Confirmed publication spends the attempt after its recorded cleanup.
+                            cleanupMergedWorktrees: true,
                             ...humanReviewMetadata,
                         },
                     }),
@@ -792,27 +830,43 @@ async function runLockedPublicationPhase(
                 "artifact_preparation",
                 async () => await runPostVerificationHandoffs(args, context.executionCwd, true),
             );
-            await atStage(
+            const deviationPath = await atStage(
                 "candidate_sealing",
                 async () => await syncEpicChildPlanDeviations(context.executionCwd, args.planName),
             );
+            const { source: recordSource } = await checkoutWorkRecords.resolveSource(
+                context.executionCwd,
+                args.planName,
+                true,
+            );
+            const workRecordPath = recordSource?.attrs.workRecord?.path;
+            const planPaths = staging.planPaths.length > 0 ? staging.planPaths : [planPath];
+            const additionalArtifactPaths = [
+                ...new Set([
+                    ...(manualQa.relativePath ? [manualQa.relativePath] : []),
+                    ...(deviationPath ? [deviationPath] : []),
+                    ...(workRecordPath && /^docs\/work-records\/[^/]+\.md$/.test(workRecordPath)
+                        ? [workRecordPath]
+                        : []),
+                ]),
+            ];
             const artifactCandidate = await atStage(
                 "candidate_sealing",
                 async () =>
-                    await checkpointExecutionWorktree({
-                        worktreePath: context.executionCwd,
-                        branch: executionBranch,
-                        planName: args.planName,
-                        planDescription: args.triageMeta?.summary,
+                    await checkoutWorktree.checkpoint({
+                        phase: "publication",
+                        planId: requireWorktreePlanId(publicationAttempt?.planId),
                         mergeTargetRef: publicationAttempt?.targetHeadAtSeal,
-                        publicationAttemptId: publicationAttempt?.attemptId,
-                        publicationPlanPaths: staging.planPaths.length > 0 ? staging.planPaths : [planPath],
+                        publicationAttemptId: worktreeId,
+                        publicationPlanPaths: planPaths,
+                        additionalArtifactPaths,
                     }),
             );
+            if (!artifactCandidate.commit) throw new Error("Publication checkpoint did not record a Git commit.");
             args.session.assertLive();
             publicationAttempt = await publication.resume(publicationAttempt).advance("artifacts_committed", {
-                artifactCommit: artifactCandidate.executionCommit,
-                planPaths: staging.planPaths.length > 0 ? staging.planPaths : [planPath],
+                artifactCommit: artifactCandidate.commit,
+                planPaths,
             });
         }
 
@@ -836,6 +890,7 @@ async function runLockedPublicationPhase(
                 async () =>
                     await publishExecutionWorktreeIsolated({
                         projectRoot: context.projectRoot,
+                        executionAttemptId: worktreeId,
                         executionCwd: context.executionCwd,
                         executionBranch,
                         targetBranch,
@@ -847,6 +902,7 @@ async function runLockedPublicationPhase(
                         publicationRoot: publicationAttempt?.publicationRoot,
                         repairedPublicationRoot: repairMergeWorktreePath || undefined,
                         recordedTargetBaseCommit: publicationAttempt?.targetBaseCommit,
+                        recordedTargetHeadAtSeal: publicationAttempt?.targetHeadAtSeal,
                         onIntegrated: async (evidence) => {
                             if (!publicationAttempt)
                                 throw new Error("Publication attempt disappeared before integration.");
@@ -944,13 +1000,16 @@ export async function runPostVerificationHandoffs(
     projectRoot: string,
     pendingPublication = false,
 ): Promise<void> {
-    if (!isPlannedChangeClassification(args.triageMeta?.classification) && !hasCanonicalPlanAccess()) return;
-    if (args.hostTurn) return await runHostRecorder(args, projectRoot, pendingPublication);
+    if (!isPlannedChangeClassification(args.triageMeta?.classification) && !checkoutPlanAccess.hasCanonicalAccess())
+        return;
+    if (args.hostTurn) {
+        await runHostRecorder(args, projectRoot, pendingPublication);
+        return;
+    }
     await args.session.runPostVerificationHandoffs({
         planName: args.planName,
         planContent: args.planContent,
         projectRoot,
-        mnemotecaPort: args.workRecordMnemotecaPort,
         pendingPublication,
     });
 }
@@ -964,13 +1023,13 @@ export async function buildVerifiedResult(
 ): Promise<ValidationPhaseResult> {
     const workRecordFailed = publication
         ? await openPublication(projectRoot).resume(publication).workRecordFailed()
-        : (await resolveTargetedWorkRecordSource(projectRoot, args.planName)).source?.attrs.workRecord?.status ===
+        : (await checkoutWorkRecords.resolveSource(projectRoot, args.planName)).source?.attrs.workRecord?.status ===
           "failed";
-    if (workRecordFailed && publication) await retainPublishedWorkRecordSource(projectRoot, publication);
+    if (workRecordFailed && publication) await checkoutWorkRecords.retainPublishedSource(projectRoot, publication);
     const message =
         buildValidationUserMessage({ kind: "verified", planName: args.planName, targetBranch }) +
         (workRecordFailed
-            ? " Work Record failed. Retry this Plan from the completion menu or use wld wr retry <plan-name>. The wld wr backfill command regenerates missing or failed records across completed Plans."
+            ? ` Work Record failed. Retry this delivery from the completion menu or run ${formatWorkRecordRetryCommand(args.planName)}.`
             : "");
     // The run is over, so its position must not outlive it — a Plan reopened later
     // has to start from what the Plan durably says, not from where this one ended.
@@ -979,12 +1038,12 @@ export async function buildVerifiedResult(
     // sees is a merge still "running", on a run that finished successfully.
     const current = args.session.getCurrentProgress();
     const sealed = publication ? await readPublishedDeliverySources(projectRoot, publication) : undefined;
-    const local = sealed ? undefined : await planDocumentsForCheckout(projectRoot).load(args.planName);
+    const local = sealed ? undefined : await checkoutPlanDocuments.open(projectRoot).load(args.planName);
     const recordingOwner =
         sealed?.workRecordOwner ||
-        (!publication ? (await resolveTargetedWorkRecordSource(projectRoot, args.planName)).source : undefined);
+        (!publication ? (await checkoutWorkRecords.resolveSource(projectRoot, args.planName)).source : undefined);
     const deliveredAttrs = sealed?.delivered.attrs || local?.attrs || args.triageMeta;
-    const evidence = await readDeliveryEvidence(
+    const evidence = await writeDeliveryEvidenceArtifacts(
         projectRoot,
         args.planName,
         publication?.attemptId || args.triageMeta.worktreeId || "in-place",
@@ -998,9 +1057,7 @@ export async function buildVerifiedResult(
     if (planArtifact) evidence.artifacts.push(planArtifact);
     const recordPath = recordingOwner?.attrs.workRecord?.path;
     const recordMarkdown =
-        publication && recordPath
-            ? await publicationCopiesForCheckout(projectRoot).readPublishedWorkRecord(publication, recordPath)
-            : null;
+        publication && recordPath ? await readPublishedRecordMarkdown(projectRoot, publication, recordPath) : null;
     const recordArtifact =
         publication && recordMarkdown
             ? await saveDeliveredWorkRecordEvidence(projectRoot, publication, recordMarkdown)
@@ -1029,11 +1086,11 @@ export async function buildVerifiedResult(
             args,
             message,
             workRecordFailed ? "warning" : "success",
-            completeProgressRecord(
+            completeValidationProgress(
                 // This path is reached only after the durable validation gates
                 // and publication proof succeeded. Session display state can
                 // still describe an earlier failed or canceled attempt.
-                updateProgressRecord(current, {
+                updateValidationProgress(current, {
                     deliveryReport,
                     workRecordFailed,
                     workRecordPlanName: args.planName,

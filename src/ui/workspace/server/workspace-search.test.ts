@@ -1,3 +1,5 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
 import { seedPlan } from "../../../shared/testing/plan-state-fixture.ts";
@@ -24,12 +26,12 @@ import { platform, tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../../testing/assertions.ts";
 import { join } from "node:path";
 import { DatabaseSync } from "../../../shared/sqlite.ts";
-import { authorLocalPlan, savePlanProse } from "../../../plan-store/index.ts";
-import { loadPlan } from "../../../shared/testing/plan-query-fixture.ts";
+import { savePlanProse } from "../../../plan-store/index.ts";
+
 import { openOwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import { defineCommittedGitFixture, git } from "../../../shared/git-test-fixture.ts";
-import { addEntry, withWorktreeRegistryLock } from "../../../shared/worktree-registry.ts";
-import { replaceWorkRecord, restoreWorkRecordDocument } from "../../../shared/work-records/store.ts";
+import { addEntry, withWorktreeRegistryLock } from "@runwield/project-runtime/test-fixtures";
+import { replaceWorkRecord, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import {
     getWorkspaceSearchRefreshMarker,
     requestWorkspaceSearchRefresh,
@@ -218,7 +220,7 @@ test("Workspace search reads the Project Plan Store when checkout delivery copie
         await fsWriteFile(join(outside, "decoy.md"), "# Escaped checkout needle\n");
         await fsMkdir(join(fixture.root, "docs"));
         await fsSymlink(outside, join(fixture.root, "docs", "plans"));
-        await authorLocalPlan(fixture.root, { planName: "authority", contextMarkdown: "# Canonical Plan needle\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "authority", contextMarkdown: "# Canonical Plan needle\n" });
         await fixture.search.refresh();
         const payload = await fixture.search.search({ query: "needle", contentType: "plan" });
         assertEquals(
@@ -399,15 +401,15 @@ test("nested and execution-worktree Plan writes refresh searchable content befor
     try {
         await fsCp(repository, fixture.root, { recursive: true });
         const name = "epic/child";
-        await authorLocalPlan(fixture.root, { planName: name, contextMarkdown: "# Fallow refresh\n" });
+        await authorCheckoutPlan(fixture.root, { planName: name, contextMarkdown: "# Fallow refresh\n" });
         assertEquals(await found("Fallow refresh"), true);
-        const first = await loadPlan(fixture.root, name);
+        const first = await checkoutPlanDocuments.open(fixture.root).load(name);
         if (!first) throw new Error("Missing authored child Plan.");
         await savePlanProse(fixture.root, name, "# Marigold refresh\n", first.revision);
         assertEquals(await found("Marigold refresh"), true);
         await git(fixture.root, ["worktree", "add", "--detach", executionRoot, "HEAD"]);
         assertEquals((await projects.checkout.admit(executionRoot)).kind, "existing");
-        const current = await loadPlan(executionRoot, name);
+        const current = await checkoutPlanDocuments.open(executionRoot).load(name);
         if (!current) throw new Error("The linked worktree could not resolve the child Plan.");
         await savePlanProse(executionRoot, name, "# Mica refresh\n", current.revision);
         assertEquals(await found("Mica refresh"), true);
@@ -908,8 +910,8 @@ test("Workspace search uses current authoritative Plan evidence", async () => {
             status: "draft",
         });
         await fixture.search.refresh();
-        const plan = (await loadPlan(fixture.root, "authority"))!;
-        await authorLocalPlan(fixture.root, {
+        const plan = (await checkoutPlanDocuments.open(fixture.root).load("authority"))!;
+        await authorCheckoutPlan(fixture.root, {
             planName: "authority",
             contextMarkdown: plan.markdown.replaceAll("Old authority", "Current authority"),
             definition: { title: "Current authority" },
@@ -926,23 +928,26 @@ test("Workspace search uses current authoritative Plan evidence", async () => {
 test("nested and execution-worktree Plan writes request refresh for the primary Project", async () => {
     const dir = await defineCommittedGitFixture().checkout();
     try {
-        await authorLocalPlan(dir, { planName: "epic/child", contextMarkdown: "# Child Plan\n" });
+        await authorCheckoutPlan(dir, { planName: "epic/child", contextMarkdown: "# Child Plan\n" });
         const marker = await getWorkspaceSearchRefreshMarker(dir);
         assertEquals((await fsStat(marker)).isFile(), true);
         await fsRm(marker);
-        const current = await loadPlan(dir, "epic/child");
+        const current = await checkoutPlanDocuments.open(dir).load("epic/child");
         await savePlanProse(dir, "epic/child", "# Updated child\n", current!.revision);
         assertEquals((await fsStat(marker)).isFile(), true);
         await fsRm(marker);
         const executionRoot = join(dir, "execution-worktree");
         await git(dir, ["worktree", "add", "-b", "execution-refresh", executionRoot]);
-        const updated = await loadPlan(dir, "epic/child");
-        await authorLocalPlan(executionRoot, {
+        const updated = await checkoutPlanDocuments.open(dir).load("epic/child");
+        await authorCheckoutPlan(executionRoot, {
             planName: "epic/child",
             contextMarkdown: "# Execution update\n",
             expectedRevision: updated!.revision,
         });
-        assertEquals((await loadPlan(executionRoot, "epic/child"))?.markdown, "# Execution update\n");
+        assertEquals(
+            (await checkoutPlanDocuments.open(executionRoot).load("epic/child"))?.markdown,
+            "# Execution update\n",
+        );
         assertEquals((await fsStat(marker)).isFile(), true);
     } finally {
         await fsRm(dir, { recursive: true });
@@ -951,7 +956,7 @@ test("nested and execution-worktree Plan writes request refresh for the primary 
 
 test("owner search uses each registered Project's Plan authority and filters by Project ID", async () => {
     const { packageFixture, create, tree } = await import("../../../shared/testing/plan-package-fixture.ts");
-    const { withPlanAccess, selectPlanAccess } = await import("../../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { recordAttrs, recordBody } = await import("../../../shared/work-records/test-fixtures/package-records.ts");
     const f = await packageFixture();
     const other = await packageFixture();
@@ -965,10 +970,14 @@ test("owner search uses each registered Project's Plan authority and filters by 
         const project = store.projects.register({ root: f.root });
         const unrelated = store.projects.register({ root: other.root });
         let record;
-        search = await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, async () => {
-            record = await restoreWorkRecordDocument(f.root, recordAttrs(), recordBody);
-            return createWorkspaceSearchService({ store, dbPath: ":memory:" });
-        });
+        search = await checkoutPlanAccess.withAccess(
+            f.root,
+            (await checkoutPlanAccess.select(f.root, "plan-one"))!,
+            async () => {
+                record = await restoreWorkRecordDocument(f.root, recordAttrs(), recordBody);
+                return createWorkspaceSearchService({ store, dbPath: ":memory:" });
+            },
+        );
         const before = await tree(f.root);
         await search.refresh();
         const found = await search.search({ query: "Canonical evidence", projectId: project.projectId });
@@ -980,10 +989,14 @@ test("owner search uses each registered Project's Plan authority and filters by 
         assertEquals(otherPlans.results.length, 1);
         assertEquals(otherPlans.results[0].projectId, unrelated.projectId);
         assertEquals((await search.search({ query, projectId: project.projectId })).results.length, 0);
-        await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, async () => {
-            const artifact = await readProjectArtifact(f.root, "work-record", record.attrs.recordId);
-            assertStringIncludes(artifact.markdown, "Canonical evidence");
-        });
+        await checkoutPlanAccess.withAccess(
+            f.root,
+            (await checkoutPlanAccess.select(f.root, "plan-one"))!,
+            async () => {
+                const artifact = await readProjectArtifact(f.root, "work-record", record.attrs.recordId);
+                assertStringIncludes(artifact.markdown, "Canonical evidence");
+            },
+        );
         assertEquals(await tree(f.root), before);
     } finally {
         await search?.close();

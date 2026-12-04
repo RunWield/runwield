@@ -1,7 +1,4 @@
-import {
-    steerAgentSessionWithPreparedInput,
-    steerAgentSessionWithTarget,
-} from "../../../src/shared/session/session.ts";
+import { agentTurnControl } from "../agent-turn-control.ts";
 import { RuntimeEventTypes } from "../events.ts";
 
 import { getRuntimeRootAgentSession, isRuntimeAgentSession, toRuntimeQueuedMessage } from "./support.ts";
@@ -10,7 +7,7 @@ import type { QueueSourceSubscription, RuntimeQueuedMessageState } from "./types
 
 import type { RuntimeServices } from "./base.ts";
 import type { RuntimeEvents } from "./events.ts";
-import type { RuntimeImages } from "./images.ts";
+import { restoreSteering, type RuntimeImages } from "./images.ts";
 import type { RuntimeManagedOperations } from "./managed-operations.ts";
 import type { RuntimeManagedSync } from "./managed-sync.ts";
 import type { RuntimeTurns } from "./turns.ts";
@@ -340,11 +337,7 @@ export class RuntimeQueues {
                 message.sourceSession = expectedTarget;
                 delete message.preparing;
                 this.ensureQueueSourceSubscription(hostedSession, expectedTarget);
-                const sourceSession = await steerAgentSessionWithPreparedInput(
-                    expectedTarget,
-                    preparedInput.text,
-                    preparedInput.images,
-                );
+                const sourceSession = await agentTurnControl.steer(expectedTarget, preparedInput);
                 if (!sourceSession) {
                     this.transitionQueuedMessage(hostedSession, message, "dequeued", "not_streaming");
                     this.removeQueueSourceSubscription(hostedSession.id, expectedTarget);
@@ -448,7 +441,7 @@ export class RuntimeQueues {
                 if (position === queueIndex) continue;
                 const index = queued.findIndex((message) => message.text === entry);
                 const tracked = index < 0 ? null : queued.splice(index, 1)[0];
-                const restored = await steerAgentSessionWithTarget(sourceSession, entry, tracked?.images);
+                const restored = await restoreSteering(sourceSession, entry, tracked?.images);
                 if (!restored) {
                     // A stopped stream cannot accept steering; retain user input for the next turn.
                     if (tracked) this.transitionQueuedMessage(hostedSession, tracked, "dequeued", "background_cleanup");
@@ -468,10 +461,8 @@ export class RuntimeQueues {
                         sourceSession,
                     );
                     if (!prepared.ok) throw new Error(prepared.message);
-                    await (sourceSession as import("@earendil-works/pi-coding-agent").AgentSession).followUp(
-                        prepared.text,
-                        prepared.images,
-                    );
+                    if (!sourceSession.followUp) throw new TypeError("sourceSession.followUp is not a function");
+                    await sourceSession.followUp(prepared.text, prepared.images);
                 } else {
                     if (tracked) this.transitionQueuedMessage(hostedSession, tracked, "dequeued", "background_cleanup");
                     this.queueNextTurnMessage(hostedSession.id, entry, tracked?.images || [], {
@@ -562,7 +553,11 @@ export class RuntimeQueues {
         try {
             for (const message of sourceMessages) {
                 if (message.id === selected.id) continue;
-                const requeued = await steerAgentSessionWithTarget(sourceSession, message.text, message.images);
+                const requeued: RuntimeAgentSession | null = await restoreSteering(
+                    sourceSession,
+                    message.text,
+                    message.images,
+                );
                 if (requeued !== sourceSession) {
                     throw new Error("source session stopped streaming while restoring its queue");
                 }

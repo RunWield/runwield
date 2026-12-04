@@ -6,7 +6,7 @@ import { deliveryReportText } from "./delivery-report-text.ts";
  */
 
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { agentRegistry } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { formatImageAttachmentMarker } from "../../shared/session/image-attachments.ts";
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
 import { setTerminalTitleForName } from "./terminal-title.ts";

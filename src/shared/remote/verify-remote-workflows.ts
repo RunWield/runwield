@@ -20,9 +20,10 @@ import { collectProcessOutput } from "../../testing/subprocess-output.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { serveHttp } from "../http-server.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { startRemoteControlService } from "./control.ts";
-import { RemoteSessionControl } from "./session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { processLines } from "./remote-runtime-lines.ts";
 import { customEntry, makeControlFixture } from "./session-save-test-fixture.ts";
 import type { RuntimeClientCommand, RuntimeClientReport } from "./remote-runtime-test-client.ts";
@@ -619,12 +620,13 @@ async function main(): Promise<void> {
                         reviewOrigin: remoteReview.origin,
                         browserRequested: true,
                     });
-                    const page = await fetch(remoteReview);
-                    equal(page.status, 200, await page.text());
+                    const { documentRevision, reviewRevision } = await readReviewPagePayload(remoteReview);
                     const response = await fetch(new URL(`/api/review/decision?token=${token}`, remoteReview.origin), {
                         method: "POST",
                         headers: { "content-type": "application/json", "x-runwield-review-token": token },
                         body: JSON.stringify({
+                            documentRevision,
+                            reviewRevision,
                             approved: true,
                             approvalAction: "later",
                             executionAgent: "engineer",
@@ -678,7 +680,7 @@ async function main(): Promise<void> {
                         successor: reloaded.piSessionId || "",
                         lineage: segments.map((s) => s.kind),
                     });
-                    const script = scriptReviewAndRecord(f, journey === "delivery");
+                    const script = scriptReviewAndRecord(f, journey === "delivery" ? 1 : 0);
                     if (journey.startsWith("publication")) publicationCut = true;
                     await client.send({ kind: "workflow-validate" });
                     if (journey === "validation-cut") {

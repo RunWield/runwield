@@ -15,14 +15,14 @@ export interface RuntimeTriageFields {
     complexity?: string | null;
     validationCiAttempts?: number;
     validationSemanticRounds?: number;
-    worktree?: import("../../../src/shared/workflow/plan-actions.ts").PlanWorktreeExpectation;
+    worktree?: import("@runwield/plans/lifecycle").PlanWorktreeExpectation;
 }
 export type RuntimePersistedTriageInput = Omit<
     import("@runwield/plans").PlanFrontMatter,
     "status" | "executionAgent"
 > & {
     status?: string;
-    worktree?: import("../../../src/shared/workflow/plan-actions.ts").PlanWorktreeExpectation;
+    worktree?: import("@runwield/plans/lifecycle").PlanWorktreeExpectation;
 };
 /** Plan and routing metadata supplied from memory or read from a persisted Plan. */
 export type RuntimeTriageInput =
@@ -91,7 +91,7 @@ export interface SemanticRepairHandoffResult {
     semanticRepairHandoff: NonNullable<WorkflowValidationResult["semanticRepairHandoff"]>;
 }
 export type SemanticRepairContinuation = Omit<
-    import("../../../src/shared/workflow/execution-segment-handoff.ts").SemanticRepairSegmentContinuation,
+    import("@runwield/workflow/segment-handoff").SemanticRepairSegmentContinuation,
     "activeWorkflow"
 > & { activeWorkflow: import("@runwield/workflow/state").ActiveExecutionWorkflow };
 export interface RuntimeSemanticRepairOptions {
@@ -110,7 +110,7 @@ export interface RuntimeValidationResult {
     reason?: string;
     executionComplete?: boolean;
     executionContext?: import("@runwield/workflow/state").ActiveExecutionWorkflow;
-    executionSegmentHandoff?: import("../../../src/shared/workflow/execution-segment-handoff.ts").ExecutionSegmentContinuation;
+    executionSegmentHandoff?: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
     epicContinuation?: NonNullable<WorkflowValidationResult["epicContinuation"]>;
     semanticRepairHandoff?: WorkflowValidationResult["semanticRepairHandoff"];
 }

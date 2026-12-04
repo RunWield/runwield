@@ -21,6 +21,39 @@ interface LongSessionFrameObservation {
     terminalOutputBytes: number;
 }
 
+test("the chat editor keeps the cursor off the terminal edge when empty", async () => {
+    await withSessionViewFixture(async ({ runtime, sessionId }) => {
+        const terminal = new VirtualTerminal({ columns: 80, rows: 24 });
+        const tui = new RunWieldTui(terminal, NO_OPEN_BROWSER_PORT);
+        const view = await createChatView({
+            browser: NO_OPEN_BROWSER_PORT,
+            documentLinks: null,
+            tui,
+            suppressStartupHeader: true,
+            getSessionId: () => sessionId,
+            sessionRuntime: runtime,
+            setActiveModel: () => Promise.resolve({ status: "active" }),
+        });
+        const renderAndCheckCursor = (prefix: string): void => {
+            tui.renderNow(true);
+            assertStringIncludes(terminal.writes, `\x1b[2K${prefix}\x1b[7m `);
+        };
+        try {
+            tui.start();
+            renderAndCheckCursor(" ");
+            terminal.writes = "";
+            terminal.input("x");
+            renderAndCheckCursor(" x");
+            terminal.writes = "";
+            terminal.input("\x7f");
+            renderAndCheckCursor(" ");
+        } finally {
+            view.dispose();
+            tui.stop();
+        }
+    });
+});
+
 test("TUI artifact shortcut opens the shared-reader picker without changing the draft", async () => {
     await withSessionViewFixture(async ({ runtime, sessionId, store }) => {
         const managed = runtime.getSessionSnapshot(sessionId)?.managed;

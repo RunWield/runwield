@@ -1,15 +1,17 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { test } from "node:test";
-import { strictEqual } from "node:assert/strict";
+import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { getPlanRevisionForText } from "@runwield/plans/format";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { executePlanAction, loadPlanActionEvidence } from "./plan-actions.ts";
+import { executePlanAction } from "../../plan-store/index.ts";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 const planId = "83468a46-d34e-4e3d-af27-c4924dc4ab88";
 const body = "# Original Plan\n\nKeep this body. Résumé 世界 🧭\n";
@@ -23,32 +25,36 @@ async function seedLegacyRuntime(root: string) {
 }
 
 for (const legacy of [false, true]) {
-    test(`pending action evidence grants no authorization and does not prepare runtime (legacy: ${legacy})`, async () => {
+    test(`unavailable action evidence grants no authorization and does not prepare runtime (legacy: ${legacy})`, async () => {
         const root = await fixture.checkout();
         try {
             if (legacy) await seedLegacyRuntime(root);
             const marker = resolveProjectRuntimeLayout(root).primary.layoutMarkerPath;
-            const evidence = await loadPlanActionEvidence(root, planId);
-            strictEqual(evidence.kind, "invalid_action");
-            if (evidence.kind === "invalid_action")
-                strictEqual(
-                    evidence.message,
-                    legacy
-                        ? "Workflow details pending. Load this Plan to prepare its workflow."
-                        : "Plan action evidence check failed.",
-                );
-            strictEqual(
-                await stat(marker)
-                    .then(() => true)
-                    .catch(() => false),
-                false,
+            deepStrictEqual(
+                await loadPlanActionEvidence(root, planId),
+                legacy
+                    ? {
+                          kind: "recovery_required",
+                          message: "Workflow details pending. Load this Plan to prepare its workflow.",
+                          entryIds: [],
+                      }
+                    : { kind: "invalid_action", message: "Plan not found." },
             );
+            await rejects(stat(marker), { code: "ENOENT" });
             strictEqual(await readFile(join(root, "docs/plans/demo.md"), "utf8"), markdown);
-            if (legacy)
+            if (legacy) {
                 strictEqual(
                     await readFile(join(getRunWieldRuntimeDir(root), "debug/legacy.txt"), "utf8"),
                     "Retain legacy evidence\n",
                 );
+                const prepared = await enterProjectRuntime(root);
+                strictEqual((await stat(prepared.primary.layoutMarkerPath)).isFile(), true);
+                strictEqual(
+                    await readFile(join(prepared.primary.debugRoot, "legacy.txt"), "utf8"),
+                    "Retain legacy evidence\n",
+                );
+                strictEqual(await readFile(join(root, "docs/plans/demo.md"), "utf8"), markdown);
+            }
         } finally {
             await rm(root, { recursive: true, force: true });
         }
@@ -70,7 +76,7 @@ test("lifecycle action prepares before checking revisions, then preserves the bo
             };
             const stale = await executePlanAction(root, request);
             strictEqual(stale.kind, "refresh_required");
-            const prepared = await loadPlan(root, "demo");
+            const prepared = await checkoutPlanDocuments.open(root).load("demo");
             strictEqual(prepared?.readAvailability?.kind, "ready");
             strictEqual(prepared?.attrs.executionReport, "Original workflow evidence");
             strictEqual(await readFile(join(root, "docs/plans/demo.md"), "utf8"), markdown);
@@ -79,7 +85,7 @@ test("lifecycle action prepares before checking revisions, then preserves the bo
                 expectedRevision: await getPlanRevisionForText(markdown),
             });
             strictEqual(changed.kind, "success");
-            const held = await loadPlan(root, "demo");
+            const held = await checkoutPlanDocuments.open(root).load("demo");
             strictEqual(held?.attrs.status, "on_hold");
             strictEqual(held?.attrs.createdAt, "2020-01-01T00:00:00.000Z");
             strictEqual(held?.body, body);

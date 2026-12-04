@@ -1,4 +1,6 @@
-import { savePlanValidationCheckpoint } from "../../plan-store/index.ts";
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type AgentMessage } from "@earendil-works/pi-agent-core";
@@ -8,27 +10,19 @@ import {
     type HostedSession,
 } from "@runwield/session-runtime/host";
 import { runIsolatedAgentSession } from "../session/session.ts";
-import { readRequestAttemptEntries } from "../session/request-dispatch.ts";
-import { type RuntimeValidationProgress } from "@runwield/session-runtime/events";
-import { agentRegistry, AGENTS, SUBAGENTS } from "../session/agent-registry.ts";
+import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
+import { agentRegistry } from "@runwield/agents";
 import { ClaudeCliBackendError } from "../session/backends/claude-cli/failure.ts";
-import {
-    emitRunWieldSystemStatus,
-    getCurrentValidationProgress,
-    setCurrentValidationProgress,
-} from "./validation-progress.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { clearValidationPosition, rememberValidationPosition } from "./validation-position.ts";
 import { runFeaturePostVerificationHandoffs } from "./validation-helpers.ts";
 import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { getLockHostname } from "@runwield/resources/locks";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
-import { renderOpenItems } from "./review-ledger.ts";
+import { makeValidationCheckpoint, renderOpenItems, type ReviewInspection } from "@runwield/workflow/state";
 import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
-import { createReviewDiffTool } from "./review-diff-tool.ts";
-import { type ReviewInspection } from "./review-inspection.ts";
 import { createReviewCompletedTool } from "../../tools/review-complete.ts";
 import { createQaChecklistGeneratedTool } from "../../tools/qa-checklist-generated.ts";
 import { workflowEvents } from "@runwield/workflow/events";
@@ -39,15 +33,17 @@ import {
     type IsolatedAgentSessionOutcome,
     type IsolatedAgentSessionRequest,
     type ValidationReviewData,
-    type ValidationSessionPort,
-} from "./validation-ports.ts";
+} from "@runwield/workflow/host-contract";
+import { type ValidationSessionPort } from "./validation-types.ts";
 import {
     classifyValidationOperationalError,
     type ProviderErrorKind,
     type ValidationOperation,
     type ValidationOperationalFailure,
-} from "./validation-operational-errors.ts";
+} from "@runwield/workflow/decisions";
 import process from "node:process";
+
+const { isolated: isolatedAgentIds } = agentRegistry.ids;
 /**
  * @module shared/workflow/validation-session-adapter
  * The only session/Pi-coupled module in the session-independent validation engine.
@@ -87,7 +83,7 @@ export type IsolatedAgentSessionOptions = {
     customTools?: ToolDefinition[];
     includeEditFallback?: boolean;
     sessionManager?: SessionManager;
-    dispatchKind?: import("../session/request-dispatch.ts").RequestDispatchKind;
+    dispatchKind?: import("@runwield/session-runtime/request-attempts").RequestDispatchKind;
     /** Request identity owned by a controller that runs several attempts as one unfinished unit of work. */
     controllerRequestId?: string;
 };
@@ -247,8 +243,11 @@ function buildReviewTools(
 ): ToolDefinition[] {
     const hasRepairScope = review.hasRepairScope ?? (review.requiredScope === "repair" || Boolean(review.repairDiff));
     const diffs = hasRepairScope ? { full: review.fullDiff, repair: review.repairDiff } : { full: review.fullDiff };
-    const options = { hostedSession, inspection: review.inspection, ledger };
-    return [createReviewDiffTool(diffs, options), createReviewCompletedTool(options)];
+    const inspection = { hostedSession, inspection: review.inspection };
+    return [
+        sessionValidationFeedback.createReviewDiffTool(diffs, inspection),
+        createReviewCompletedTool({ ...inspection, ledger }),
+    ];
 }
 
 /**
@@ -309,7 +308,7 @@ async function runIsolatedRequest(
         }
         const mode = request.reviewerMode;
         const isIntegration = mode === "integration" || mode === "integration_verify";
-        const id = isIntegration ? SUBAGENTS.INTEGRATION_REVIEWER : SUBAGENTS.REVIEWER;
+        const id = isIntegration ? isolatedAgentIds.INTEGRATION_REVIEWER : isolatedAgentIds.REVIEWER;
         const reviewerMode = isIntegration ? (mode === "integration_verify" ? "verify" : "discovery") : mode;
         const prompt = resumed
             ? `Continue the pending review. Keep prior findings and diff reads. Do not restart.\n${request.review.inspection.feedback() || "Finish the review and call review_complete."}`
@@ -369,7 +368,7 @@ async function runIsolatedRequest(
                 agentName: request.agentName,
                 userRequest: request.userRequest,
                 cwd: request.cwd,
-                subAgentDefinition: { id: SUBAGENTS.MANUAL_QA },
+                subAgentDefinition: { id: isolatedAgentIds.MANUAL_QA },
                 customTools: [createQaChecklistGeneratedTool({ ...request.manualQa, hostedSession })],
                 includeEditFallback: false,
                 sessionManager: manualQaManager,
@@ -407,7 +406,7 @@ async function runIsolatedRequest(
             dispatchKind: "validation_repair",
             ...(request.images ? { images: request.images } : {}),
             cwd: request.cwd,
-            subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+            subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
             customTools: buildReviewTools(hostedSession, request.review),
             resumePreviousRequest: hasUnfinishedRepairAttempt(repairManager),
             sessionManager: repairManager,
@@ -475,6 +474,9 @@ async function acceptedRepairOutcome(
             report: payload.message,
             session: hostedSession.getManagedMetadata(),
             owner: { pid: process.pid, hostname: getLockHostname() },
+        }).catch((error) => {
+            workflowEvents(hostedSession).release(event);
+            throw error;
         });
     }
     workflowEvents(hostedSession).settle(event);
@@ -486,7 +488,7 @@ async function prepareRepairInvocation(hostedSession: HostedSession, cwd: string
     const workflow = hostedSession.getActiveExecutionWorkflow();
     if (!workflow?.planName) return;
     await preparePlanWorkflow(cwd, workflow.planName);
-    const plan = await planDocumentsForCheckout(cwd).load(workflow.planName);
+    const plan = await checkoutPlanDocuments.open(cwd).load(workflow.planName);
     if (!plan) return;
     const prior = plan.attrs.validationCheckpoint;
     const repairGeneration =
@@ -517,7 +519,8 @@ async function prepareRepairInvocation(hostedSession: HostedSession, cwd: string
         lastSettledOperationId: prior?.lastSettledOperationId,
     });
     hostedSession.getManagedOperationCapability?.()?.assertLive();
-    await savePlanValidationCheckpoint(cwd, workflow.planName, checkpoint, {
+    await checkoutPlanUpdates.saveValidationCheckpoint(cwd, workflow.planName, checkpoint, {
+        expectedPlanId: plan.attrs.planId,
         expectedRevision: plan.revision,
         expectedControllerRevision: plan.controllerRevision,
     });
@@ -541,7 +544,9 @@ export function createValidationSessionPort(
     {
         semanticReviewPort,
         reviewerInput,
+        workRecordMnemotecaPort = SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
     }: {
+        workRecordMnemotecaPort?: WorkRecordMnemotecaPort;
         semanticReviewPort?: SemanticReviewPort;
         reviewerInput?: ReviewerInput;
     } = {},
@@ -560,8 +565,8 @@ export function createValidationSessionPort(
         releaseActiveAgent: () => releaseActiveAgent(hostedSession),
         rememberPosition: (planName, position) => rememberValidationPosition(hostedSession, planName, position),
         clearPosition: (planName) => clearValidationPosition(hostedSession, planName),
-        getCurrentProgress: () => getCurrentValidationProgress(hostedSession),
-        setCurrentProgress: (progress) => setCurrentValidationProgress(hostedSession, progress),
+        getCurrentProgress: () => sessionValidationFeedback.getProgress(hostedSession),
+        setCurrentProgress: (progress) => sessionValidationFeedback.setProgress(hostedSession, progress),
         emitStatus: (message, level, progress) => {
             const capability = hostedSession.getManagedOperationCapability?.();
             if (progress?.deliveryReport && capability) {
@@ -584,7 +589,7 @@ export function createValidationSessionPort(
                 };
             }
             hostedSession.getManagedOperationCapability?.()?.assertLive();
-            emitRunWieldSystemStatus(hostedSession, message, level, progress as RuntimeValidationProgress | undefined);
+            sessionValidationFeedback.emitStatus(hostedSession, message, level, progress);
             // Footer persistence can catch a save error. Do not return control to phase writes after it.
             hostedSession.getManagedOperationCapability?.()?.assertLive();
         },
@@ -604,7 +609,7 @@ export function createValidationSessionPort(
         unregisterActiveInteraction: (id) => hostedSession.removeActiveInteraction(id),
         runIndependentRepairTurn: async ({ kind, userRequest, cwd }) => {
             hostedSession.getManagedOperationCapability?.()?.assertLive();
-            const agentName = SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER;
+            const agentName = isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER;
             const repairManager = getPendingRepairManager(hostedSession, cwd, userRequest);
             if (kind === "validation") {
                 await prepareRepairInvocation(hostedSession, cwd);
@@ -627,7 +632,7 @@ export function createValidationSessionPort(
                     cwd,
                     dispatchKind: "validation_repair",
                     resumePreviousRequest: hasUnfinishedRepairAttempt(repairManager),
-                    subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                    subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
                     sessionManager: repairManager,
                 },
                 "task_completed",
@@ -652,7 +657,7 @@ export function createValidationSessionPort(
             let prompt = userRequest;
             if (!repair) {
                 const cwd = workflow?.executionCwd || hostedSession.cwd;
-                const plan = workflow?.planName ? await planDocumentsForCheckout(cwd).load(workflow.planName) : null;
+                const plan = workflow?.planName ? await checkoutPlanDocuments.open(cwd).load(workflow.planName) : null;
                 const review = plan?.attrs.validationCheckpoint?.reviewState;
                 prompt = [
                     "Continue the interrupted validation repair in this checkout. Inspect the current files before editing.",
@@ -669,7 +674,7 @@ export function createValidationSessionPort(
                 repair = {
                     manager: SessionManager.inMemory(cwd),
                     cwd,
-                    agentName: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER,
+                    agentName: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER,
                     planName: workflow?.planName,
                 };
                 lastRepairSessions.set(hostedSession, repair);
@@ -685,7 +690,7 @@ export function createValidationSessionPort(
                     userRequest: prompt,
                     cwd: repair.cwd,
                     dispatchKind: "validation_repair",
-                    subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                    subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
                     sessionManager: repair.manager,
                 },
                 "task_completed",
@@ -718,24 +723,18 @@ export function createValidationSessionPort(
         handoffVerifiedPublication: async (projectRoot) => {
             if (!hostedSession.getRootAgentSession?.()) return;
             await switchActiveAgent(hostedSession, {
-                agentName: AGENTS.ENGINEER,
+                agentName: agentRegistry.ids.primary.ENGINEER,
                 cwd: projectRoot,
                 forceRebuild: true,
             });
         },
-        runPostVerificationHandoffs: async ({
-            planName,
-            planContent,
-            projectRoot,
-            mnemotecaPort,
-            pendingPublication,
-        }) => {
+        runPostVerificationHandoffs: async ({ planName, planContent, projectRoot, pendingPublication }) => {
             await runFeaturePostVerificationHandoffs({
                 hostedSession,
                 planName,
                 planContent,
                 projectRoot,
-                mnemotecaPort,
+                mnemotecaPort: workRecordMnemotecaPort,
                 pendingPublication,
             });
         },

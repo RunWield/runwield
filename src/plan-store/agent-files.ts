@@ -1,28 +1,33 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import { withPackageProject } from "@runwield/plans/project-workflow-scope";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { plans } from "@runwield/plans";
+import { isEpicArtifactPlanName } from "@runwield/plans/format";
 import {
+    managedPlanStoreActive,
     withCurrentManagedProjectConnection,
     withManagedProjectConnection,
 } from "@runwield/plans/managed-project-connection";
 import { fileURLToPath } from "node:url";
 import { getHomeDir } from "../constants.ts";
 import { mountedPersonalGlobalRoot, personalGlobalRoot } from "../shared/remote/personal-resources.ts";
+import { readManagedPlan } from "@runwield/plans/managed-plan-client";
 import {
-    managedPlanStoreActive,
-    managedDocumentRoot,
-    readManagedPlan,
     readManagedDocument,
     saveManagedDocument,
-} from "./managed.ts";
-import { mkdir, readFile, stat, realpath, lstat } from "node:fs/promises";
+    saveManagedDocumentBatch,
+} from "@runwield/plans/managed-plan-documents";
+import { managedDocumentRoot } from "@runwield/plans/managed-plan-client";
+import { readFile, realpath, lstat } from "node:fs/promises";
 import { dirname, basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { inspectLocalHomeStore } from "./access.ts";
 import { readPlanPackage } from "@runwield/plans/package-storage";
-import { withPackageProject } from "./workflows.ts";
-import type { PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
-import { savePlanDocument, savePlanDocumentBatch } from "./documents.ts";
-import { withPlanCatalogLock, withPlanLock, writePlanMarkdownWithRevisionLocked } from "../plan-store.ts";
-import { atomicWriteTextFileIfAbsent } from "../shared/atomic-text-file.ts";
+import { projectPlanDocuments, type PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
+import { currentRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
+import {
+    createRetainedAgentPlanFile,
+    inspectWritableCheckoutPlan,
+    writePlanMarkdownWithRevisionLocked,
+} from "@runwield/plans/checkout-plan-writes";
 
 export interface PlanFileCommand {
     path: string;
@@ -116,10 +121,12 @@ export function withPlanFileOperation<Result>(run: () => Promise<Result>): Promi
 
 export function savePlanFileBatch(cwd: string, edits: PreparedPlanDocumentEdit[]): Promise<void> {
     return withPlanFileOperation(async () => {
-        if (managedPlanStoreActive()) return await (await import("./managed.ts")).saveManagedDocumentBatch(cwd, edits);
+        if (managedPlanStoreActive()) return await saveManagedDocumentBatch(cwd, edits);
         const store = inspectLocalHomeStore(cwd);
         if (store.kind !== "local") throw new Error("Plan document owner changed.");
-        await withPackageProject(cwd, store.identity, () => savePlanDocumentBatch(edits));
+        if (currentRetainedCheckoutSource())
+            throw new Error("A document batch requires an admitted Project and edits.");
+        await projectPlanDocuments.forOwner(store.identity).savePlanDocumentBatch(edits);
     });
 }
 
@@ -219,9 +226,13 @@ async function operatePlanFileInScope(cwd: string, command: PlanFileCommand): Pr
             const edited = exactEdit(new TextDecoder().decode(document.bytes), command.oldText, command.newText, path);
             if (/^\ufeff?---\s*\r?\n/.test(edited))
                 throw new Error("Live Plan documents must not contain YAML front matter.");
-            await withPackageProject(cwd, store.identity, () =>
-                savePlanDocument(plan.metadata.planId, resource, packageWorkflowRevision(plan), edited),
-            );
+            await withPackageProject(cwd, store.identity, async () => {
+                if (currentRetainedCheckoutSource())
+                    throw new Error("Plan document access requires Project admission.");
+                await projectPlanDocuments
+                    .forOwner(store.identity)
+                    .savePlanDocument(plan.metadata.planId, resource, packageWorkflowRevision(plan), edited);
+            });
             return { message: `Updated ${resource}.` };
         }
         if (checkoutDocument)
@@ -234,21 +245,12 @@ async function operatePlanFileInScope(cwd: string, command: PlanFileCommand): Pr
     const planName = relative(cwd, absolute).replaceAll("\\", "/").slice("docs/plans/".length, -3);
     if (mode === "write") {
         if (command.content === undefined) throw new Error("Plan creation requires string content.");
-        await withPlanCatalogLock(cwd, () =>
-            withPlanLock(cwd, planName, async () => {
-                try {
-                    await stat(absolute);
-                    throw new Error(
-                        `Refusing to overwrite an existing Plan: ${path}. Re-read it and use exact-text edit.`,
-                    );
-                } catch (error) {
-                    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-                }
-                await mkdir(dirname(absolute), { recursive: true });
-                await atomicWriteTextFileIfAbsent(absolute, command.content!);
-            }),
-        );
+        await createRetainedAgentPlanFile(cwd, planName, absolute, command.content);
         return { message: `Successfully created Plan ${path}.` };
+    }
+    if (mode === "prepare-edit" && !isEpicArtifactPlanName(planName)) {
+        const current = await inspectWritableCheckoutPlan(absolute);
+        if (current.kind === "malformed") throw current.error;
     }
     const current = await readFile(absolute, "utf8");
     if (mode === "read" || mode === "prepare-edit") return { message: "Read Plan document.", content: current };
@@ -256,6 +258,6 @@ async function operatePlanFileInScope(cwd: string, command: PlanFileCommand): Pr
         throw new Error("Plan edit requires path, oldText, and newText.");
     const expectedRevision = await plans.documents.revision(current);
     const next = exactEdit(current, command.oldText, command.newText, path);
-    await writePlanMarkdownWithRevisionLocked(cwd, planName, absolute, next, expectedRevision);
+    await writePlanMarkdownWithRevisionLocked(cwd, planName, absolute, next, expectedRevision, "agent-edit");
     return { message: `Successfully edited Plan ${path}.` };
 }

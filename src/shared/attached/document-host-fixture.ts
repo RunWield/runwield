@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { ok as assert, strictEqual as equal } from "node:assert/strict";
 import { readPlanPackage } from "@runwield/plans/package-storage";
-import { withPackageWorkflow } from "../../plan-store/workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { runAttachedMcpServer } from "../../attached/mcp.ts";
 import type { AttachedReadResult } from "./coordinator.ts";
 import type { AttachedJsonObject } from "./operations.ts";

@@ -13,7 +13,7 @@ import { assertEquals } from "./assertions.ts";
 import { writeRuntimeExecutableFixture } from "./runtime-executable-fixture.ts";
 import { openOwnerCoordinationStore } from "../shared/owner-coordination/index.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
-import { createRootSessionManager } from "../shared/session/root-session.ts";
+import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import { ClaudeCliExecutionSession } from "../shared/session/backends/claude-cli/execution-session.ts";
 import { ExecutionMetricsRecorder } from "../shared/workflow/execution-metrics.ts";
 import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../shared/workflow/metrics.ts";

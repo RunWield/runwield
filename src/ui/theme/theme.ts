@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { getCwd } from "../../constants.ts";
 import defaultThemeJson from "./catppuccin-mocha.json" with { type: "json" };
-import { getSettingsDir, getSettingsManager } from "../../shared/settings.ts";
+import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { loadExternalThemeJsons } from "./theme-discovery.ts";
 import { type ThemeInstance, type ThemeJson, createThemeFromJson } from "./theme-json.ts";
 import { type ThemeSelectionResult, createThemeRegistry } from "./theme-registry.ts";

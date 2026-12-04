@@ -1,20 +1,18 @@
+import { catalogedSessionDirectory } from "./cataloged-directory.ts";
+import { liveSession } from "../live/host.ts";
+import type { CatalogedSession } from "@runwield/session-runtime/persistence";
 import {
-    readLiveSessionConnection,
-    waitForSessionActivationSettlement,
-} from "../../../src/shared/session/live-session-connection.ts";
-import { syncTranscriptFileAndParent } from "../../../src/shared/session/file-session-storage.ts";
-import type { CloseSessionResult, CreatedSession } from "../contract.ts";
-import { projects } from "@runwield/projects";
-import { stat as fsStat } from "node:fs/promises";
-import { AGENTS } from "../../../src/shared/session/agent-registry.ts";
-import {
+    syncTranscriptFileAndParent,
     createRootSessionManager,
-    isPathInside,
     resolveCreatedRootSessionPath,
-} from "../../../src/shared/session/root-session.ts";
+} from "@runwield/session-runtime/persistence/host";
+import type { CloseSessionResult, CreatedSession } from "../contract.ts";
+import { stat as fsStat } from "node:fs/promises";
+import { agentRegistry } from "@runwield/agents";
+
 import { RuntimeEventTypes } from "../events.ts";
 import { captureTranscriptEvidence } from "../session-transcript-projection.ts";
-import { recordSegmentLineageEvidence } from "../../../src/shared/session/workflow-context-session.ts";
+import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { isAbsolute } from "node:path";
 import type { CreateSessionOptions } from "./types.ts";
 
@@ -52,6 +50,21 @@ type RuntimeAgentSettingsDependency = Pick<
 >;
 type RuntimeManagedSyncDependency = Pick<RuntimeManagedSync, "synchronizeManagedSession">;
 type RuntimeTurnsDependency = Pick<RuntimeTurns, "awaitSettlement" | "cancelSession">;
+
+interface ManagedSessionAdoptionOptions {
+    cwd?: string;
+    session: Omit<CatalogedSession, "archivedAt" | "planAssociations">;
+    generation?: number | null;
+    acknowledgedEventId?: string | null;
+    hostedSessionId?: string | null;
+    name?: string | null;
+    activeAgent?: string | null;
+    model?: string | null;
+    provider?: string | null;
+    thinkingLevel?: string | null;
+    workflowContext?: import("../events.ts").WorkflowContext | null;
+    tutorialContext?: import("../tutorial-context-session.ts").TutorialContext | null;
+}
 
 export class RuntimeLifecycle {
     private events!: RuntimeEventsDependency;
@@ -111,12 +124,12 @@ export class RuntimeLifecycle {
         const { runwieldSessionId, projectId } = session;
         const activation = store.inspectSessionActivation(runwieldSessionId).activation;
         if (activation?.state === "active" && activation.operationId) {
-            const result = await readLiveSessionConnection(runwieldSessionId, activation.operationId, {
+            const result = await liveSession.read(runwieldSessionId, activation.operationId, {
                 action: "cancel",
             });
             if (!result.ok) throw new Error(result.error || "The Session could not be stopped.");
         }
-        await waitForSessionActivationSettlement(store, runwieldSessionId);
+        await liveSession.waitForSettlement(store, runwieldSessionId);
         store.archiveSession(runwieldSessionId, projectId);
     }
 
@@ -298,56 +311,24 @@ export class RuntimeLifecycle {
         return await resolveCreatedRootSessionPath(cwd, sessionManager);
     }
 
-    adoptManagedSession(options: {
-        cwd?: string;
-        session: import("../../../src/shared/owner-coordination/sessions.ts").CatalogedSession;
-        generation?: number | null;
-        acknowledgedEventId?: string | null;
-        hostedSessionId?: string | null;
-        name?: string | null;
-        activeAgent?: string | null;
-        model?: string | null;
-        provider?: string | null;
-        thinkingLevel?: string | null;
-        workflowContext?: import("../events.ts").WorkflowContext | null;
-        tutorialContext?: import("../../../src/shared/session/tutorial-context-session.ts").TutorialContext | null;
-    }) {
+    adoptManagedSession(options: ManagedSessionAdoptionOptions) {
+        return this.adoptSavedSession(options);
+    }
+
+    adoptResumedSession(options: ManagedSessionAdoptionOptions, verifiedExecutionCwd?: string) {
+        return this.adoptSavedSession(options, verifiedExecutionCwd);
+    }
+
+    private adoptSavedSession(options: ManagedSessionAdoptionOptions, verifiedExecutionCwd?: string) {
         const cataloged = options?.session;
         if (!cataloged) throw new Error("SessionRuntime.adoptManagedSession requires a cataloged Session");
         const currentSegment = this.services.sessionStore?.getCurrentSessionSegment(cataloged.runwieldSessionId);
-        const transcriptCwd = currentSegment?.transcriptCwd || cataloged.transcriptCwd;
-        const project = this.services.sessionStore?.getSessionProjectById(cataloged.projectId);
-        const currentRoots = this.services.sessionStore?.listProjectRootEvidence(cataloged.projectId) ?? [];
-        const usesProjectRoot =
-            transcriptCwd === project?.registeredRoot ||
-            transcriptCwd === project?.currentRoot ||
-            currentRoots.some(
-                (root) =>
-                    root.rootState === "current" &&
-                    projects.storage
-                        .inspect(root.canonicalRoot)
-                        .some(
-                            (binding) =>
-                                (binding.historicalRoots ?? [binding.root]).includes(transcriptCwd) &&
-                                isPathInside(
-                                    currentSegment?.transcriptPath || cataloged.transcriptPath,
-                                    binding.sessionDirectory,
-                                ),
-                        ),
-            );
         const hostedSession = this.services.sessionHost.createSession({
             id:
                 typeof options.hostedSessionId === "string" && options.hostedSessionId
                     ? options.hostedSessionId
                     : crypto.randomUUID(),
-            cwd:
-                currentSegment?.kind === "execution" || currentSegment?.kind === "semantic_repair"
-                    ? currentSegment.transcriptCwd
-                    : (options.cwd ??
-                      (usesProjectRoot
-                          ? this.services.sessionStore?.requireSessionProjectRoot(cataloged.projectId)
-                          : transcriptCwd) ??
-                      transcriptCwd),
+            cwd: verifiedExecutionCwd ?? catalogedSessionDirectory(this.services.sessionStore, cataloged, options.cwd),
             sessionManager: null,
             managed: {
                 runwieldSessionId: cataloged.runwieldSessionId,
@@ -391,7 +372,7 @@ export class RuntimeLifecycle {
             options.deferPersistenceUntilFirstMessage === true || Boolean(this.services.remotePersistence);
         const created = await this.createSessionShell(options.cwd, deferPersistence);
         const { agentName: requestedAgentName, mcpServers, selectDefaultAgent } = options;
-        const agentName = requestedAgentName ?? (selectDefaultAgent ? AGENTS.ROUTER : undefined);
+        const agentName = requestedAgentName ?? (selectDefaultAgent ? agentRegistry.ids.primary.ROUTER : undefined);
         if (!agentName && !mcpServers) return created;
         const hostedSession = this.services.sessionHost.requireSession(created.sessionId);
         try {

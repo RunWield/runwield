@@ -3,6 +3,7 @@
  * TUI implementation of the adapter-neutral SessionRuntime interaction port.
  */
 
+import { isArtifactKind } from "@runwield/resources/artifact-kind";
 import {
     isApprovalAcceptedValue,
     RuntimeInteractionOutcomes,
@@ -114,8 +115,7 @@ export function createTuiInteractionAdapter(
             }
             if (request.type === RuntimeInteractionTypes.ARTIFACT_REVIEW) {
                 const meta = (request._meta || {}) as TuiArtifactReviewMetadata;
-                const supportedKinds = new Set(["plan", "prd", "adr", "work-record", "epic-artifact", "report"]);
-                const artifactKind = supportedKinds.has(meta.artifactKind) ? meta.artifactKind : "report";
+                const artifactKind = isArtifactKind(meta.artifactKind) ? meta.artifactKind : "report";
                 uiAPI.setBusy?.(false);
                 const surface = await startArtifactReadSurface({
                     cwd: meta.cwd,
@@ -169,6 +169,7 @@ export function createTuiInteractionAdapter(
                     const result = await submitPlanForReview({
                         cwd: meta.cwd,
                         sequenceDocuments: meta.sequenceDocuments,
+                        displayedVersion: meta.displayedVersion,
                         planName: meta.planName,
                         planPath: meta.planPath,
                         previousPlan: typeof meta.previousPlan === "string" ? meta.previousPlan : undefined,

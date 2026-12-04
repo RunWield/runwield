@@ -30,7 +30,7 @@ import {
     span,
     withServer,
     type LangfuseReadback,
-} from "../../testing/langfuse-exporter-fixture.ts";
+} from "../../../test-support/langfuse-exporter-fixture.ts";
 import {
     configureJourneyModel,
     journeyRows,

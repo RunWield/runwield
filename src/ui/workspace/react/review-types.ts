@@ -57,6 +57,7 @@ export type ArtifactReadOptions = {
 
 export type CodeReviewOptions = {
     rawPatch: string;
+    documentRevision?: string;
     gitRef: string;
     agentCwd: string;
     planName?: string;

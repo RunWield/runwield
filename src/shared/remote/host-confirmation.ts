@@ -3,8 +3,9 @@ import {
     recordRemoteHostAnswer,
     remoteProjectRoot,
     sameRemoteHost,
-} from "../session/file-session-storage.ts";
-import { getRunWieldSessionsBaseDir } from "../session/root-session.ts";
+    getRunWieldSessionsBaseDir,
+} from "@runwield/session-runtime/persistence/host";
+
 import type { RemoteHostIdentity, ResolvedRemoteTarget } from "./target.ts";
 
 function partialMatchReason(saved: RemoteHostIdentity, observed: RemoteHostIdentity): string | null {

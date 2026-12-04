@@ -1,20 +1,50 @@
 import { test } from "node:test";
 import { assertEquals } from "../../testing/assertions.ts";
-import { captureProcessOutput, trimProcessOutputLines } from "./process-output.ts";
+import { processOutput } from "@runwield/resources/process";
 
-function outputStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+function outputStream(...chunks: Uint8Array[]): ReadableStream<Uint8Array> {
     return new ReadableStream({
         start(controller) {
-            controller.enqueue(bytes);
+            for (const chunk of chunks) controller.enqueue(chunk);
             controller.close();
         },
     });
 }
 
+test("combined capture saves both streams in the order their chunks are observed", async () => {
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const stderrController = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+    const stderr = new ReadableStream<Uint8Array>({
+        start: stderrController.resolve,
+    });
+    const controller = await stderrController.promise;
+    const saved: string[] = [];
+    const capture = await processOutput.capture(
+        outputStream(encoder.encode("out-1"), encoder.encode("out-2")),
+        stderr,
+        {
+            tailBytes: 1024,
+            sink(chunk) {
+                const text = decoder.decode(chunk);
+                saved.push(text);
+                // Resolve the pending stderr read before capture requests the next stdout chunk.
+                if (text === "out-1") {
+                    controller.enqueue(encoder.encode("err-1"));
+                    controller.close();
+                }
+                return Promise.resolve();
+            },
+        },
+    );
+    assertEquals(saved, ["out-1", "err-1", "out-2"]);
+    assertEquals(capture.text, saved.join(""));
+});
+
 test("combined capture bounds UTF-8 text while the sink receives every original byte", async () => {
     const bytes = new TextEncoder().encode("é".repeat(50));
     const saved: number[] = [];
-    const capture = await captureProcessOutput(outputStream(bytes), outputStream(new Uint8Array()), {
+    const capture = await processOutput.capture(outputStream(bytes), outputStream(new Uint8Array()), {
         tailBytes: 11,
         sink(chunk) {
             saved.push(...chunk);
@@ -28,7 +58,7 @@ test("combined capture bounds UTF-8 text while the sink receives every original 
 });
 
 test("invalid UTF-8 replacement characters cannot exceed the delivered byte budget", async () => {
-    const capture = await captureProcessOutput(
+    const capture = await processOutput.capture(
         outputStream(new Uint8Array(50).fill(255)),
         outputStream(new Uint8Array()),
         {
@@ -41,8 +71,8 @@ test("invalid UTF-8 replacement characters cannot exceed the delivered byte budg
 });
 
 test("line trimming keeps complete final lines and marks omitted lines as truncated", () => {
-    const result = trimProcessOutputLines({ text: "first\nsecond\nlast\n", totalBytes: 18, truncated: false }, 2);
+    const result = processOutput.trimLines({ text: "first\nsecond\nlast\n", totalBytes: 18, truncated: false }, 2);
     assertEquals(result, { text: "second\nlast\n", totalBytes: 18, truncated: true });
-    const partial = trimProcessOutputLines({ text: "partial\nwhole\n", totalBytes: 100, truncated: true }, 200);
+    const partial = processOutput.trimLines({ text: "partial\nwhole\n", totalBytes: 100, truncated: true }, 200);
     assertEquals(partial, { text: "whole\n", totalBytes: 100, truncated: true });
 });

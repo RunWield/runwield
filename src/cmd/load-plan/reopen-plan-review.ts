@@ -1,10 +1,10 @@
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { checkoutPlanLocations, type CheckoutPlanLocation } from "@runwield/plans/checkout-plan-locations";
+import { agentRegistry } from "@runwield/agents";
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
 import { decidePostExecution } from "@runwield/workflow/decisions";
 import { validatePostExecutionDecision } from "./plan-execution.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
-import type { LastPlanReviewReference } from "../../shared/session/file-session-store-types.ts";
+import type { LastPlanReviewReference } from "@runwield/session-runtime/persistence";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import { createPlanSessionSurface } from "./plan-session-surface.ts";
@@ -35,7 +35,7 @@ export async function startReopenedPlanExecution(
     const decision = decidePostExecution(executionResult, {
         planName: options.planName,
         triageMeta: options.triageMeta || {},
-        executionAgentName: policy.ok ? policy.policy.executionAgent : AGENTS.ENGINEER,
+        executionAgentName: policy.ok ? policy.policy.executionAgent : agentRegistry.ids.primary.ENGINEER,
     });
     const surface = createPlanSessionSurface(runtime, sessionId, {
         executePlan: (request) => runtime.executePlan(sessionId, request),
@@ -54,7 +54,7 @@ export async function startReopenedPlanExecution(
 
 interface SavedPlanReviewLocation {
     kind: "found";
-    location: Awaited<ReturnType<typeof resolveWorkflowPlanLocation>>;
+    location: CheckoutPlanLocation;
 }
 
 /** Check the saved identity before preparing a planning checkout or reopening its review. */
@@ -62,9 +62,9 @@ export async function resolveSavedPlanReview(
     projectRoot: string,
     reference: LastPlanReviewReference,
 ): Promise<SavedPlanReviewLocation | ReopenPlanReviewResult> {
-    let location: Awaited<ReturnType<typeof resolveWorkflowPlanLocation>>;
+    let location: CheckoutPlanLocation;
     try {
-        location = await resolveWorkflowPlanLocation(projectRoot, reference.planName, { readOnly: true });
+        location = await checkoutPlanLocations.inspect(projectRoot, reference.planName);
     } catch (error) {
         return {
             kind: "missing_plan",

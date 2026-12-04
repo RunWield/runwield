@@ -1,5 +1,6 @@
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { PlanFrontMatter } from "../document.ts";
+import { normalizePlanServerUrl } from "../format/collaboration.ts";
 import { assertCapabilityScope, type CapabilityScope } from "./capabilities.ts";
 
 export const SHARED_SPACE_IDEMPOTENCY_HEADER = "Idempotency-Key";
@@ -57,6 +58,7 @@ export interface EncryptedPlanPayload<Metadata extends ProtocolRecord | PlanFron
 export interface EncryptedCommentRecord {
     id: string;
     spaceId: string;
+    revision?: number;
     ciphertext: string;
     createdAt: string;
     resolved: boolean;
@@ -82,10 +84,17 @@ export interface CommentStateChangePayload {
     action: "resolve" | "reopen";
 }
 
-export interface SharedSpaceLifecyclePayload {
-    spaceId: string;
-    action: "close" | "delete";
+/** The Shared Space state the maintainer approved for deletion. */
+export interface SharedSpaceDeletePrecondition {
+    planId: string;
+    latestRevision: number;
+    status: NonNullable<SharedSpaceMetadata["status"]>;
 }
+
+export type SharedSpaceLifecycleAction =
+    { action: "close" | "delete" } | { action: "delete-if-current"; expected: SharedSpaceDeletePrecondition };
+
+export type SharedSpaceLifecyclePayload = SharedSpaceLifecycleAction & { spaceId: string };
 
 export interface ApiErrorPayload {
     error: string;
@@ -95,6 +104,8 @@ export interface ApiErrorPayload {
 
 export interface LocalSecretRecord {
     planId: string;
+    /** Present when the personal owner knows which Plan Server issued the credential. */
+    serverUrl?: string;
     spaceId?: string;
     contentKey: string;
     reviewerCapability?: string;
@@ -120,6 +131,20 @@ export function assertIsoDateTimeString<Value>(value: Value, name: string): stri
         throw new Error(`${name} must be an ISO-8601 date-time string`);
     }
     return text;
+}
+
+export function normalizeSpaceResponse(value: JsonValue | undefined): ReturnType<typeof normalizeSharedSpaceMetadata> {
+    if (value && typeof value === "object" && !Array.isArray(value) && "space" in value) {
+        return normalizeSpaceResponse(value.space);
+    }
+    return normalizeSharedSpaceMetadata(value);
+}
+
+export function normalizeRevisionResponse(value: JsonValue | undefined): ReturnType<typeof normalizeRevisionMetadata> {
+    if (value && typeof value === "object" && !Array.isArray(value) && typeof value.revision === "object") {
+        return normalizeRevisionResponse(value.revision);
+    }
+    return normalizeRevisionMetadata(value);
 }
 
 export function normalizeSharedSpaceMetadata<Value>(value: Value): SharedSpaceMetadata {
@@ -211,6 +236,7 @@ export function normalizeEncryptedCommentRecord<Value>(value: Value): EncryptedC
     return {
         id: assertNonEmptyString(record.id, "id"),
         spaceId: assertNonEmptyString(record.spaceId, "spaceId"),
+        ...(record.revision === undefined ? {} : { revision: assertPositiveInteger(record.revision, "revision") }),
         ciphertext: assertNonEmptyString(record.ciphertext, "ciphertext"),
         createdAt: assertNonEmptyString(record.createdAt, "createdAt"),
         resolved: record.resolved,
@@ -253,8 +279,22 @@ export function normalizeCommentStateChangePayload<Value>(value: Value): Comment
 
 export function normalizeSharedSpaceLifecyclePayload<Value>(value: Value): SharedSpaceLifecyclePayload {
     const record = assertRecord(value, "Shared space lifecycle payload");
+    if (record.action === "delete-if-current") {
+        const expected = assertRecord(record.expected, "Confirmed Shared Space");
+        if (expected.status !== "closed" && expected.status !== "open")
+            throw new Error("Confirmed Shared Space status must be open or closed.");
+        return {
+            spaceId: assertNonEmptyString(record.spaceId, "spaceId"),
+            action: record.action,
+            expected: {
+                planId: assertNonEmptyString(expected.planId, "planId"),
+                latestRevision: assertPositiveInteger(expected.latestRevision, "latestRevision"),
+                status: expected.status,
+            },
+        };
+    }
     if (record.action !== "close" && record.action !== "delete") {
-        throw new Error("Shared Space lifecycle action must be close or delete");
+        throw new Error("Shared Space lifecycle action must be close, delete, or delete-if-current");
     }
     return {
         spaceId: assertNonEmptyString(record.spaceId, "spaceId"),
@@ -279,6 +319,7 @@ export function normalizeLocalSecretRecord<Value>(value: Value): LocalSecretReco
         contentKey: assertNonEmptyString(record.contentKey, "contentKey"),
         updatedAt: assertNonEmptyString(record.updatedAt, "updatedAt"),
     };
+    if (record.serverUrl !== undefined) normalized.serverUrl = normalizePlanServerUrl(record.serverUrl);
     if (record.spaceId !== undefined) normalized.spaceId = assertNonEmptyString(record.spaceId, "spaceId");
     if (record.reviewerCapability !== undefined) {
         normalized.reviewerCapability = assertNonEmptyString(record.reviewerCapability, "reviewerCapability");

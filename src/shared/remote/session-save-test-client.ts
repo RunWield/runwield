@@ -1,21 +1,23 @@
 import { codingAgent } from "@runwield/pi-ai/coding-agent";
+import { resizeImage, type FileEntry } from "@earendil-works/pi-coding-agent";
+import { Buffer } from "node:buffer";
 import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import process from "node:process";
 /** Real remote subprocess used by the focused Session transport tests. */
-import type { RemoteSessionSaveBridge } from "./session-save-bridge.ts";
 import {
     createRemoteRootSessionManager,
-    createRootSessionManager,
     getRemoteSessionSaveBridge,
-    getRunWieldSessionsBaseDir,
-} from "../session/root-session.ts";
+    type RemoteSessionSaveBridge,
+} from "@runwield/session-runtime/remote/save";
+import { createRootSessionManager, getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { recordManualModelSelection } from "../session/active-agent-session.ts";
+import { recordManualModelSelection } from "@runwield/session-runtime/transcript";
 import { configureRemotePersonalResources } from "./personal-resources.ts";
 import { workflowEvents } from "@runwield/workflow/events";
-import { MAX_SESSION_BYTES, type RemoteSessionConnection, type SessionWorkerRequest } from "./session-protocol.ts";
+import { MAX_SESSION_BYTES, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
+import { type RemotePlanReviewAttachmentQuery, type RemoteSessionConnection } from "@runwield/session-runtime/remote";
 import type { RemoteModelConnection } from "@runwield/pi-ai/remote-models";
 import { makeSaveAgent } from "./session-save-agent-fixture.ts";
 import { persistImageAttachment } from "../session/image-attachments.ts";
@@ -34,6 +36,8 @@ interface ClientInput {
         | "lifecycle"
         | "mount"
         | "reload"
+        | "review-image"
+        | "review-image-reload"
         | "worker-fault"
         | "turn"
         | "agent-fault"
@@ -47,6 +51,21 @@ interface ClientInput {
     faultPoint?: "before-prompt" | "before-tool" | "after-tool" | "tool-hook";
     blockedMethod?: string;
     faultGate?: string;
+    reviewImage?: RemotePlanReviewAttachmentQuery;
+}
+
+function imageEvidence(data: string, mimeType: string) {
+    const bytes = Buffer.from(data, "base64");
+    return { digest: sessionDigest(bytes), byteLength: bytes.length, mimeType };
+}
+
+function lastUserImage(entries: FileEntry[]) {
+    const entry = entries.findLast((item) => item.type === "message" && item.message.role === "user");
+    if (entry?.type !== "message" || entry.message.role !== "user" || !Array.isArray(entry.message.content))
+        throw new Error("Missing saved Pi user message");
+    const image = entry.message.content.find((block) => block.type === "image");
+    if (!image) throw new Error("Missing saved Pi image");
+    return imageEvidence(image.data, image.mimeType);
 }
 
 function denied(action: () => void): boolean {
@@ -97,7 +116,11 @@ let saveWorker: Worker | undefined;
 // Measure the real bridge at its Worker boundary, without replacing persistence.
 const workerClass = globalThis.Worker;
 const load = Atomics.load;
-let pendingSample: { request: SessionWorkerRequest; start: number } | undefined;
+interface SampledWorkerRequest {
+    payload: string;
+    result: SharedArrayBuffer;
+}
+let pendingSample: { request: SampledWorkerRequest; start: number } | undefined;
 if (input.mode === "worker-fault") {
     globalThis.Worker = class extends workerClass {
         constructor(url: string | URL, options?: WorkerOptions) {
@@ -108,7 +131,7 @@ if (input.mode === "worker-fault") {
 }
 if (input.measure) {
     globalThis.Worker = class extends workerClass {
-        override postMessage(request: SessionWorkerRequest) {
+        override postMessage(request: SampledWorkerRequest) {
             pendingSample = { request, start: performance.now() };
             // Model a stalled Worker, so the main-thread deadline must wake the caller itself.
             if (input.holdWorkerAppend && JSON.parse(request.payload).kind === "append") return;
@@ -171,7 +194,45 @@ try {
     }
     const retainedRead = manager.getEntries;
     const retainedWrite = manager.appendSessionInfo;
-    if (input.mode === "allocation-fault" || input.mode === "oversized") {
+    if (input.mode === "review-image") {
+        if (!input.reviewImage) throw new Error("Missing Plan review image reference");
+        const original = bridge.readPlanReviewAttachment(input.reviewImage);
+        const resized = await resizeImage(Buffer.from(original.base64, "base64"), original.mimeType, {
+            maxWidth: 3500,
+            maxHeight: 3500,
+            maxBytes: 26 * 1024 * 1024,
+            jpegQuality: 100,
+        });
+        if (!resized?.wasResized || resized.data === original.base64 || resized.data.length <= MAX_SESSION_BYTES)
+            throw new Error("Fixture requires a transformed Pi image above the general Session request limit");
+        const normalizedImage = imageEvidence(resized.data, resized.mimeType);
+        const failed = denied(() =>
+            manager.appendMessage({
+                role: "user",
+                content: [{ type: "image", data: resized.data, mimeType: resized.mimeType }],
+                timestamp: Date.now(),
+            }),
+        );
+        if (failed) {
+            console.log(
+                JSON.stringify({
+                    normalizedImage,
+                    failed,
+                    aborted: bridge.signal.aborted,
+                    readStopped: denied(() => retainedRead()),
+                    checkpointStopped: denied(() => bridge.request("checkpoint")),
+                }),
+            );
+        } else {
+            const savedImage = lastUserImage(manager.getEntries());
+            bridge.request("checkpoint");
+            console.log(JSON.stringify({ normalizedImage, savedImage }));
+        }
+    } else if (input.mode === "review-image-reload") {
+        const savedImage = lastUserImage(manager.getEntries());
+        bridge.request("checkpoint");
+        console.log(JSON.stringify({ savedImage, file: manager.getSessionFile() ?? null }));
+    } else if (input.mode === "allocation-fault" || input.mode === "oversized") {
         const allocator = globalThis.SharedArrayBuffer;
         let allocationAttempted = false;
         // Model a genuine memory-allocation refusal in this isolated caller, not Session machinery.
@@ -380,7 +441,11 @@ try {
         const checkpointStopped = denied(() => bridge.request("checkpoint"));
         if (!failed) writeFileSync(input.marker, "dependent action");
         if (input.faultGate) {
-            writeFileSync(input.faultGate, JSON.stringify({ failed, readStopped, writeStopped, checkpointStopped }));
+            const pendingGate = `${input.faultGate}.${crypto.randomUUID()}.tmp`;
+            writeFileSync(pendingGate, JSON.stringify({ failed, readStopped, writeStopped, checkpointStopped }), {
+                flag: "wx",
+            });
+            renameSync(pendingGate, input.faultGate);
             // Keep the failed manager alive while the parent releases the late network response.
             await readInputByte();
             console.log(

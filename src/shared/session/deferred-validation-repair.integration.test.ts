@@ -1,3 +1,5 @@
+import { scriptReviewAndRecord } from "../remote/remote-runtime-workflows-fixture.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import {
@@ -13,7 +15,6 @@ import { assertEquals, assertExists, assertStringIncludes } from "../../testing/
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
@@ -21,12 +22,196 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { setCustomSetting } from "../settings.ts";
 import { openFileSessionStore } from "./file-session-store.ts";
 
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
+import { InteractiveSessionRuntime } from "@runwield/session-runtime/services";
+import { RuntimeEventTypes } from "@runwield/session-runtime/events";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
+import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
+import { getLockHostname } from "@runwield/resources/locks";
+import { seedPlanState } from "../testing/plan-state-fixture.ts";
+import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+
 const repository = defineCommittedGitFixture({
     ".gitignore": ".wld/internal/\n",
     "implementation.txt": "before\n",
 });
 
-for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compaction"]) {
+test("a dispatched semantic repair retries its exact report while a newer report remains pending", async () => {
+    await withRuntimeCommandFixture(
+        "semantic-repair-receipt-retry-",
+        async ({ projectRoot, setModelResponseFactories }) => {
+            const planName = "repair-retry";
+            await makeValidationProjectRoot(
+                planName,
+                {
+                    classification: "PLANNED_CHANGE",
+                    status: "implemented",
+                    executionMode: "non_git_in_place",
+                },
+                "# Repair retry\n",
+                projectRoot,
+            );
+            const plan = await checkoutPlanDocuments.open(projectRoot).load(planName);
+            assertExists(plan?.attrs.planId);
+            const planId = plan.attrs.planId;
+            const attempt = await (await openCheckoutWorkflow({ cwd: projectRoot, planName, planId })).resumeAttempt();
+            const validationGeneration = crypto.randomUUID();
+            const repairGeneration = crypto.randomUUID();
+            const unrelatedGeneration = crypto.randomUUID();
+            const unrelatedAttempt = crypto.randomUUID();
+            const checkpoint = makeValidationCheckpoint({
+                attemptId: "in-place",
+                generation: validationGeneration,
+                status: "implemented",
+                phase: "mechanical",
+                state: "awaiting_repair",
+                repairKind: "semantic",
+                repairGeneration,
+                ownerPid: process.pid,
+                ownerHostname: getLockHostname(),
+            });
+            await seedPlanState(projectRoot, planName, { validationCheckpoint: checkpoint }, plan.attrs, {
+                expectedRevision: plan.revision,
+            });
+            const prepared = await loadPlanActionEvidence(projectRoot, planId);
+            assertEquals(prepared.kind, "success");
+            if (prepared.kind !== "success") throw new Error(prepared.message);
+            const activeWorkflow = {
+                ...attempt.state,
+                executionStarted: true,
+                validationContinuation: true,
+                validationGeneration,
+                validationRepairGeneration: repairGeneration,
+            };
+            const host = new SessionHost();
+            const store = openFileSessionStore();
+            const runtime = new InteractiveSessionRuntime({
+                sessionHost: host,
+                sessionStore: store,
+                ownerProcessKind: "test",
+                ownerInstanceId: crypto.randomUUID(),
+            });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "engineer" });
+                const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+                assertExists(managed);
+                const continuation = workflowSegmentHandoffs.prepareRepair({
+                    runwieldSessionId: managed.runwieldSessionId,
+                    planId,
+                    planName,
+                    approvedRevision: prepared.evidence.revision,
+                    approvedStatus: "implemented",
+                    approvedMarkdown: plan.markdown,
+                    preparedEvidence: prepared.evidence,
+                    activeWorkflow,
+                    executionOwner: "plan-engineer",
+                    semanticRound: 1,
+                    repairGeneration,
+                    reviewLedger: { sequence: 0, items: [] },
+                    diffText: "",
+                    findingsSection: "Repair the review finding.",
+                });
+                const rolled = await runtime.rollManagedSessionSegment(sessionId, {
+                    kind: "semantic_repair",
+                    continuation,
+                    expectedGeneration: managed.generation,
+                });
+                let repairTurns = 0;
+                setModelResponseFactories([
+                    () => {
+                        repairTurns++;
+                        return fauxAssistantMessage(fauxToolCall("task_completed", { message: "Done." }));
+                    },
+                ]);
+                let unrelatedId: string | null = null;
+                let wrongAttemptId: string | null = null;
+                const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event) => {
+                    if (event.type !== RuntimeEventTypes.TOOL_END || event.toolName !== "task_completed" || unrelatedId)
+                        return;
+                    const hosted = host.getSession(sessionId);
+                    const workflow = hosted?.getActiveExecutionWorkflow();
+                    assertExists(hosted);
+                    assertExists(workflow);
+                    hosted.setActiveExecutionWorkflow({ ...workflow, validationRepairGeneration: unrelatedGeneration });
+                    unrelatedId = recordAcceptedTaskCompletion({
+                        hostedSession: hosted,
+                        toolCallId: "unrelated-repair",
+                        agentName: "reviewer-feedback-engineer",
+                        report: "Done.",
+                        timestampMs: Date.now() + 1,
+                    });
+                    hosted.setActiveExecutionWorkflow({ ...workflow, inPlaceAttemptId: unrelatedAttempt });
+                    wrongAttemptId = recordAcceptedTaskCompletion({
+                        hostedSession: hosted,
+                        toolCallId: "unrelated-attempt-same-repair",
+                        agentName: "reviewer-feedback-engineer",
+                        report: "Do not accept the other attempt's report.",
+                        timestampMs: Date.now() + 2,
+                    });
+                    hosted.setActiveExecutionWorkflow(workflow);
+                });
+                const readPending = () => {
+                    const snapshot = new HostedSession({ id: "repair-retry-read", cwd: projectRoot });
+                    snapshot.setRootSessionManager(SessionManager.open(rolled.transcriptPath));
+                    try {
+                        return listPendingTaskCompletions(snapshot);
+                    } finally {
+                        snapshot.dispose();
+                    }
+                };
+                const first = await runtime.runValidation(sessionId, { planName }).catch((error: Error) => error);
+                unsubscribe();
+                assertEquals(repairTurns, 1, JSON.stringify(first));
+                assertExists(unrelatedId);
+                assertExists(wrongAttemptId);
+                const pending = readPending();
+                const original = pending.find(
+                    ({ workflow }) =>
+                        workflow?.validationRepairGeneration === repairGeneration &&
+                        workflow?.inPlaceAttemptId !== unrelatedAttempt,
+                );
+                assertExists(original?.completionId);
+                assertEquals(pending.length, 3);
+                const stillOwned = await checkoutPlanDocuments.open(projectRoot).load(planName);
+                assertExists(stillOwned);
+                assertEquals(stillOwned.attrs.validationCheckpoint, checkpoint);
+                await seedPlanState(
+                    projectRoot,
+                    planName,
+                    {
+                        validationCheckpoint: { ...checkpoint, ownerPid: undefined, ownerHostname: undefined },
+                    },
+                    stillOwned.attrs,
+                    { expectedRevision: stillOwned.revision },
+                );
+
+                setModelResponseFactories([
+                    () => {
+                        repairTurns++;
+                        return fauxAssistantMessage(fauxText("Unexpected second repair turn."));
+                    },
+                ]);
+                await runtime.runValidation(sessionId, { planName });
+                assertEquals(repairTurns, 1);
+                assertEquals(
+                    readPending()
+                        .map(({ completionId }) => completionId)
+                        .sort(),
+                    [unrelatedId, wrongAttemptId].sort(),
+                );
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        },
+    );
+});
+
+for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compaction", "overlap"]) {
     test(`first-command validation survives repair ${interruption} and accepts continue in the worktree`, async () => {
         await withRuntimeCommandFixture("deferred-validation-repair-", async (fixture) => {
             const { setModelResponseFactories, settingsPath } = fixture;
@@ -36,7 +221,13 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
             const root = await repository.checkout();
             const worktreeRoot = await fsMkdtemp(join(tmpdir(), "deferred-repair-tree-"));
             const store = openFileSessionStore();
-            const runtime = createSessionRuntime({ sessionStore: store });
+            const host = new SessionHost();
+            const runtime = new InteractiveSessionRuntime({
+                sessionStore: store,
+                sessionHost: host,
+                ownerProcessKind: "test",
+                ownerInstanceId: crypto.randomUUID(),
+            });
             try {
                 await withRetainedPlanFixture(root, async () => {
                     const name = "interrupted-repair";
@@ -58,7 +249,7 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
                         worktreeRoot,
                     });
                     await fsWriteFile(join(tree.path, "implementation.txt"), "implemented\n");
-                    const plan = await loadPlan(tree.path, name);
+                    const plan = await checkoutPlanDocuments.open(tree.path).load(name);
                     assertExists(plan);
                     assertEquals(plan.attrs.status, "implemented");
                     assertEquals(plan.attrs.validationPhase, "semantic");
@@ -77,7 +268,7 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
                         },
                         { expectedRevision: plan.revision },
                     );
-                    const ready = await loadPlan(tree.path, name);
+                    const ready = await checkoutPlanDocuments.open(tree.path).load(name);
                     assertExists(ready);
                     assertEquals(ready.attrs.status, "implemented");
                     assertEquals(ready.attrs.validationPhase, "semantic");
@@ -121,7 +312,7 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
                                 });
                                 return fauxAssistantMessage(fauxText("Inspecting the missing guard.".repeat(100)));
                             }
-                            if (interruption === "stop") {
+                            if (interruption === "stop" || interruption === "overlap") {
                                 return fauxAssistantMessage(fauxText("Inspecting the missing guard."));
                             }
                             const responseText =
@@ -133,6 +324,14 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
                                 errorMessage: "Unexpected EOF",
                             });
                         },
+                        ...(interruption === "overlap"
+                            ? [
+                                  () => {
+                                      repairs++;
+                                      return fauxAssistantMessage(fauxText("Inspecting the same missing guard."));
+                                  },
+                              ]
+                            : []),
                         ...(interruption === "disconnect_compaction"
                             ? [
                                   () =>
@@ -142,11 +341,36 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
                               ]
                             : []),
                     ]);
-                    const result = await runtime.runValidation(id, {
+                    const validation = {
                         planName: name,
                         planContent: body,
                         triageMeta: { ...ready.attrs, revision: ready.revision },
-                    });
+                    };
+                    const calls = { competing: null as ReturnType<typeof runtime.runValidation> | null };
+                    if (interruption === "overlap") {
+                        const session = host.getSession(id);
+                        assertExists(session);
+                        const publish = session.setManagedMetadata.bind(session);
+                        session.setManagedMetadata = (metadata) => {
+                            publish(metadata);
+                            if (
+                                metadata &&
+                                !calls.competing &&
+                                store.getCurrentSessionSegment(metadata.runwieldSessionId)?.kind === "semantic_repair"
+                            ) {
+                                // Start the competing real operation as soon as the rollover publishes
+                                // the successor, before the initial call can launch its repair.
+                                calls.competing = runtime.runValidation(id, validation);
+                                void calls.competing.catch(() => {});
+                            }
+                        };
+                    }
+                    let result = await runtime.runValidation(id, validation);
+                    if (interruption === "overlap") {
+                        assertExists(calls.competing);
+                        const competing = await calls.competing;
+                        if (competing?.kind === "paused") result = competing;
+                    }
                     assertEquals(repairs, 1, JSON.stringify(result));
                     assertExists(result);
                     assertEquals(result.kind, "paused");
@@ -253,7 +477,7 @@ test("paused AI review keeps Reviewer active and accepts new directions in the s
                     worktreeRoot,
                 });
                 await fsWriteFile(join(tree.path, "implementation.txt"), "review-continuity-sentinel\n");
-                const plan = await loadPlan(tree.path, name);
+                const plan = await checkoutPlanDocuments.open(tree.path).load(name);
                 assertExists(plan);
                 await seedPlan(
                     tree.path,
@@ -266,7 +490,7 @@ test("paused AI review keeps Reviewer active and accepts new directions in the s
                     },
                     { expectedRevision: plan.revision },
                 );
-                const ready = await loadPlan(tree.path, name);
+                const ready = await checkoutPlanDocuments.open(tree.path).load(name);
                 assertExists(ready);
                 const { sessionId: id } = await runtime.createSession({ cwd: root, agentName: "engineer" });
                 const interrupted = () =>
@@ -288,7 +512,7 @@ test("paused AI review keeps Reviewer active and accepts new directions in the s
                     triageMeta: { ...ready.attrs, revision: ready.revision },
                 });
                 assertEquals(result?.kind, "paused");
-                const paused = await loadPlan(tree.path, name);
+                const paused = await checkoutPlanDocuments.open(tree.path).load(name);
                 assertEquals(paused?.attrs.validationCheckpoint?.state, "paused");
                 assertEquals(paused?.attrs.validationCheckpoint?.nextPhase, "semantic");
                 const pausedSession = runtime.getSessionSnapshot(id);
@@ -405,7 +629,7 @@ for (const entrypoint of ["prompt", "validation"] as const) {
                         worktreeRoot,
                     });
                     await fsWriteFile(join(tree.path, "implementation.txt"), "implemented\n");
-                    const plan = await loadPlan(tree.path, name);
+                    const plan = await checkoutPlanDocuments.open(tree.path).load(name);
                     assertExists(plan);
                     await seedPlan(
                         tree.path,
@@ -499,7 +723,7 @@ for (const entrypoint of ["prompt", "validation"] as const) {
                     assertEquals(replacements.length, 1);
                     assertEquals(runtime.getSessionSnapshot(id), null);
                     assertExists(runtime.getSessionSnapshot(replacements[0]));
-                    assertEquals((await loadPlan(root, name))?.attrs.status, "verified");
+                    assertEquals((await checkoutPlanDocuments.open(root).load(name))?.attrs.status, "verified");
                 });
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
@@ -510,3 +734,72 @@ for (const entrypoint of ["prompt", "validation"] as const) {
         });
     });
 }
+
+test("two consecutive managed repairs release each segment before running the next review", async () => {
+    await withRuntimeCommandFixture("two-managed-repairs-", async ({ setModelResponseFactories }) => {
+        const root = await repository.checkout();
+        const worktreeRoot = await fsMkdtemp(join(tmpdir(), "consecutive-repair-tree-"));
+        const store = openFileSessionStore();
+        const runtime = createSessionRuntime({ sessionStore: store });
+        try {
+            await withRetainedPlanFixture(root, async () => {
+                const planName = "two-repairs";
+                const planId = "two-repairs-plan";
+                const markdown = "# Consecutive repairs\n\nDeliver the requested sentinel.\n";
+                await setCustomSetting("verification_command", "bun --version", "project", root);
+                await setCustomSetting("codereview", "none", "project", root);
+                await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: false }, "project", root);
+                await seedPlan(root, planName, markdown, {
+                    planId,
+                    classification: "PLANNED_CHANGE",
+                    status: "validated_ci",
+                    executionAgent: "engineer",
+                    targetBranch: "main",
+                });
+                await git(root, ["add", "."]);
+                await git(root, ["commit", "-m", "Save reviewed Plan"]);
+                const baselineTree = await git(root, ["rev-parse", "HEAD^{tree}"]);
+                const tree = await createTestWorktreeAttempt({ projectRoot: root, worktreeRoot, planName, planId });
+                await fsWriteFile(join(tree.path, "sentinel.txt"), "first draft\n");
+                const plan = await checkoutPlanDocuments.open(tree.path).load(planName);
+                assertExists(plan);
+                await seedPlan(
+                    tree.path,
+                    planName,
+                    markdown,
+                    {
+                        ...plan.attrs,
+                        executionMode: "worktree",
+                        executionBaselineTree: baselineTree,
+                        worktreeId: tree.id,
+                        worktreePath: tree.path,
+                        worktreeBranch: tree.branch,
+                        worktreeBaseBranch: "main",
+                    },
+                    { expectedRevision: plan.revision },
+                );
+                const { sessionId } = await runtime.createSession({ cwd: root, agentName: "engineer" });
+                const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+                assertExists(managed);
+                const model = scriptReviewAndRecord({ setModelResponseFactories }, 2);
+                const result = await runtime.runValidation(sessionId, { planName });
+                assertEquals(result?.kind, "verified", JSON.stringify(result));
+                assertEquals(model.reviews(), 3);
+                assertEquals(model.repairs(), 2);
+                const segments = store.listSessionTranscriptSegments(managed.runwieldSessionId);
+                assertEquals(
+                    segments.map(({ kind }) => kind),
+                    ["planning", "semantic_repair", "semantic_repair"],
+                );
+                assertEquals(segments[2].lineageParentSegmentId, segments[1].segmentId);
+                assertEquals(store.inspectSessionActivation(managed.runwieldSessionId).activation?.state, "idle");
+                assertEquals(await git(root, ["show", "main:sentinel.txt"]), "remote delivered");
+            });
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+            store.close();
+            await fsRm(worktreeRoot, { recursive: true });
+            await fsRm(root, { recursive: true });
+        }
+    });
+});

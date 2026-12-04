@@ -1,59 +1,54 @@
-import { test } from "node:test";
-import { ok as assert, throws } from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { deepEqual, ok, throws } from "node:assert/strict";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getRunWieldSessionDir } from "./root-session.ts";
-import { openFileSessionStore } from "./file-session-store.ts";
-import { FileSessionStoreOwner } from "./file-session-store-owner.ts";
+import { test } from "node:test";
+import { SessionHost } from "@runwield/session-runtime/host";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import { createInteractiveSessionRuntime, InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 
 for (const borrowed of [false, true]) {
     test(`closing a SessionRuntime ${borrowed ? "preserves a caller-owned" : "releases its owned"} Session writer lock`, async () => {
-        const root = await realpath(await mkdtemp(join(tmpdir(), "session-store-owner-")));
-        const callerStore = borrowed ? openFileSessionStore() : null;
-        const owner = new FileSessionStoreOwner(callerStore);
-        const store = owner.ensure();
-        const contender = openFileSessionStore();
+        const cwd = await realpath(await mkdtemp(join(tmpdir(), "session-store-owner-")));
+        const store = openLocalFileSessionStore();
+        const contender = openLocalFileSessionStore();
+        const runtime = borrowed
+            ? createInteractiveSessionRuntime({ sessionStore: store })
+            : new InteractiveSessionRuntime({
+                  sessionStore: store,
+                  ownsSessionStore: true,
+                  sessionHost: new SessionHost(),
+                  ownerInstanceId: "runtime",
+                  ownerProcessKind: "test",
+              });
         try {
-            const sessionDir = getRunWieldSessionDir(root);
-            await mkdir(sessionDir, { recursive: true });
-            const transcriptPath = join(sessionDir, "2026-01-01T00-00-00-000Z_owned.jsonl");
-            await writeFile(
-                transcriptPath,
-                `${JSON.stringify({ type: "session", version: 3, id: "owned", timestamp: "2026-01-01T00:00:00.000Z", cwd: root })}\n`,
-            );
-            const project = store.ensureRuntimeProject({ root });
-            const session = await store.ensureSessionCatalogRecord({
-                projectId: project.projectId,
-                piSessionId: "owned",
-                transcriptPath,
-                transcriptCwd: root,
-                source: "created",
-            });
-            const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
-            assert(segment);
+            const { sessionId } = await runtime.createSession({ cwd });
+            const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+            ok(managed);
             const request = {
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: project.projectId,
-                ownerInstanceId: "runtime",
+                runwieldSessionId: managed.runwieldSessionId,
+                projectId: managed.projectId,
+                ownerInstanceId: "holding-writer",
                 ownerProcessKind: "test" as const,
-                expectedGeneration: null,
-                expectedCurrentSegmentId: segment.segmentId,
+                expectedGeneration: managed.generation,
+                expectedCurrentSegmentId: managed.currentSegmentId,
             };
             store.acquireSessionActivation(request);
             const compete = () => contender.acquireSessionActivation({ ...request, ownerInstanceId: "second-surface" });
             throws(compete, /another RunWield surface/);
-            owner.closeOwned();
+
+            deepEqual(await runtime.closeAllSessions(), { ok: true, closed: 1 });
             if (borrowed) {
                 throws(compete, /another RunWield surface/);
-                callerStore?.close();
+                store.close();
             }
-            const recovered = compete();
-            contender.releaseUnchangedActivation(recovered);
+            const acquired = compete();
+            contender.releaseUnchangedActivation(acquired);
         } finally {
+            await runtime.closeAllSessions();
             store.close();
             contender.close();
-            await rm(root, { recursive: true, force: true });
+            await rm(cwd, { recursive: true, force: true });
         }
     });
 }

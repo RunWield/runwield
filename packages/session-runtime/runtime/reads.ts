@@ -1,21 +1,34 @@
-import { agentRegistry, AGENTS } from "../../../src/shared/session/agent-registry.ts";
+import { liveSession } from "../live/host.ts";
+import type { LiveSessionCommandCatalog } from "../live/connection.ts";
+import { SessionTurnInProgressError } from "../turn-in-progress.ts";
+import { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
+import { catalogedCommandDirectory, catalogedResumeDirectory, hostedCommandDirectory } from "./cataloged-directory.ts";
+import {
+    findPlanAssociatedSessions,
+    verifyPlanAssociatedSession,
+    type PlanAssociatedSession,
+} from "../plan-session-lookup.ts";
+import type { RemotePlanSessionQuery } from "../remote/protocol.ts";
+import { agentRegistry } from "@runwield/agents";
 import { hasPausedReviewer } from "../../../src/shared/workflow/validation-session-adapter.ts";
+import {
+    getRootSessionContextProjection,
+    getRootSessionStaticContextTokens,
+} from "../../../src/shared/session/session.ts";
 import {
     expandPromptTemplate,
     expandSkillCommand,
-    getRootSessionContextProjection,
-    getRootSessionStaticContextTokens,
     listLoadedAgentMdFiles,
     listPromptTemplates,
     listSkills,
-} from "../../../src/shared/session/session.ts";
-import { buildActiveConversationSubmissionMessage } from "../../../src/shared/session/session-user-messages.ts";
+} from "../native-commands.ts";
+import { buildActiveConversationSubmissionMessage } from "../live/messages.ts";
 import {
     classifyRootSessionLocator,
     getRootSessionBranchEntries,
     getRunWieldSessionMemoryBackupDir,
     listCatalogSafeRootSessionLocators,
-} from "../../../src/shared/session/root-session.ts";
+} from "@runwield/session-runtime/persistence/host";
 import {
     buildProjectedSessionContextProjection,
     buildProjectedSessionInfo,
@@ -26,20 +39,16 @@ import {
     inspectProjectedTranscript,
     toProjectionFailure,
 } from "../session-transcript-projection.ts";
-import {
-    projectAggregateTranscript,
-    type TranscriptEntry,
-    type VerifiedTranscriptSegment,
-} from "../session-transcript-manifest.ts";
+import type { TranscriptEntry } from "../transcript-records.ts";
+import { projectAggregateTranscript, type VerifiedTranscriptSegment } from "../session-transcript-manifest.ts";
 import {
     buildSessionExportDocument,
     readCommittedSessionExport,
     type SessionExport,
     type SessionExportTimelineEvent,
-} from "../../../src/shared/session/session-export.ts";
-import { listRecentResumableSessions } from "../../../src/shared/session/session-resume-list.ts";
-import { buildSessionContextReport } from "../../../src/shared/session/session-context-report.ts";
-import { deriveWorkflowContextFromExecutionWorkflow } from "../../../src/shared/session/workflow-context-session.ts";
+} from "../session-export.ts";
+import { buildSessionContextReport } from "../session-context-report.ts";
+import { deriveWorkflowContextFromExecutionWorkflow } from "../workflow-context-session.ts";
 import { dirname, isAbsolute } from "node:path";
 
 import {
@@ -53,6 +62,24 @@ import type { RuntimeServices } from "./base.ts";
 import type { RuntimeEvents } from "./events.ts";
 import type { RuntimeQueues } from "./queues.ts";
 import type { RuntimeLifecycle } from "./lifecycle.ts";
+
+interface UnavailableResumeCheckout {
+    cwd: null;
+    estimatedTokens: 0;
+    messageCount: 0;
+    model: null;
+    ok: false;
+    error: "session_checkout_unavailable";
+}
+
+const unavailableResumeCheckout: UnavailableResumeCheckout = Object.freeze({
+    cwd: null,
+    estimatedTokens: 0,
+    messageCount: 0,
+    model: null,
+    ok: false,
+    error: "session_checkout_unavailable",
+});
 
 type ManagedProjection = Awaited<ReturnType<typeof projectAggregateTranscript>>;
 type ManagedProjectionSuccess = Extract<ManagedProjection, { ok: true }>;
@@ -225,10 +252,10 @@ export class RuntimeReads {
         const activeModelState = session.getActiveModelState();
         const foregroundAgent = session.getActiveAgentInfo();
         const reviewerInfo =
-            foregroundAgent?.agentName === AGENTS.REVIEWER
+            foregroundAgent?.agentName === agentRegistry.ids.primary.REVIEWER
                 ? foregroundAgent
                 : hasPausedReviewer(session)
-                  ? { displayName: "Reviewer", model: "", provider: "", agentName: AGENTS.REVIEWER }
+                  ? { displayName: "Reviewer", model: "", provider: "", agentName: agentRegistry.ids.primary.REVIEWER }
                   : null;
         const activeAgentInfo = reviewerInfo || foregroundAgent;
         const liveSessionName = sessionManager?.getSessionName?.() || "";
@@ -586,10 +613,7 @@ export class RuntimeReads {
         });
     }
 
-    async listPlanAssociatedSessions(
-        cwd: string,
-        planId: string,
-    ): Promise<import("../../../src/shared/session/plan-session-lookup.ts").PlanAssociatedSession[]> {
+    async listPlanAssociatedSessions(cwd: string, planId: string): Promise<PlanAssociatedSession[]> {
         if (this.services.remotePersistence) {
             const records = await this.remoteProjectRecords({ planId }, cwd);
             return (
@@ -599,13 +623,10 @@ export class RuntimeReads {
             );
         }
         if (!this.services.sessionStore) return [];
-        const { findPlanAssociatedSessions } = await import("../../../src/shared/session/plan-session-lookup.ts");
         return await findPlanAssociatedSessions(this.services.sessionStore, { cwd, planId });
     }
 
-    async verifyPlanAssociatedSession(
-        candidate: import("../../../src/shared/session/plan-session-lookup.ts").PlanAssociatedSession,
-    ) {
+    async verifyPlanAssociatedSession(candidate: PlanAssociatedSession) {
         if (this.services.remotePersistence) {
             const records = await this.remoteProjectRecords({
                 planId: candidate.associations.at(-1)?.planId || "",
@@ -622,14 +643,10 @@ export class RuntimeReads {
             return current?.verified ? { ok: true } : { ok: false, reason: "degraded" };
         }
         if (!this.services.sessionStore) return { ok: false, reason: "degraded" };
-        const { verifyPlanAssociatedSession } = await import("../../../src/shared/session/plan-session-lookup.ts");
         return await verifyPlanAssociatedSession(this.services.sessionStore, candidate);
     }
 
-    private async remoteProjectRecords(
-        query: import("../../../src/shared/remote/session-protocol.ts").RemotePlanSessionQuery,
-        cwd?: string,
-    ) {
+    private async remoteProjectRecords(query: RemotePlanSessionQuery, cwd?: string) {
         const persistence = this.services.remotePersistence!;
         const listed = this.services.sessionHost.listSessions().find((entry) => !cwd || entry.cwd === cwd);
         const session = listed ? this.services.sessionHost.getSession(listed.id) : null;
@@ -659,7 +676,7 @@ export class RuntimeReads {
             }));
         }
         const sessionStore = this.services.sessionStoreOwner.ensure();
-        return await listRecentResumableSessions(cwd, sessionStore);
+        return await liveSession.listResumable(cwd, sessionStore);
     }
 
     async inspectUnmanagedResumableSession(options: { cwd: string; sessionId: string; sessionPath?: string }) {
@@ -670,22 +687,32 @@ export class RuntimeReads {
                 (!options.sessionPath || candidate.sessionPath === options.sessionPath),
         );
         if (!locator) throw new Error("The Session transcript is unavailable");
+        const cwd = admittedTranscriptCheckout(options.cwd, locator.sessionPath, locator.headerCwd);
+        if (cwd === null) return unavailableResumeCheckout;
         const evidence = await captureTranscriptEvidence({
             transcriptPath: locator.sessionPath,
             transcriptCwd: locator.headerCwd,
         });
-        return inspectProjectedTranscript(evidence.entries);
+        return {
+            ...inspectProjectedTranscript(evidence.entries),
+            cwd: cwd ?? options.cwd,
+        };
     }
 
     async inspectResumableSession(options: { cwd: string; sessionId: string; sessionPath?: string }) {
         if (this.services.remotePersistence) {
-            return inspectProjectedTranscript((await this.services.remotePersistence.read(options.sessionId)).entries);
+            // The connection admits a remote checkout. The laptop transcript may name another host's directory.
+            return {
+                ...inspectProjectedTranscript((await this.services.remotePersistence.read(options.sessionId)).entries),
+                cwd: options.cwd,
+            };
         }
         if (!this.services.sessionStore) {
             return {
                 estimatedTokens: 0,
                 messageCount: 0,
                 model: null,
+                cwd: options.cwd,
                 ok: false,
                 error: "session_store_unavailable",
             };
@@ -695,42 +722,68 @@ export class RuntimeReads {
             sessionId: options.sessionId,
             sessionPath: options.sessionPath,
             ownerCoordinationStore: this.services.sessionStore,
+            allowCatalog: false,
         });
         if (classified.kind === "managed" && classified.session) {
             const inspected = this.services.sessionStore?.inspectSessionActivation(
                 classified.session.runwieldSessionId,
             );
-            if (!inspected?.generation) {
-                return await this.inspectUnmanagedResumableSession(options);
-            }
             try {
+                const manifest = this.services.sessionStore.readSessionManifest(
+                    classified.session.runwieldSessionId,
+                    classified.session.projectId,
+                );
+                const cwd = manifest
+                    ? await catalogedResumeDirectory(this.services.sessionStore, manifest, options.cwd)
+                    : options.cwd;
+                if (cwd === null) return unavailableResumeCheckout;
+                if (!inspected?.generation) {
+                    const preview = await this.inspectUnmanagedResumableSession(options);
+                    return preview.cwd === null ? preview : { ...preview, cwd };
+                }
                 const evidence = await captureTranscriptEvidence({
                     transcriptPath: classified.session.transcriptPath,
                     transcriptCwd: classified.session.transcriptCwd,
                     byteLength: inspected.generation.byteLength,
                 });
                 if (evidence.digestHex !== inspected.generation.digestHex) {
-                    return { estimatedTokens: 0, messageCount: 0, model: null, ok: false, error: "evidence_mismatch" };
+                    return {
+                        estimatedTokens: 0,
+                        messageCount: 0,
+                        model: null,
+                        cwd: options.cwd,
+                        ok: false,
+                        error: "evidence_mismatch",
+                    };
                 }
                 if (evidence.terminalEntryId !== inspected.generation.terminalEntryId) {
-                    return { estimatedTokens: 0, messageCount: 0, model: null, ok: false, error: "terminal_mismatch" };
+                    return {
+                        estimatedTokens: 0,
+                        messageCount: 0,
+                        model: null,
+                        cwd: options.cwd,
+                        ok: false,
+                        error: "terminal_mismatch",
+                    };
                 }
-                return inspectProjectedTranscript(evidence.entries);
+                return { ...inspectProjectedTranscript(evidence.entries), cwd };
             } catch (error) {
                 return {
                     estimatedTokens: 0,
                     messageCount: 0,
                     model: null,
+                    cwd: options.cwd,
                     ok: false,
                     error: toProjectionFailure(error instanceof Error ? error : String(error)).code,
                 };
             }
         }
-        if (classified.kind === "blocked") {
+        if (classified.kind === "blocked" && classified.reason !== "session_not_cataloged") {
             return {
                 estimatedTokens: 0,
                 messageCount: 0,
                 model: null,
+                cwd: options.cwd,
                 ok: false,
                 error: classified.reason || "managed_read_blocked",
             };
@@ -741,25 +794,95 @@ export class RuntimeReads {
     async listSessionPromptTemplates(sessionId: string) {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.listSessionPromptTemplates: session not found");
-        return await listPromptTemplates({ cwd: session.cwd });
+        return await listPromptTemplates({ cwd: await hostedCommandDirectory(this.services, session) });
     }
 
     async listSessionSkills(sessionId: string) {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.listSessionSkills: session not found");
-        return await listSkills({ cwd: session.cwd });
+        return await listSkills({ cwd: await hostedCommandDirectory(this.services, session) });
+    }
+
+    async listSessionCommandDisplayMetadata(sessionId: string): Promise<LiveSessionCommandCatalog> {
+        const session = this.services.sessionHost.getSession(sessionId);
+        if (!session) throw new Error("Session not found.");
+        const manager = session.getRootSessionManager();
+        const capability = session.getManagedOperationCapability();
+        if (!manager || !capability || capability.settled) throw new SessionTurnInProgressError(sessionId);
+        const cwd = await hostedCommandDirectory(this.services, session);
+        const catalog = await this.readCommandDisplayMetadata(cwd);
+        const latestCwd = await hostedCommandDirectory(this.services, session);
+        if (
+            session.getRootSessionManager() !== manager ||
+            session.getManagedOperationCapability() !== capability ||
+            capability.settled ||
+            latestCwd !== cwd
+        )
+            throw new SessionTurnInProgressError(sessionId);
+        return catalog;
+    }
+
+    private async readCommandDisplayMetadata(cwd: string): Promise<LiveSessionCommandCatalog> {
+        const [templates, skills] = await Promise.all([listPromptTemplates({ cwd }), listSkills({ cwd })]);
+        return {
+            templates: templates.map(({ name, description }) => ({ name, description })),
+            skills: skills.map(({ name, description }) => ({ name, description })),
+        };
+    }
+
+    /** Ask the active writer for its catalog, or read current committed command authority after settlement. */
+    async listCatalogedSessionCommands(
+        projectId: string,
+        runwieldSessionId: string,
+    ): Promise<LiveSessionCommandCatalog> {
+        const store = this.services.sessionStore;
+        if (!store) throw new Error("Session not found.");
+        let saved = store.readSessionManifest(runwieldSessionId, projectId);
+        if (!saved) throw new Error("Session not found.");
+        const host = this.services.sessionHost;
+        const hosted = host
+            .listSessions()
+            .map(({ id }) => host.getSession(id))
+            .find((session) => {
+                const managed = session?.getManagedMetadata();
+                return managed?.runwieldSessionId === runwieldSessionId && managed.projectId === saved?.projectId;
+            });
+        if (saved.activation.state === "active") {
+            const operationId = saved.activation.operationId;
+            if (operationId && hosted?.getManagedOperationCapability()?.operationId === operationId) {
+                try {
+                    return await this.listSessionCommandDisplayMetadata(hosted.id);
+                } catch (error) {
+                    if (!(error instanceof SessionTurnInProgressError)) throw error;
+                }
+            }
+            if (operationId) {
+                try {
+                    const { catalog } = await liveSession.read(runwieldSessionId, operationId, {
+                        action: "read_command_catalog",
+                    });
+                    if (catalog) return catalog;
+                } catch {
+                    // The writer can settle or be temporarily unreachable without releasing its checkout authority.
+                }
+                saved = store.readSessionManifest(runwieldSessionId, projectId);
+                if (!saved) throw new Error("Session not found.");
+            }
+            if (saved.activation.state === "active") throw new SessionTurnInProgressError(runwieldSessionId);
+        }
+        return await this.readCommandDisplayMetadata(await catalogedCommandDirectory(store, saved, hosted));
     }
 
     async listSessionContextFiles(sessionId: string) {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.listSessionContextFiles: session not found");
-        return await listLoadedAgentMdFiles(session.cwd);
+        return await listLoadedAgentMdFiles(await hostedCommandDirectory(this.services, session));
     }
 
     async expandSessionSkillCommand(sessionId: string, skillName: string, instructions: string = "") {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.expandSessionSkillCommand: session not found");
-        return await expandSkillCommand(skillName, instructions, session.cwd);
+        return await expandSkillCommand(skillName, instructions, await hostedCommandDirectory(this.services, session));
     }
 
     async expandSessionPromptTemplate(templatePath: string, instructions: string = "") {

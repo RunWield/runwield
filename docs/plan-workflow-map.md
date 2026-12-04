@@ -34,13 +34,24 @@ the producer's turn to return before claiming its accepted event. That timing di
 | Validation checkpoint, review issues, repair receipt, counters, human review decision, execution report | Plan store: canonical controller evidence or retained controller record | Which phase may resume and which repair/review generation it belongs to. `loadPlan` joins this state into its returned attributes. |
 | Execution attempt and publication phase                                                                 | Execution registry in the admitted runtime, backed by Git facts         | Which checkout/branch is owned and whether publication and cleanup completed.                                                      |
 | Accepted root tool calls and acknowledgements                                                           | Structured custom entries in the Session's JSONL storage                | Pending handoffs, not a replacement for Plan/controller truth. Isolated event delivery is in memory.                               |
-| Interrupted non-publication mutation                                                                    | State-transition journal                                                | Which owned effects can be proved, completed, or rolled back. Publication uses its registry record instead.                        |
+| Interrupted non-publication mutation                                                                    | Plans transition journal                                                | Which effects can be proved, completed, or rolled back. Publication uses its registry record instead.                              |
 
-Sources: [Plan location](../src/plan-store/location.ts),
-[controller storage](../src/plan-store/controllers.ts),
+Sources: [Checkout Workflow Plan locations](plans/runwield-package-architecture/checkout-plan-locations.md),
+[checked Plan definition and evidence writes](plans/runwield-package-architecture/checkout-plan-documents.md#writes),
+[controller storage](../packages/plans/workflow-controller.ts),
 [event storage](../packages/workflow/events.ts),
-[task completion receipts](../src/shared/session/task-completion-session.ts),
+[task completion receipts](../packages/workflow/completion-outbox.ts),
 [mutation boundary](../src/plan-store/transitions.ts).
+
+Plans owns [transition recovery](../packages/plans/transition-recovery.ts). The internal `transitionRecovery` interface
+lists interrupted journals, reconciles each journal against current Plan and Project Runtime evidence, and archives a
+user-attested journal. `planName` limits listing and reconciliation to the Plan and verified Sequences that name it.
+`apply: false` reports verdicts without writing, as used by doctor checks. Live reconciliation returns the journals it
+closed and the ones that still need proof. `evidenceProjectRoot` selects the repository evidence when the journal is in
+a linked worktree. Verified Sequence recovery restores interrupted writes before acceptance and settles the saved
+decision after acceptance. Preparation checkpoint recovery requires the saved commit in the registered attempt's
+history. Older checkpoints that omitted a branch can still settle when the attempt and commit match.
+[Recovery interface](plans/runwield-package-architecture.md#plan-transition-recovery)
 
 The public success path is `implemented → reviewed → verified`. Passing CI keeps the Plan implemented and saves
 `validationPhase: semantic` in the controller. Reviewed work remains pending through artifact preparation and
@@ -222,7 +233,7 @@ Sources: [Plan executor](../src/shared/workflow/plan-executor.ts),
 [implementation checkpoint](../packages/workflow/implementation-checkpoint.ts),
 [task_completed](../src/tools/task-completed.ts), [Pair tool](../src/tools/pair-checkpoint.ts),
 [Plan Deviation tool](../src/tools/plan-deviation.ts),
-[runtime collaboration](../src/shared/workflow/execution-collaboration.ts).
+[execution ownership and collaboration](../packages/workflow/execution-roles.ts).
 
 ## V0 — Validation owner and resume dispatch
 
@@ -255,9 +266,11 @@ writes get bounded reload/retry; other exceptions produce a pause, not an inferr
 
 Sources: [supervisor](../src/shared/workflow/validation-supervisor.ts),
 [engine](../src/shared/workflow/validation-engine.ts),
-[checkpoint format](../src/shared/workflow/validation-checkpoint.ts),
+[checkpoint construction and review-state recovery](../packages/workflow/validation-checkpoint.ts),
+[checkpoint format](../packages/plans/document-format/validation-checkpoint.ts),
 [context resolution](../src/shared/workflow/validation-context.ts),
-[execution identity validation](../src/shared/workflow/execution-context.ts).
+[execution identity validation](../src/shared/workflow/execution-context.ts),
+[validation scope and candidate identity](../packages/workflow/validation-scope.ts).
 
 ## V1 — Mechanical validation and CI repair
 
@@ -297,7 +310,8 @@ returning a message with a tool name. Normal no-tool returns settle paused. Abru
 `awaiting_repair` has the separate recovery defect in V0.
 
 Sources: [mechanical phase](../src/shared/workflow/validation-mechanical.ts),
-[CI process adapter](../src/shared/workflow/validation-local-ci.ts),
+[Workflow CI command](../packages/workflow/validation-command.ts),
+[Session CI host](../packages/session-runtime/mechanical-validation.ts),
 [validation composition](../src/shared/workflow/validation.ts),
 [isolated event runner](../src/shared/session/agent-workflow-step.ts),
 [repair adapter](../src/shared/workflow/validation-session-adapter.ts).
@@ -356,8 +370,8 @@ The diff gate currently proves that a `review_diff` event occurred, not that the
 alone emits that event, and the Claude trust path can bypass it. See audit A5.
 
 Sources: [semantic phase and round runner](../src/shared/workflow/validation-semantic.ts),
-[review_complete](../src/tools/review-complete.ts), [diff tool](../src/shared/workflow/review-diff-tool.ts),
-[Review Issue ledger](../src/shared/workflow/review-ledger.ts),
+[review_complete](../src/tools/review-complete.ts), [diff tool](../packages/session-runtime/review-diff-tool.ts),
+[review outcome](../packages/workflow/review-outcome.ts), [Review Issue ledger](../packages/workflow/review-ledger.ts),
 [managed repair continuation](../packages/session-runtime/runtime/workflows.ts),
 [repair receipt](../src/shared/workflow/validation-supervisor.ts).
 
@@ -413,6 +427,8 @@ Publication is a separate loop. Its successful Git-backed phases are:
 candidate_sealed → artifacts_committed → target_integrated
   → target_published → publication_verified → cleanup_complete
 ```
+
+The [checkout publication owner](plans/runwield-package-architecture/checkout-publication.md) locks the applicable Plan documents, retains the frozen input, and settles the exact confirmed delivery. The execution host advances and verifies the publication attempt against its recorded Git target.
 
 Every arrow below identifies its trigger. Failure remains attached to the last recorded publication phase; it does not
 automatically erase passing validation or go back to semantic review.
@@ -519,7 +535,7 @@ Sources: [publication loop](../src/shared/workflow/validation-publication.ts),
 [stored publication and reconciliation](../packages/workflow/publication-machine.ts),
 [remote/local Git publication](../src/shared/isolated-publication.ts),
 [repair dispatch/finalization](../src/shared/workflow/validation-merge-repair.ts),
-[Git worktree operations](../src/shared/worktree.ts),
+[Git worktree operations](../packages/project-runtime/worktrees.ts),
 [QA/Work Record handoffs](../src/shared/workflow/validation-helpers.ts),
 [Recorder event consumer](../src/shared/work-records/generation.ts).
 
@@ -592,7 +608,7 @@ delay uses bounded jitter with a 2-second default base and 60-second default cap
 Protocol correction has a separate limit of three corrections. User-requested retries and repair loops have the
 different limits stated in V1/V2/H/D; do not treat these counters as interchangeable.
 
-Sources: [error classification](../src/shared/workflow/validation-operational-errors.ts),
+Sources: [error classification](../packages/workflow/validation-operational-errors.ts),
 [recovery decisions and delay](../src/shared/workflow/validation-recovery.ts),
 [user choice](../packages/workflow/interactions.ts).
 
@@ -626,7 +642,8 @@ Source: [load-plan dispatcher](../src/cmd/load-plan/index.ts),
 [readiness/execution actions](../src/cmd/load-plan/plan-execution.ts),
 [recovery menu](../src/cmd/load-plan/plan-recovery-flow.ts),
 [recovery actions](../src/cmd/load-plan/plan-recovery-actions.ts), [reset](../src/cmd/load-plan/plan-recovery-reset.ts),
-[hold](../src/cmd/load-plan/plan-hold.ts), [canonical actions](../src/shared/workflow/plan-actions.ts).
+[hold](../src/cmd/load-plan/plan-hold.ts), [action evidence](../packages/workflow/plan-actions.ts),
+[canonical actions](../src/plan-store/plan-actions.ts).
 
 Direct review is available for draft, approved, and ready-for-work Plans with a valid execution policy,
 including Plans without custom shell checks. The old automatic Plan Amendment approval gate has been removed from the

@@ -1,9 +1,12 @@
-import { seedPlan } from "../testing/plan-state-fixture.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { mkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
+import type { AttachedJsonObject } from "./operations.ts";
 import { NO_OPEN_BROWSER_PORT } from "../browser-port.ts";
 import { ensureReviewHosted, stopHostedAttachedReviews } from "./review-host.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows, writeAttachedWorkflowRecord } from "./record-store.ts";
@@ -17,12 +20,109 @@ import {
     triageReportInput,
     planWrittenInput,
     runOperation,
+    spawnAttachedCli,
     submitReview,
     withProject,
 } from "./attached-test-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
-import { recordPlanEvent } from "../../plan-store/index.ts";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
+
+test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes a changed child", async () => {
+    await withProject(async (root) => {
+        await seedPlan(root, "browser-sequence", "# Sequence overview\n", {
+            classification: "PROJECT",
+            type: "sequence",
+            status: "draft",
+            affectedPaths: [],
+        });
+        for (const [name, order] of [
+            ["second", 2],
+            ["first", 1],
+        ] as const) {
+            await seedPlan(root, `browser-sequence/${name}`, `# ${name}\n\nOriginal child text.\n`, {
+                classification: "PLANNED_CHANGE",
+                parentPlan: "browser-sequence",
+                order,
+                dependencies: [],
+                status: "draft",
+                affectedPaths: [],
+                executionAgent: "engineer",
+                collaborationRecommendation: "autonomous",
+            });
+        }
+        const parent = await checkoutPlanDocuments.open(root).load("browser-sequence");
+        assert(parent?.attrs.planId);
+        const opened = await runOperation("open_sequence_review", root, {
+            operationId: "open-browser-sequence",
+            evidence: EVIDENCE,
+            payload: { planId: parent.attrs.planId },
+        });
+        assert(opened.ok && opened.workflow.nextAction.kind === "review", JSON.stringify(opened));
+        const workflowId = opened.workflow.workflowId;
+        try {
+            const hosted = await ensureReviewHosted(root, opened.workflow, NO_OPEN_BROWSER_PORT);
+            assert(hosted);
+            const url = new URL(hosted.url);
+            const endpoint = (path: string) => new URL(`/api/review/${path}${url.search}`, url);
+            const initial = await readReviewPagePayload(url);
+            assert(initial.sequenceDocuments);
+            assertEquals(
+                initial.sequenceDocuments.map(({ planName }) => planName),
+                ["browser-sequence", "browser-sequence/first", "browser-sequence/second"],
+            );
+            const submission = (page: Awaited<ReturnType<typeof readReviewPagePayload>>) => {
+                assert(page.documentRevision && page.reviewRevision !== undefined && page.sequenceDocuments);
+                return {
+                    documentRevision: page.documentRevision,
+                    reviewRevision: page.reviewRevision,
+                    documents: page.sequenceDocuments.map(({ plan, planId }) => ({ plan, planId })),
+                };
+            };
+            const post = (path: string, body: AttachedJsonObject) =>
+                fetch(endpoint(path), { method: "POST", body: JSON.stringify(body) });
+            const message = "Why does the first child come first?";
+            const chat = await post("deny", {
+                ...submission(initial),
+                feedback: message,
+                conversationTurn: true,
+            });
+            assertEquals(chat.status, 200, await chat.text());
+            const status = await runOperation("status", root, { workflowId });
+            assert(status.ok && status.workflow.nextAction.kind === "review" && status.workflow.nextAction.chat);
+            const replyText = "The second child uses the first child's output.";
+            const replied = await runOperation("review_reply", root, {
+                operationId: "sequence-chat-reply",
+                workflowId,
+                expectedRevision: status.workflow.revision,
+                evidence: EVIDENCE,
+                payload: { turnId: status.workflow.nextAction.chat.turnId, text: replyText },
+            });
+            assert(replied.ok && replied.workflow.nextAction.kind === "review", JSON.stringify(replied));
+            const polled = await fetch(endpoint("conversation"));
+            assertEquals(polled.status, 200);
+            assertStringIncludes(await polled.text(), replyText);
+
+            const changed = await checkoutPlanDocuments.open(root).load("browser-sequence/second");
+            assert(changed);
+            await fsWriteFile(
+                changed.path,
+                changed.markdown.replace("Original child text.", "Revised outside the page."),
+            );
+            const stale = await post("decision", { ...submission(initial), approvalAction: "later" });
+            assertEquals(stale.status, 409, await stale.text());
+            const refreshed = await readReviewPagePayload(url);
+            assert(refreshed.documentRevision !== initial.documentRevision);
+            assertEquals(refreshed.reviewRevision, (initial.reviewRevision ?? 0) + 1);
+            assertStringIncludes(refreshed.sequenceDocuments?.[2]?.plan ?? "", "Revised outside the page.");
+            const saved = await post("decision", { ...submission(refreshed), approvalAction: "later" });
+            assertEquals(saved.status, 200, await saved.text());
+            const settled = await runOperation("status", root, { workflowId });
+            assert(settled.ok && settled.workflow.nextAction.kind === "plan_saved", JSON.stringify(settled));
+        } finally {
+            await stopHostedAttachedReviews();
+        }
+    });
+});
 
 test("Codex browser review and restored chat identify the coordinating host", async () => {
     await withProject(async (root) => {
@@ -85,12 +185,13 @@ test("the production decision route acknowledges only a committed Attached outco
             const conversation = await fetch(new URL(`/api/review/conversation${url.search}`, url));
             assertEquals(conversation.status, 200);
             await conversation.text();
-            const oldPlan = await loadPlan(root, "dark-mode-toggle");
+            const oldPlan = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
             assert(oldPlan);
+            const oldView = await readReviewPagePayload(url);
             const response = await fetch(new URL(`/api/review/deny${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: oldView.documentRevision,
                     feedback: "Revise the title.",
                     reviewRevision: 0,
                 }),
@@ -120,10 +221,11 @@ test("the production decision route acknowledges only a committed Attached outco
             assertEquals(second.url, hosted.url);
             assertEquals(second.round, 2);
             assertEquals((await (await fetch(revisionUrl)).json()).revision, 1);
+            const newView = await readReviewPagePayload(url);
             const staleTab = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: oldView.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
@@ -133,11 +235,14 @@ test("the production decision route acknowledges only a committed Attached outco
             });
             assertEquals(staleTab.status, 409);
             await staleTab.text();
-            assertStringIncludes((await loadPlan(root, "dark-mode-toggle"))?.body ?? "", "Add a selector.");
+            assertStringIncludes(
+                (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.body ?? "",
+                "Add a selector.",
+            );
             const approved = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: newView.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
@@ -146,7 +251,18 @@ test("the production decision route acknowledges only a committed Attached outco
             });
             assertEquals(approved.status, 200);
             await approved.text();
-            assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
+                "ready_for_work",
+            );
+            const committed = await loadAttachedWorkflowRecord(locateAttachedWorkflows(root), workflow.workflowId);
+            assert(committed.status === "found");
+            assertEquals(committed.record.review?.outcome, { kind: "approved", approvalAction: "run" });
+            await stopHostedAttachedReviews();
+            const resumed = await spawnAttachedCli("status", root, { workflowId: workflow.workflowId });
+            assert(resumed.result.ok);
+            assertEquals(resumed.result.workflow.nextAction.kind, "plan_ready");
+            assertEquals(await listEntries(root), []);
         } finally {
             await stopHostedAttachedReviews();
         }
@@ -169,10 +285,11 @@ test("restoring hosting retains the durable round and does not invent cancellati
             assertEquals(restored.round, original.round);
             assert(restored.url !== original.url);
             const url = new URL(restored.url);
+            const view = await readReviewPagePayload(url);
             const canceled = await fetch(new URL(`/api/review/exit${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: view.documentRevision,
                     reviewRevision: 0,
                 }),
             });
@@ -193,14 +310,18 @@ test("the production stale-review response preserves the pending durable round",
             const workflow = await submitReview(root);
             const hosted = await ensureReviewHosted(root, workflow, NO_OPEN_BROWSER_PORT);
             assert(hosted);
-            const plan = await loadPlan(root, "dark-mode-toggle");
+            const plan = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
             assert(plan);
-            await fsWriteFile(plan.path, plan.markdown.replace("Add a toggle.", "Delete the toggle."));
             const url = new URL(hosted.url);
+            const oldView = await readReviewPagePayload(url);
+            await fsWriteFile(plan.path, plan.markdown.replace("Add a toggle.", "Delete the toggle."));
+            const newView = await readReviewPagePayload(url);
+            assertStringIncludes(newView.plan, "Delete the toggle.");
+            assert(newView.documentRevision !== oldView.documentRevision);
             const rejected = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: plan.revision,
+                    documentRevision: oldView.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
@@ -208,7 +329,7 @@ test("the production stale-review response preserves the pending durable round",
                 }),
             });
             assertEquals(rejected.status, 409);
-            assertEquals((await rejected.json()).error, "stale_sequence_review");
+            assertEquals((await rejected.json()).error, "stale_plan_review");
             const saved = await loadAttachedWorkflowRecord(locateAttachedWorkflows(root), workflow.workflowId);
             assert(saved.status === "found");
             assertEquals(saved.record.review?.status, "pending");
@@ -228,7 +349,7 @@ test("the production stale-review response preserves the pending durable round",
             const accepted = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: (await loadPlan(root, "dark-mode-toggle"))!.revision,
+                    documentRevision: newView.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
@@ -237,7 +358,10 @@ test("the production stale-review response preserves the pending durable round",
             });
             assertEquals(accepted.status, 200);
             await accepted.text();
-            assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
+                "ready_for_work",
+            );
         } finally {
             await stopHostedAttachedReviews();
         }
@@ -250,7 +374,7 @@ test("a Core-advanced browser reload returns its position without waiting on its
             const workflow = await submitReview(root);
             const hosted = await ensureReviewHosted(root, workflow, NO_OPEN_BROWSER_PORT);
             assert(hosted);
-            const reviewedPlan = (await loadPlan(root, "dark-mode-toggle"))!;
+            const view = await readReviewPagePayload(hosted.url);
             await recordPlanEvent({
                 cwd: root,
                 planName: "dark-mode-toggle",
@@ -261,7 +385,7 @@ test("a Core-advanced browser reload returns its position without waiting on its
             const rejected = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
-                    documentRevision: reviewedPlan.revision,
+                    documentRevision: view.documentRevision,
                     approvalAction: "run",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",

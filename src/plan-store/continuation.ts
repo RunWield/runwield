@@ -1,8 +1,9 @@
-import { managedPlanStoreActive, readManagedPlan, readManagedPlanResource } from "./managed.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
+import { readManagedPlan, readManagedPlanResource } from "@runwield/plans/managed-plan-client";
 /** Intent-specific continuation queries; callers never read a controller file or patch its fields. */
-import { readControllerRecord } from "./controllers.ts";
-import { inspectLocalHomeStore } from "./access.ts";
-import { findPlanEvidenceById } from "../plan-store.ts";
+import { readControllerRecord } from "@runwield/plans/workflow-controller";
 
 export async function readPlanRecordingContinuation(cwd: string, planId: string) {
     if (managedPlanStoreActive()) {
@@ -30,7 +31,7 @@ export async function hasPlanDeliveryEvidence(cwd: string, planName: string, pla
         return Boolean(plan && plan.planName === planName && plan.attrs.verifiedAt && plan.attrs.deliveryEvidence);
     }
     if (inspectLocalHomeStore(cwd).kind === "local") {
-        const plan = await findPlanEvidenceById(cwd, planId);
+        const plan = await checkoutPlanDocuments.open(cwd).evidenceById(planId);
         return Boolean(plan && plan.planName === planName && plan.attrs.verifiedAt && plan.attrs.deliveryEvidence);
     }
     const record = await readControllerRecord(cwd, { planName, planId });

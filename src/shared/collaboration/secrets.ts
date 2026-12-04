@@ -1,5 +1,6 @@
 import { projects } from "@runwield/projects";
 import { recoverWindowsRename } from "../native-file-replace-windows.ts";
+import { createHash } from "node:crypto";
 import { rename as fsRename } from "node:fs/promises";
 import {
     chmod as fsChmod,
@@ -22,6 +23,7 @@ import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/proj
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { collaborationSecretStoreLockPath } from "@runwield/project-runtime";
 import { openNativeFileLock } from "@runwield/resources/fs";
+import type { UnshareSecretRecord } from "@runwield/plans/collaboration-unshare";
 
 import type { LocalSecretRecord } from "@runwield/plans/plan-server";
 
@@ -55,7 +57,7 @@ interface RawSecretStoreDocument {
 
 type SecretCapabilityField = keyof Pick<
     LocalSecretRecord,
-    "contentKey" | "maintainerCapability" | "reviewerCapability"
+    "contentKey" | "maintainerCapability" | "reviewerCapability" | "serverUrl"
 >;
 
 export const SECRET_STORE_SCHEMA_VERSION = 1;
@@ -206,7 +208,9 @@ function assertCompatiblePullSecretMatches(matches: PullSecretMatch[], expected?
               },
           ]
         : matches.map((match) => ({ label: `${match.path}:${match.key}`, record: match.record }));
-    for (const field of ["contentKey", "maintainerCapability"] satisfies SecretCapabilityField[]) {
+    const fields: SecretCapabilityField[] = ["contentKey", "maintainerCapability"];
+    if (expected?.serverUrl) fields.push("serverUrl");
+    for (const field of fields) {
         const baseline = records.find((entry) => entry.record[field]);
         if (!baseline) continue;
         const expectedValue = baseline.record[field];
@@ -271,18 +275,24 @@ export async function resolveCompatibleSecretRecord(
     paths: SecretStoreLocation[],
     planId: string,
     spaceId: string,
+    serverUrl?: string,
 ): Promise<PullSecretMatch | null> {
     const matches = (await collectPullSecretMatches(paths, planId, spaceId)).filter((match) =>
         isCompatibleSecretRecord(match.record, planId, spaceId),
     );
-    assertCompatiblePullSecretMatches(matches);
-    return matches[0] || null;
+    const scoped = serverUrl === undefined ? [] : matches.filter((match) => match.record.serverUrl !== undefined);
+    // Explicit binding evidence takes precedence over legacy records with no server.
+    const compatible = scoped.length ? scoped.filter((match) => match.record.serverUrl === serverUrl) : matches;
+    assertCompatiblePullSecretMatches(compatible);
+    return compatible[0] || null;
 }
 
 function setCompatibleRecord(records: SecretStoreDocument["records"], key: string, record: LocalSecretRecord): boolean {
     const existing = Object.hasOwn(records, key) ? records[key] : undefined;
     const normalized = normalizeLocalSecretRecord(record);
     if (existing) {
+        if (existing.serverUrl && normalized.serverUrl && existing.serverUrl !== normalized.serverUrl)
+            throw new Error(`Conflicting collaboration secret record for ${key}; refusing to replace its Plan Server.`);
         for (const field of [
             "contentKey",
             "maintainerCapability",
@@ -340,16 +350,46 @@ export async function deleteSecretRecord(path: SecretStoreLocation, key: string)
     await updateSecretStore(path, (records) => Object.hasOwn(records, key) && delete records[key]);
 }
 
-/**
- * Delete local secret records for the given Plan/Shared Space pair from all
- * provided stores. Legacy planId-only records are deleted only when they are
- * not bound to a different Shared Space.
- *
- */
+function unshareSecretRecordDigest(record: LocalSecretRecord): string {
+    return createHash("sha256")
+        .update(JSON.stringify(normalizeLocalSecretRecord(record)))
+        .digest("hex");
+}
+
+function matchesUnshareCredential(record: LocalSecretRecord, credential: LocalSecretRecord): boolean {
+    // Old records can lack a server and space. Compare their key material to the credential used for this request.
+    const fields = ["contentKey", "maintainerCapability"] as const;
+    const comparable = fields.filter((field) => record[field] && credential[field]);
+    if (comparable.length) return comparable.every((field) => record[field] === credential[field]);
+    return Boolean(record.reviewerCapability && record.reviewerCapability === credential.reviewerCapability);
+}
+
+/** Capture the credentials for this binding before the network operation. */
+export async function captureUnshareSecretRecords(
+    paths: SecretStoreLocation[],
+    planId: string,
+    spaceId: string,
+    serverUrl: string,
+    credential: LocalSecretRecord,
+): Promise<UnshareSecretRecord[]> {
+    const matches = await collectPullSecretMatches(paths, planId, spaceId);
+    return matches
+        .filter(
+            ({ record }) =>
+                isCompatibleSecretRecord(record, planId, spaceId) &&
+                (!record.serverUrl || record.serverUrl === serverUrl) &&
+                matchesUnshareCredential(record, credential),
+        )
+        .map(({ path, key, record }) => ({ path, key, digest: unshareSecretRecordDigest(record) }));
+}
+
+/** Remove matching credentials for the saved server and space, including compatible legacy records. */
 export async function deleteCompatibleSecretRecords(
     paths: SecretStoreLocation[],
     planId: string,
     spaceId: string,
+    serverUrl: string,
+    captured?: UnshareSecretRecord[],
 ): Promise<DeletedSecretRecord[]> {
     const keys = [secretRecordKey(planId, spaceId), planId];
     const deleted: DeletedSecretRecord[] = [];
@@ -357,8 +397,16 @@ export async function deleteCompatibleSecretRecords(
         await updateSecretStore(path, (records) => {
             let changed = false;
             for (const key of keys) {
+                const confirmed = captured?.find((entry) => entry.path === path.path && entry.key === key);
+                if (captured && !confirmed) continue;
                 const record = Object.hasOwn(records, key) ? records[key] : undefined;
-                if (!record || !isCompatibleSecretRecord(record, planId, spaceId)) continue;
+                if (!record) {
+                    if (confirmed) deleted.push({ path: path.path, key });
+                    continue;
+                }
+                if (!isCompatibleSecretRecord(record, planId, spaceId)) continue;
+                if (record.serverUrl && record.serverUrl !== serverUrl) continue;
+                if (confirmed && unshareSecretRecordDigest(record) !== confirmed.digest) continue;
                 delete records[key];
                 deleted.push({ path: path.path, key });
                 changed = true;

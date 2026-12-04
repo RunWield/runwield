@@ -1,14 +1,13 @@
+import { hostedCommandDirectory } from "./cataloged-directory.ts";
+import { agentTurnControl, type AgentTurnTarget } from "../agent-turn-control.ts";
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
-import { AGENTS, agentRegistry } from "../../../src/shared/session/agent-registry.ts";
-import {
-    readPersistedManualModelState,
-    resolveResumeAgentName,
-} from "../../../src/shared/session/active-agent-session.ts";
-import { resolveModel } from "../../../src/shared/session/session.ts";
+import { agentRegistry } from "@runwield/agents";
+import { readPersistedManualModelState, resolveResumeAgentName } from "../session-agent-selection.ts";
+import { selectInvocationModel } from "../../../src/shared/session/invocation-model-selection.ts";
 import { resolvePromptTemplateSettings } from "../../../src/shared/session/prompt-template-settings.ts";
-import { resolveNamedInvocation } from "../../../src/shared/session/named-invocation.ts";
-import { isPathInside, openPersistedRootSession } from "../../../src/shared/session/root-session.ts";
-import { sessionDirForRoot } from "../../../src/shared/session/file-session-storage.ts";
+import { resolveNamedInvocation } from "../native-commands.ts";
+import { isPathInside, openPersistedRootSession, sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
+
 import {
     modelSupportsImageInput,
     persistImageAttachment,
@@ -24,7 +23,7 @@ import type { ManagedOperationFailure, PromptSessionOptions } from "./types.ts";
 import type { RuntimeServices } from "./base.ts";
 import type { RuntimeManagedOperations } from "./managed-operations.ts";
 
-type ResolvedModel = Awaited<ReturnType<typeof resolveModel>>;
+type ResolvedModel = Awaited<ReturnType<typeof selectInvocationModel>>["model"];
 interface RuntimeImageModel extends Partial<Pick<ResolvedModel, "provider" | "id" | "input" | "executionBackend">> {
     model?: string;
 }
@@ -35,6 +34,31 @@ type PersistedSessionImage = Awaited<ReturnType<typeof persistImageAttachment>> 
 interface RuntimeImageAgentSession {
     modelRegistry?: ReturnType<typeof getNativeModelRegistry>;
     model?: RuntimeImageModel;
+}
+
+interface SteeringModelContext extends RuntimeImageAgentSession {
+    runWieldProjectRoot?: string;
+    runWieldModelRegistry?: ReturnType<typeof getNativeModelRegistry>;
+}
+
+/** Rebuild recalled steering using the original queue source's model and project settings. */
+export async function restoreSteering<T extends AgentTurnTarget & SteeringModelContext>(
+    target: T,
+    text: string,
+    images?: import("../events.ts").ImageAttachment[],
+): Promise<T | null> {
+    if (!target.isStreaming || typeof target.steer !== "function") return null;
+    const activeModel = target.model || { input: ["text", "image"] };
+    const fallback =
+        images?.length && target.model && !modelSupportsImageInput(target.model)
+            ? await resolveVisionFallbackModel(
+                  target.runWieldModelRegistry || target.modelRegistry || getNativeModelRegistry(),
+                  target.runWieldProjectRoot,
+              )
+            : undefined;
+    const prepared = prepareImagesForModel({ text, images, activeModel, fallbackModelRef: fallback?.modelRef });
+    if (!prepared.ok) throw new Error(prepared.message);
+    return await agentTurnControl.steer(target, prepared);
 }
 
 type RuntimeManagedOperationsDependency = Pick<RuntimeManagedOperations, "runManagedOperation">;
@@ -179,22 +203,29 @@ export class RuntimeImages {
         if (!session) return { ok: false, message: "Runtime session not found." };
         const images = options.initialImages || [];
         if (images.length === 0) return { ok: true, mode: "none" };
+        const cwd = await hostedCommandDirectory(this.services, session);
         const namedInvocation = await resolveNamedInvocation({
-            cwd: session.cwd,
+            cwd,
             text: options.initialRequest,
             images,
         });
         const activeAgentInfo = session.getActiveAgentInfo?.() || null;
         const agentName =
             namedInvocation.kind === "prompt_template"
-                ? namedInvocation.agentName || options.agentName || activeAgentInfo?.agentName || AGENTS.OPERATOR
-                : options.agentName || activeAgentInfo?.agentName || session.getRootAgentName?.() || AGENTS.ROUTER;
+                ? namedInvocation.agentName ||
+                  options.agentName ||
+                  activeAgentInfo?.agentName ||
+                  agentRegistry.ids.primary.OPERATOR
+                : options.agentName ||
+                  activeAgentInfo?.agentName ||
+                  session.getRootAgentName?.() ||
+                  agentRegistry.ids.primary.ROUTER;
         const modelOverride =
             namedInvocation.kind === "prompt_template"
                 ? options.preparedModelOverride || namedInvocation.model
                 : options.preparedModelOverride || options.modelOverride;
         const ignoreManualModelOverride = namedInvocation.kind === "prompt_template";
-        const agentDef = await agentRegistry.get(agentName, session.cwd);
+        const agentDef = await agentRegistry.get(agentName, cwd);
         const modelRegistry = getNativeModelRegistry();
         const currentSessionManager = session.getRootSessionManager?.();
         let sessionManager: import("./support.ts").RuntimeRootSessionManager | null = isRuntimeRootSessionManager(
@@ -243,6 +274,7 @@ export class RuntimeImages {
                               model: options.preparedModelOverride || namedInvocation.model,
                           },
                           sessionManager,
+                          cwd,
                       )
                     : null;
             let effectiveModelOverride = templateProfile?.model || modelOverride;
@@ -257,14 +289,16 @@ export class RuntimeImages {
                         : persistedManualModel.model
                     : persistedModel;
             }
-            const activeModel = await resolveModel(
-                effectiveModelOverride,
-                agentDef,
-                templateProfile?.agentName || agentName,
-                modelRegistry,
+            const { model: activeModel } = await selectInvocationModel(
+                {
+                    projectRoot: cwd,
+                    agent: agentDef,
+                    agentName: templateProfile?.agentName || agentName,
+                    modelOverride: effectiveModelOverride,
+                    registry: modelRegistry,
+                },
                 session,
-                session.cwd,
-                { ignoreManualModelOverride },
+                ignoreManualModelOverride,
             );
             const result = await this.preflightImagesForModel(session, images, activeModel, modelRegistry);
             return result.ok ? { ...result, preparedModelOverride: this.modelReference(activeModel) } : result;

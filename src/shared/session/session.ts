@@ -1,26 +1,31 @@
-import type {
-    PromptTemplateMeta,
-    PromptTemplateSource,
-    ImageAttachment,
-    RuntimeEventDraft,
-    RuntimeQueuedMessage,
-} from "@runwield/session-runtime/events";
-import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
+import {
+    createSessionContextProjection,
+    estimateContextTextTokens,
+    readNamedInvocationContextEntry,
+    type ContextProjectionItem,
+    type NamedInvocationContextData,
+    type NamedInvocationImageReference,
+    type SessionContextProjection,
+    recordRootAgentSelection,
+} from "@runwield/session-runtime/transcript";
+import type { ImageAttachment, RuntimeEventDraft, RuntimeQueuedMessage } from "@runwield/session-runtime/events";
 /** Shared helpers for loading agent definitions and running agent invocations. */
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { FrontMatterRecord } from "../front-matter.ts";
-import type { ModelPresetsMap, ModelPresetAgentOverride } from "../model-presets.ts";
 import {
     emitHostedSessionRuntimeEvent,
     emitSystemStatus,
+    recordExecutionWorkflowSnapshot,
     type DisposableLike,
     type HostedSession,
 } from "@runwield/session-runtime/host";
 import type { EarlySteeringSession } from "./early-steering.ts";
-import type { AgentDefinition, LoadSubAgentDefinitionOptions, SubAgentDefinitionId } from "@runwield/agents";
-import type { ResolvedResource } from "../package-resources.ts";
-import type { SessionContextProjection, ContextProjectionItem } from "./session-context-report.ts";
+import {
+    agentRegistry,
+    type AgentDefinition,
+    type LoadSubAgentDefinitionOptions,
+    type SubAgentDefinitionId,
+} from "@runwield/agents";
 import type {
     ToolDefinition,
     AgentSession,
@@ -31,10 +36,10 @@ import type {
 import type { BashAllowedCommands } from "../bash-command-policy.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { TriageMeta } from "@runwield/workflow/state";
-import type { ManagedOperationCapability } from "./managed-operation.ts";
+import type { ManagedOperationCapability } from "@runwield/session-runtime/host";
 import type { ExecutionSession } from "./execution-backend.ts";
 import type { AgentMessageHandler } from "./agent-handler.ts";
-import type { RequestDispatchKind } from "./request-dispatch.ts";
+import type { RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { UserMessage, AssistantMessage } from "@earendil-works/pi-ai";
 import type { ThinkingLevel, AgentMessage } from "@earendil-works/pi-agent-core";
@@ -43,7 +48,6 @@ import type { ContextSnapshotObservation, ExecutionOutcome } from "../workflow/e
 import { AsyncLocalStorage } from "node:async_hooks";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { readdir as fsReaddir, readFile as fsReadFile, realpath as fsRealpath } from "node:fs/promises";
 import { env } from "node:process";
 
 import { requestRemoteMemory } from "../remote/memory-bridge.ts";
@@ -63,13 +67,10 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { codingAgent, withModelExecutionCompatibility } from "@runwield/pi-ai/coding-agent";
-import {
-    normalizeToolResult,
-    formatProviderError,
-    formatProviderRetryExhaustion,
-    type TurnImage,
-} from "@runwield/pi-ai/turn";
-import { getRemoteSessionSaveBridge } from "./root-session.ts";
+import { invocationModels } from "@runwield/pi-ai/invocation-models";
+import { selectInvocationModel } from "./invocation-model-selection.ts";
+import { normalizeToolResult, formatProviderError, formatProviderRetryExhaustion } from "@runwield/pi-ai/turn";
+import { getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import { createRunWieldCodemodeExtension } from "./codemode.ts";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import { createSingleEditToolDefinition } from "../../tools/edit.ts";
@@ -79,12 +80,10 @@ import { createRunWieldGrepToolDefinition } from "../../tools/grep.ts";
 import { createRunWieldReadToolDefinition } from "../../tools/read.ts";
 import { createRunWieldBashToolDefinition } from "../../tools/bash.ts";
 import { intersectBashAllowedCommands } from "../bash-command-policy.ts";
-import { extractYaml, test as hasFrontMatter } from "../front-matter.ts";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
-import { AGENTS, agentRegistry } from "./agent-registry.ts";
-import { getCwd, getHomeDir, PROMPT_TEMPLATES_DIR } from "../../constants.ts";
+import { basename, dirname } from "node:path";
+import { getHomeDir } from "../../constants.ts";
 import { normalizeRuntimeUsage } from "@runwield/session-runtime/host";
-import { RuntimeEventTypes } from "@runwield/session-runtime/events";
+import { describeRuntimeTool, RuntimeEventTypes } from "@runwield/session-runtime/events";
 import mnemotecaExtension from "../../extensions/mnemoteca/index.ts";
 import cymbalExtension from "../../extensions/cymbal/index.ts";
 import ketchExtension from "../../extensions/ketch/index.ts";
@@ -95,7 +94,7 @@ import { createUserInterviewTool } from "../../tools/user-interview.ts";
 import { createSeeImageTool } from "../../tools/see-image.ts";
 import { createImageTool } from "../../tools/create-image.ts";
 import { resolveImageGenerationSettings } from "../image-generation-settings.ts";
-import { discoverProviderModel, getNativeModelRegistry, getModelRuntime } from "@runwield/pi-ai/models";
+import { getNativeModelRegistry, getModelRuntime } from "@runwield/pi-ai/models";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import {
     createClaudeExecutionSession,
@@ -112,52 +111,39 @@ import {
     prepareRequestDispatch,
     readRequestAttemptEntries,
     recordRequestAttemptSnapshot,
-} from "./request-dispatch.ts";
-import { formatProviderModelReference, parseProviderModel } from "@runwield/pi-ai";
-import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "./pair-checkpoint-session.ts";
-import { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
-import { directoryExists, fileExists } from "../helpers.ts";
-import {
-    getCustomSetting,
-    getMergedCustomSetting,
-    getResolvedVisionFallbackModelSetting,
-    getSettingsDir,
-    getSettingsManager,
-} from "../settings.ts";
+} from "@runwield/session-runtime/request-attempts";
+import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "@runwield/session-runtime/pair-checkpoints";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
+import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { modelSupportsImageInput, prepareImagesForModel, resolveVisionFallbackModel } from "./image-attachments.ts";
-import { readPersistedActiveAgentName, readPersistedModelState, recordActiveAgent } from "./active-agent-session.ts";
+import { PersonalResourcePathError, remotePersonalResourcesActive } from "../remote/personal-resources.ts";
 import {
-    assertPersonalResourcePath,
-    personalAgentsRoot,
-    personalGlobalRoot,
-    PersonalResourcePathError,
-    remotePersonalResourcesActive,
-} from "../remote/personal-resources.ts";
-import { expandSkill, listVisibleSkillCatalog } from "./skill-catalog.ts";
-import { getPackagePromptTemplatePaths, resolveInstalledPackagePromptResources } from "../package-resources.ts";
+    getPromptTemplatePaths,
+    listVisibleSkillCatalog,
+    readGlobalInstructionFile,
+    readProjectInstructionFile,
+} from "@runwield/session-runtime/native-commands";
+import {
+    getPackagePromptTemplatePaths,
+    resolveInstalledPackagePromptResources,
+} from "@runwield/pi-ai/package-resources";
 import { getWldExtensionPaths, resolveInstalledWldExtensionResources } from "../extensions/wld-extension-manifest.ts";
 import { recordToolCallFinished, recordToolCallStarted, recordWorkflowMetric } from "../workflow/metrics.ts";
 import { ExecutionMetricsRecorder, SessionContextMetricsRecorder } from "../workflow/execution-metrics.ts";
-import { describeRuntimeTool } from "./tool-event-title.ts";
-import { createSessionContextProjection, estimateContextTextTokens } from "./session-context-report.ts";
 import { installEarlySteeringInterruption } from "./early-steering.ts";
-import { formatGitPromptState, readGitPromptState } from "../git.ts";
+import { formatGitPromptState, readGitPromptState } from "@runwield/project-runtime/git-probe";
 import { toolRegistry } from "@runwield/tools";
 import { attachRunawayLoopGuard, RunawayLoopGuardStoppedError } from "./runaway-loop-guard.ts";
 
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 const triageReport = toolRegistry.get("triage_report");
 const setSessionName = toolRegistry.get("set_session_name");
 
 export type SessionRoot = AgentSession | ExecutionSession;
 type ResolvedSessionModel = ReturnType<typeof withModelExecutionCompatibility<RunWieldModel>>;
-type ThinkingModel = Partial<Pick<RunWieldModel, "provider" | "id" | "reasoning" | "executionBackend">>;
-interface SteeringSession
-    extends SessionModelContext, Pick<AgentSession, "model">, Partial<Pick<AgentSession, "steer" | "abort">> {
-    isStreaming?: boolean;
-    clearQueue?(): void | { steering?: readonly string[]; followUp?: readonly string[] };
-}
 interface SessionManagerCarrier {
     sessionManager?: SessionManager;
 }
@@ -188,56 +174,6 @@ interface LegacyCallId {
 }
 interface LegacyTurnId {
     turnId?: string;
-}
-
-interface ResolveExecutionThinkingLevelOptions {
-    agentName: string;
-    cwd: string;
-    agentDef: AgentDefinition;
-    thinkingLevelOverride?: string;
-}
-
-interface ParsePromptTemplateMetaResult {
-    description: string;
-    argumentHint?: string;
-    model?: string;
-    agent?: string;
-    thinkingLevel?: string;
-}
-
-interface PromptTemplateLayer {
-    dir: string;
-    source: PromptTemplateSource;
-}
-
-interface ListPromptTemplatesOptions {
-    cwd?: string;
-    packagePromptResources?: ResolvedResource[];
-}
-
-type GlobalInstructionSource = "home" | "external";
-export interface LoadedAgentInstruction {
-    path: string;
-    source: GlobalInstructionSource | "local";
-}
-interface AgentInstruction<Source extends LoadedAgentInstruction["source"]> {
-    text: string;
-    path: string;
-    source: Source;
-}
-
-interface GlobalAgentMdOptions {
-    includeExternal?: boolean;
-}
-
-interface ModelCandidate {
-    model: string;
-    source: string;
-    strict: boolean;
-}
-
-interface ResolveModelOptions {
-    ignoreManualModelOverride?: boolean;
 }
 
 interface AssembleFinalSystemPromptWithContextProjectionResult {
@@ -462,12 +398,6 @@ Defaults to a fresh in-memory manager, which keeps the invocation isolated from 
     taskId?: string;
 }
 
-function homePromptsDir(): string {
-    return join(personalGlobalRoot(), "prompts");
-}
-
-const modelSelectionSourceByModel: WeakMap<RunWieldModel, string> = new WeakMap();
-
 function requireHostedSession(hostedSession: HostedSession | string | null | undefined, caller: string): HostedSession {
     if (!hostedSession || typeof hostedSession !== "object") {
         throw new Error(`${caller}: hostedSession is required`);
@@ -527,31 +457,6 @@ export function resolveEffectiveSessionToolNames(
     return [...new Set(normalizedTools)];
 }
 
-export function assertThinkingLevelSupportedForInvocation(
-    model: ThinkingModel | undefined,
-    thinkingLevel: string,
-    explicit: boolean,
-) {
-    if (!explicit || !thinkingLevel || thinkingLevel === "off") return;
-    if (model?.reasoning === true) return;
-    throw new Error(
-        `Model ${model?.provider || ""}/${model?.id || ""} does not support thinkingLevel "${thinkingLevel}".`,
-    );
-}
-
-export function assertThinkingLevelBackendSupportedForInvocation(
-    model: RunWieldModel | undefined,
-    thinkingLevel: string | undefined,
-) {
-    if (!thinkingLevel || thinkingLevel === "off") return;
-    if (model?.executionBackend !== "claude-cli") return;
-    throw new Error(
-        `Model ${model?.provider || ""}/${
-            model?.id || ""
-        } uses Claude CLI, which does not support thinkingLevel "${thinkingLevel}" for RunWield named invocations.`,
-    );
-}
-
 function contextCapacityGuidance(
     model: { provider?: string; id?: string } | undefined,
     totalTokens: number,
@@ -559,780 +464,6 @@ function contextCapacityGuidance(
 ) {
     const modelLabel = `${model?.provider || ""}/${model?.id || ""}`.replace(/^\//, "") || "the selected model";
     return `The current Session history does not fit ${modelLabel}. Estimated input: ${totalTokens} tokens; context window: ${contextWindow} tokens. Compact the Session, start a fresh Session, or choose a larger model.`;
-}
-
-export function resolveExecutionThinkingLevel(options: ResolveExecutionThinkingLevelOptions) {
-    let thinkingLevelSource = undefined;
-    let resolvedThinkingLevel = options.thinkingLevelOverride;
-    if (resolvedThinkingLevel) {
-        thinkingLevelSource = "invocation thinking level override";
-    }
-    if (!resolvedThinkingLevel) {
-        resolvedThinkingLevel = options.agentName
-            ? getConfiguredAgentThinkingLevel(options.agentName, options.cwd)
-            : undefined;
-        if (resolvedThinkingLevel) {
-            thinkingLevelSource = "settings agent thinking level";
-        }
-    }
-    if (!resolvedThinkingLevel && options.agentName === AGENTS.REVIEWER_FEEDBACK_ENGINEER) {
-        resolvedThinkingLevel = getConfiguredAgentThinkingLevel(AGENTS.ENGINEER, options.cwd);
-        if (resolvedThinkingLevel) {
-            thinkingLevelSource = "Engineer fallback thinking level";
-        }
-    }
-    if (!resolvedThinkingLevel) {
-        resolvedThinkingLevel = getSettingsManager(options.cwd).getDefaultThinkingLevel();
-        if (resolvedThinkingLevel) thinkingLevelSource = "settings default thinking level";
-    }
-    if (!resolvedThinkingLevel) {
-        resolvedThinkingLevel = options.agentDef.thinkingLevel;
-        if (resolvedThinkingLevel) thinkingLevelSource = "agent definition thinking level";
-    }
-    return { resolvedThinkingLevel, thinkingLevelSource };
-}
-
-export type PreparedSteeringImage = TurnImage;
-
-const promptTemplateModelByName: Map<string, string | undefined> = new Map();
-
-/** Resolve prompt template search paths by priority: local > home > bundled. */
-export function getPromptTemplatePaths(cwd?: string): string[] {
-    return [
-        ...(cwd ? [join(cwd, ".wld", "prompts")] : []),
-        ...(homePromptsDir() ? [homePromptsDir()] : []),
-        PROMPT_TEMPLATES_DIR,
-    ];
-}
-
-/** Parse prompt-template markdown metadata. */
-async function parsePromptTemplateMeta(filePath: string): Promise<ParsePromptTemplateMetaResult> {
-    const raw = await fsReadFile(filePath, "utf8");
-
-    let attrs: FrontMatterRecord = {};
-    let body = raw;
-
-    if (hasFrontMatter(raw)) {
-        const parsed = extractYaml(raw);
-        attrs = parsed.attrs;
-        body = parsed.body;
-    }
-
-    const frontmatterDescription = typeof attrs.description === "string" ? attrs.description.trim() : "";
-    const inferredDescription =
-        body
-            .split("\n")
-            .map((line) => line.trim())
-            .find((line) => line.length > 0) || "";
-
-    const argumentHint =
-        typeof attrs["argument-hint"] === "string" && attrs["argument-hint"].trim()
-            ? attrs["argument-hint"].trim()
-            : undefined;
-
-    const model = typeof attrs.model === "string" && attrs.model.trim() ? attrs.model.trim() : undefined;
-    const agent = typeof attrs.agent === "string" && attrs.agent.trim() ? attrs.agent.trim() : undefined;
-    const thinkingLevel =
-        typeof attrs.thinkingLevel === "string" && attrs.thinkingLevel.trim() ? attrs.thinkingLevel.trim() : undefined;
-
-    return {
-        description: frontmatterDescription || inferredDescription,
-        argumentHint,
-        model,
-        agent,
-        thinkingLevel,
-    };
-}
-
-/**
- * List all known prompt templates across bundled + home + local layers.
- * First name wins, based on priority local > home > bundled.
- */
-export async function listPromptTemplates(options: ListPromptTemplatesOptions = {}): Promise<PromptTemplateMeta[]> {
-    const templates: PromptTemplateMeta[] = [];
-    promptTemplateModelByName.clear();
-    const seen = new Set();
-    const cwd = options.cwd;
-
-    const layers: PromptTemplateLayer[] = [
-        ...(cwd ? [{ dir: join(cwd, ".wld", "prompts"), source: "local" } satisfies PromptTemplateLayer] : []),
-        ...(homePromptsDir() ? [{ dir: homePromptsDir(), source: "home" } satisfies PromptTemplateLayer] : []),
-        { dir: PROMPT_TEMPLATES_DIR, source: "bundled" },
-    ];
-
-    for (const layer of layers) {
-        await assertPersonalResourcePath(layer.dir, `${layer.source} prompt directory`);
-        if (!(await directoryExists(layer.dir))) continue;
-
-        for await (const entry of await fsReaddir(layer.dir, { withFileTypes: true })) {
-            if ((!entry.isFile() && !entry.isSymbolicLink()) || !entry.name.endsWith(".md")) continue;
-            const name = entry.name.replace(/\.md$/, "");
-            if (seen.has(name)) continue;
-
-            const filePath = join(layer.dir, entry.name);
-            try {
-                await assertPersonalResourcePath(filePath, `${layer.source} prompt template`);
-                const meta = await parsePromptTemplateMeta(filePath);
-                templates.push({
-                    name,
-                    description: meta.description,
-                    argumentHint: meta.argumentHint,
-                    model: meta.model,
-                    agent: meta.agent,
-                    thinkingLevel: meta.thinkingLevel,
-                    path: filePath,
-                    source: layer.source,
-                });
-                promptTemplateModelByName.set(name, meta.model);
-                seen.add(name);
-            } catch (error) {
-                if (error instanceof PersonalResourcePathError) throw error;
-                // Ignore unreadable prompt templates.
-            }
-        }
-    }
-
-    const packagePromptResources = Array.isArray(options.packagePromptResources)
-        ? options.packagePromptResources
-        : await resolveInstalledPackagePromptResources({ cwd }).catch((error) => {
-              if (error instanceof PersonalResourcePathError) throw error;
-              return [];
-          });
-
-    for (const resource of packagePromptResources || []) {
-        const name = resource.path.split(/[\\/]/).pop()?.replace(/\.md$/, "") || "";
-        if (!name || seen.has(name)) continue;
-        try {
-            const project = await fsRealpath(cwd || getCwd());
-            const path = await fsRealpath(resource.path);
-            const rest = relative(project, path);
-            if (rest === ".." || rest.startsWith("../") || isAbsolute(rest)) {
-                await assertPersonalResourcePath(resource.path, `package prompt template "${name}"`, {
-                    packageResource: remotePersonalResourcesActive(),
-                });
-            }
-            const meta = await parsePromptTemplateMeta(resource.path);
-            templates.push({
-                name,
-                description: meta.description,
-                argumentHint: meta.argumentHint,
-                model: meta.model,
-                agent: meta.agent,
-                thinkingLevel: meta.thinkingLevel,
-                path: resource.path,
-                source: "package",
-                packageSource: resource.metadata?.source,
-                packageBaseDir: resource.metadata?.baseDir,
-            });
-            promptTemplateModelByName.set(name, meta.model);
-            seen.add(name);
-        } catch (error) {
-            if (error instanceof PersonalResourcePathError) throw error;
-            // Ignore unreadable package prompt templates.
-        }
-    }
-
-    return templates;
-}
-
-export { listSkills } from "./skill-catalog.ts";
-
-export function getGlobalAgentMdPaths(homeDir: string, options: GlobalAgentMdOptions = {}): string[] {
-    if (!homeDir) return [];
-    const includeExternal =
-        options.includeExternal ?? getCustomSetting("enableExternalGlobalAgentsMd", "global") ?? true;
-    const globalRoot = remotePersonalResourcesActive() ? personalGlobalRoot() : join(homeDir, ".wld");
-    const agentsRoot = remotePersonalResourcesActive() ? personalAgentsRoot() : join(homeDir, ".agents");
-    return [
-        join(globalRoot, "RUNWIELD.md"),
-        join(globalRoot, "AGENTS.md"),
-        ...(includeExternal && agentsRoot ? [join(agentsRoot, "AGENTS.md")] : []),
-    ];
-}
-
-export async function readGlobalAgentMd(homeDir: string, options: GlobalAgentMdOptions = {}): Promise<string> {
-    for (const path of getGlobalAgentMdPaths(homeDir, options)) {
-        try {
-            await assertPersonalResourcePath(path, "global instruction");
-            return await fsReadFile(path, "utf8");
-        } catch (error) {
-            if (error instanceof PersonalResourcePathError) throw error;
-            // Try next candidate.
-        }
-    }
-    return "";
-}
-
-/**
- * Report which instruction files exist in the locations
- * `assembleFinalSystemPrompt` reads from. Used by the boot banner to show
- * the user what context was actually injected into the system prompt.
- */
-export async function listLoadedAgentMdFiles(cwd?: string): Promise<LoadedAgentInstruction[]> {
-    const results: LoadedAgentInstruction[] = [];
-
-    const homeDir = getHomeDir();
-    for (const homePath of getGlobalAgentMdPaths(homeDir)) {
-        await assertPersonalResourcePath(homePath, "global instruction");
-        if (await fileExists(homePath)) {
-            const source =
-                homePath === join(personalAgentsRoot() ?? join(homeDir, ".agents"), "AGENTS.md") ? "external" : "home";
-            results.push({ path: homePath, source });
-            break;
-        }
-    }
-
-    if (cwd) {
-        for (const projectPath of [join(cwd, "RUNWIELD.md"), join(cwd, "AGENTS.md")]) {
-            if (await fileExists(projectPath)) {
-                results.push({ path: projectPath, source: "local" });
-                break;
-            }
-        }
-    }
-
-    return results;
-}
-
-/**
- * Stop all currently active agent sessions — root (only while streaming) plus
- * any transient sub-agents. The root AgentSession lives for the entire chat,
- * so its mere existence does NOT mean a run is in flight; gate on isStreaming
- * to avoid reporting "Agent run canceled" when the user presses Esc at idle.
- * true when at least one active session was aborted
- */
-export function abortActiveSession(hostedSession?: HostedSession): boolean {
-    const targetHostedSession = requireHostedSession(hostedSession, "abortActiveSession");
-    let aborted = false;
-    const root = targetHostedSession.getRootAgentSession() as SessionRoot | null;
-    const rootTarget = root && isExecutionSession(root) ? root.session : root;
-    if (rootTarget && rootTarget.isStreaming) {
-        try {
-            rootTarget.abort();
-        } catch (_e) {
-            /* ignore */
-        }
-        aborted = true;
-    }
-    // Clear any stale steering/follow-up messages from the agent's queue
-    if (rootTarget) {
-        try {
-            rootTarget.clearQueue();
-        } catch (_e) {
-            /* ignore */
-        }
-    }
-    for (const subSession of targetHostedSession.getSubAgentSessions()) {
-        const sub = subSession as SteeringSession;
-        try {
-            sub.abort!();
-        } catch (_e) {
-            /* ignore */
-        }
-        aborted = true;
-    }
-    return aborted;
-}
-
-/**
- * Clear pending input from the captured outgoing root. SessionRuntime moves its
- * tracked messages into the active Agent transition before this queue clears.
- */
-export function clearAgentSessionQueueForTransition(rootAgentSession: DisposableLike | SessionRoot | null | undefined) {
-    const root = rootAgentSession as SessionRoot | null | undefined;
-    const target = root && isExecutionSession(root) ? getExecutionSteeringTarget(root) : root;
-    if (!target || typeof target.clearQueue !== "function") return;
-    target.clearQueue();
-}
-
-/** Steer a concrete AgentSession and return the session that accepted the message. */
-export async function steerAgentSessionWithTarget(
-    session: SteeringSession | null | undefined,
-    text?: string | ImageAttachment[],
-    images?: ImageAttachment[],
-): Promise<AgentSession | null> {
-    if (!session) return null;
-    if (!session.isStreaming) return null;
-    if (typeof session.steer !== "function") return null;
-    const activeModel = session.model || { input: ["text", "image"] };
-    const projectRoot = session.runWieldProjectRoot;
-    const fallback =
-        images && images.length > 0 && session.model && !modelSupportsImageInput(session.model)
-            ? await resolveVisionFallbackModel(
-                  session.runWieldModelRegistry || session.modelRegistry || getNativeModelRegistry(),
-                  projectRoot!,
-              )
-            : undefined;
-    const prepared = prepareImagesForModel({
-        text: text as string,
-        images,
-        activeModel,
-        fallbackModelRef: fallback?.modelRef,
-    });
-    if (!prepared.ok) throw new Error(prepared.message);
-    return await steerAgentSessionWithPreparedInput(session, prepared.text, prepared.images);
-}
-
-/** Steer a concrete AgentSession after image preparation is complete. */
-export async function steerAgentSessionWithPreparedInput(
-    session: SteeringSession | null | undefined,
-    text: string,
-    images?: PreparedSteeringImage[],
-): Promise<AgentSession | null> {
-    return (await codingAgent.steer(session, { text, images })) ? (session as AgentSession) : null;
-}
-
-/**
- * Steer the root (user-facing) session with a message injected between tool calls.
- * Foreground sub-agent steering uses steerActiveSessionWithTarget instead.
- * true when the root session was steered
- */
-export async function steerRootSession(
-    hostedSession: HostedSession | string,
-    text?: string | ImageAttachment[],
-    images?: ImageAttachment[],
-): Promise<boolean> {
-    return Boolean(await steerRootSessionWithTarget(hostedSession, text, images));
-}
-
-/** Steer the root session and return the AgentSession that accepted the message. */
-export async function steerRootSessionWithTarget(
-    hostedSession: HostedSession | string,
-    text?: string | ImageAttachment[],
-    images?: ImageAttachment[],
-    beforeSteer?: (target: AgentSession) => void,
-): Promise<AgentSession | null> {
-    const targetHostedSession = requireHostedSession(hostedSession, "steerRootSessionWithTarget");
-    const root = targetHostedSession.getRootAgentSession() as SessionRoot | null;
-    const target = root && isExecutionSession(root) ? getExecutionSteeringTarget(root) : root;
-    if (target?.isStreaming && beforeSteer) beforeSteer(target as AgentSession);
-    return await steerAgentSessionWithTarget(target as SteeringSession | null, text, images);
-}
-
-/** Steer the current foreground session if it is streaming, otherwise the streaming root session. */
-export async function steerActiveSessionWithTarget(
-    hostedSession: HostedSession | string,
-    text?: string | ImageAttachment[],
-    images?: ImageAttachment[],
-): Promise<AgentSession | null> {
-    const targetHostedSession = requireHostedSession(hostedSession, "steerActiveSessionWithTarget");
-    const activeSession = targetHostedSession.getActiveSteeringTargetSession?.() as SteeringSession | null;
-    if (activeSession?.isStreaming) return await steerAgentSessionWithTarget(activeSession, text, images);
-    return await steerAgentSessionWithTarget(
-        targetHostedSession.getRootAgentSession() as SteeringSession | null,
-        text,
-        images,
-    );
-}
-
-/**
- * Get the configured model override for an agent from merged (global + project) settings.
- *
- * Resolution order:
- * 1. If `activeModelPreset` is set and names a preset in `modelPresets`,
- *    and that preset has an `agents.<agentName>.model` entry, use that.
- * 2. Otherwise, fall back to `agents.<agentName>.model` from base config.
- */
-export function getConfiguredAgentModel(agentName: string, projectRoot: string): string | undefined {
-    if (!projectRoot) throw new Error("getConfiguredAgentModel: projectRoot is required");
-    const agents = getMergedCustomSetting("agents", projectRoot) as
-        Record<string, ModelPresetAgentOverride> | undefined;
-
-    // Check active preset first
-    const activeModelPreset = getMergedCustomSetting("activeModelPreset", projectRoot) as string | undefined;
-    if (activeModelPreset) {
-        const modelPresets = getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap | undefined;
-        const preset = modelPresets?.[activeModelPreset];
-        const presetModel = preset?.agents?.[agentName]?.model;
-        if (presetModel) return presetModel;
-    }
-
-    // Fall back to base agents config
-    return agents?.[agentName]?.model;
-}
-
-function hasRemovedBundledAgyPreset(projectRoot: string): boolean {
-    if (getMergedCustomSetting("activeModelPreset", projectRoot) !== "agy") return false;
-    const presets = getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap | undefined;
-    return !presets || !Object.hasOwn(presets, "agy");
-}
-
-/**
- * Get the configured thinking level override for an agent from merged (global + project) settings.
- *
- * Resolution order:
- * 1. If `activeModelPreset` is set and names a preset in `modelPresets`,
- *    and that preset has an `agents.<agentName>.thinkingLevel` entry, use that.
- * 2. Otherwise, fall back to `agents.<agentName>.thinkingLevel` from base config.
- */
-export function getConfiguredAgentThinkingLevel(agentName: string, projectRoot: string): string | undefined {
-    if (!projectRoot) throw new Error("getConfiguredAgentThinkingLevel: projectRoot is required");
-    const agents = getMergedCustomSetting("agents", projectRoot) as
-        Record<string, ModelPresetAgentOverride> | undefined;
-
-    // Check active preset first
-    const activeModelPreset = getMergedCustomSetting("activeModelPreset", projectRoot) as string | undefined;
-    if (activeModelPreset) {
-        const modelPresets = getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap | undefined;
-        const preset = modelPresets?.[activeModelPreset];
-        const presetLevel = preset?.agents?.[agentName]?.thinkingLevel;
-        if (presetLevel) return presetLevel;
-    }
-
-    // Fall back to base agents config
-    return agents?.[agentName]?.thinkingLevel;
-}
-
-export function normalizeAgentTemperature(value: JsonValue | undefined): number | undefined {
-    if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
-    if (value < 0 || value > 2) return undefined;
-    return value;
-}
-
-/**
- * Get the configured temperature override for an agent from merged (global + project) settings.
- *
- * Resolution order:
- * 1. If `activeModelPreset` is set and names a preset in `modelPresets`,
- *    and that preset has an `agents.<agentName>.temperature` entry, use that.
- * 2. Otherwise, fall back to `agents.<agentName>.temperature` from base config.
- */
-export function getConfiguredAgentTemperature(agentName: string, projectRoot: string): number | undefined {
-    if (!projectRoot) throw new Error("getConfiguredAgentTemperature: projectRoot is required");
-    const agents = getMergedCustomSetting("agents", projectRoot) as
-        Record<string, ModelPresetAgentOverride> | undefined;
-
-    const activeModelPreset = getMergedCustomSetting("activeModelPreset", projectRoot) as string | undefined;
-    if (activeModelPreset) {
-        const modelPresets = getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap | undefined;
-        const preset = modelPresets?.[activeModelPreset];
-        const presetTemperature = normalizeAgentTemperature(preset?.agents?.[agentName]?.temperature);
-        if (presetTemperature !== undefined) return presetTemperature;
-    }
-
-    return normalizeAgentTemperature(agents?.[agentName]?.temperature);
-}
-
-function withModelCompatibility(model: RunWieldModel): ResolvedSessionModel {
-    const compatibleModel = withModelExecutionCompatibility(model);
-    const source = modelSelectionSourceByModel.get(model);
-    if (source) modelSelectionSourceByModel.set(compatibleModel, source);
-    return compatibleModel;
-}
-
-const emittedAgentModelFallbacks: WeakMap<HostedSession, Set<string>> = new WeakMap();
-
-function emitAgentModelFallback(
-    hostedSession: HostedSession | undefined,
-    agentName: string,
-    displayName: string,
-    engineerModel: string,
-) {
-    const key = `${agentName}\u0000${engineerModel}`;
-    if (hostedSession) {
-        let emitted = emittedAgentModelFallbacks.get(hostedSession);
-        if (!emitted) {
-            emitted = new Set();
-            emittedAgentModelFallbacks.set(hostedSession, emitted);
-        }
-        if (emitted.has(key)) return;
-        emitted.add(key);
-    }
-    const subject = agentName === AGENTS.REVIEWER_FEEDBACK_ENGINEER ? "The repair Engineer" : displayName;
-    emitSystemStatus(hostedSession, `${subject} is using the Engineer model: ${engineerModel}.`, {
-        level: "info",
-        header: "RunWield",
-    });
-}
-
-/**
- * Resolve the model to use for an agent invocation, based on the following priority:
- * 1) Active model state from a manual /model switch
- * 2) Invocation-specific model override (for example, prompt-template frontmatter)
- * 3) Configured per-agent model from settings (agents / modelPresets)
- * 4) Default model from settings
- * 5) Agent definition model from layered frontmatter
- */
-export async function resolveModel(
-    modelOverride: string | undefined,
-    agentDef: AgentDefinition,
-    agentName?: string,
-    modelRegistry: ReturnType<typeof getNativeModelRegistry> = getNativeModelRegistry(),
-    hostedSession: HostedSession | undefined = undefined,
-    projectRoot: string | undefined = hostedSession?.cwd,
-    options: ResolveModelOptions = {},
-): Promise<RunWieldModel> {
-    let resolvedModel = null;
-    if (!projectRoot) throw new Error("resolveModel: projectRoot is required");
-    const metricProjectRoot = projectRoot;
-    function recordModelMetric(metric: Parameters<typeof recordWorkflowMetric>[0]) {
-        return recordWorkflowMetric(metric, metricProjectRoot);
-    }
-
-    const candidateModels: ModelCandidate[] = [];
-
-    // A manual choice is scoped to the current Agent. Build a replacement
-    // without borrowing that choice, while retaining it if construction fails.
-    const activeModelState = hostedSession?.getActiveModelState?.() || { model: "", provider: "" };
-    const activeAgentName =
-        hostedSession?.getRootAgentName?.() ||
-        readPersistedActiveAgentName(hostedSession?.getRootSessionManager?.() || undefined) ||
-        hostedSession?.getActiveAgentInfo?.()?.agentName;
-    const sameAgent =
-        !activeAgentName ||
-        !agentName ||
-        agentRegistry.normalizeName(activeAgentName) === agentRegistry.normalizeName(agentName);
-    if (
-        !options.ignoreManualModelOverride &&
-        activeModelState.model &&
-        hostedSession?.isUserModelOverride?.() &&
-        sameAgent
-    ) {
-        candidateModels.push({
-            model: formatProviderModelReference(activeModelState),
-            source: "manual /model override",
-            strict: true,
-        });
-    }
-
-    if (modelOverride) {
-        candidateModels.push({ model: modelOverride, source: "invocation model override", strict: true });
-    }
-
-    // Config-driven per-agent model override (agents.<name>.model or active preset)
-    if (candidateModels.length === 0 && hasRemovedBundledAgyPreset(projectRoot)) {
-        throw removedAgyModelError(
-            "Built-in preset agy",
-            "Change or remove activeModelPreset, or choose a supported model with /model.",
-        );
-    }
-    if (agentName) {
-        const configuredModel = getConfiguredAgentModel(agentName, projectRoot);
-        if (configuredModel) {
-            candidateModels.push({
-                model: configuredModel,
-                source: `settings model for agent "${agentName}"`,
-                strict: true,
-            });
-        } else if (candidateModels.length === 0 && agentName.toLowerCase() !== "engineer") {
-            const engineerModel = getConfiguredAgentModel("engineer", projectRoot);
-            if (engineerModel) {
-                emitAgentModelFallback(
-                    hostedSession || undefined,
-                    agentName,
-                    agentDef.displayName || agentName,
-                    engineerModel,
-                );
-                candidateModels.push({
-                    model: engineerModel,
-                    source: `Engineer fallback model for agent "${agentName}"`,
-                    strict: true,
-                });
-            }
-        }
-    }
-
-    // Settings default is still a settings value, so it wins over layered agent definitions.
-    const settingsManager = getSettingsManager(projectRoot);
-    const defaultModelId = settingsManager.getDefaultModel();
-    const defaultProvider = settingsManager.getDefaultProvider();
-    if (defaultModelId) {
-        candidateModels.push({
-            model: defaultProvider ? `${defaultProvider}/${defaultModelId}` : defaultModelId,
-            source: "settings default model",
-            strict: true,
-        });
-    }
-
-    if (agentDef.model) {
-        candidateModels.push({
-            model: agentDef.model,
-            source: `agent definition model for "${agentDef.displayName || agentName || agentDef.name}"`,
-            strict: false,
-        });
-    }
-
-    for (const candidate of candidateModels) {
-        const parsed = parseProviderModel(candidate.model);
-        if (!parsed.ok) {
-            await recordModelMetric({
-                category: "model_selection",
-                event: "candidate_evaluated",
-                agentName,
-                details: {
-                    source: candidate.source,
-                    strict: candidate.strict,
-                    parsed: false,
-                    selected: false,
-                    failedReason: "invalid_candidate",
-                },
-            });
-            if (candidate.strict) {
-                await recordModelMetric({
-                    category: "model_selection",
-                    event: "selection_failed",
-                    agentName,
-                    details: { reason: "invalid_candidate", source: candidate.source },
-                });
-                throw new Error(`Invalid ${candidate.source}: ${candidate.model}. Use provider/id.`);
-            }
-            continue;
-        }
-
-        if (isRemovedAgyProvider(parsed.provider)) {
-            throw removedAgyModelError(
-                candidate.model,
-                `Replace the ${candidate.source} or choose a supported model with /model.`,
-            );
-        }
-        // Reject remote CLI selections from every source before discovery or a backend can start.
-        assertModelExecutionBackendSupported({ provider: parsed.provider, id: parsed.id });
-        let found = modelRegistry.find(parsed.provider, parsed.id);
-        let discovered = false;
-        if (!found) {
-            try {
-                found = await discoverProviderModel(modelRegistry, parsed.provider, parsed.id);
-                discovered = Boolean(found);
-            } catch (error) {
-                await recordModelMetric({
-                    category: "model_selection",
-                    event: "candidate_evaluated",
-                    agentName,
-                    details: {
-                        source: candidate.source,
-                        strict: candidate.strict,
-                        parsed: true,
-                        found: false,
-                        discovered: false,
-                        selected: false,
-                        failedReason: "discovery_error",
-                    },
-                });
-                if (candidate.strict) {
-                    const message = error instanceof Error ? error.message : String(error);
-                    await recordModelMetric({
-                        category: "model_selection",
-                        event: "selection_failed",
-                        agentName,
-                        details: { reason: "unknown_candidate", source: candidate.source, parsed: true },
-                    });
-                    throw new Error(`Unknown ${candidate.source}: ${candidate.model}. ${message}`);
-                }
-            }
-        }
-
-        if (!found) {
-            await recordModelMetric({
-                category: "model_selection",
-                event: "candidate_evaluated",
-                agentName,
-                details: {
-                    source: candidate.source,
-                    strict: candidate.strict,
-                    parsed: true,
-                    found: false,
-                    discovered: false,
-                    selected: false,
-                    failedReason: "unknown_candidate",
-                },
-            });
-            if (candidate.strict) {
-                await recordModelMetric({
-                    category: "model_selection",
-                    event: "selection_failed",
-                    agentName,
-                    details: { reason: "unknown_candidate", source: candidate.source, parsed: true },
-                });
-                throw new Error(`Unknown ${candidate.source}: ${candidate.model}`);
-            }
-            continue;
-        }
-
-        const authConfigured = modelRegistry.hasConfiguredAuth(found);
-        const selectable =
-            typeof modelRegistry.isSelectable === "function" ? modelRegistry.isSelectable(found) : authConfigured;
-        if (!selectable) {
-            await recordModelMetric({
-                category: "model_selection",
-                event: "candidate_evaluated",
-                agentName,
-                details: {
-                    source: candidate.source,
-                    strict: candidate.strict,
-                    provider: found.provider,
-                    model: found.id,
-                    parsed: true,
-                    found: true,
-                    discovered,
-                    authConfigured,
-                    selectable: false,
-                    selected: false,
-                    failedReason: "missing_auth",
-                },
-            });
-            if (candidate.strict) {
-                await recordModelMetric({
-                    category: "model_selection",
-                    event: "selection_failed",
-                    agentName,
-                    details: {
-                        reason: "missing_auth",
-                        source: candidate.source,
-                        provider: found.provider,
-                        model: found.id,
-                    },
-                });
-                throw new Error(`No API key configured for ${candidate.source}: ${found.provider}/${found.id}`);
-            }
-            continue;
-        }
-
-        await recordModelMetric({
-            category: "model_selection",
-            event: "candidate_evaluated",
-            agentName,
-            details: {
-                source: candidate.source,
-                strict: candidate.strict,
-                provider: found.provider,
-                model: found.id,
-                parsed: true,
-                found: true,
-                discovered,
-                authConfigured,
-                selectable: true,
-                selected: true,
-            },
-        });
-        await recordModelMetric({
-            category: "model_selection",
-            event: "selection_resolved",
-            agentName,
-            details: {
-                source: candidate.source,
-                provider: found.provider,
-                model: found.id,
-                discovered,
-            },
-        });
-        if (found && typeof found === "object") modelSelectionSourceByModel.set(found, candidate.source);
-        resolvedModel = found;
-        break;
-    }
-
-    if (resolvedModel) return resolvedModel;
-
-    await recordModelMetric({
-        category: "model_selection",
-        event: "selection_failed",
-        agentName,
-        details: { reason: "no_configured_model", candidateCount: candidateModels.length },
-    });
-    throw new Error(
-        `No configured model found${agentName ? ` for agent "${agentName}"` : ""}. Select one with /model, ` +
-            "or configure activeModelPreset/modelPresets, agents.<agent>.model, defaultProvider/defaultModel, " +
-            "or an agent definition model.",
-    );
 }
 
 function removePromptPlaceholders(text: string): string {
@@ -1422,32 +553,6 @@ function stringifyToolParameters(parameters: ToolDefinition["parameters"] | unde
     } catch {
         return "";
     }
-}
-
-async function readProjectInstructionFile(cwd: string): Promise<AgentInstruction<"local"> | null> {
-    for (const path of [join(cwd, "RUNWIELD.md"), join(cwd, "AGENTS.md")]) {
-        try {
-            return { text: await fsReadFile(path, "utf8"), path, source: "local" };
-        } catch {
-            // Try next candidate.
-        }
-    }
-    return null;
-}
-
-async function readGlobalInstructionFile(homeDir: string): Promise<AgentInstruction<GlobalInstructionSource> | null> {
-    for (const path of getGlobalAgentMdPaths(homeDir)) {
-        try {
-            await assertPersonalResourcePath(path, "global instruction");
-            const source =
-                path === join(personalAgentsRoot() ?? join(homeDir, ".agents"), "AGENTS.md") ? "external" : "home";
-            return { text: await fsReadFile(path, "utf8"), path, source };
-        } catch (error) {
-            if (error instanceof PersonalResourcePathError) throw error;
-            // Try next candidate.
-        }
-    }
-    return null;
 }
 
 export interface SystemPromptContextProjectionOptions {
@@ -1718,35 +823,6 @@ export async function assembleFinalSystemPrompt(
     return result.prompt;
 }
 
-export interface NamedInvocationImageReference {
-    ref?: string;
-    path?: string;
-    mimeType: string;
-}
-export interface NamedInvocationContextData {
-    version: number;
-    expandedRequest: string;
-    imageReferences: NamedInvocationImageReference[];
-}
-export interface NamedInvocationContextDataInput {
-    version?: number;
-    expandedRequest?: string;
-    imageReferences?: NamedInvocationImageReference[];
-}
-
-function readNamedInvocationContextEntry(entry: SessionEntry): NamedInvocationContextData | null {
-    if (entry.type !== "custom" || entry.customType !== "runwield.named_invocation") return null;
-    if (!entry.data || typeof entry.data !== "object") return null;
-    const data = entry.data as NamedInvocationContextDataInput;
-    if (data.version !== 1 || typeof data.expandedRequest !== "string") return null;
-    const imageReferences = Array.isArray(data.imageReferences)
-        ? data.imageReferences.filter(
-              (image) => image !== null && typeof image === "object" && typeof image.mimeType === "string",
-          )
-        : [];
-    return { version: data.version, expandedRequest: data.expandedRequest, imageReferences };
-}
-
 function namedInvocationImageMarker(image: NamedInvocationImageReference): string {
     const reference = image.ref || (image.path ? basename(image.path) : "unpersisted-image");
     return `[Image attached: ${reference} ${image.mimeType}]`;
@@ -1851,22 +927,15 @@ export async function buildAgentSession({
 
     const modelRuntime = await getModelRuntime();
     const modelRegistry = getNativeModelRegistry();
-    const resolvedModel = withModelCompatibility(
-        await resolveModel(
-            modelOverride,
-            agentDef,
-            agentName,
-            modelRegistry,
-            targetHostedSession || undefined,
-            sessionCwd,
-            { ignoreManualModelOverride: ignoreManualModelOverride === true },
-        ),
+    const selection = await selectInvocationModel(
+        { projectRoot: sessionCwd, agent: agentDef, agentName, modelOverride, registry: modelRegistry },
+        targetHostedSession || undefined,
+        ignoreManualModelOverride,
     );
+    const resolvedModel = withModelExecutionCompatibility(selection.model);
     assertModelExecutionBackendSupported(resolvedModel);
     const activeModelSupportsImages = modelSupportsImageInput(resolvedModel);
-    const visionFallbackModelRef = activeModelSupportsImages
-        ? undefined
-        : getResolvedVisionFallbackModelSetting(sessionCwd);
+    const visionFallbackModelRef = activeModelSupportsImages ? undefined : modelPreferences.visionFallback(sessionCwd);
     const effectiveSessionManager = sessionManager || SessionManager.inMemory(sessionCwd);
     repairNamedInvocationContextEdits(effectiveSessionManager);
 
@@ -1988,10 +1057,11 @@ export async function buildAgentSession({
         );
     }
 
-    const workRecordAccessMode = agentName === AGENTS.GUIDE || agentName === AGENTS.RECORDER ? "all" : "current";
+    const workRecordAccessMode =
+        agentName === primaryAgentIds.GUIDE || agentName === primaryAgentIds.RECORDER ? "all" : "current";
     if (tools.includes("work_record_search") && !finalCustomTools.find((t) => t.name === "work_record_search")) {
         const { createWorkRecordSearchTool } = await import("../../tools/work-record-search.ts");
-        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
+        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
         finalCustomTools.push(
             createWorkRecordSearchTool({
                 cwd: sessionCwd,
@@ -2238,7 +1308,7 @@ export async function buildAgentSession({
     installTaskCompletedAutoCompactionExclusion(session);
     installPairCheckpointAutoCompactionPreservation(session, targetHostedSession);
 
-    const configuredTemperature = agentName ? getConfiguredAgentTemperature(agentName, sessionCwd) : undefined;
+    const configuredTemperature = agentName ? modelPreferences.forAgent(sessionCwd, agentName).temperature : undefined;
     const temperatureSource =
         temperatureOverride !== undefined
             ? "explicit temperature override"
@@ -2266,10 +1336,10 @@ export async function buildAgentSession({
     }
 
     // Apply thinking level — invocation overrides take priority for isolated delegated sessions.
-    const { resolvedThinkingLevel, thinkingLevelSource } = resolveExecutionThinkingLevel({
+    const { resolvedThinkingLevel, thinkingLevelSource } = invocationModels.resolveThinking({
         agentName,
-        cwd: sessionCwd,
-        agentDef,
+        projectRoot: sessionCwd,
+        agent: agentDef,
         thinkingLevelOverride,
     });
     if (resolvedThinkingLevel) {
@@ -2293,16 +1363,10 @@ export async function buildAgentSession({
             details: {
                 provider: resolvedModel?.provider,
                 model: resolvedModel?.id,
-                source:
-                    resolvedModel && typeof resolvedModel === "object"
-                        ? modelSelectionSourceByModel.get(resolvedModel)
-                        : undefined,
+                source: selection.source,
                 selectedProvider: resolvedModel?.provider,
                 selectedModel: resolvedModel?.id,
-                selectedSource:
-                    resolvedModel && typeof resolvedModel === "object"
-                        ? modelSelectionSourceByModel.get(resolvedModel)
-                        : undefined,
+                selectedSource: selection.source,
                 imageMode,
                 hasVisionFallback: Boolean(visionFallbackModelRef),
                 resolvedThinkingLevel,
@@ -2407,10 +1471,11 @@ export async function composeClaudeCliBridgedTools({
         finalCustomTools.push(createUserInterviewTool({ hostedSession }) as ToolDefinition);
     }
 
-    const workRecordAccessMode = agentName === AGENTS.GUIDE || agentName === AGENTS.RECORDER ? "all" : "current";
+    const workRecordAccessMode =
+        agentName === primaryAgentIds.GUIDE || agentName === primaryAgentIds.RECORDER ? "all" : "current";
     if (declared.has("work_record_search") && !hasTool("work_record_search")) {
         const { createWorkRecordSearchTool } = await import("../../tools/work-record-search.ts");
-        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
+        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
         finalCustomTools.push(
             createWorkRecordSearchTool({
                 cwd,
@@ -2465,22 +1530,23 @@ export async function buildExecutionSession(
         ? await agentRegistry.isolated.load(opts.subAgentDefinition.id, opts.subAgentDefinition.options)
         : await agentRegistry.get(opts.agentName, sessionCwd);
     const modelRegistry = getNativeModelRegistry();
-    const resolvedModel = withModelCompatibility(
-        await resolveModel(
-            opts.modelOverride,
-            agentDef,
-            opts.agentName,
-            modelRegistry,
-            targetHostedSession || undefined,
-            sessionCwd,
-            { ignoreManualModelOverride: opts.ignoreManualModelOverride === true },
-        ),
+    const selection = await selectInvocationModel(
+        {
+            projectRoot: sessionCwd,
+            agent: agentDef,
+            agentName: opts.agentName,
+            modelOverride: opts.modelOverride,
+            registry: modelRegistry,
+        },
+        targetHostedSession || undefined,
+        opts.ignoreManualModelOverride,
     );
+    const resolvedModel = withModelExecutionCompatibility(selection.model);
     assertModelExecutionBackendSupported(resolvedModel);
-    const backendThinking = resolveExecutionThinkingLevel({
+    const backendThinking = invocationModels.resolveThinking({
         agentName: opts.agentName,
-        cwd: sessionCwd,
-        agentDef,
+        projectRoot: sessionCwd,
+        agent: agentDef,
         thinkingLevelOverride: opts.thinkingLevelOverride,
     }).resolvedThinkingLevel;
     const backend = resolvedModel?.executionBackend || "pi";
@@ -2549,16 +1615,10 @@ export async function buildExecutionSession(
             details: {
                 provider: resolvedModel.provider,
                 model: resolvedModel.id,
-                source:
-                    resolvedModel && typeof resolvedModel === "object"
-                        ? modelSelectionSourceByModel.get(resolvedModel)
-                        : undefined,
+                source: selection.source,
                 selectedProvider: resolvedModel.provider,
                 selectedModel: resolvedModel.id,
-                selectedSource:
-                    resolvedModel && typeof resolvedModel === "object"
-                        ? modelSelectionSourceByModel.get(resolvedModel)
-                        : undefined,
+                selectedSource: selection.source,
                 imageMode: "blocked",
                 hasVisionFallback: false,
                 resolvedThinkingLevel: backendThinking,
@@ -2650,10 +1710,10 @@ const ENGINEER_COMPACTION_MAX_TOKENS = 120_000;
 const ENGINEER_COMPACTION_REARM_GROWTH_RATIO = 0.05;
 const ENGINEER_COMPACTION_REARM_MAX_GROWTH_TOKENS = 8_000;
 const ENGINEER_AGENT_NAMES: ReadonlySet<string> = new Set([
-    AGENTS.ENGINEER,
-    AGENTS.PLAN_ENGINEER,
-    AGENTS.FRONTEND_ENGINEER,
-    AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+    primaryAgentIds.ENGINEER,
+    primaryAgentIds.PLAN_ENGINEER,
+    primaryAgentIds.FRONTEND_ENGINEER,
+    primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
 ]);
 
 export type PiAgentSession = AgentSession;
@@ -3654,7 +2714,7 @@ export async function runPrompt({
     const debugEnabled = shouldWriteDebugLog(debugLogPath);
     if (debugEnabled) {
         const startTitle =
-            agentName === AGENTS.ROUTER
+            agentName === primaryAgentIds.ROUTER
                 ? "ROUTER INVOCATION START"
                 : `AGENT INVOCATION START: ${agentDef.name} (${agentName})`;
         const logEntry = [
@@ -3781,7 +2841,7 @@ export async function runPrompt({
             const summary = extractAssistantSummary(messages);
             const invokedToolNames = subscriberState.drainInvokedToolNames();
             const logEntry =
-                agentName === AGENTS.ROUTER
+                agentName === primaryAgentIds.ROUTER
                     ? [
                           `Event: ROUTER INVOCATION END`,
                           `Timestamp: ${new Date().toISOString()}`,
@@ -4047,21 +3107,12 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
     const activeSessionManager = (opts.sessionManager ||
         hostedSession.getRootSessionManager?.() ||
         session.sessionManager) as SessionManager | undefined;
-    // Pi writes the initial model, but does not write model changes when a
-    // replacement root shares an existing transcript. Always save the selected
-    // model, including preset reloads of the same Agent. Hydration selects the
-    // saved model, so rebuilding an unchanged root adds no duplicate entry.
-    if (activeSessionManager && resolvedModel) {
-        const persistedModel = readPersistedModelState(activeSessionManager);
-        if (
-            !persistedModel ||
-            persistedModel.provider !== resolvedModel.provider ||
-            persistedModel.model !== resolvedModel.id
-        ) {
-            activeSessionManager.appendModelChange(resolvedModel.provider, resolvedModel.id);
-        }
-    }
-    recordActiveAgent(activeSessionManager, opts.agentName, agentDef.displayName);
+    recordRootAgentSelection(
+        activeSessionManager,
+        opts.agentName,
+        agentDef.displayName,
+        resolvedModel && { provider: resolvedModel.provider, model: resolvedModel.id },
+    );
     rootSessionMetadata.set(rootSession, {
         agentDef,
         subAgentDefinition: opts.subAgentDefinition,
@@ -4699,46 +3750,6 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
         } catch (_e) {
             /* ignore */
         }
-    }
-}
-
-/**
- * Expand a /skill:{name} command into an XML <skill> block.
- * Modeled after Pi's _expandSkillCommand() in agent-session.ts.
- * Formatted skill block string
- */
-export async function expandSkillCommand(
-    skillName: string,
-    additionalInstructions?: string,
-    cwd?: string,
-): Promise<string> {
-    return await expandSkill(skillName, additionalInstructions, { cwd });
-}
-
-/**
- * Expand a prompt template file into a final user request string.
- * Formatted prompt template string
- */
-export async function expandPromptTemplate(templatePath: string, additionalInstructions?: string): Promise<string> {
-    try {
-        await assertPersonalResourcePath(templatePath, "prompt template");
-        const raw = await fsReadFile(templatePath, "utf8");
-        let body = raw;
-
-        // Strip YAML frontmatter if present
-        if (hasFrontMatter(raw)) {
-            body = extractYaml(raw).body;
-        }
-        body = body.trim();
-
-        // Append user instructions after the template block
-        if (additionalInstructions) {
-            return `${body}\n\n${additionalInstructions}`;
-        }
-        return body;
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        throw new Error(`Failed to read prompt template at "${templatePath}": ${message}`);
     }
 }
 

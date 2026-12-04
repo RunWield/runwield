@@ -1,12 +1,10 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { recordWorkflowOutcome } from "../../shared/workflow/outcome-observations.ts";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 
-import { closeTransitionRecordByAttestation, runPlanRecoveryEffects } from "../../plan-store/index.ts";
-import { healSettledTransitionRecords } from "../../shared/workflow/transition-recovery.ts";
-import {
-    buildPlanRecoveryUserMessage,
-    buildValidationUserMessage,
-} from "../../shared/workflow/validation-user-messages.ts";
+import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
+import { buildPlanRecoveryUserMessage, buildValidationUserMessage } from "@runwield/workflow/decisions";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import {
     appendRecoveryReport,
@@ -21,18 +19,20 @@ import {
     executeReadyPlanWithRepair,
     validateCompletedExecution,
 } from "./plan-execution.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
-import { discardWorktreeGitArtifacts, validateWorktreeDiscard } from "../../shared/worktree.ts";
+import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
 import {
-    findById as findWorktreeRegistryEntry,
-    restoreEntryFromPlanEvidence,
-    updateEntry as updateWorktreeRegistryEntry,
-} from "../../shared/worktree-registry.ts";
+    restoreRetainedCheckout,
+    retireLostCheckout,
+    restoreLostCheckoutRetirement,
+} from "@runwield/project-runtime/retained-recovery";
 import { markPlanUserVerified, putPlanOnHold } from "./plan-hold.ts";
-import { settleDiscardedRecoveryAttempt } from "./plan-recovery-discard.ts";
+import {
+    cleanupConfirmedCheckoutWorktree,
+    retainedWorktreeReference,
+    settleDiscardedRecoveryAttempt,
+} from "./plan-recovery-discard.ts";
 import { transitionFailureError } from "./transition-failure.ts";
 import { detachPlanExecution } from "../../plan-store/index.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
 
 import { resetPlanExecutionMetadata } from "../../plan-store/index.ts";
@@ -82,12 +82,16 @@ export async function stopLostRecoveryPlan(context: RecoveryActionContext): Prom
         expectedRevision: plan.revision,
         recover: async ({ beforePlan, registerRollback }) => {
             const id = context.worktreeContext?.id;
-            const entry = id ? await findWorktreeRegistryEntry(projectRoot, id) : null;
-            if (entry) {
-                registerRollback("restore abandoned attempt", async () => {
-                    await updateWorktreeRegistryEntry(projectRoot, entry.id, entry);
+            if (id && beforePlan?.attrs.planId) {
+                const retirement = await retireLostCheckout(projectRoot, {
+                    id,
+                    planId: beforePlan.attrs.planId,
+                    planName: plan.planName,
                 });
-                await updateWorktreeRegistryEntry(projectRoot, entry.id, { status: "abandoned" });
+                if (retirement)
+                    registerRollback("restore lost checkout status", () =>
+                        restoreLostCheckoutRetirement(projectRoot, retirement),
+                    );
             }
             return await resetPlanExecutionMetadata(projectRoot, plan.planName, "stop", beforePlan?.revision);
         },
@@ -107,23 +111,19 @@ export async function restoreRecoveryWorktreeRecord(context: RecoveryActionConte
         await context.recordRecoveryResult("restore_record", "blocked", { reason: "incomplete_worktree_identity" });
         return { kind: "menu" };
     }
-    const restored = await restoreEntryFromPlanEvidence(projectRoot, {
-        id: worktreeContext.id,
-        planName: plan.planName,
-        planId: String(plan.attrs.planId || ""),
-        baseBranch: worktreeContext.baseBranch,
-        baseRef: worktreeContext.baseRef,
-        baseCommit: worktreeContext.baseCommit,
-        baseTree: worktreeContext.baseTree,
-        executionBaselineTree: worktreeContext.executionBaselineTree,
-        branch: worktreeContext.branch,
-        path: worktreeContext.path,
-        status: "completed",
-    });
-    if (!restored.restored || !restored.entry) {
+    let worktreeId: string;
+    try {
+        const restored = await restoreRetainedCheckout(
+            projectRoot,
+            { ...retainedWorktreeReference(worktreeContext, plan.planName, plan.attrs.planId), id: worktreeContext.id },
+            "completed",
+            "resume",
+        );
+        worktreeId = restored.entry.id;
+    } catch (error) {
         uiAPI.appendSystemMessage(buildPlanRecoveryUserMessage({ kind: "record_restore_failed" }), true, "RunWield");
         await context.recordRecoveryResult("restore_record", "blocked", {
-            reason: restored.reason || "restore_refused",
+            reason: error instanceof Error ? error.message : "restore_refused",
         });
         return { kind: "menu" };
     }
@@ -132,7 +132,7 @@ export async function restoreRecoveryWorktreeRecord(context: RecoveryActionConte
         true,
         "RunWield",
     );
-    await context.recordRecoveryResult("restore_record", "handled", { worktreeId: restored.entry.id });
+    await context.recordRecoveryResult("restore_record", "handled", { worktreeId });
     await context.refreshRecoveryWorktree();
     return { kind: "menu" };
 }
@@ -149,7 +149,7 @@ export async function settleRecoveryRecords(context: RecoveryActionContext): Pro
     ];
     const rechecks = await Promise.all(
         authorityRoots.map(async (authorityRoot) => {
-            const result = await healSettledTransitionRecords(authorityRoot, {
+            const result = await transitionRecovery.reconcile(authorityRoot, {
                 planName: plan.planName,
                 apply: true,
                 evidenceProjectRoot: projectRoot,
@@ -196,7 +196,7 @@ export async function settleRecoveryRecords(context: RecoveryActionContext): Pro
     }
     for (const record of context.unresolvedRecords) {
         if (record.transitionId) {
-            await closeTransitionRecordByAttestation(record.authorityRoot || projectRoot, record.transitionId, {
+            await transitionRecovery.attest(record.authorityRoot || projectRoot, record.transitionId, {
                 note: `Closed from Plan Recovery for ${plan.planName}.`,
             });
         }
@@ -374,21 +374,23 @@ export async function continueRecoveryPlan(context: RecoveryActionContext): Prom
             );
             return { kind: "menu" };
         }
-        const restored = await restoreEntryFromPlanEvidence(context.projectRoot, {
-            id: worktree.id,
-            planName: context.plan.planName,
-            planId: String(context.plan.attrs.planId || ""),
-            baseBranch: worktree.baseBranch,
-            baseRef: worktree.baseRef,
-            baseCommit: worktree.baseCommit,
-            baseTree: worktree.baseTree,
-            executionBaselineTree: context.plan.attrs.executionBaselineTree || worktree.executionBaselineTree,
-            branch: worktree.branch,
-            path: worktree.path,
-            status: context.plan.attrs.status === "failed" ? "execution_failed" : "active",
-        });
-        if (!restored.entry) {
-            console.error("[RunWield] recovery_worktree_record_restore_failed", restored.reason);
+        let restored: Awaited<ReturnType<typeof restoreRetainedCheckout>>;
+        try {
+            restored = await restoreRetainedCheckout(
+                context.projectRoot,
+                {
+                    ...retainedWorktreeReference(worktree, context.plan.planName, context.plan.attrs.planId),
+                    id: worktree.id,
+                    executionBaselineTree: context.plan.attrs.executionBaselineTree || worktree.executionBaselineTree,
+                },
+                context.plan.attrs.status === "failed" ? "execution_failed" : "active",
+                "resume",
+            );
+        } catch (error) {
+            console.error(
+                "[RunWield] recovery_worktree_record_restore_failed",
+                error instanceof Error ? error.message : String(error),
+            );
             context.uiAPI.appendSystemMessage(
                 buildPlanRecoveryUserMessage({ kind: "record_restore_failed" }),
                 true,
@@ -405,6 +407,7 @@ export async function continueRecoveryPlan(context: RecoveryActionContext): Prom
             context.worktreeContext = await context.refreshRecoveryWorktree();
         }
     }
+    const observed = await observeCheckoutPlan(context.projectRoot, context.plan);
     const confirmed = await confirmAffectedPathChangesBeforeExecution({
         projectRoot: context.projectRoot,
         planName: context.plan.planName,
@@ -433,13 +436,7 @@ export async function continueRecoveryPlan(context: RecoveryActionContext): Prom
             context.plan.attrs.executionMode === "worktree" && context.worktreeContext?.path
                 ? context.worktreeContext.path
                 : context.projectRoot;
-        context.plan.attrs = await recordPlanEvent({
-            cwd: authorityRoot,
-            planName: context.plan.planName,
-            event: "recovery_continue",
-            currentStatus: context.plan.attrs.status,
-            details: { triageMeta: context.plan.attrs },
-        });
+        context.plan.attrs = await applyObservedPlanEventAndRead(authorityRoot, observed, "recovery_continue");
     }
     await executeReadyPlanWithRepair({
         projectRoot: context.projectRoot,
@@ -467,23 +464,6 @@ export async function abandonRecoveryPlan(context: RecoveryActionContext): Promi
     );
     const abandonedAttemptId = context.worktreeContext?.id || context.loadedWorktreeId || undefined;
     let cleanupMessage = "The recorded attempt was abandoned.";
-    try {
-        if (hasWorktreeContext(context.worktreeContext)) {
-            await validateWorktreeDiscard({ projectRoot, ...context.worktreeContext });
-        }
-    } catch (error) {
-        uiAPI.appendSystemMessage(
-            buildPlanRecoveryUserMessage({
-                kind: "worktree_cleanup_result",
-                failed: true,
-                detail: error instanceof Error ? error.message : String(error),
-            }),
-            true,
-            "RunWield",
-        );
-        await context.recordRecoveryResult("abandon", "blocked");
-        return { kind: "menu" };
-    }
     const transition = await runPlanRecoveryEffects({
         projectRoot,
         planName: plan.planName,
@@ -492,13 +472,19 @@ export async function abandonRecoveryPlan(context: RecoveryActionContext): Promi
         action: "abandon",
         recover: async ({ beforePlan, markEffect }) => {
             let retained = false;
-            if (hasWorktreeContext(context.worktreeContext)) {
-                for await (const cleanup of discardWorktreeGitArtifacts({ projectRoot, ...context.worktreeContext })) {
-                    if (cleanup.status === "blocked") throw new Error(cleanup.message);
-                    await markEffect(`recovery_discard_${cleanup.status}`, { ...context.worktreeContext, ...cleanup });
-                    cleanupMessage = cleanup.message;
-                    retained = cleanup.status === "retained";
-                }
+            if (hasWorktreeContext(context.worktreeContext) && context.worktreeContext) {
+                const cleanup = await cleanupConfirmedCheckoutWorktree(projectRoot, context.worktreeContext, {
+                    kind: "abandonment",
+                    planName: plan.planName,
+                    planId: plan.attrs.planId || "",
+                });
+                cleanupMessage = cleanup.details.join("\n");
+                if (cleanup.worktree !== "removed" || cleanup.branch === "blocked") throw new Error(cleanupMessage);
+                retained = cleanup.branch === "retained";
+                await markEffect(`recovery_discard_${retained ? "retained" : "complete"}`, {
+                    ...context.worktreeContext,
+                    ...cleanup,
+                });
             }
             await settleDiscardedRecoveryAttempt(
                 projectRoot,
@@ -557,7 +543,7 @@ export async function abandonRecoveryPlan(context: RecoveryActionContext): Promi
         false,
         "RunWield",
     );
-    const location = await resolveWorkflowPlanLocation(projectRoot, plan.planName, { readOnly: true });
+    const location = await checkoutPlanLocations.inspect(projectRoot, plan.planName);
     if (!location.plan) {
         uiAPI.appendSystemMessage(
             buildPlanRecoveryUserMessage({ kind: "abandon_definition_missing" }),
@@ -587,7 +573,7 @@ export async function reviewRecoveryPlan(context: RecoveryActionContext): Promis
         worktreeContext: context.worktreeContext,
         session: context.session,
     });
-    await context.session.switchAgent(AGENTS.PLANNER, {});
+    await context.session.switchAgent(agentRegistry.ids.primary.PLANNER, {});
     await context.recordRecoveryResult("review", "review");
     return { kind: "review" };
 }

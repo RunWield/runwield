@@ -43,7 +43,8 @@ import {
     type ProjectRuntimeMigrationResult,
     resolveProjectRuntimeLayout,
 } from "@runwield/project-runtime/layout";
-import { inspectWorktreeRegistry, prepareWorktreeRegistry, withWorktreeRegistryLock } from "./worktree-registry.ts";
+import { inspectWorktreeRegistry, withWorktreeRegistryLock } from "@runwield/project-runtime/test-fixtures";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import {
     advancePublicationAttempt,
     createPublicationAttempt,
@@ -510,11 +511,22 @@ test("runtime entry reuses Git answers only while repository evidence is unchang
         try {
             await writeGitLoggingWrapper(binDir, log, originalPath);
             process.env["PATH"] = `${binDir}${delimiter}${originalPath}`;
+            await git(project.primaryRoot, [
+                "-C",
+                project.primaryRoot,
+                "-c",
+                "core.quotePath=false",
+                "worktree",
+                "list",
+                "--porcelain",
+            ]);
+            assertEquals(await readRuntimeGitReads(log), ["worktree list"]);
 
             assertEquals((await migrateLegacyProjectRuntimeState(project.selectedRoot)).kind, "ready");
             // Initial adoption can update Git config. Let that evidence age before priming the cache.
             await settleGitEvidence();
             assertEquals((await migrateLegacyProjectRuntimeState(project.selectedRoot)).kind, "ready");
+            await writeText(join(project.selectedRoot, "ordinary-source.txt"), "a regular source edit\n");
             await fsWriteFile(log, "");
             assertEquals((await migrateLegacyProjectRuntimeState(project.selectedRoot)).kind, "ready");
             assertEquals(await readRuntimeGitReads(log), []);
@@ -537,24 +549,49 @@ test("runtime entry reuses Git answers only while repository evidence is unchang
     });
 });
 
-test("runtime entry recognizes a worktree attached after a reused Git answer", async () => {
-    const project = await makeMigrationProject();
-    const laterCheckout = await fsMkdtemp(join(tmpdir(), "runwield-runtime-migration-later-"));
-    try {
-        await settleGitEvidence();
-        assertEquals((await migrateLegacyProjectRuntimeState(project.primaryRoot)).kind, "ready");
-        await settleGitEvidence();
-        assertEquals((await migrateLegacyProjectRuntimeState(project.primaryRoot)).kind, "ready");
+test("warm primary runtime entry discovers and migrates a newly attached sibling", async () => {
+    await withProcessGlobalTestLock(async () => {
+        const project = await makeMigrationProject();
+        const laterCheckout = await fsRealpath(await fsMkdtemp(join(tmpdir(), "runwield-runtime-migration-later-")));
+        const binDir = await fsMkdtemp(join(tmpdir(), "runwield-runtime-layout-git-log-"));
+        const log = join(binDir, "git.log");
+        const originalPath = process.env["PATH"] || "";
+        try {
+            await writeGitLoggingWrapper(binDir, log, originalPath);
+            process.env["PATH"] = `${binDir}${delimiter}${originalPath}`;
 
-        await git(project.primaryRoot, ["worktree", "add", "-b", `later-${crypto.randomUUID()}`, laterCheckout]);
-        await settleGitEvidence();
-        const result = await migrateLegacyProjectRuntimeState(laterCheckout);
-        assertEquals(result.kind, "ready");
-    } finally {
-        await git(project.primaryRoot, ["worktree", "remove", "--force", laterCheckout]).catch(() => {});
-        await fsRm(laterCheckout, { recursive: true }).catch(() => {});
-        await project.cleanup();
-    }
+            assertEquals((await migrateLegacyProjectRuntimeState(project.primaryRoot)).kind, "ready");
+            await settleGitEvidence();
+            assertEquals((await migrateLegacyProjectRuntimeState(project.primaryRoot)).kind, "ready");
+            await fsWriteFile(log, "");
+            assertEquals((await migrateLegacyProjectRuntimeState(project.primaryRoot)).kind, "ready");
+            assertEquals(await readRuntimeGitReads(log), []);
+
+            await git(project.primaryRoot, ["worktree", "add", "-b", `later-${crypto.randomUUID()}`, laterCheckout]);
+            const source = join(getRunWieldRuntimeDir(laterCheckout), "plan-backups", "sibling.md");
+            const retained = "sibling's original backup\0bytes\n";
+            await writeText(source, retained);
+            await settleGitEvidence();
+            await fsWriteFile(log, "");
+
+            const result = await migrateLegacyProjectRuntimeState(project.primaryRoot);
+            assert(result.kind === "ready", JSON.stringify(result));
+            assertEquals(
+                result.adoptedSelectedCheckoutRoots.slice().sort(),
+                [project.primaryRoot, project.selectedRoot, laterCheckout].sort(),
+            );
+            assert((await readRuntimeGitReads(log)).includes("worktree list"));
+            const migrated = resolveProjectRuntimeLayout(laterCheckout).selected.planBackupsDir;
+            assertEquals(await fsReadFile(join(migrated, "sibling.md"), "utf8"), retained);
+            await assertMissing(source);
+        } finally {
+            process.env["PATH"] = originalPath;
+            await fsRm(binDir, { recursive: true }).catch(() => {});
+            await git(project.primaryRoot, ["worktree", "remove", "--force", laterCheckout]).catch(() => {});
+            await fsRm(laterCheckout, { recursive: true }).catch(() => {});
+            await project.cleanup();
+        }
+    });
 });
 
 test("legacy migration blocks symlinked authorities before adoption", async () => {
@@ -2290,7 +2327,7 @@ if (options.pauseListReady && args[0] === "worktree" && args[1] === "list" && !e
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
     }
 }
-if (options.log) appendFileSync(options.log, args.slice(0, 2).join(" ") + "\\n");
+if (options.log) appendFileSync(options.log, JSON.stringify(args) + "\\n");
 if (options.failedListMarker && args[0] === "worktree" && args[1] === "list" && !existsSync(options.failedListMarker)) {
     writeFileSync(options.failedListMarker, "failed");
     process.exit(1);
@@ -2309,9 +2346,23 @@ async function writeGitLoggingWrapper(binDir: string, log: string, originalPath:
 /** The runtime-entry Git reads a log recorded, in order. */
 async function readRuntimeGitReads(log: string): Promise<string[]> {
     const lines = (await fsReadFile(log, "utf8")).split("\n").filter(Boolean);
-    return lines.flatMap((line) =>
-        line === "worktree list" ? ["worktree list"] : line.startsWith("ls-files ") ? ["ls-files"] : [],
-    );
+    const optionsWithArgs = new Set([
+        "-C",
+        "-c",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+        "--config-env",
+        "--super-prefix",
+    ]);
+    return lines.flatMap((line) => {
+        const args: string[] = JSON.parse(line);
+        let index = 0;
+        while (args[index]?.startsWith("-")) index += optionsWithArgs.has(args[index]) ? 2 : 1;
+        if (args[index] === "worktree" && args[index + 1] === "list") return ["worktree list"];
+        if (args[index] === "ls-files") return ["ls-files"];
+        return [];
+    });
 }
 
 async function writeText(path: string, contents: string): Promise<void> {

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
  * @module shared/workflow/validation-helpers
  *
@@ -9,20 +10,18 @@
 
 import { dirname } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
-import { isPlannedChangeClassification } from "@runwield/plans/format";
-import { AGENTS, SUBAGENTS, agentRegistry } from "../session/agent-registry.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { agentRegistry } from "@runwield/agents";
 
 import { runIsolatedAgentSession } from "../session/session.ts";
-import { type LocalCIPort, runLocalCI } from "./validation-local-ci.ts";
+import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { verifyPostMergeCandidatePublished } from "./validation-merge-verification.ts";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
+import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/decisions";
 import {
     completeValidationProgress,
     createValidationProgress,
-    emitRunWieldSystemStatus,
     updateValidationProgress,
-} from "./validation-progress.ts";
+} from "@runwield/workflow/state";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 
 import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
 import { workflowEvents } from "@runwield/workflow/events";
@@ -36,12 +35,15 @@ import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/s
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 
-import { autoGenerateWorkRecordForCompletedPlan } from "../work-records/auto-generation.ts";
-import type { WorkRecordMnemotecaPort } from "../work-records/mnemoteca-port.ts";
+import {
+    autoGenerateWorkRecordForCompletedPlan,
+    formatWorkRecordAutoGenerationResult,
+} from "../work-records/auto-generation.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import {
     confirmWorkRecordSupersessionProposal,
     rejectWorkRecordSupersessionProposal,
-} from "../work-records/supersession.ts";
+} from "@runwield/plans/work-record-supersession";
 import type { WorkRecordSupersessionCandidate } from "@runwield/plans/work-records";
 
 export type WorkRecordSupersessionDecision = "confirm" | "reject" | "later";
@@ -187,11 +189,11 @@ export async function runManualQaChecklistPrompt({
         { runIsolatedAgentSession },
         {
             hostedSession,
-            agentName: AGENTS.OPERATOR,
+            agentName: agentRegistry.ids.primary.OPERATOR,
             userRequest: userRequest + "\nCall manual_qa_completed with the checklist. Do not finish with plain text.",
             cwd,
             sessionManager: SessionManager.inMemory(cwd),
-            subAgentDefinition: { id: SUBAGENTS.MANUAL_QA },
+            subAgentDefinition: { id: agentRegistry.ids.isolated.MANUAL_QA },
             includeEditFallback: false,
             customTools: [createManualQaCompletedTool({ hostedSession, name, classification })],
         },
@@ -233,7 +235,11 @@ async function presentManualQaChecklist({
         await runManualQaChecklistPrompt({ hostedSession, name, classification, context, cwd });
     } catch (error) {
         await logValidationFailure(error instanceof Error ? error : new Error(String(error)), "manual_qa");
-        emitRunWieldSystemStatus(hostedSession, buildValidationUserMessage({ kind: "manual_qa_failed" }), true);
+        sessionValidationFeedback.emitStatus(
+            hostedSession,
+            buildValidationUserMessage({ kind: "manual_qa_failed" }),
+            true,
+        );
     }
 }
 
@@ -262,12 +268,13 @@ export async function runFeaturePostVerificationHandoffs({
     mnemotecaPort,
     pendingPublication,
 }: RunFeaturePostVerificationHandoffsOptions) {
-    const plan = await planDocumentsForCheckout(projectRoot)
+    const plan = await checkoutPlanDocuments
+        .open(projectRoot)
         .load(planName)
         .catch(() => null);
     const isEpicChild = typeof plan?.attrs.parentPlan === "string" && plan.attrs.parentPlan.trim().length > 0;
     if (!isEpicChild) {
-        emitRunWieldSystemStatus(hostedSession, buildValidationUserMessage({ kind: "manual_qa_start" }));
+        sessionValidationFeedback.emitStatus(hostedSession, buildValidationUserMessage({ kind: "manual_qa_start" }));
     }
     const manualQaPromise = isEpicChild
         ? Promise.resolve()
@@ -278,7 +285,11 @@ export async function runFeaturePostVerificationHandoffs({
               context: planContent,
               cwd: projectRoot,
           });
-    emitRunWieldSystemStatus(hostedSession, buildValidationUserMessage({ kind: "work_record_start" }), "info");
+    sessionValidationFeedback.emitStatus(
+        hostedSession,
+        buildValidationUserMessage({ kind: "work_record_start" }),
+        "info",
+    );
     const workRecordPromise = autoGenerateWorkRecordForCompletedPlan({
         cwd: projectRoot,
         planName,
@@ -290,17 +301,23 @@ export async function runFeaturePostVerificationHandoffs({
             status: "failed" as const,
             planName,
             reason: undefined,
-            message: buildValidationUserMessage({ kind: "work_record_result", status: "failed" }),
+            message: formatWorkRecordAutoGenerationResult({
+                status: "failed",
+                planName,
+                message: "",
+            }),
         };
     });
     const [, workRecordResult] = await Promise.all([manualQaPromise, workRecordPromise]);
-    emitRunWieldSystemStatus(
+    sessionValidationFeedback.emitStatus(
         hostedSession,
-        buildValidationUserMessage({
-            kind: "work_record_result",
-            status: workRecordResult.status,
-            reason: workRecordResult.reason,
-        }),
+        workRecordResult.status === "failed"
+            ? workRecordResult.message
+            : buildValidationUserMessage({
+                  kind: "work_record_result",
+                  status: workRecordResult.status,
+                  reason: workRecordResult.reason,
+              }),
         workRecordResult.status === "failed"
             ? "warning"
             : workRecordResult.status === "generated" || workRecordResult.status === "linked"
@@ -342,7 +359,7 @@ export async function runFeaturePostVerificationHandoffs({
                     : null;
             },
             notify: (message, warning = false) =>
-                emitRunWieldSystemStatus(
+                sessionValidationFeedback.emitStatus(
                     hostedSession,
                     buildValidationUserMessage({ kind: "work_record_notice", message }),
                     warning ? "warning" : "info",
@@ -384,41 +401,6 @@ async function runCompletionGatedRepair({
     if (!event) return false;
     workflowEvents(hostedSession).settle(event);
     return true;
-}
-
-/**
- * Open ledger identities a review result failed to mention.
- *
- * The ledger only converges if every round returns a verdict on every open item.
- * An omission is not neutral: it would let an approval merge over a finding
- * nobody addressed, and it makes a re-reported issue arrive as a new identity
- * beside the original, so one defect becomes two and the count grows each round.
- *
- * @param {import('@runwield/plans/controller-state').ReviewLedger} ledger
- * @param {import("@runwield/tools").ReviewFinding[] | undefined} findings
- * @returns {string[]}
- */
-export { unaccountedOpenItems } from "./review-ledger.ts";
-
-/**
- * @param {import("@runwield/workflow/state").TriageMeta} triageMeta
- * @returns {boolean}
- */
-export function shouldRunWorkflowValidation(triageMeta: import("@runwield/workflow/state").TriageMeta) {
-    return isPlannedChangeClassification(triageMeta?.classification) || triageMeta?.classification === "PROJECT";
-}
-
-/**
- * @param {import("@runwield/workflow/state").TriageMeta} triageMeta
- * @returns {boolean}
- */
-export function shouldContinueParentEpicAfterValidation(triageMeta: import("@runwield/workflow/state").TriageMeta) {
-    const parentPlan = triageMeta?.parentPlan;
-    return (
-        isPlannedChangeClassification(triageMeta?.classification) &&
-        typeof parentPlan === "string" &&
-        parentPlan.trim().length > 0
-    );
 }
 
 interface RunMechanicalValidationOptions {
@@ -503,7 +485,12 @@ export async function runMechanicalValidation(
         planName: "quick-fix",
         details: { maxRepairAttempts },
     });
-    emitRunWieldSystemStatus(hostedSession, buildValidationUserMessage({ kind: "quick_fix_start" }), "info", progress);
+    sessionValidationFeedback.emitStatus(
+        hostedSession,
+        buildValidationUserMessage({ kind: "quick_fix_start" }),
+        "info",
+        progress,
+    );
 
     while (true) {
         progress = updateValidationProgress(progress, {
@@ -513,7 +500,7 @@ export async function runMechanicalValidation(
             maxRepairAttempts: repairAttempts > 0 ? maxRepairAttempts : null,
             checks: { ci: "running" },
         });
-        emitRunWieldSystemStatus(
+        sessionValidationFeedback.emitStatus(
             hostedSession,
             buildValidationUserMessage({
                 kind: "quick_fix_running",
@@ -549,8 +536,8 @@ export async function runMechanicalValidation(
                 message: ciResult.failure.message,
                 checks: { ci: "canceled" },
             });
-            emitRunWieldSystemStatus(hostedSession, ciResult.failure.message, "warning", progress);
-            await activateAgent(AGENTS.ENGINEER);
+            sessionValidationFeedback.emitStatus(hostedSession, ciResult.failure.message, "warning", progress);
+            await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason: ciResult.failure.message };
         }
         if (ciResult.kind === "canceled") {
@@ -560,7 +547,7 @@ export async function runMechanicalValidation(
                 message: buildValidationUserMessage({ kind: "quick_fix_canceled" }),
                 checks: { ci: "canceled" },
             });
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({ kind: "quick_fix_canceled" }),
                 false,
@@ -572,12 +559,12 @@ export async function runMechanicalValidation(
                 planName: "quick-fix",
                 details: { passed: false, canceled: true, attempts: repairAttempts },
             });
-            await activateAgent(AGENTS.ENGINEER);
+            await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason: "canceled" };
         }
         if (ciResult.exitCode === 0) {
             progress = updateValidationProgress(progress, { checks: { ci: "passed" } });
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({ kind: "quick_fix_ci_passed" }),
                 "success",
@@ -594,7 +581,7 @@ export async function runMechanicalValidation(
                 stage: "manual_qa",
                 message: "Preparing QUICK_FIX manual QA checklist.",
             });
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({ kind: "quick_fix_qa" }),
                 "info",
@@ -612,13 +599,13 @@ export async function runMechanicalValidation(
                 true,
                 buildValidationUserMessage({ kind: "quick_fix_passed" }),
             );
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({ kind: "quick_fix_passed" }),
                 "success",
                 progress,
             );
-            await activateAgent(AGENTS.ENGINEER);
+            await activateAgent(executionRoles.quickFixAgent);
             return { passed: true, attempts: repairAttempts };
         }
 
@@ -629,7 +616,7 @@ export async function runMechanicalValidation(
                 false,
                 buildValidationUserMessage({ kind: "quick_fix_failed", maxAttempts: maxRepairAttempts }),
             );
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({ kind: "quick_fix_failed", maxAttempts: maxRepairAttempts }),
                 true,
@@ -641,7 +628,7 @@ export async function runMechanicalValidation(
                 planName: "quick-fix",
                 details: { passed: false, attempts: repairAttempts, reason: "max_repair_attempts" },
             });
-            await activateAgent(AGENTS.ENGINEER);
+            await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason };
         }
 
@@ -649,7 +636,7 @@ export async function runMechanicalValidation(
         await recordWorkflowMetricImpl({
             category: "validation",
             event: "mechanical_repair_dispatched",
-            agentName: AGENTS.ENGINEER,
+            agentName: executionRoles.quickFixAgent,
             planName: "quick-fix",
             details: { repairAttempt: repairAttempts },
         });
@@ -660,11 +647,11 @@ export async function runMechanicalValidation(
             maxRepairAttempts,
             checks: { ci: "failed" },
         });
-        emitRunWieldSystemStatus(
+        sessionValidationFeedback.emitStatus(
             hostedSession,
             buildValidationUserMessage({
                 kind: "quick_fix_repair",
-                agent: agentRegistry.displayName(AGENTS.ENGINEER, projectRoot),
+                agent: agentRegistry.displayName(executionRoles.quickFixAgent, projectRoot),
                 attempt: repairAttempts,
                 maxAttempts: maxRepairAttempts,
             }),
@@ -674,7 +661,7 @@ export async function runMechanicalValidation(
         hostedSession.getManagedOperationCapability?.()?.assertLive();
         const roundId = crypto.randomUUID();
         const completed = await runCompletionGatedRepair({
-            agentName: AGENTS.ENGINEER,
+            agentName: executionRoles.quickFixAgent,
             userRequest:
                 "The no-plan QUICK_FIX failed Mechanical Validation. Fix the following CI errors, do not expand scope, " +
                 "run appropriate verification, then call task_completed when the repair is complete. " +
@@ -698,21 +685,21 @@ export async function runMechanicalValidation(
         });
         if (!completed) {
             const reason = `${agentRegistry.displayName(
-                AGENTS.ENGINEER,
+                executionRoles.quickFixAgent,
                 projectRoot,
             )} stopped on a blocker during the QUICK_FIX repair. Its last message says what stopped it.`;
             progress = updateValidationProgress(progress, {
                 outcome: "paused",
                 message: buildValidationUserMessage({
                     kind: "quick_fix_waiting",
-                    agent: agentRegistry.displayName(AGENTS.ENGINEER, projectRoot),
+                    agent: agentRegistry.displayName(executionRoles.quickFixAgent, projectRoot),
                 }),
             });
-            emitRunWieldSystemStatus(
+            sessionValidationFeedback.emitStatus(
                 hostedSession,
                 buildValidationUserMessage({
                     kind: "quick_fix_waiting",
-                    agent: agentRegistry.displayName(AGENTS.ENGINEER, projectRoot),
+                    agent: agentRegistry.displayName(executionRoles.quickFixAgent, projectRoot),
                 }),
                 true,
                 progress,
@@ -726,18 +713,16 @@ export async function runMechanicalValidation(
             hostedSession?.setActiveExecutionWorkflow({
                 planName: "quick-fix",
                 triageMeta: { classification: "QUICK_FIX" },
-                executionAgent: AGENTS.ENGINEER as "engineer",
+                executionAgent: executionRoles.quickFixAgent,
                 executionCwd: validationCwd,
                 validationContinuation: true,
                 manualQaName,
                 manualQaContext,
             });
-            await activateAgent(AGENTS.ENGINEER);
+            await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason };
         }
     }
 }
 
 export { verifyPostMergeCandidatePublished };
-
-export { runLocalCI };

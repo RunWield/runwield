@@ -1,21 +1,22 @@
+import { readPublishedDeliverySources, readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
-import { publicationCopiesForCheckout, readPublishedDeliverySources } from "../../plan-store/index.ts";
+
 import { advancePublicationAttempt, createPublicationAttempt } from "@runwield/workflow/publication";
 import {
-    readDeliveryEvidence,
+    writeDeliveryEvidenceArtifacts,
     recordDeliveryEvidence,
     saveDeliveredPlanEvidence,
     saveDeliveredWorkRecordEvidence,
-} from "../workflow/delivery-evidence.ts";
+} from "@runwield/workflow/delivery-evidence";
 import { recordPlanHumanReview } from "../../plan-store/index.ts";
 
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { buildDeliveryReport } from "../workflow/delivery-report.ts";
+import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
 
 const parent =
     "---\nplanId: parent-id\nclassification: PROJECT\nstatus: verified\nepicCompletionMode: done_enough\nworkRecord:\n  status: generated\n  path: docs/work-records/epic.md\n---\n# Parent\n";
@@ -75,7 +76,8 @@ test("sealed delivery keeps child evidence and terminal parent record despite a 
             assertEquals(sources.delivered.attrs.humanReviewDecision, "approved");
             assertEquals(sources.workRecordOwner?.planId, "parent-id");
             assertEquals(sources.workRecordOwner?.attrs.workRecord?.path, "docs/work-records/epic.md");
-            const recordMarkdown = await publicationCopiesForCheckout(root).readPublishedWorkRecord(
+            const recordMarkdown = await readPublishedRecordMarkdown(
+                root,
                 publication,
                 sources.workRecordOwner?.attrs.workRecord?.path || "",
             );
@@ -123,7 +125,7 @@ test("delivery receipts use the primary runtime from an execution worktree", asy
                 resolveProjectRuntimeLayout(root).primary.deliveryEvidenceRoot,
             );
             await recordDeliveryEvidence(worktree, "epic/one", "attempt", "ci", "Passed");
-            const evidence = await readDeliveryEvidence(root, "epic/one", "attempt");
+            const evidence = await writeDeliveryEvidenceArtifacts(root, "epic/one", "attempt");
             assertEquals(evidence.entries.length, 1);
             assertEquals(evidence.artifacts.length, 1);
         });
@@ -187,7 +189,8 @@ test("confirmed child delivery keeps the prepared reviewed Epic Work Record in i
                 assertEquals(sources.delivered.planId, "child-id");
                 assertEquals(sources.workRecordOwner?.planId, "parent-id");
                 assertEquals(sources.workRecordOwner?.attrs.status, "reviewed");
-                const markdown = await publicationCopiesForCheckout(root).readPublishedWorkRecord(
+                const markdown = await readPublishedRecordMarkdown(
+                    root,
                     confirmed,
                     sources.workRecordOwner?.attrs.workRecord?.path || "",
                 );
@@ -257,18 +260,16 @@ test("record attachment uses exact confirmed publication, never pending or later
                 artifactCommit: candidate,
                 publishedCommit,
             };
-            assertEquals(await publicationCopiesForCheckout(root).readPublishedWorkRecord(attempt, path), null);
+            assertEquals(await readPublishedRecordMarkdown(root, attempt, path), null);
             await fsWriteFile(`${root}/${path}`, "Later unrelated edits\n");
             for (const phase of ["publication_verified", "cleanup_complete"] as const) {
+                assertEquals(await readPublishedRecordMarkdown(root, { ...attempt, phase }, path), approved);
                 assertEquals(
-                    await publicationCopiesForCheckout(root).readPublishedWorkRecord({ ...attempt, phase }, path),
-                    approved,
+                    await readPublishedRecordMarkdown(root, { ...attempt, phase, publishedCommit: "missing" }, path),
+                    null,
                 );
                 assertEquals(
-                    await publicationCopiesForCheckout(root).readPublishedWorkRecord(
-                        { ...attempt, phase, publishedCommit: "missing" },
-                        path,
-                    ),
+                    await readPublishedRecordMarkdown(`${root}/absent-checkout`, { ...attempt, phase }, path),
                     null,
                 );
             }

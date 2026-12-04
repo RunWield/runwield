@@ -1,10 +1,12 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import type { PlanResource } from "@runwield/plans/project-plan-catalog";
+import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { plans } from "@runwield/plans";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
-import type { WorkRecordMnemotecaPort } from "../../../shared/work-records/mnemoteca-port.ts";
-import type { PlanActionName } from "../../../shared/workflow/plan-actions.ts";
-import { type PlanResource } from "../../../plan-store/index.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
+import type { PlanActionName } from "@runwield/workflow/plan-actions";
 import { loadPlanDetail as readPlanDetail } from "../../../plan-store/index.ts";
-import { capturePlanReadContext } from "../../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
  * Server-only Plan adapter for the read-only Workspace.
@@ -20,12 +22,10 @@ import {
 } from "@runwield/plans/format";
 import {
     editCheckoutPlanBody,
-    openProjectPlanStore,
-    StalePlanBodyError,
     openRegisteredPlanDocuments,
-    planDocumentsForCheckout,
     readCheckoutPlanDisplayCatalog,
 } from "../../../plan-store/index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import {
     type PlanEvent,
     type PlanEventDetails,
@@ -36,12 +36,13 @@ import {
     PLAN_STATUSES,
 } from "@runwield/plans/lifecycle";
 import { isSharedPlanLocked, SHARED_PLAN_LOCK_REPAIR, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
-import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "../../../shared/worktree.ts";
+import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/project-runtime/retained-worktree-git";
 import {
     autoGenerateWorkRecordForCompletedPlan,
     formatWorkRecordAutoGenerationResult,
 } from "../../../shared/work-records/auto-generation.ts";
-import { executePlanAction, loadPlanActionEvidence } from "../../../shared/workflow/plan-actions.ts";
+import { executePlanAction } from "../../../plan-store/index.ts";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { PLAN_LIFECYCLE_ACTIONS } from "../constants.ts";
 
 export type WorkspacePlanDetailOptions = { reviewOnly?: boolean; documentName?: string };
@@ -536,7 +537,10 @@ function serializeNonEpicDetail(plan: WorkspacePlanDetail, plans: WorkspacePlanS
 }
 
 export function serializePlanError<ErrorValue>(error: ErrorValue): SerializePlanErrorResult {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = (error instanceof Error ? error.message : String(error)).replace(
+        /(^|[\s("'`=:])(?:[A-Za-z]:)?[\\/][^\s"'`<>)]*/g,
+        "$1[workspace path]",
+    );
     if (error instanceof SharedPlanLockError) {
         return { error: message, blockedReason: error.blockedReason, repair: error.repair };
     }
@@ -548,7 +552,9 @@ export function serializePlanError<ErrorValue>(error: ErrorValue): SerializePlan
 }
 
 export async function loadPlanSummaries(cwd: string) {
-    const resources = await capturePlanReadContext()(cwd, () => planDocumentsForCheckout(cwd).resources());
+    const resources = await checkoutPlanAccess.captureReadContext()(cwd, () =>
+        checkoutPlanDocuments.open(cwd).resources(),
+    );
     return summarizePlanResources(resources);
 }
 
@@ -565,13 +571,13 @@ function summarizePlanResources(resources: PlanSummaryResource[]) {
 }
 
 export async function loadPlanDetail(cwd: string, planId: string) {
-    const resource = await planDocumentsForCheckout(cwd).byId(planId);
+    const resource = await checkoutPlanDocuments.open(cwd).byId(planId);
     const summaries = await loadPlanSummaries(cwd);
     return serializePlanDetail(resource, summaries);
 }
 
 export async function loadWorkspaceDetail(cwd: string, planId: string, options: WorkspacePlanDetailOptions = {}) {
-    return await capturePlanReadContext()(cwd, () => loadWorkspaceDetailInProject(cwd, planId, options));
+    return await checkoutPlanAccess.captureReadContext()(cwd, () => loadWorkspaceDetailInProject(cwd, planId, options));
 }
 
 export async function loadRegisteredWorkspaceDetail(
@@ -593,7 +599,7 @@ export async function loadRegisteredWorkspaceDetail(
 /** @param {string} cwd @param {string} planId @param {WorkspacePlanDetailOptions} options */
 async function loadWorkspaceDetailInProject(cwd: string, planId: string, options: WorkspacePlanDetailOptions) {
     if (options.documentName) {
-        const resource = (await planDocumentsForCheckout(cwd).resources()).find(
+        const resource = (await checkoutPlanDocuments.open(cwd).resources()).find(
             (candidate) => !candidate.planId && candidate.planName === options.documentName,
         );
         if (!resource) throw new Error("Plan document not found.");
@@ -603,7 +609,7 @@ async function loadWorkspaceDetailInProject(cwd: string, planId: string, options
     }
     const detail = await readPlanDetail(cwd, planId, options.reviewOnly);
     if (options.reviewOnly) return serializeReviewDetail(detail);
-    return serializeEditableDetail(detail, await planDocumentsForCheckout(cwd).resources(), cwd);
+    return serializeEditableDetail(detail, await checkoutPlanDocuments.open(cwd).resources(), cwd);
 }
 
 type LoadedPlanDetail = Awaited<ReturnType<typeof readPlanDetail>>;
@@ -655,7 +661,7 @@ export async function saveWorkspacePlanBody(
             workspaceKey: await sha256Hex(cwd),
             capabilities: { bodyEditing: true },
         },
-        summarizePlanResources(resources),
+        summarizePlanResources([...resources.filter((current) => current.planId !== planId), resource]),
     );
 }
 
@@ -714,7 +720,14 @@ export async function runWorkspaceResumeCheck(cwd: string, attrs: WorkspacePlanF
     }
 
     if (worktreeBranch) {
-        const risk = await inspectExecutionWorktreeMergeRisk({ projectRoot: cwd, branch: worktreeBranch });
+        const attempt =
+            typeof attrs.worktreeId === "string" && attrs.worktreeId
+                ? inspectCheckoutWorktrees(cwd)?.forAttempt(attrs.worktreeId)
+                : undefined;
+        const risk =
+            attempt && (await attempt.read())
+                ? await attempt.inspectIntegration({})
+                : await inspectExecutionWorktreeMergeRisk({ projectRoot: cwd, branch: worktreeBranch });
         const sensitivePaths = [cwd, worktreePath];
         warnings.push(...sanitizeWorkspaceMessages(risk.warnings, sensitivePaths));
         failures.push(...sanitizeWorkspaceMessages(risk.failures, sensitivePaths));
@@ -776,7 +789,7 @@ function validateLifecycleActionPayload(payload: unknown, options: LifecyclePayl
 /**
  * Apply a Workspace lifecycle action to an already-loaded Plan without writing
  * its markdown file. This is intentionally limited to the Astro dev server;
- * production continues through recordPlanEvent and the canonical Plan store.
+ * production commits through the project-bound Plan lifecycle.
  */
 export function applyWorkspaceLifecycleActionInMemory<T extends LifecyclePlan>(plan: T, payload: unknown) {
     const request = validateLifecycleActionPayload(payload);
@@ -862,7 +875,7 @@ export async function applyWorkspaceLifecycleAction(
     const request = validateLifecycleActionPayload(payload, { requireRevision: true });
     const evidenceResult = await loadPlanActionEvidence(cwd, planId);
     if (evidenceResult.kind !== "success") throw new Error(evidenceResult.message);
-    const resource = await planDocumentsForCheckout(cwd).byId(planId);
+    const resource = await checkoutPlanDocuments.open(cwd).byId(planId);
     const attrs: WorkspacePlanFrontMatter = safeObject(resource.attrs);
     if (isSharedPlanLocked(attrs)) {
         const lockError = new SharedPlanLockError(attrs);
@@ -950,8 +963,6 @@ export async function applyWorkspaceLifecycleAction(
         },
     };
 }
-
-export { StalePlanBodyError };
 
 function hierarchyForPlans<T extends BoardPlan>(plans: T[], statuses: string[]) {
     const hierarchy = groupPlanHierarchy(plans);

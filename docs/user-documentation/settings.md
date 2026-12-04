@@ -207,7 +207,7 @@ Select a preset in `/settings` → **Model Presets**, or set `activeModelPreset`
 automatically. Configure the listed provider access before using its models; selecting a preset does not sign you in.
 These are starting configurations, not a claim that every model has passed RunWield's Router benchmark.
 
-Definitions ship in `src/model-presets/` and are unpacked to `~/.wld/bundled-model-presets/` on first preset access or
+RunWield ships the definitions and unpacks them to `~/.wld/bundled-model-presets/` on first preset access or
 `/init`. The unpacked files are a readable cache refreshed by each RunWield process; edit settings to customize a
 preset. Bundled definitions remain usable if the cache cannot be written.
 
@@ -469,6 +469,13 @@ Verified; it does not mean the onward merge has happened.
 }
 ```
 
+### Delivery copies
+
+`plans.deliveryCopies` defaults to `false`. `workRecords.deliveryCopies` defaults to `true`. Set either in personal
+or Project settings. The Project values take precedence. RunWield saves these choices and the automatic Work Record
+generation preference with the publication attempt before preparing delivery artifacts. Later edits apply to new
+publications.
+
 ## Work Records
 
 ### Plan and Work Record retention
@@ -510,8 +517,9 @@ URL only:
 
 RunWield normalizes trailing slashes and rejects full share URLs, query strings, and fragments. Do not store reviewer or
 maintainer URLs here; those contain secret `#key=...` and capability material. For one-off local testing, pass
-`--plan-server http://127.0.0.1:8080` instead of editing settings. Pull, push, and unshare use the Plan's stored
-`collaborationServerUrl` and reject overrides that point at a different Plan Server.
+`--plan-server http://127.0.0.1:8080` to `wld plans share`. RunWield saves the chosen server with the Plan.
+Changing the default affects future shares. Existing Plans continue to pull, push, and unshare on their saved server.
+A maintainer link supplies its own server on import.
 
 See [Self-hosted collaborative planning](collaboration.md) for Podman/OCI setup and the collaboration privacy model.
 
@@ -531,7 +539,7 @@ These keys are read by RunWield outside the upstream Pi `SettingsManager` schema
 | `verification_command`                     | string            | no default                                      | project          | Command used by Workflow Validation. Init infers candidates from repository evidence, asks the user to confirm one, and saves the confirmed project command. Selecting no implemented verification saves `echo "verification not implemented yet"`.                                                                                                                                                                                                                                                                                    |
 | `codereview`                               | string            | `none`, `ask`, `always`; default `ask`          | global + project | Optional Plannotator human code review gate after local validation and semantic review pass, before merge-back. Invalid values fall back to `none`.                                                                                                                                                                                                                                                                                                                                                                                    |
 | `guidedReview`                             | string            | `none`, `ask`, `auto`, `always`; default `auto` | global + project | Guided Review Explainer generation policy inside human code review. Invalid values fall back to `none`; manual generation remains available when supported.                                                                                                                                                                                                                                                                                                                                                                            |
-| `cleanupMergedWorktrees`                   | boolean           | default `true`                                  | global + project | When true, successful merge-back removes a clean execution checkout, deletes its registry entry, and clears Plan worktree metadata. Unexpected dirty state is preserved rather than force-deleted. Set false to keep merged worktrees for inspection.                                                                                                                                                                                                                                                                                  |
+| `cleanupMergedWorktrees`                   | boolean           | default `true`                                  | global + project | Stored preference for keeping merged worktrees. Confirmed publication completes its recorded checkout cleanup and preserves leftover files.                                                                                                                                                                                                                                                                                                                                                                                            |
 | `plans.autoMergeIntoTargetBranch`          | boolean           | default `false`                                 | global + project | Standalone Plans deliver to a Plan Branch when off, or directly to `targetBranch` when on. See [Plan Delivery](#plan-delivery).                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `workRecords.autoGenerateOnPlanCompletion` | boolean           | default `true`                                  | global + project | Writes a Work Record when a Plan finishes. Only `false` turns it off.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `mascot`                                   | boolean           | default `true`                                  | global + project | Hides the agent mascot in TUI and Workspace when false.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |

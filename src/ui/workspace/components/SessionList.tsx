@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { RunWieldButton, RunWieldThinkingDots } from "../../design-system/components/react/RunWieldPrimitives.tsx";
-import type {
-    CatalogDiagnostic,
-    CatalogedSession,
-    SessionListResult,
-} from "../../../shared/session/file-session-store.ts";
+import type { CatalogDiagnostic, CatalogedSession, SessionListResult } from "@runwield/session-runtime/persistence";
 import type { JsonValue } from "@runwield/parsing/jsonc";
 
 export interface SessionListRow

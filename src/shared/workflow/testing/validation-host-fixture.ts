@@ -1,9 +1,10 @@
-import { openWorkflow } from "@runwield/workflow";
-import { seedPlanState, seedPlan } from "../../testing/plan-state-fixture.ts";
-import { rememberNonGitExecutionConsent } from "../../non-git-execution-consent.ts";
-import { withLocalPlanWorkflow } from "../../../plan-store/index.ts";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { recordPlanEvent, seedPlanState, seedPlan } from "../../testing/plan-state-fixture.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "../execution-start.ts";
-import { recordPlanEvent } from "../../../plan-store/index.ts";
+
 import { runtimeSourceArgs } from "../../../testing/runtime-source-args.ts";
 import { tmpdir } from "node:os";
 import {
@@ -24,18 +25,20 @@ import { assertEquals, assertExists } from "../../../testing/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { defineGitFixture, git } from "../../git-test-fixture.ts";
 
-import { loadPlan } from "../../testing/plan-query-fixture.ts";
+import { withRetainedPlanFixture } from "../../testing/retained-plan-fixture.ts";
 
-import { selectedPackage, packageController } from "../../../plan-store/workflows.ts";
+import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
+import { packageController } from "../../../plan-store/workflows.ts";
 import { setCustomSetting, setExactProjectCustomSetting } from "../../settings.ts";
-import { parseDiffFiles } from "../review-diff.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import {
     type HostTurnValidationResult,
     type ValidationHostRequest,
     type ValidationHostResume,
 } from "@runwield/workflow/host-contract";
 import { runHostValidation } from "./run-host-validation.ts";
-import { readDeliveryEvidence } from "../delivery-evidence.ts";
+import { recordedExecutionAttemptId } from "@runwield/workflow/state";
+import { readDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import { getWorkflowMetricsFilePath } from "../metrics.ts";
 
 import process from "node:process";
@@ -49,6 +52,7 @@ const base = defineGitFixture(async (root) => {
 });
 export type HostFixtureOptions = {
     nonGit?: boolean;
+    retained?: boolean;
     command?: string | null;
     attrs?: Partial<import("@runwield/plans/format").PlanFrontMatter>;
     planOnly?: boolean;
@@ -73,7 +77,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
     const parent = await fsRealpath(await fsMkdtemp(join(tmpdir(), "host-validation-worktree-")));
     let cwd = root;
     let id = options.nonGit ? "in-place" : "wt-host";
-    {
+    const prepare = async () => {
         if (attrs.parentPlan) {
             await seedPlan(
                 root,
@@ -106,11 +110,11 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             await git(root, ["add", ".wld/settings.json", ".gitignore"]);
             await git(root, ["commit", "-m", "verification settings"]);
         }
-        if (options.nonGit) await rememberNonGitExecutionConsent("featurePlan", root);
-        await withLocalPlanWorkflow(root, "p", async () => {
+        if (options.nonGit) workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
+        return await checkoutPlanAccess.withWorkflow(root, "p", async () => {
             await recordPlanEvent({ cwd: root, planName: "p", event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd: root, planName: "p", event: "readiness_passed", currentStatus: "approved" });
-            const ready = await loadPlan(root, "p");
+            const ready = await checkoutPlanDocuments.open(root).load("p");
             assertExists(ready);
             const execution = await startActiveExecutionWorkflow({
                 cwd: root,
@@ -121,15 +125,19 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             });
             assert(execution.executionCwd && (options.nonGit || execution.worktreeId), JSON.stringify(execution));
             cwd = await fsRealpath(execution.executionCwd);
+            const issuedPlan = await checkoutPlanDocuments.open(cwd).load("p");
+            assertExists(issuedPlan);
             id = execution.worktreeId || "in-place";
             if (!options.planOnly)
                 await fsWriteFile(join(cwd, "implementation.ts"), "export const value = 1; // implemented\n");
             await (
-                await openWorkflow({ cwd: root, planName: "p" }).resumeAttempt({
-                    attemptId: execution?.packageAttemptId || execution?.worktreeId,
+                await (
+                    await openCheckoutWorkflow({ cwd: root, planName: "p" })
+                ).resumeAttempt({
+                    attemptId: recordedExecutionAttemptId(execution),
                 })
             ).acceptCompletion({ executionReport: attrs.executionReport ?? undefined });
-            const implemented = await loadPlan(root, "p");
+            const implemented = await checkoutPlanDocuments.open(root).load("p");
             assertExists(implemented);
             await seedPlanState(
                 root,
@@ -153,8 +161,10 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
                     expectedRevision: implemented.revision,
                 },
             );
+            return { execution, issuedPlan };
         });
-    }
+    };
+    const { execution, issuedPlan } = options.retained ? await withRetainedPlanFixture(root, prepare) : await prepare();
     if (options.nonGit) {
         await fsWriteFile(join(cwd, "verify.sh"), "#!/bin/sh\nprintf ci\\n >> ci-count\ntest -f marker\n");
     }
@@ -176,6 +186,8 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
         parent,
         bin,
         modelMarker,
+        execution,
+        issuedPlan,
         async turn(resume?: ValidationHostResume) {
             return await runHostValidation({ projectRoot: root, planName: "p", resume });
         },
@@ -207,17 +219,17 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             return result;
         },
         async plan() {
-            const plan = await loadPlan(root, "p");
+            const plan = await checkoutPlanDocuments.open(options.retained ? cwd : root).load("p");
             assertExists(plan);
             return plan;
         },
         async checkpointBytes() {
-            return await withLocalPlanWorkflow(root, "p", async () =>
+            return await checkoutPlanAccess.withWorkflow(root, "p", async () =>
                 JSON.stringify(await packageController(await selectedPackage("p"))),
             );
         },
-        async evidence() {
-            return (await readDeliveryEvidence(root, "p", id)).entries;
+        evidence() {
+            return readDeliveryEvidence(root, "p", id);
         },
         async ciCount() {
             return (await fsReadFile(join(cwd, "ci-count"), "utf8").catch(() => "")).match(/ci/g)?.length || 0;

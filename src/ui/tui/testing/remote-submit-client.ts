@@ -1,13 +1,11 @@
 import { stdinStream } from "../../../testing/stdin-stream.ts";
 import { processLines } from "../../../shared/remote/remote-runtime-lines.ts";
 import { configureRemotePersonalResources } from "../../../shared/remote/personal-resources.ts";
-import { configureRemoteSettingsConnection } from "../../../shared/remote/settings-bridge.ts";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
+import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import { configureRemoteClipboardConnection } from "../clipboard.ts";
-import {
-    RemoteSessionControl,
-    type RemoteSessionControlConnection,
-} from "../../../shared/remote/session-control-client.ts";
+import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { recordInitOffered } from "../../../cmd/init/init-state.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../../shared/browser-port.ts";
 import { type InteractiveLifecycleHandle, startInteractiveSession } from "../chat-session.ts";
@@ -39,6 +37,7 @@ configureRemotePersonalResources({
     personalOwner: { kind: "managed-remote", identity: input.laptopHome },
 });
 configureRemoteSettingsConnection(input.connection);
+const clearMcp = configureRemoteMcpConnection(input.connection);
 const clearClipboard = configureRemoteClipboardConnection(input.connection);
 const clearModels = await configureRemoteModelConnection(input.connection);
 await recordInitOffered();
@@ -86,6 +85,7 @@ try {
 } finally {
     await lifecycle?.dispose();
     clearClipboard();
+    await clearMcp();
     clearModels();
     stopTUI();
 }

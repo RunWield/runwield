@@ -1,37 +1,34 @@
-import { projects } from "@runwield/projects";
-import { managedExecutionRoot } from "@runwield/plans/managed-project-connection";
-import {
-    managedPlanStoreActive,
-    currentManagedPlanSelection,
-    readManagedPlan,
-    readManagedReviewPresentation,
-    readManagedDocument,
-} from "./managed.ts";
-import { planDocumentMarkdown, injectFrontMatter } from "@runwield/plans/format";
+import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import type { PlanReviewPresentation } from "@runwield/plans/lifecycle";
+import { currentManagedPlanSelection } from "@runwield/plans/managed-plan-scope";
+import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
+import { projects, type ProjectStoreIdentity } from "@runwield/projects";
+import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
+import { readManagedPlan } from "@runwield/plans/managed-plan-client";
+import { readManagedDocument } from "@runwield/plans/managed-plan-documents";
+import { readManagedReviewPresentation } from "./managed.ts";
+import { hashPlanBody, normalizePlanId } from "@runwield/plans/format";
+import { isSharedPlanLocked } from "@runwield/plans/collaboration-lock";
+import { projectPlanFiles } from "@runwield/plans/project-plan-files";
+import type { readPlanDocuments } from "./documents.ts";
+import type { PlanId } from "@runwield/plans";
 /** Authorization of Plan resources belongs to the owner that selected their source. */
-import {
-    selectedPackage,
-    currentPackageProject,
-    currentPackageSelection,
-    loadPackageWorkflowPlan,
-} from "./workflows.ts";
+import { selectedPackage, loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { realpath as fsRealpath } from "node:fs/promises";
-import { isAbsolute, relative, join, dirname } from "node:path";
-import { loadTargetPlan } from "../shared/workflow/planning-worktree.ts";
+import { assertContainedProjectPath } from "@runwield/plans/checkout-plan-read";
+import { join, dirname } from "node:path";
+import { loadTargetPlan } from "@runwield/plans/project-plan-catalog";
 import { inspectProjectRuntimeReadAccess, ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
-import { assertControllerDocumentAvailable, listControllerDocumentWorktrees } from "./controllers.ts";
+import {
+    assertControllerDocumentAvailable,
+    listControllerDocumentWorktrees,
+} from "@runwield/plans/workflow-controller";
 interface PlanResourceReference {
     path: string;
     planName: string;
     planId?: string;
-}
-export async function assertContainedProjectPath(root: string, path: string) {
-    const canonicalRoot = await fsRealpath(root);
-    const canonicalPath = await fsRealpath(path);
-    const contained = relative(canonicalRoot, canonicalPath).replaceAll("\\", "/");
-    if (isAbsolute(contained) || contained === ".." || contained.startsWith("../"))
-        throw new Error("Artifact identity leaves the Project.");
-    return canonicalPath;
 }
 /** @param {string} root @param {string} path @param {string} planName */
 export async function assertAuthorizedPlanPath(root: string, path: string, planName: string) {
@@ -104,15 +101,6 @@ export async function assertReadablePlanResource(root: string, resource: PlanRes
 }
 
 /** Present a coherent selected review document without exposing package metadata or bytes. */
-export interface PlanReviewPresentation {
-    planId: string;
-    plan: string;
-    planName: string;
-    frontmatter: import("@runwield/plans").PlanFrontMatter;
-    classification: import("@runwield/plans").PlanFrontMatter["classification"];
-    documentRevision: string;
-    linkedFiles: Record<string, string>;
-}
 export async function readPlanReviewPresentation(planId?: string): Promise<PlanReviewPresentation | undefined> {
     planId ||= currentPackageSelection()?.planId || currentManagedPlanSelection()?.planId;
     if (managedPlanStoreActive() && planId) return await readManagedReviewPresentation(planId);
@@ -136,11 +124,10 @@ export async function readPlanReviewPresentation(planId?: string): Promise<PlanR
 export async function loadReviewPlanDocument(path: string) {
     if (managedPlanStoreActive())
         return await readManagedPlan(managedExecutionRoot(), currentManagedPlanSelection()?.planId || path);
-    const { currentPackageSelection } = await import("./workflows.ts");
     const selection = currentPackageSelection();
     if (selection) return await loadPackageWorkflowPlan({ planId: selection.planId });
-    const { loadPlanFileStrict } = await import("../plan-store.ts");
-    return await loadPlanFileStrict(path);
+
+    return await checkoutPlanDocumentFiles.read(path);
 }
 
 /** Identity comparison does not disclose the admitted storage record. */
@@ -154,44 +141,97 @@ export function planControllerRoot(fallback: string): string {
     return owner ? projects.home.storeLocation(owner) : fallback;
 }
 
-/** Render metadata only for retained legacy review documents; canonical prose stays metadata-free. */
-export function renderPlanReviewMarkdown(
-    body: string,
-    attrs: Partial<import("@runwield/plans").PlanFrontMatter>,
-): string {
-    return currentPackageSelection() || currentManagedPlanSelection()
-        ? body
-        : planDocumentMarkdown(injectFrontMatter(body, attrs));
+interface PlanEditorDocument extends Awaited<ReturnType<typeof readPlanDocuments>> {
+    bodyHash: string;
+}
+
+interface PlanEditorOptions {
+    reviewOnly?: boolean;
+    activeOnly?: boolean;
+}
+
+/** Present the body and observed revision from the same verified Plan source. */
+export async function readLocalPlanEditor(
+    owner: ProjectStoreIdentity,
+    planId: PlanId,
+    options: PlanEditorOptions = {},
+) {
+    const activeOnly = options.activeOnly ?? !options.reviewOnly;
+    const files = projectPlanFiles.forOwner(owner);
+    const { resource, retained, selected } = await files.readEditorResource(planId, activeOnly);
+    const { body } = resource;
+    const revision = retained?.projectRevision ?? resource.revision;
+    const bodyHash = await hashPlanBody(body);
+    const bodyEditing =
+        (!retained || (Boolean(retained.checkout) && !options.reviewOnly)) &&
+        (!selected.metadata.archive || Boolean(selected.metadata.archive.restoredAt)) &&
+        resource.readAvailability?.kind !== "pending" &&
+        !isSharedPlanLocked(resource.attrs) &&
+        (!retained || !isSharedPlanLocked(await files.readController(selected)));
+    const document: PlanEditorDocument = {
+        planId,
+        planName: resource.planName,
+        resource: "context.md",
+        body,
+        revision,
+        bodyHash,
+        writable: bodyEditing,
+        metadataRevision: selected.metadata.revision,
+        documents: selected.documents.map(({ name, role }) => ({ name, role })),
+    };
+    return {
+        resource: {
+            planId,
+            name: resource.name,
+            planName: resource.planName,
+            relativePath: resource.relativePath,
+            path: retained ? resource.relativePath : resource.path,
+            attrs: resource.attrs,
+            body,
+            markdown: body,
+            revision,
+            bodyHash,
+            readAvailability: resource.readAvailability,
+        },
+        document,
+        bodyEditing,
+    };
 }
 
 /** Read document and edit capability together, without requiring a surface to select a storage kind. */
 export async function loadPlanDetail(cwd: string, planId: string, reviewOnly = false) {
-    const { readLocalHomeStore } = await import("./access.ts");
-    const { findPlanEvidenceById, findPlanById, loadPlanBodyById } = await import("./queries.ts");
     const { readPlanDocuments } = await import("./documents.ts");
     const { isProjectPlan } = await import("@runwield/plans/format");
     if (managedPlanStoreActive()) {
-        const resource = reviewOnly ? await findPlanEvidenceById(cwd, planId) : await loadPlanBodyById(cwd, planId);
+        const resource = reviewOnly
+            ? await checkoutPlanDocuments.open(cwd).evidenceById(planId)
+            : await checkoutPlanDocuments.open(cwd).bodyById(planId);
         const document = await readPlanDocuments(planId);
         return { resource, document, bodyEditing: document.writable };
     }
     return await readLocalHomeStore(
         cwd,
         async () => {
-            const base = reviewOnly ? await findPlanEvidenceById(cwd, planId) : await findPlanById(cwd, planId);
+            const owner = currentPackageProject();
+            if (owner) {
+                const id = normalizePlanId(planId);
+                if (!id) throw new Error("Plan not found.");
+                return await readLocalPlanEditor(owner, id, { reviewOnly });
+            }
+            const base = reviewOnly
+                ? await checkoutPlanDocuments.open(cwd).evidenceById(planId)
+                : await checkoutPlanDocuments.open(cwd).byId(planId);
             if (!base) throw new Error("Plan not found.");
             await assertReadablePlanResource(cwd, { ...base, planName: base.planName || base.name });
-            const canonical = Boolean(currentPackageProject());
-            const document = canonical ? await readPlanDocuments(planId) : undefined;
             const resource =
-                reviewOnly || (!canonical && isProjectPlan(base.attrs)) ? base : await loadPlanBodyById(cwd, planId);
+                reviewOnly || isProjectPlan(base.attrs) ? base : await checkoutPlanDocuments.open(cwd).bodyById(planId);
             return {
                 resource,
-                document,
+                document: undefined,
                 bodyEditing:
                     resource.readAvailability?.kind !== "pending" &&
                     !/^[a-f0-9]{40,64}:/.test(resource.path) &&
-                    (canonical || !isProjectPlan(resource.attrs)),
+                    !isProjectPlan(resource.attrs),
             };
         },
         () => {

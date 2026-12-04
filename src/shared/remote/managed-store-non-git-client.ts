@@ -1,37 +1,42 @@
-import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
+import { ProjectStoreClient, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
-import { openWorkflow } from "@runwield/workflow";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanWrittenTool } from "../../tools/plan-written.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { equal, ok, rejects } from "node:assert/strict";
 import { writeFile, readFile } from "node:fs/promises";
-import { remoteBackgroundTaskLogDirectory } from "./background-task-logs.ts";
+import { remoteBackgroundTaskLogDirectory } from "@runwield/session-runtime/background-tasks";
 import { join } from "node:path";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { activateRemoteProjectOwner } from "./managed-project-owner.ts";
 import type { RemoteInteractiveConfig } from "./entry.ts";
 import {
-    recordPlanEvent,
-    withLocalPlanWorkflow,
-    loadPublishedWorkRecordSource,
     openPlanStoreForCheckout,
     readPlanRecordingContext,
     readRecordingPublication,
-    planDocumentsForCheckout,
 } from "../../plan-store/index.ts";
-import { ProjectStoreClient } from "./project-store-client.ts";
+import {
+    checkoutPlanAccess,
+    PlanAccessMismatchError,
+    type PlanExecutionContext,
+} from "@runwield/plans/checkout-access";
+import { captureForegroundProcess } from "@runwield/resources/process";
 import { runValidationAttempt } from "../workflow/validation-supervisor.ts";
-import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
 const lines = processLines(stdinStream());
-const input: Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> = JSON.parse(
-    (await lines.read()).value || "{}",
-);
+const input: Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> & {
+    foreignAttempt?: PlanExecutionContext;
+    evidencePort: number;
+} = JSON.parse((await lines.read()).value || "{}");
 await lines.cancel();
 const clear = await activateRemoteProjectOwner(input);
 try {
@@ -61,37 +66,36 @@ try {
             {} as ExtensionToolContext,
         );
         ok(reviewedPlanId, JSON.stringify(submitted));
-        const authored = await planDocumentsForCheckout(input.cwd).byId(reviewedPlanId);
+        const authored = await checkoutPlanDocuments.open(input.cwd).byId(reviewedPlanId);
         equal(authored.body, body);
         equal(authored.attrs.status, "draft");
     } finally {
         planningSession.dispose();
     }
-    await rememberNonGitExecutionConsent("featurePlan", input.cwd);
+    workflowExecutionPreferences.rememberNonGitConsent(input.cwd, "featurePlan");
     setExactProjectCustomSetting("verification_command", "test -f result.txt", input.cwd);
     setExactProjectCustomSetting("codereview", "none", input.cwd);
-    await withLocalPlanWorkflow(input.cwd, "in-place", async () => {
+    await checkoutPlanAccess.withWorkflow(input.cwd, "in-place", async () => {
         for (const [event, currentStatus] of [
             ["review_approved", "draft"],
             ["readiness_passed", "approved"],
         ] as const)
             await recordPlanEvent({ cwd: input.cwd, planName: "in-place", event, currentStatus });
-        const ready = await planDocumentsForCheckout(input.cwd).load("in-place");
+        const ready = await checkoutPlanDocuments.open(input.cwd).load("in-place");
         ok(ready);
-        const attempt = await openWorkflow({
+        const workflow = await openCheckoutWorkflow({
             cwd: input.cwd,
             planName: "in-place",
             planId: ready.attrs.planId,
-        }).startOrResume();
+        });
+        const attempt = await workflow.startOrResume({ executionCheckout: input.cwd });
         const execution = attempt.state;
         equal(execution.executionMode, "non_git_in_place");
-        const progress = await openWorkflow({
-            cwd: input.cwd,
-            planName: "in-place",
-            planId: ready.attrs.planId,
-        }).readProgress();
+        const progress = await workflow.readProgress();
         ok(execution.packageAttemptId);
         equal(progress?.attemptId, execution.packageAttemptId);
+        equal((await attempt.readProgress()).attemptId, execution.packageAttemptId);
+        await rejects(workflow.readProgress({ attemptId: "another-attempt" }), /recorded execution attempt changed/i);
         equal(progress?.validation, undefined);
         await rejects(
             recordPlanEvent({
@@ -103,7 +107,34 @@ try {
             }),
         );
         await writeFile(join(input.cwd, "result.txt"), "Completed in place.\n");
+        const savedAttempt = await checkoutPlanAccess.captureExecutionContext("in-place");
+        ok(savedAttempt);
         await attempt.acceptCompletion({});
+        const reconnect = await captureForegroundProcess(process.execPath, {
+            cwd: input.cwd,
+            args: [new URL("./managed-store-reconnect-client.ts", import.meta.url).pathname],
+            stdinText: JSON.stringify({ ...input, savedAttempt, expectedPlanName: "in-place" }) + "\n",
+        });
+        equal(reconnect.code, 0, new TextDecoder().decode(reconnect.stderr));
+        if (input.foreignAttempt) {
+            const before = await checkoutPlanDocuments.open(input.cwd).load("in-place");
+            let entered = false;
+            await rejects(
+                checkoutPlanAccess.resumeAttempt(
+                    input.cwd,
+                    input.foreignAttempt.packageSelection,
+                    input.foreignAttempt.packageAttemptId,
+                    () => {
+                        entered = true;
+                        return Promise.resolve();
+                    },
+                    "in-place",
+                ),
+                (error) => error instanceof PlanAccessMismatchError && /different owner/.test(error.message),
+            );
+            equal(entered, false);
+            equal((await checkoutPlanDocuments.open(input.cwd).load("in-place"))?.revision, before?.revision);
+        }
         let result = await runValidationAttempt({
             projectRoot: input.cwd,
             planName: "in-place",
@@ -119,7 +150,7 @@ try {
                 ).catch(() => "")),
         );
         ok(result.hostRequest?.kind === "recorder", JSON.stringify(result));
-        const reviewed = await planDocumentsForCheckout(input.cwd).load("in-place");
+        const reviewed = await checkoutPlanDocuments.open(input.cwd).load("in-place");
         ok(reviewed?.attrs.planId);
         const endpoint = `http://127.0.0.1:${input.connection.port}`;
         const admission = await fetch(`${endpoint}/project-store/admit`, {
@@ -153,7 +184,7 @@ try {
             }),
             /409/,
         );
-        equal((await planDocumentsForCheckout(input.cwd).load("in-place"))?.revision, reviewed.revision);
+        equal((await checkoutPlanDocuments.open(input.cwd).load("in-place"))?.revision, reviewed.revision);
         result = await runValidationAttempt({
             projectRoot: input.cwd,
             planName: "in-place",
@@ -173,13 +204,13 @@ try {
                     "utf8",
                 ).catch(() => "")),
         );
-        const completed = await planDocumentsForCheckout(input.cwd).load("in-place");
+        const completed = await checkoutPlanDocuments.open(input.cwd).load("in-place");
         equal(completed?.attrs.status, "verified");
         equal(completed?.attrs.executionMode, "non_git_in_place");
         equal(completed?.attrs.deliveryEvidence?.mode, "non_git_in_place");
         ok(!completed?.attrs.validatedCommit);
         ok(!completed?.attrs.validationCheckpoint);
-        const recording = await readPlanRecordingContext("in-place", false);
+        const recording = await readPlanRecordingContext(input.cwd, "in-place", false);
         ok(recording?.publishedReference);
         const published = await readRecordingPublication(input.cwd, "in-place", recording.publishedReference);
         equal(published.validatedCommit, "");
@@ -194,10 +225,33 @@ try {
         });
         ok("status" in settledAgain.result && settledAgain.result.status === "completed");
         equal(
-            (await planDocumentsForCheckout(input.cwd).load("in-place"))?.attrs.verifiedAt,
+            (await checkoutPlanDocuments.open(input.cwd).load("in-place"))?.attrs.verifiedAt,
             completed?.attrs.verifiedAt,
         );
-        const source = await loadPublishedWorkRecordSource(input.cwd, "in-place");
+        const recordId = completed?.attrs.workRecord?.recordId;
+        ok(recordId);
+        const indexEvidence = async (method: "DELETE" | "POST") => {
+            const response = await fetch(`http://127.0.0.1:${input.evidencePort}`, {
+                method,
+                body: JSON.stringify({ binding, recordId }),
+            });
+            equal(response.status, 200, await response.clone().text());
+            return await response.json();
+        };
+        equal(await indexEvidence("DELETE"), 1);
+        const recovered = await checkoutWorkRecords.settleInPlace(
+            input.cwd,
+            "in-place",
+            {
+                run() {
+                    throw new Error("Managed Work Record recovery must index on the personal owner.");
+                },
+            },
+            { expectedPlanId: reviewed.attrs.planId },
+        );
+        equal(recovered?.recordId, recordId);
+        equal(await indexEvidence("POST"), 1);
+        const source = await checkoutWorkRecords.preparePublishedSource(input.cwd, "in-place");
         equal(source?.body, "# In-place result\n");
         equal(source?.attrs.status, "verified");
         const store = openPlanStoreForCheckout(input.cwd);
@@ -218,7 +272,9 @@ try {
             },
         });
         equal(retried.recordId, records[0].attrs.recordId);
-        console.log(JSON.stringify({ planId: completed?.attrs.planId, recordId: records[0].attrs.recordId }));
+        console.log(
+            JSON.stringify({ planId: completed?.attrs.planId, recordId: records[0].attrs.recordId, savedAttempt }),
+        );
     });
 } finally {
     clear();

@@ -92,6 +92,7 @@ for (const sentEdit of [false, true]) {
                 revise(revisedPlan);
                 await release();
 
+                assertStringIncludes(container.textContent, "Agent rollout detail.");
                 assertStringIncludes(
                     container.querySelector('[aria-label="Review Queue"]')?.textContent || "",
                     "1 direct edits",

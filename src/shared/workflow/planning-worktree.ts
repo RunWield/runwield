@@ -1,14 +1,20 @@
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { stat as fsStat } from "node:fs/promises";
+import { captureForegroundProcess } from "@runwield/resources/process";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
+import {
+    readInspectedWorktreeRegistry,
+    type WorktreeRegistryEntry,
+} from "@runwield/project-runtime/registry-inspection";
+import { plans } from "@runwield/plans";
 import { projects } from "@runwield/projects";
 import {
-    PlanningPlanAttributes,
-    pathExists,
+    type PlanningPlanAttributes,
+    hasLocalPlanningBranch,
     targetBranchForPlan,
-    runGit,
-    gitRefExists,
     prepareExistingTargetSnapshot,
 } from "./planning-target.ts";
-import type { LoadedPlan } from "../../plan-store/index.ts";
+import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import {
     loadPlanningTargetForPreparation,
     withPlanningPlanIdentity,
@@ -16,26 +22,46 @@ import {
     bindPlanningDocument,
     installPlanningDocument,
 } from "../../plan-store/index.ts";
-import { hasCanonicalPlanAccess, planDocumentsForCheckout } from "../../plan-store/index.ts";
-import {
-    addEntry as addWorktreeRegistryEntry,
-    listEntries as listWorktreeRegistryEntries,
-    removeEntry as removeWorktreeRegistryEntry,
-    renamePlanningWorktreePlan,
-    updateEntry as updateWorktreeRegistryEntry,
-} from "../worktree-registry.ts";
-import {
-    checkpointExecutionPreparation,
-    createWorktreeGitArtifacts,
-    prepareTargetBranchRef,
-    removeWorktreeGitArtifacts,
-} from "../worktree.ts";
+
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import { prepareTargetBranchRef } from "@runwield/project-runtime/retained-worktree-git";
 import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
 import { enterProjectRuntime, ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { refreshPlanningWorktree } from "./planning-worktree-refresh.ts";
 
+async function planningCheckoutExists(path: string): Promise<boolean> {
+    try {
+        await fsStat(path);
+        return true;
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+        throw error;
+    }
+}
+
+type PlanningWorktree = Pick<
+    WorktreeRegistryEntry,
+    | "id"
+    | "path"
+    | "branch"
+    | "planName"
+    | "planId"
+    | "status"
+    | "baseBranch"
+    | "baseRef"
+    | "baseCommit"
+    | "baseTree"
+    | "createdAt"
+    | "updatedAt"
+>;
+
+interface PlanningPreparationEffect {
+    effect: string;
+}
+
 export interface PlanningWorktreeResult {
-    entry: WorktreeRegistryEntry;
+    entry: PlanningWorktree;
     plan: LoadedPlan;
     reused: boolean;
 }
@@ -47,7 +73,25 @@ export async function preparePlanningWorktreeForPlan(
 ): Promise<PlanningWorktreeResult> {
     for (;;) {
         try {
-            return await preparePlanningWorktreeForPlanEntered(cwd, planName, planAttrs);
+            const { entry, plan, reused } = await preparePlanningWorktreeForPlanEntered(cwd, planName, planAttrs);
+            return {
+                entry: {
+                    id: entry.id,
+                    path: entry.path,
+                    branch: entry.branch,
+                    planName: entry.planName,
+                    planId: entry.planId,
+                    status: entry.status,
+                    baseBranch: entry.baseBranch,
+                    baseRef: entry.baseRef,
+                    baseCommit: entry.baseCommit,
+                    baseTree: entry.baseTree,
+                    createdAt: entry.createdAt,
+                    updatedAt: entry.updatedAt,
+                },
+                plan,
+                reused,
+            };
         } catch (error) {
             if (!(error instanceof ProjectRuntimeReadPendingError)) throw error;
             // A concurrent admission can briefly hold the migration lock after our
@@ -63,19 +107,33 @@ async function preparePlanningWorktreeForPlanEntered(
     planAttrs: PlanningPlanAttributes,
 ): Promise<PlanningWorktreeResult> {
     const projectRoot = projects.checkout.primaryRoot(cwd);
-    const canonicalPlan = hasCanonicalPlanAccess();
+    const canonicalPlan = checkoutPlanAccess.hasCanonicalAccess();
     await enterProjectRuntime(projectRoot);
-    const planId = typeof planAttrs.planId === "string" ? planAttrs.planId.trim() : "";
+    const planId = plans.identity.parse(planAttrs.planId);
     if (!planId)
         return await withPlanningPlanIdentity(projectRoot, planName, planAttrs, (stablePlanId) =>
             preparePlanningWorktreeForPlan(projectRoot, planName, { ...planAttrs, planId: stablePlanId }),
         );
 
-    let existing = (await listWorktreeRegistryEntries(projectRoot)).find(
+    const worktrees = await openHostCheckoutWorktrees(projectRoot);
+    let existing: PlanningWorktree | undefined = readInspectedWorktreeRegistry(await worktrees.inspect()).find(
         (entry) => entry.planId === planId && entry.status !== "abandoned",
     );
-    if (existing) {
-        if (!canonicalPlan && (await pathExists(existing.path))) {
+    const interruptedAttempt =
+        existing?.status === "planning" &&
+        (await transitionRecovery.list(projectRoot)).some(
+            (record) =>
+                record.operation === "execution_preparation" &&
+                record.planName === planName &&
+                record.beforeFacts?.worktreeRegistry?.some(({ id, entry }) => id === existing?.id && entry === null) &&
+                !(record.completedEffects || []).some(
+                    ({ effect }: PlanningPreparationEffect) => effect === "execution_prepared",
+                ),
+        )
+            ? existing.id
+            : undefined;
+    if (existing && !interruptedAttempt) {
+        if (!canonicalPlan && (await planningCheckoutExists(existing.path))) {
             await assertPlanningDocumentAvailable(projectRoot, existing.id);
         }
         if (existing.planName !== planName) {
@@ -86,20 +144,25 @@ async function preparePlanningWorktreeForPlanEntered(
             }
             const target = await prepareExistingTargetSnapshot(projectRoot, targetBranchForPlan(planAttrs));
             const targetPlan = canonicalPlan
-                ? await planDocumentsForCheckout(projectRoot).load(planName)
+                ? await checkoutPlanDocuments.open(projectRoot).load(planName)
                 : await loadPlanningTargetForPreparation(projectRoot, planName, target.baseBranch, target.baseRef);
             if (!targetPlan || targetPlan.attrs.planId !== planId || existing.baseBranch !== target.baseBranch) {
                 throw new Error(`Target Plan ${planName} does not match the saved planning identity.`);
             }
             existing = await refreshPlanningWorktree(projectRoot, existing, target.baseRef, target.targetRef);
-            const renamed = await planDocumentsForCheckout(existing.path).load(planName);
+            const renamed = await checkoutPlanDocuments.open(existing.path).load(planName);
             if (!renamed || renamed.attrs.planId !== planId) {
                 throw new Error(`Refreshed planning worktree is missing ${planName}. Your saved work is preserved.`);
             }
-            existing = await renamePlanningWorktreePlan(projectRoot, existing.id, existing.planName, planName);
+            existing = await worktrees.forAttempt(existing.id).syncPlanning({
+                kind: "rename",
+                planId,
+                expectedName: existing.planName,
+                nextName: planName,
+            });
         }
-        if (await pathExists(existing.path)) {
-            const plan = await planDocumentsForCheckout(existing.path).load(planName);
+        if (await planningCheckoutExists(existing.path)) {
+            const plan = await checkoutPlanDocuments.open(existing.path).load(planName);
             if (!plan) throw new Error(`Registered worktree is missing its Plan: ${existing.path}`);
             if (plan.attrs.planId !== planId) {
                 throw new Error(`Registered worktree contains a different Plan ID. Your files were not changed.`);
@@ -125,7 +188,7 @@ async function preparePlanningWorktreeForPlanEntered(
                 }
             }
             const entry = await refreshPlanningWorktree(projectRoot, existing, target.baseRef, target.targetRef);
-            const refreshedPlan = await planDocumentsForCheckout(entry.path).load(planName);
+            const refreshedPlan = await checkoutPlanDocuments.open(entry.path).load(planName);
             if (!refreshedPlan) throw new Error(`Registered worktree is missing its Plan: ${entry.path}`);
             return { entry, plan: refreshedPlan, reused: true };
         }
@@ -133,18 +196,23 @@ async function preparePlanningWorktreeForPlanEntered(
 
     const targetBranch = targetBranchForPlan(planAttrs);
     const branch = targetBranch.replace(/^origin\//, "");
-    if (!(await gitRefExists(projectRoot, `refs/heads/${branch}`))) {
+    const interrupted = interruptedAttempt ? existing : undefined;
+    if (interrupted && interrupted.baseBranch !== branch)
+        throw new Error(`Planning worktree targets ${interrupted.baseBranch}, but Plan targets ${branch}.`);
+    if (!interrupted && !(await hasLocalPlanningBranch(projectRoot, branch))) {
         await prepareTargetBranchRef(projectRoot, targetBranch);
     }
-    const target = await prepareExistingTargetSnapshot(projectRoot, targetBranch);
+    const target = interrupted
+        ? { baseRef: interrupted.baseCommit, baseBranch: interrupted.baseBranch, targetRef: interrupted.baseRef }
+        : await prepareExistingTargetSnapshot(projectRoot, targetBranch);
     const targetPlan = canonicalPlan
-        ? await planDocumentsForCheckout(projectRoot).load(planName)
+        ? await checkoutPlanDocuments.open(projectRoot).load(planName)
         : await loadPlanningTargetForPreparation(projectRoot, planName, target.baseBranch, target.baseRef);
     if (!targetPlan) throw new Error(`Plan ${planName} does not exist on target ${target.baseBranch}.`);
     if (targetPlan.attrs.planId && targetPlan.attrs.planId !== planId) {
         throw new Error(`Target Plan ${planName} has a different Plan ID. Your files were not changed.`);
     }
-    const attemptId = crypto.randomUUID().slice(0, 8);
+    const attemptId = interruptedAttempt ?? crypto.randomUUID().slice(0, 8);
     const transition = await runExecutionPreparationTransition({
         projectRoot,
         planName,
@@ -152,35 +220,41 @@ async function preparePlanningWorktreeForPlanEntered(
         worktreeId: attemptId,
         targetRef: targetBranch,
         expectedPlanEvent: false,
+        resumeInterrupted: Boolean(interruptedAttempt),
         prepare: async ({ markEffect, registerRollback }) => {
-            const concurrentExisting = (await listWorktreeRegistryEntries(projectRoot)).find(
+            const concurrentExisting = readInspectedWorktreeRegistry(await worktrees.inspect()).find(
                 (entry) => entry.planId === planId && entry.status !== "abandoned",
             );
-            if (concurrentExisting) {
+            if (concurrentExisting && concurrentExisting.id !== interruptedAttempt) {
                 if (concurrentExisting.planName !== planName) {
                     throw new Error(
                         `Planning worktree for ${planName} found a different registered Plan: ${concurrentExisting.planName}.`,
                     );
                 }
-                const plan = await planDocumentsForCheckout(concurrentExisting.path).load(planName);
+                const plan = await checkoutPlanDocuments.open(concurrentExisting.path).load(planName);
                 if (!plan) throw new Error(`Registered worktree is missing its Plan: ${concurrentExisting.path}`);
                 if (plan.attrs.planId !== planId) {
                     throw new Error(`Registered worktree contains a different Plan ID. Your files were not changed.`);
                 }
                 return { entry: concurrentExisting, plan, reused: true };
             }
-            const artifacts = await createWorktreeGitArtifacts({
-                projectRoot,
+            const attempt = worktrees.forAttempt(attemptId);
+            let preparationCommit: string | undefined;
+            registerRollback("remove_clean_created_worktree_and_registry_entry", async () => {
+                const result = await attempt.cleanup({
+                    kind: "preparation_failed",
+                    planId,
+                    ownedPreparationCommit: preparationCommit,
+                });
+                if (result.worktree === "blocked") throw new Error(result.details.join("\n"));
+            });
+            const entry = await attempt.prepare({
                 planName,
                 planId,
+                purpose: "planning",
+                targetBranch: target.baseBranch,
                 baseRef: target.baseRef,
-                baseBranch: target.baseBranch,
-                attemptId,
-            });
-            const entry: WorktreeRegistryEntry = { ...artifacts, baseRef: target.targetRef, status: "planning" };
-            registerRollback("remove_clean_created_worktree_and_registry_entry", async () => {
-                await removeWorktreeGitArtifacts({ projectRoot, path: entry.path, force: true });
-                await removeWorktreeRegistryEntry(projectRoot, entry.id);
+                targetRef: target.targetRef,
             });
             await markEffect("git_worktree_created", {
                 worktreeId: entry.id,
@@ -188,62 +262,59 @@ async function preparePlanningWorktreeForPlanEntered(
                 branch: entry.branch,
                 baseCommit: entry.baseCommit,
             });
-            if (canonicalPlan) {
-                await updateWorktreeRegistryEntry(projectRoot, entry.id, { status: "planning" });
-                await markEffect("worktree_registry_settled", {
-                    worktreeId: entry.id,
-                    path: entry.path,
-                    branch: entry.branch,
-                    status: entry.status,
-                });
-                const plan = await planDocumentsForCheckout(projectRoot).load(planName);
-                if (!plan || plan.attrs.planId !== planId)
-                    throw new Error("Canonical Plan identity changed during planning preparation.");
-                return { entry, plan, reused: false };
-            }
-            await addWorktreeRegistryEntry(projectRoot, entry);
             await markEffect("worktree_registry_settled", {
                 worktreeId: entry.id,
                 path: entry.path,
                 branch: entry.branch,
                 status: entry.status,
             });
+            if (canonicalPlan) {
+                const plan = await checkoutPlanDocuments.open(projectRoot).load(planName);
+                if (!plan || plan.attrs.planId !== planId)
+                    throw new Error("Canonical Plan identity changed during planning preparation.");
+                return { entry, plan, reused: false };
+            }
             const planFile = await installPlanningDocument({
                 projectRoot,
                 executionCwd: entry.path,
                 planName,
                 planId,
                 baseBranch: target.baseBranch,
-                baseRef: target.baseRef,
+                baseRef: entry.baseCommit,
             });
             if (!["present", "restored", "reconciled"].includes(planFile.kind)) {
                 throw new Error(
                     `Cannot prepare planning Plan file ${planFile.relativePath}: ${planFile.reason || planFile.kind}`,
                 );
             }
-            const dirty = (await runGit(entry.path, ["status", "--porcelain"])).trim();
-            if (dirty) {
-                const preparation = await checkpointExecutionPreparation({
-                    phase: "planning",
-                    worktreePath: entry.path,
-                    branch: entry.branch,
-                    baseCommit: entry.baseCommit,
-                    planName,
+            const status = await captureForegroundProcess("git", {
+                cwd: entry.path,
+                env: { GIT_NO_LAZY_FETCH: "1" },
+                args: ["status", "--porcelain"],
+            });
+            const stdout = new TextDecoder().decode(status.stdout);
+            if (!status.success) {
+                const output = new TextDecoder().decode(status.stderr) || stdout;
+                throw new Error(`git status --porcelain failed: ${output}`.trim());
+            }
+            if (stdout.trim()) {
+                const preparation = await attempt.checkpoint({
+                    phase: "preparation",
+                    purpose: "planning",
+                    planId,
                     planRelativePath: planFile.relativePath,
-                    relatedPlanPaths: [],
                 });
-                await runGit(entry.path, ["rev-parse", preparation.preparationCommit]);
+                preparationCommit = preparation.commit;
                 await markEffect("planning_preparation_checkpoint_settled", {
-                    preparationCommit: preparation.preparationCommit,
+                    preparationCommit,
                     worktreeId: entry.id,
                 });
             }
-            await updateWorktreeRegistryEntry(projectRoot, entry.id, { status: "planning" });
-            const plan = await planDocumentsForCheckout(entry.path).load(planName);
+            const plan = await checkoutPlanDocuments.open(entry.path).load(planName);
             if (!plan) throw new Error(`Planning worktree is missing its Plan after preparation: ${entry.path}`);
             await bindPlanningDocument(projectRoot, planName, planId, entry.id);
             await markEffect("controller_document_worktree_recorded", { worktreeId: entry.id });
-            return { entry, plan, reused: false };
+            return { entry: (await attempt.read()) ?? entry, plan, reused: false };
         },
         verifyPreparation: (result) => ({
             planName,
@@ -258,11 +329,4 @@ async function preparePlanningWorktreeForPlanEntered(
     return transition.value as PlanningWorktreeResult;
 }
 
-export {
-    prepareTargetBranchPlansByParent,
-    loadTargetPlan,
-    findTargetBranchPlan,
-    inspectTargetBranchPlansByParent,
-    findTargetBranchPlansByParent,
-    readTargetBranchPlanCatalogByParent,
-} from "../../plan-store/index.ts";
+export { prepareTargetBranchPlansByParent } from "../../plan-store/index.ts";

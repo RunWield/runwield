@@ -1,0 +1,213 @@
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { checkoutPlanAccess, type PlanAccess } from "./checkout-access.ts";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { checkoutExecutionDocuments } from "./checkout-execution-documents.ts";
+import { withOrderedTransitionResources } from "./checkout-locks.ts";
+import type { PlanFrontMatter } from "./document.ts";
+import { acceptsImplementationRevision } from "./implementation-revision.ts";
+import { projectPlanFiles } from "./project-plan-files.ts";
+import { currentPackageSelection, withPackageExecutionJournal } from "./project-workflow-scope.ts";
+import type { PackageWorkflowInput } from "./store.ts";
+
+export interface CheckoutImplementationExecution {
+    planName: string;
+    triageMeta: Partial<PlanFrontMatter>;
+    projectRoot?: string;
+    executionCwd?: string;
+    executionMode?: "worktree" | "non_git_in_place";
+    worktreeId?: string;
+    worktreeBranch?: string;
+    packageAttemptId?: string;
+    inPlaceAttemptId?: string;
+    packageSelection?: PlanAccess;
+    packageInput?: PackageWorkflowInput;
+    baselineTree?: string;
+}
+
+interface CheckoutImplementationRequest {
+    projectRoot: string;
+    planName: string;
+    triageMeta?: Partial<PlanFrontMatter>;
+    executionContext: CheckoutImplementationExecution | null | undefined;
+    expectedPlanId?: string;
+    expectedPlanRevision?: string;
+    expectedPlanBodyRevision?: string;
+}
+
+export type CheckoutImplementationSource = Awaited<ReturnType<typeof observeImplementationAttempt>>;
+
+/** Check the saved Plan, retained input and original checkout under its ordered write locks. */
+async function withImplementationAttempt<T>(
+    options: CheckoutImplementationRequest,
+    complete: (source: CheckoutImplementationSource) => Promise<T>,
+): Promise<T> {
+    const { executionContext, projectRoot, planName, expectedPlanId } = options;
+    if (
+        executionContext &&
+        (executionContext.planName !== planName ||
+            (expectedPlanId &&
+                executionContext.triageMeta.planId &&
+                executionContext.triageMeta.planId !== expectedPlanId))
+    )
+        throw new Error("Completion report belongs to a different Plan.");
+    if (executionContext?.packageSelection && !checkoutPlanAccess.capture()) {
+        const selection = executionContext.packageSelection;
+        return await checkoutPlanAccess.resumeAttempt(
+            projectRoot,
+            selection,
+            executionContext.packageAttemptId || executionContext.worktreeId,
+            () => withImplementationAttempt(options, complete),
+        );
+    }
+    if (!executionContext) {
+        throw new Error(`Cannot complete ${planName}: durable execution context is missing.`);
+    }
+    if (!executionContext.worktreeId && !executionContext.packageAttemptId && !executionContext.inPlaceAttemptId)
+        throw new Error("The saved report cannot be matched to its original execution.");
+    const planCwd =
+        executionContext.executionMode === "worktree" && executionContext.executionCwd
+            ? executionContext.executionCwd
+            : projectRoot;
+    return await holdImplementationAttempt(
+        planCwd,
+        planName,
+        executionContext.worktreeId ?? executionContext.inPlaceAttemptId ?? executionContext.packageAttemptId,
+        executionContext.packageInput,
+        async () => complete(await observeImplementationAttempt({ ...options, executionContext })),
+    );
+}
+
+async function holdImplementationAttempt<T>(
+    cwd: string,
+    planName: string,
+    attemptId: string | undefined,
+    input: PackageWorkflowInput | undefined,
+    complete: () => Promise<T>,
+): Promise<T> {
+    return await withPackageExecutionJournal(() =>
+        withOrderedTransitionResources(
+            cwd,
+            [{ kind: "plan", id: planName }, ...(attemptId ? [{ kind: "attempt" as const, id: attemptId }] : [])],
+            async () => {
+                const selection = currentPackageSelection();
+                if (selection) {
+                    if (!input) throw new Error("Implementation retained input is missing.");
+                    await projectPlanFiles.forOwner(selection.identity).assertReviewInput(planName, selection, input);
+                }
+                return await complete();
+            },
+        ),
+    );
+}
+
+async function observeImplementationAttempt({
+    projectRoot,
+    planName,
+    triageMeta = {},
+    executionContext,
+    expectedPlanId,
+    expectedPlanRevision,
+    expectedPlanBodyRevision,
+}: CheckoutImplementationRequest & { executionContext: CheckoutImplementationExecution }) {
+    const boundPlanId = expectedPlanId || executionContext.triageMeta.planId;
+    if (executionContext.packageAttemptId && checkoutPlanAccess.hasCanonicalAccess()) {
+        const retained = await checkoutPlanAccess.captureExecutionContext(planName);
+        if (retained?.packageAttemptId !== executionContext.packageAttemptId)
+            throw new Error("The recorded execution attempt changed.");
+    }
+    const registry = executionContext.worktreeId
+        ? await readCheckoutWorktree(executionContext.projectRoot || projectRoot, executionContext.worktreeId)
+        : null;
+    if (
+        executionContext.worktreeId &&
+        (registry?.id !== executionContext.worktreeId ||
+            registry.planName !== planName ||
+            registry.status === "planning" ||
+            registry.status === "abandoned" ||
+            registry.path !== executionContext.executionCwd ||
+            registry.branch !== executionContext.worktreeBranch ||
+            (boundPlanId && registry.planId !== boundPlanId))
+    )
+        throw new Error("The recorded execution attempt changed.");
+    const planCwd =
+        executionContext.executionMode === "worktree" && executionContext.executionCwd
+            ? executionContext.executionCwd
+            : projectRoot;
+    let currentPlan = await (async () => {
+        try {
+            return await checkoutPlanDocuments.open(planCwd).load(planName);
+        } catch {
+            return null;
+        }
+    })();
+    const planId = boundPlanId || triageMeta.planId || registry?.planId;
+    let restoredRevision: string | undefined;
+    if (!currentPlan && executionContext.executionMode === "worktree") {
+        const baselineTree = registry?.executionBaselineTree ?? executionContext.baselineTree;
+        if (!executionContext.executionCwd || !baselineTree) {
+            throw new Error(`Cannot complete ${planName}: the missing execution Plan has no recorded baseline source.`);
+        }
+        if (!planId)
+            throw new Error(`Cannot complete ${planName}: the missing execution Plan has no recorded identity.`);
+        const restored = await checkoutExecutionDocuments.restore({
+            expectedPlanId: planId,
+            attempt: executionContext.worktreeId
+                ? {
+                      projectRoot: executionContext.projectRoot || projectRoot,
+                      worktreeId: executionContext.worktreeId,
+                  }
+                : undefined,
+            executionCwd: executionContext.executionCwd,
+            planName,
+            baselineTree,
+        });
+        if (restored.kind !== "restored" && restored.kind !== "present") {
+            throw new Error(
+                `Cannot complete ${planName}: execution Plan ${restored.relativePath} could not be restored from the recorded baseline: ${
+                    restored.reason || restored.kind
+                }`,
+            );
+        }
+        currentPlan = await checkoutPlanDocuments.open(executionContext.executionCwd).load(planName);
+        restoredRevision = restored.restoredRevision;
+    }
+    if (!currentPlan) throw new Error(`Cannot complete ${planName}: execution Plan is missing.`);
+    const recoverableLegacyIdentity =
+        !currentPlan.attrs.planId &&
+        currentPlan.hasFrontMatter &&
+        currentPlan.attrs.status === "ready_for_work" &&
+        registry?.planId === planId;
+    if (planId && currentPlan.attrs.planId !== planId && !recoverableLegacyIdentity) {
+        throw new Error(
+            `Cannot complete ${planName}: execution Plan identity is ${
+                currentPlan.attrs.planId || "missing"
+            }, expected ${planId}.`,
+        );
+    }
+    if (
+        executionContext.inPlaceAttemptId &&
+        (checkoutPlanAccess.hasCanonicalAccess() ||
+            currentPlan.attrs.executionMode !== "non_git_in_place" ||
+            (currentPlan.attrs.inPlaceAttemptId ?? currentPlan.attrs.retainedReviewExecution?.attemptId) !==
+                executionContext.inPlaceAttemptId)
+    )
+        throw new Error("The recorded execution attempt changed.");
+    const planStatus = currentPlan?.attrs?.status;
+    // Attached binds completion to the issued document. Check under the same
+    // ordered locks as restoration, lifecycle writes, checkpoint, and registry settlement.
+    if (
+        !(await acceptsImplementationRevision({
+            expectedPlanRevision,
+            expectedPlanBodyRevision,
+            currentPlan,
+            restoredRevision,
+        }))
+    ) {
+        throw new Error("The execution Plan changed since the implementation action was issued.");
+    }
+    return { currentPlan, planStatus, planId, planCwd, registry };
+}
+
+export const checkoutImplementation = {
+    withAttempt: withImplementationAttempt,
+};

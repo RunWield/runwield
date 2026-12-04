@@ -1,25 +1,27 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import type { MergeRepairError } from "../worktree.ts";
+import type { MergeRepairError } from "@runwield/project-runtime/retained-worktree-git";
 /**
  * @module shared/workflow/validation-merge-repair
  * Merge failure classification and repair dispatch for the publication
  * dispatch for the publication phase.
  */
 
-import { AGENTS } from "../session/agent-registry.ts";
-import { PlanLockTimeoutError } from "../../plan-store/index.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { requestHostRepair } from "./validation-host-state.ts";
+import { agentRegistry } from "@runwield/agents";
+import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
+
+import { requestHostRepair } from "./validation-host-repair.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
-import type { PhaseContext, UserActionPause, ValidationLoopArgs } from "./validation-types.ts";
+import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
+import type { UserActionPause } from "@runwield/workflow/decisions";
 import { emitStatus } from "./validation-emit.ts";
-import { buildValidationUserMessage, validationMergeRepairMessage } from "./validation-user-messages.ts";
-import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
+import { buildValidationUserMessage, validationMergeRepairMessage } from "@runwield/workflow/decisions";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 import {
     assertNoRuntimePathsInNewHistory,
     assertNoTrackedOrIndexedRuntimePaths,
     stageGitChangesExcludingRuntime,
-} from "../git-runtime-safety.ts";
+} from "@runwield/project-runtime/git-runtime-safety";
 
 type GitCommandResult = { code: number; stdout: string; stderr: string };
 
@@ -263,7 +265,7 @@ export async function dispatchMergeRepair(
     const problem = getMergeFailureKind(failure) === "target_sync_conflict" ? "target_update" : "work_combination";
     emitStatus(args, validationMergeRepairMessage(args.planName, problem), "warning");
     emitStatus(args, buildValidationUserMessage({ kind: "merge_dispatch" }));
-    const prompt = buildValidationRepairPrompt({
+    const prompt = validationHostEvidence.repair.prompt({
         executionCwd: context.executionCwd,
         repairCwd,
         worktreeId: context.worktreeId,
@@ -276,7 +278,7 @@ export async function dispatchMergeRepair(
             "After all conflict resolutions are staged and no unmerged paths remain, call task_completed. Do not create a commit. If a conflict cannot be resolved here, leave the rest staged and end your turn in plain text naming the file and what stopped you, rather than calling task_completed.",
     });
     if (args.hostTurn) {
-        const plan = await planDocumentsForCheckout(context.executionCwd).load(args.planName);
+        const plan = await checkoutPlanDocuments.open(context.executionCwd).load(args.planName);
         if (!plan) throw new Error(`Plan not found: ${args.planName}`);
         await requestHostRepair(args, context, prompt, "publication", undefined, {
             cwd: repairCwd,
@@ -287,10 +289,13 @@ export async function dispatchMergeRepair(
     args.session.setActiveWorkflow({ ...context.workflowBase });
     const outcome = await args.session.runIndependentRepairTurn({
         kind: "publication",
-        agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+        agentName: agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER,
         userRequest: prompt,
         cwd: repairCwd,
     });
     if (!outcome.completed) return false;
-    return await finalizeMergeRepair(repairCwd);
+    return (
+        ["detached_merge_conflict", "current_checkout_merge_conflict"].includes(getMergeFailureKind(failure) || "") ||
+        (await finalizeMergeRepair(repairCwd))
+    );
 }

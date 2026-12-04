@@ -1,22 +1,21 @@
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { plans } from "@runwield/plans";
 import { assertPackageWorkflowInput, capturePackageWorkflowInput } from "./workflows.ts";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
-import {
-    authorLocalPlan,
-    openProjectPlanStore,
-    readPlanDocuments,
-    savePlanDefinition,
-    withLocalPlanWorkflow,
-    operatePlanFile,
-} from "./index.ts";
+import { readPlanDocuments, operatePlanFile } from "./index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import {
     listFixturePlanHistory,
     readFixtureMilestone,
     restoreFixtureMilestone,
-    loadPlan,
 } from "../shared/testing/plan-query-fixture.ts";
-import { seedPlanState } from "../shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanState } from "../shared/testing/plan-state-fixture.ts";
 import {
     create as createPackageFixture,
     driver,
@@ -27,15 +26,15 @@ import {
 test("competing authoring commands preserve one complete context and validation generation", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             contextMarkdown: "# Original\n",
             validationMarkdown: "Original checks\n",
         });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const results = await Promise.allSettled(
             ["A", "B"].map((generation) =>
-                authorLocalPlan(fixture.root, {
+                authorCheckoutPlan(fixture.root, {
                     planName: "proposal",
                     expectedRevision: before.revision,
                     contextMarkdown: `# ${generation}\n`,
@@ -45,8 +44,8 @@ test("competing authoring commands preserve one complete context and validation 
         );
         equal(results.filter((result) => result.status === "fulfilled").length, 1);
         equal(results.filter((result) => result.status === "rejected").length, 1);
-        const saved = (await loadPlan(fixture.root, "proposal"))!;
-        const validation = await withLocalPlanWorkflow(fixture.root, "proposal", () =>
+        const saved = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
+        const validation = await checkoutPlanAccess.withWorkflow(fixture.root, "proposal", () =>
             readPlanDocuments(saved.attrs.planId!, "validation.md"),
         );
         equal(validation.body, `${saved.markdown.slice(2).trim()} checks\n`);
@@ -61,22 +60,24 @@ test("definition commands reject protected lifecycle fields without changing the
     try {
         const counterfeitIdentity = { summary: "Counterfeit", planId: "foreign-id" };
         await rejects(
-            authorLocalPlan(fixture.root, {
+            authorCheckoutPlan(fixture.root, {
                 planName: "proposal",
                 contextMarkdown: "# Proposal\n",
                 definition: counterfeitIdentity,
             }),
             /protected field: planId/,
         );
-        equal(await loadPlan(fixture.root, "proposal"), null);
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Proposal\n" });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
+        equal(await checkoutPlanDocuments.open(fixture.root).load("proposal"), null);
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Proposal\n" });
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const invalidDefinition = { summary: "Unexpected summary", status: "verified" };
         await rejects(
-            savePlanDefinition(fixture.root, "proposal", invalidDefinition, { expectedRevision: before.revision }),
+            checkoutPlanUpdates.saveDefinition(fixture.root, "proposal", invalidDefinition, {
+                expectedRevision: before.revision,
+            }),
             /protected field: status/,
         );
-        const after = (await loadPlan(fixture.root, "proposal"))!;
+        const after = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         equal(after.revision, before.revision);
         equal(after.attrs.status, "draft");
         equal(after.markdown, before.markdown);
@@ -85,14 +86,90 @@ test("definition commands reject protected lifecycle fields without changing the
     }
 });
 
+test("checked named updates reject the wrong package even at identical revisions", async () => {
+    const fixture = await packageFixture();
+    try {
+        await createPackageFixture(fixture.identity, { planId: "expected-plan", name: "expected" });
+        await createPackageFixture(fixture.identity, { planId: "named-plan", name: "named" });
+        const documents = checkoutPlanDocuments.open(fixture.root);
+        const expected = await documents.load("expected");
+        const named = await documents.load("named");
+        ok(expected && named);
+        equal(expected.attrs.planId, "expected-plan");
+        equal(named.attrs.planId, "named-plan");
+        equal(expected.revision, named.revision);
+        const checked = { expectedRevision: expected.revision, expectedPlanId: expected.attrs.planId };
+        const checkpoint = makeValidationCheckpoint({
+            attemptId: "validation-attempt",
+            generation: "generation-one",
+            status: "implemented",
+            phase: "mechanical",
+            state: "ready",
+        });
+        const review = { round: 1, ledger: { sequence: 0, items: [] }, checkedCommit: "a".repeat(40) };
+
+        await rejects(
+            checkoutPlanUpdates.saveDefinition(fixture.root, "named", { summary: "Wrong Plan" }, checked),
+            /does not match the requested Plan name/,
+        );
+        await checkoutPlanAccess.withWorkflow(fixture.root, "expected", async () => {
+            await rejects(
+                checkoutPlanUpdates.saveValidationCheckpoint(fixture.root, "named", checkpoint, checked),
+                /bound Plan identity or name changed/,
+            );
+            await rejects(
+                checkoutPlanUpdates.saveEpicIntegrationReview(fixture.root, "named", review, checked),
+                /bound Plan identity or name changed/,
+            );
+            await rejects(
+                checkoutPlanUpdates.recordDeviation(
+                    fixture.root,
+                    "named",
+                    {
+                        id: "confirmed-update",
+                        supersededRequirement: "Old requirement",
+                        replacementRequirement: "Replacement",
+                        approvedAt: "2026-12-04T00:00:00.000Z",
+                    },
+                    { expectedPlanId: expected.attrs.planId, expectedRevision: expected.revision },
+                ),
+                /confirmed Plan identity changed/,
+            );
+        });
+        for (const [name, before] of [
+            ["expected", expected],
+            ["named", named],
+        ] as const) {
+            const current = await documents.load(name);
+            equal(current?.revision, before.revision);
+            equal(current?.attrs.validationCheckpoint, undefined);
+            equal(current?.attrs.epicIntegrationReview, undefined);
+            equal(current?.attrs.planDeviations, undefined);
+            equal(current?.attrs.summary, before.attrs.summary);
+        }
+
+        await checkoutPlanUpdates.saveDefinition(fixture.root, "expected", { summary: "Checked definition" }, checked);
+        equal((await documents.load("expected"))?.attrs.summary, "Checked definition");
+        equal((await documents.load("named"))?.revision, named.revision);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 test("Plan file commands preserve exact whitespace and reject a stale edit through the owner interface", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, {
+        await rejects(
+            operatePlanFile(fixture.root, { path: "docs/plans/raw.md", mode: "write", content: "# Raw file\n" }),
+            /canonical Plans with plan_written/,
+        );
+        equal(await checkoutPlanDocuments.open(fixture.root).load("raw"), null);
+        await rejects(access(join(fixture.root, "docs", "plans", "raw.md")), { code: "ENOENT" });
+        await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             contextMarkdown: "# Proposal\n\n  exact text  \n",
         });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         await operatePlanFile(fixture.root, {
             path: before.path,
             mode: "edit",
@@ -108,46 +185,45 @@ test("Plan file commands preserve exact whitespace and reject a stale edit throu
             }),
             /not found/,
         );
-        equal((await loadPlan(fixture.root, "proposal"))!.markdown, "# Proposal\n\n  new text  \n");
+        equal(
+            (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.markdown,
+            "# Proposal\n\n  new text  \n",
+        );
     } finally {
         await fixture.cleanup();
     }
 });
 
-import {
-    selectPlanAccess,
-    withPlanAccess,
-    resumePlanAttempt,
-    recordPlanEvent,
-    reservePlanExecution,
-    capturePlanExecutionContext,
-    readFrozenPlanExecutionDocuments,
-    type PlanAccess,
-} from "./index.ts";
+import { reservePlanExecution, readFrozenPlanExecutionDocuments } from "./index.ts";
+import { type PlanAccess } from "@runwield/plans/checkout-access";
 
 test("serialized Plan access resumes through owner validation and rejects a different repository", async () => {
     const first = await packageFixture();
     const other = await packageFixture();
     try {
-        await authorLocalPlan(first.root, { planName: "proposal", contextMarkdown: "# Proposal\n" });
-        const access = (await selectPlanAccess(first.root, "proposal"))!;
+        await authorCheckoutPlan(first.root, { planName: "proposal", contextMarkdown: "# Proposal\n" });
+        const access = (await checkoutPlanAccess.select(first.root, "proposal"))!;
         const restored: PlanAccess = JSON.parse(JSON.stringify(access));
         equal(
-            await withPlanAccess(first.root, restored, async () => (await loadPlan(first.root, "proposal"))!.markdown),
+            await checkoutPlanAccess.withAccess(
+                first.root,
+                restored,
+                async () => (await checkoutPlanDocuments.open(first.root).load("proposal"))!.markdown,
+            ),
             "# Proposal\n",
         );
         await rejects(
-            withPlanAccess(other.root, restored, async () => {}),
+            checkoutPlanAccess.withAccess(other.root, restored, async () => {}),
             /launch owner and repository/,
         );
-        const before = (await loadPlan(first.root, "proposal"))!;
-        await authorLocalPlan(first.root, {
+        const before = (await checkoutPlanDocuments.open(first.root).load("proposal"))!;
+        await authorCheckoutPlan(first.root, {
             planName: "proposal",
             expectedRevision: before.revision,
             contextMarkdown: "# Changed\n",
         });
         await rejects(
-            withPlanAccess(first.root, restored, async () => {}),
+            checkoutPlanAccess.withAccess(first.root, restored, async () => {}),
             /selection changed/,
         );
     } finally {
@@ -159,12 +235,12 @@ test("serialized Plan access resumes through owner validation and rejects a diff
 test("authoring and definition writes reopen readiness when the reviewed target or dependency changes", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, { planName: "dependency", contextMarkdown: "# Dependency" });
+        await authorCheckoutPlan(fixture.root, { planName: "dependency", contextMarkdown: "# Dependency" });
         for (const writer of ["author", "definition"] as const) {
             for (const field of ["branch", "dependency"] as const) {
                 const name = writer + "-" + field;
                 const plan = { planName: name, contextMarkdown: "# Unchanged", definition: { targetBranch: "main" } };
-                await authorLocalPlan(fixture.root, plan);
+                await authorCheckoutPlan(fixture.root, plan);
                 await recordPlanEvent({
                     cwd: fixture.root,
                     planName: name,
@@ -177,12 +253,16 @@ test("authoring and definition writes reopen readiness when the reviewed target 
                     event: "readiness_passed",
                     currentStatus: "approved",
                 });
-                const current = () => loadPlan(fixture.root, name).then((p) => p!);
+                const current = () =>
+                    checkoutPlanDocuments
+                        .open(fixture.root)
+                        .load(name)
+                        .then((p) => p!);
                 const expectedRevision = (await current()).revision;
                 if (writer === "author") {
-                    await authorLocalPlan(fixture.root, { ...plan, expectedRevision });
+                    await authorCheckoutPlan(fixture.root, { ...plan, expectedRevision });
                     equal((await current()).attrs.status, "ready_for_work");
-                    await authorLocalPlan(fixture.root, {
+                    await authorCheckoutPlan(fixture.root, {
                         ...plan,
                         ...(field === "branch"
                             ? { definition: { targetBranch: "next" } }
@@ -190,7 +270,7 @@ test("authoring and definition writes reopen readiness when the reviewed target 
                         expectedRevision: (await current()).revision,
                     });
                 } else {
-                    await savePlanDefinition(
+                    await checkoutPlanUpdates.saveDefinition(
                         fixture.root,
                         name,
                         field === "branch" ? { targetBranch: "next" } : { dependencies: ["dependency"] },
@@ -207,7 +287,7 @@ test("authoring and definition writes reopen readiness when the reviewed target 
     }
 });
 
-test("review capture preserves the persisted definition digest and accepts the legacy Epic completion digest", async () => {
+test("review capture uses a canonical definition digest and accepts previously persisted digests", async () => {
     const fixture = await packageFixture();
     try {
         const parentPlanId = "11111111-1111-4111-8111-111111111111";
@@ -232,13 +312,15 @@ test("review capture preserves the persisted definition digest and accepts the l
             definition: { status: "draft", targetBranch: "main", classification: "PLANNED_CHANGE" },
         });
 
-        await withLocalPlanWorkflow(fixture.root, "child", async () => {
+        await checkoutPlanAccess.withWorkflow(fixture.root, "child", async () => {
             const input = await capturePackageWorkflowInput("child");
             deepEqual(
                 input.inputs.map(({ planId }) => planId),
                 [planId, parentPlanId],
             );
-            equal(input.definitionHash, "d424b5368fadb73a6531649d6c586c67daff92225ede6f9764ebe5e8b2b92948");
+            equal(input.definitionHash, "ed14534c2dd9d97434e9c255a9ff9d44ca407d666197ca8dcacc8daef6ad80f5");
+            const previousHash = "d424b5368fadb73a6531649d6c586c67daff92225ede6f9764ebe5e8b2b92948";
+            await assertPackageWorkflowInput("child", { ...input, definitionHash: previousHash });
             const legacyHash = "f2a1e790c0aacd973c261a8b3f34a94ed7bbdacf0b83556a853580f2a6c3ed18";
             await assertPackageWorkflowInput("child", { ...input, definitionHash: legacyHash });
             await rejects(
@@ -254,7 +336,26 @@ test("review capture preserves the persisted definition digest and accepts the l
 test("execution reservation binds the target once and resumes frozen documents after live edits", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Reviewed\n" });
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Reviewed\n" });
+        const passiveAccess = await checkoutPlanAccess.select(fixture.root, "proposal");
+        ok(passiveAccess);
+        const original = await checkoutPlanDocuments.open(fixture.root).load("proposal");
+        let entered = false;
+        await rejects(
+            checkoutPlanAccess.resumeAttempt(fixture.root, passiveAccess, undefined, () => {
+                entered = true;
+                return Promise.resolve();
+            }),
+            /no recorded attempt ID/,
+        );
+        equal(entered, false);
+        equal(
+            (await checkoutPlanAccess.readAdmittedDocument(fixture.root, passiveAccess, "proposal")).includes(
+                "# Reviewed",
+            ),
+            true,
+        );
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))?.revision, original?.revision);
         await recordPlanEvent({
             cwd: fixture.root,
             planName: "proposal",
@@ -267,26 +368,30 @@ test("execution reservation binds the target once and resumes frozen documents a
             event: "readiness_passed",
             currentStatus: "approved",
         });
-        const context = await withLocalPlanWorkflow(fixture.root, "proposal", async () => {
+        const context = await checkoutPlanAccess.withWorkflow(fixture.root, "proposal", async () => {
             const attempts = await Promise.all(
                 ["attempt-a", "attempt-b"].map((suggestedAttemptId) =>
                     reservePlanExecution("proposal", { targetBranch: "main", suggestedAttemptId }),
                 ),
             );
             equal(attempts[0], attempts[1]);
-            return (await capturePlanExecutionContext("proposal"))!;
+            return (await checkoutPlanAccess.captureExecutionContext("proposal"))!;
         });
-        const live = (await loadPlan(fixture.root, "proposal"))!;
+        const live = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         equal(live.attrs.targetBranch, "main");
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             expectedRevision: live.revision,
             contextMarkdown: "# Edited later\n",
         });
-        const restored: PlanAccess = JSON.parse(JSON.stringify(context.packageSelection));
-        const beforeRejectedResume = (await loadPlan(fixture.root, "proposal"))!;
         await rejects(
-            resumePlanAttempt(
+            checkoutPlanAccess.readAdmittedDocument(fixture.root, passiveAccess, "proposal"),
+            /selection changed/i,
+        );
+        const restored: PlanAccess = JSON.parse(JSON.stringify(context.packageSelection));
+        const beforeRejectedResume = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
+        await rejects(
+            checkoutPlanAccess.resumeAttempt(
                 fixture.root,
                 restored,
                 "another-attempt",
@@ -295,8 +400,11 @@ test("execution reservation binds the target once and resumes frozen documents a
             ),
             /attempt binding changed/,
         );
-        equal((await loadPlan(fixture.root, "proposal"))!.revision, beforeRejectedResume.revision);
-        await resumePlanAttempt(
+        equal(
+            (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.revision,
+            beforeRejectedResume.revision,
+        );
+        await checkoutPlanAccess.resumeAttempt(
             fixture.root,
             restored,
             context.packageAttemptId,
@@ -318,17 +426,17 @@ test("execution reservation binds the target once and resumes frozen documents a
     }
 });
 
-import { savePlanProse, capturePlanReadContext } from "./index.ts";
+import { savePlanProse } from "./index.ts";
 
 test("public prose and definition writes enforce revisions while long-lived reads refresh", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Original\n" });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
-        const readContext = await withLocalPlanWorkflow(fixture.root, "proposal", () =>
-            Promise.resolve(capturePlanReadContext()),
+        await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Original\n" });
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
+        const readContext = await checkoutPlanAccess.withWorkflow(fixture.root, "proposal", () =>
+            Promise.resolve(checkoutPlanAccess.captureReadContext()),
         );
-        await savePlanDefinition(
+        await checkoutPlanUpdates.saveDefinition(
             fixture.root,
             "proposal",
             { summary: "New title" },
@@ -338,15 +446,17 @@ test("public prose and definition writes enforce revisions while long-lived read
             savePlanProse(fixture.root, "proposal", "# Lost update\n", before.revision),
             /changed|stale|revision/i,
         );
-        const current = await readContext(fixture.root, () => loadPlan(fixture.root, "proposal"));
+        const current = await readContext(fixture.root, () =>
+            checkoutPlanDocuments.open(fixture.root).load("proposal"),
+        );
         equal(current!.attrs.summary, "New title");
         await savePlanProse(fixture.root, "proposal", "# Current prose\n", current!.revision);
-        const after = (await loadPlan(fixture.root, "proposal"))!;
+        const after = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         equal(after.markdown, "# Current prose\n");
         equal(after.attrs.status, "draft");
         equal(after.attrs.summary, "New title");
         await rejects(
-            savePlanDefinition(
+            checkoutPlanUpdates.saveDefinition(
                 fixture.root,
                 "proposal",
                 { summary: "Lost title" },
@@ -354,7 +464,7 @@ test("public prose and definition writes enforce revisions while long-lived read
             ),
             /changed|stale|revision/i,
         );
-        equal((await loadPlan(fixture.root, "proposal"))!.revision, after.revision);
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.revision, after.revision);
     } finally {
         await fixture.cleanup();
     }
@@ -365,7 +475,7 @@ test("simultaneous first creation serializes catalog discovery and keeps complet
     try {
         const raced = await Promise.allSettled(
             ["A", "B"].map((value) =>
-                authorLocalPlan(fixture.root, {
+                authorCheckoutPlan(fixture.root, {
                     planName: "first",
                     contextMarkdown: `# ${value}\n`,
                     validationMarkdown: `${value} checks\n`,
@@ -374,46 +484,46 @@ test("simultaneous first creation serializes catalog discovery and keeps complet
         );
         equal(raced.filter((entry) => entry.status === "fulfilled").length, 1);
         equal(raced.filter((entry) => entry.status === "rejected").length, 1);
-        const first = (await loadPlan(fixture.root, "first"))!;
-        const validation = await withLocalPlanWorkflow(fixture.root, "first", () =>
+        const first = (await checkoutPlanDocuments.open(fixture.root).load("first"))!;
+        const validation = await checkoutPlanAccess.withWorkflow(fixture.root, "first", () =>
             readPlanDocuments(first.attrs.planId!, "validation.md"),
         );
         equal(validation.body, `${first.body.slice(2).trim()} checks\n`);
         await Promise.all(
             ["second", "third"].map((name) =>
-                authorLocalPlan(fixture.root, { planName: name, contextMarkdown: `# ${name}\n` }),
+                authorCheckoutPlan(fixture.root, { planName: name, contextMarkdown: `# ${name}\n` }),
             ),
         );
-        equal((await loadPlan(fixture.root, "second"))!.body, "# second\n");
-        equal((await loadPlan(fixture.root, "third"))!.body, "# third\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("second"))!.body, "# second\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("third"))!.body, "# third\n");
     } finally {
         await fixture.cleanup();
     }
 });
 
 import { renamePlan } from "./index.ts";
-import { findPlanById } from "../shared/testing/plan-query-fixture.ts";
+
 test("rename preserves identity and refuses a stale definition without replacing another Plan", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, { planName: "old", contextMarkdown: "# Original\n" });
-        const before = (await loadPlan(fixture.root, "old"))!;
+        await authorCheckoutPlan(fixture.root, { planName: "old", contextMarkdown: "# Original\n" });
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("old"))!;
         await renamePlan(fixture.root, before.attrs.planId!, "new", before.revision);
-        equal(await loadPlan(fixture.root, "old"), null);
+        equal(await checkoutPlanDocuments.open(fixture.root).load("old"), null);
         await rejects(
-            authorLocalPlan(fixture.root, {
+            authorCheckoutPlan(fixture.root, {
                 planName: "old",
                 expectedRevision: before.revision,
                 contextMarkdown: "# Stale edit",
             }),
             /changed|stale|revision/i,
         );
-        equal(await loadPlan(fixture.root, "old"), null);
-        const renamed = await findPlanById(fixture.root, before.attrs.planId!);
+        equal(await checkoutPlanDocuments.open(fixture.root).load("old"), null);
+        const renamed = await checkoutPlanDocuments.open(fixture.root).byId(before.attrs.planId!);
         equal(renamed.name, "new");
         equal(renamed.body, before.body);
         await rejects(renamePlan(fixture.root, "new", "lost", before.revision), /changed|stale|revision/i);
-        equal((await findPlanById(fixture.root, before.attrs.planId!)).name, "new");
+        equal((await checkoutPlanDocuments.open(fixture.root).byId(before.attrs.planId!)).name, "new");
     } finally {
         await fixture.cleanup();
     }
@@ -445,12 +555,12 @@ test("history list and show leave an admitted local Project with no Plans untouc
 test("non-Git history freezes the approved package and restores its membership against a whole-package revision", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "plan-history-"));
     try {
-        await authorLocalPlan(cwd, {
+        await authorCheckoutPlan(cwd, {
             planName: "proposal",
             contextMarkdown: "# Original\n",
             validationMarkdown: "Original checks\n",
         });
-        const plan = (await loadPlan(cwd, "proposal"))!;
+        const plan = (await checkoutPlanDocuments.open(cwd).load("proposal"))!;
         const folder = dirname(plan.path);
         const id = plan.attrs.planId!;
         equal((await listFixturePlanHistory(cwd, id)).milestones.length, 0);
@@ -473,7 +583,7 @@ test("non-Git history freezes the approved package and restores its membership a
         const before = await listFixturePlanHistory(cwd, id);
         const revision = await restoreFixtureMilestone(cwd, id, version, before.revision);
         notEqual(revision, before.revision);
-        equal((await loadPlan(cwd, "proposal"))!.attrs.status, "draft");
+        equal((await checkoutPlanDocuments.open(cwd).load("proposal"))!.attrs.status, "draft");
         equal(await readFile(join(folder, "manual-qa.md"), "utf8"), "\ufeffOriginal QA\n");
         await rejects(access(join(folder, "integration-report.md")), /ENOENT/);
         await recordPlanEvent({ cwd, planName: "proposal", event: "review_approved", currentStatus: "draft" });
@@ -492,9 +602,9 @@ test("non-Git history freezes the approved package and restores its membership a
         equal(milestones[2].reason, "Accepted by owner");
         notEqual(milestones[0].version, milestones[1].version);
         await recordPlanEvent({ cwd, planName: "proposal", event: "review_reopened", currentStatus: "user_verified" });
-        const reopened = (await loadPlan(cwd, "proposal"))!;
+        const reopened = (await checkoutPlanDocuments.open(cwd).load("proposal"))!;
         await restoreFixtureMilestone(cwd, id, milestones[2].version, reopened.revision!);
-        const restored = (await loadPlan(cwd, "proposal"))!;
+        const restored = (await checkoutPlanDocuments.open(cwd).load("proposal"))!;
         equal(restored.attrs.status, "draft");
         equal(restored.attrs.userVerifiedAt, reopened.attrs.userVerifiedAt);
         equal(restored.attrs.publicationReceipt, reopened.attrs.publicationReceipt);
@@ -515,7 +625,7 @@ test("non-Git history freezes the approved package and restores its membership a
 test("an interrupted restore preserves an intervening edit and resumes one complete generation", async () => {
     const fixture = await packageFixture();
     try {
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             contextMarkdown: "# Approved\n",
             validationMarkdown: "Checks\n",
@@ -527,7 +637,7 @@ test("an interrupted restore preserves an intervening edit and resumes one compl
             currentStatus: "draft",
         });
         const { planId, milestones } = await listFixturePlanHistory(fixture.root, "proposal");
-        const folder = dirname((await loadPlan(fixture.root, "proposal"))!.path);
+        const folder = dirname((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.path);
         await writeFile(join(folder, "context.md"), "# Before restore\n");
         await writeFile(join(folder, "validation.md"), "Before checks\n");
         const before = await listFixturePlanHistory(fixture.root, planId);
@@ -555,7 +665,7 @@ test("an interrupted restore preserves an intervening edit and resumes one compl
         await writeFile(join(folder, "validation.md"), "Before checks\n");
         equal((await listFixturePlanHistory(fixture.root, planId)).revision, revision);
         equal(await readFile(join(folder, "validation.md"), "utf8"), "Checks\n");
-        equal((await loadPlan(fixture.root, "proposal"))?.attrs.status, "draft");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))?.attrs.status, "draft");
     } finally {
         await fixture.cleanup();
     }
@@ -589,7 +699,7 @@ test("history keeps catalog recovery and its result under one lock", async () =>
             equal(read.readHeldExclusiveCatalog, true);
             equal(read.releasedRecoveryCatalog, true);
             deepEqual(read.history.milestones, before.milestones);
-            equal((await loadPlan(fixture.root, name))?.attrs.planId, id);
+            equal((await checkoutPlanDocuments.open(fixture.root).load(name))?.attrs.planId, id);
         }
     } finally {
         await fixture.cleanup();
@@ -600,7 +710,7 @@ test("Epic publication keeps only the Markdown retained by its integration gate"
     const fixture = await packageFixture();
     try {
         for (const name of ["legacy", "current"]) {
-            await authorLocalPlan(fixture.root, {
+            await authorCheckoutPlan(fixture.root, {
                 planName: name,
                 contextMarkdown: "# Integrated\n",
                 definition: { classification: "PROJECT", type: "epic" },
@@ -613,10 +723,10 @@ test("Epic publication keeps only the Markdown retained by its integration gate"
                     event: "epic_integration_passed",
                     details: { integrationCommit: "abc" },
                 });
-            const live = (await loadPlan(fixture.root, name))!;
+            const live = (await checkoutPlanDocuments.open(fixture.root).load(name))!;
             await writeFile(join(dirname(live.path), "context.md"), "# Later edit\n");
             await recordPlanEvent({ cwd: fixture.root, planName: name, event: "epic_publication_confirmed" });
-            equal((await loadPlan(fixture.root, name))?.attrs.status, "verified");
+            equal((await checkoutPlanDocuments.open(fixture.root).load(name))?.attrs.status, "verified");
             const history = await listFixturePlanHistory(fixture.root, name);
             if (name === "legacy") deepEqual(history.milestones, []);
             else {
@@ -638,12 +748,11 @@ test("Epic publication keeps only the Markdown retained by its integration gate"
 test("another review can reconcile the journal only after its live owner releases the Plan", async () => {
     const { create, startDriver } = await import("../shared/testing/plan-package-fixture.ts");
     const { planPackageJournalDirectory } = await import("@runwield/plans/package-storage");
-    const { withPackageWorkflow } = await import("./workflows.ts");
     const fs = await import("node:fs/promises");
     const f = await packageFixture();
     try {
         const plan = await create(f.identity);
-        const { runPlanReviewDecisionTransition } = await import("./transitions.ts");
+        const { runPackagePlanReviewDecisionTransition } = await import("@runwield/plans/transition-journal");
         const contender = startDriver(
             {
                 identity: f.identity,
@@ -658,7 +767,7 @@ test("another review can reconcile the journal only after its live owner release
                 f.root,
                 { identity: f.identity, planId: plan.metadata.planId, expectedRevision: plan.metadata.revision },
                 () =>
-                    runPlanReviewDecisionTransition({
+                    runPackagePlanReviewDecisionTransition({
                         projectRoot: f.root,
                         planName: plan.metadata.name,
                         approved: true,

@@ -1,14 +1,16 @@
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 /**
  * Real-store fixture setup for legacy and interrupted states that authoring cannot create.
  * Consumer journeys use these only to arrange evidence; exercise behavior through plan-store/index.ts.
  * This module is an explicit test-only member of the Plan persistence boundary, never a production API.
  */
-import { savePlan, updatePlanFrontMatter } from "../../plan-store.ts";
-import { readControllerRecord, writeControllerState } from "../../plan-store/controllers.ts";
+import { saveRestoredPlan, updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
+export { recordPlanEvent } from "../../plan-store/events.ts";
+import { readControllerRecord, writeControllerState } from "@runwield/plans/workflow-controller";
 
-export async function seedPlan(...args: Parameters<typeof savePlan>) {
-    return await savePlan(...args);
+export async function seedPlan(...args: Parameters<typeof saveRestoredPlan>) {
+    return await saveRestoredPlan(...args);
 }
 /** Arrange a persisted lifecycle/checkpoint state without simulating the workflow that produced it. */
 export async function seedPlanState(...args: Parameters<typeof updatePlanFrontMatter>) {
@@ -23,9 +25,11 @@ export async function inspectPlanFixtureController(...args: Parameters<typeof re
     return await readControllerRecord(...args);
 }
 
-import { getStoredPlanPath, getPlanDocumentRoot, withPlanLock, withPlanCatalogLock } from "../../plan-store.ts";
-import { getTransitionJournalDir, getTransitionJournalPath } from "../../plan-store/transitions.ts";
-import { controllerRecordPath } from "../../plan-store/controllers.ts";
+import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
+import { getStoredPlanPath } from "../../plan-store.ts";
+import { withPlanLock, withPlanCatalogLock } from "@runwield/plans/checkout-locks";
+import { getTransitionJournalDir, getTransitionJournalPath } from "@runwield/plans/transition-journal";
+import { controllerRecordPath } from "@runwield/plans/workflow-controller";
 /** Locate a deliberately retained legacy document for filesystem corruption/recovery fixtures. */
 export function legacyPlanFixturePath(...args: Parameters<typeof getStoredPlanPath>) {
     return getStoredPlanPath(...args);
@@ -50,12 +54,13 @@ export async function holdPlanFixtureCatalogLock<T>(cwd: string, action: () => P
     return await withPlanCatalogLock(cwd, action);
 }
 
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
-import { currentPackageProject, selectedPackage, capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
-import { updatePlanPackageMetadata } from "@runwield/plans/package-storage";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
+import { capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
+import { updatePlanPackageMetadata, type FrozenExecutionPublicationPolicy } from "@runwield/plans/package-storage";
 /** Arrange an already delivered attempt for read-only catalog/progress scenarios. */
 export async function seedPlanAttemptReference(cwd: string, name: string, attemptId: string): Promise<void> {
-    await withLocalPlanWorkflow(cwd, name, async () => {
+    await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
         const identity = currentPackageProject()!;
         const plan = await selectedPackage(name);
         const input = await capturePackageWorkflowInput(name);
@@ -73,15 +78,33 @@ export async function seedPlanAttemptReference(cwd: string, name: string, attemp
     });
 }
 
-import { inspectControllerView } from "../../plan-store/controllers.ts";
+/** Arrange a private publication policy change without changing the reviewed documents or their public attributes. */
+export async function seedPlanPublicationPolicy(
+    cwd: string,
+    name: string,
+    publicationPolicy: FrozenExecutionPublicationPolicy,
+): Promise<void> {
+    await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
+        const owner = currentPackageProject()!;
+        const { metadata } = await selectedPackage(name);
+        await updatePlanPackageMetadata(owner, metadata.planId, metadata.revision, {
+            workflow: { ...metadata.workflow, publicationPolicy },
+        });
+    });
+}
+
+import { inspectControllerView } from "@runwield/plans/workflow-controller";
 import { assertPackageWorkflowInput } from "../../plan-store/workflows.ts";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import type { PlanPackageMetadata, readPlanPackageInput } from "@runwield/plans/package-storage";
+import type { PackageWorkflowInput } from "@runwield/plans/store";
 import { openNativeFileLock } from "../native-file-lock.ts";
 
 /** Open existing canonical locks for real contention tests, outside package reentrancy scopes. */
 export async function openPlanFixturePackageLocks(cwd: string, name: string) {
-    const paths = await withLocalPlanWorkflow(cwd, name, async () => {
+    const paths = await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
         const identity = currentPackageProject()!;
         const plan = await selectedPackage(name);
         const directory = join(planFixturePackageRuntimeDirectory(identity), "locks");
@@ -107,6 +130,45 @@ export function planFixtureEvidenceDirectory(identity: ProjectStoreIdentity) {
     return join(planFixturePackageRuntimeDirectory(identity), "controller-evidence");
 }
 
+/** Identify the exact owner bookkeeping file for a Plan write audit. */
+export function planFixtureReviewContinuityPath(identity: ProjectStoreIdentity, planId: string) {
+    return join(planFixturePackageRuntimeDirectory(identity), "review-continuity", `${planId}.json`);
+}
+
 function planFixturePackageRuntimeDirectory(identity: ProjectStoreIdentity): string {
     return join(identity.executionAccountHome, ".wld", "projects", identity.projectId, "internal", "plan-packages");
+}
+
+/** Arrange a retained input as written before managed review evidence was stored. */
+export async function seedHistoricalReviewInput(
+    home: string,
+    input: PackageWorkflowInput["inputs"][number],
+): Promise<void> {
+    const path = join(
+        home,
+        ".wld",
+        "projects",
+        input.projectId,
+        "internal",
+        "plan-packages",
+        "inputs",
+        input.inputId,
+        "input.wld.json",
+    );
+    const manifest: Awaited<ReturnType<typeof readPlanPackageInput>>["manifest"] = JSON.parse(
+        await readFile(path, "utf8"),
+    );
+    if (!manifest.managedReview) throw new Error("The fixture requires a managed review capture.");
+    delete manifest.managedReview;
+    await writeFile(path, JSON.stringify(manifest));
+}
+
+/** Rewrite only the order of definition fields in the saved package. */
+export async function reorderPlanFixtureDefinition(planPath: string): Promise<void> {
+    const path = join(dirname(planPath), "plan.wld.json");
+    const { definition, ...metadata }: PlanPackageMetadata = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(
+        path,
+        JSON.stringify({ ...metadata, definition: Object.fromEntries(Object.entries(definition).reverse()) }),
+    );
 }

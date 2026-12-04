@@ -6,6 +6,7 @@ import { PlanDetail, type PlanDetailData } from "../../../../components/PlanDeta
 import { PlanReviewSurface } from "../../../../react/PlanReviewSurface.tsx";
 import { PlanHomeSurface } from "../../../../react/PlanHomeSurface.tsx";
 import { serializeCanonicalPlanError } from "../../../../server/astro-canonical-data.ts";
+import type { PlanFrontMatter } from "@runwield/plans";
 import {
     getAstroOwnerWorkspaceSessionContinuation,
     getAstroOwnerWorkspaceStore,
@@ -22,8 +23,12 @@ type WorkspaceSessionContinuation = {
         operationId: string;
         interactionId: string;
     }) => Promise<{
+        recovery?: { message: string };
         request?: {
             planReview?: {
+                plan?: string;
+                documentRevision?: string;
+                frontmatter?: PlanFrontMatter;
                 sequenceDocuments?: Array<{ path?: string; title?: string; markdown?: string }>;
                 previousPlan?: string;
                 planVersions?: Array<{ label?: string; markdown?: string; createdAt?: string }>;
@@ -50,6 +55,7 @@ const interactionId = Astro.url.searchParams.get("interaction") || "";
 let liveReview: Awaited<ReturnType<NonNullable<WorkspaceSessionContinuation["getLivePlanReview"]>>> | null = null;
 let plan: PlanDetailData | null = null;
 let error: CanonicalPlanError | null = null;
+let reviewError: CanonicalPlanError | null = null;
 let recoveryGeneration: number | null = null;
 let recoveryCurrentSegmentId: string | null = null;
 try {
@@ -63,7 +69,7 @@ try {
 }
 const store = getAstroOwnerWorkspaceStore() as OwnerWorkspaceStore | null;
 const provenSessionId = requestedSessionId;
-if (plan && provenSessionId && operationId && interactionId && !error) {
+if (provenSessionId && operationId && interactionId) {
     try {
         const continuation = getAstroOwnerWorkspaceSessionContinuation() as WorkspaceSessionContinuation | null;
         liveReview = await continuation?.getLivePlanReview?.({
@@ -73,11 +79,10 @@ if (plan && provenSessionId && operationId && interactionId && !error) {
             operationId,
             interactionId,
         }) || null;
-        const inspected = getAstroOwnerWorkspaceStore()?.inspectSessionActivation?.(provenSessionId);
-        recoveryGeneration = inspected?.generation?.generation ?? null;
-        recoveryCurrentSegmentId = inspected?.generation?.currentSegmentId ?? null;
-    } catch {
-        liveReview = null;
+        if (liveReview?.recovery) Astro.response.status = 409;
+    } catch (caught) {
+        reviewError = await serializeCanonicalPlanError(caught) as CanonicalPlanError;
+        Astro.response.status = 409;
     }
 }
 const fromDashboard = Astro.url.searchParams.get("from") === "dashboard";
@@ -146,12 +151,14 @@ const planHomePayload = plan
         },
     }
     : null;
-const reviewPayload = plan && liveReview
+const reviewPayload = plan && liveReview && !liveReview.recovery
     ? {
         mode: "workspace",
         csrfToken: Astro.cookies.get("rw_owner_csrf")?.value || "",
         sequenceDocuments: liveReview.request?.planReview?.sequenceDocuments,
-        plan: plan.markdown || plan.body || "",
+        plan: liveReview.request?.planReview?.plan ?? plan.markdown ?? plan.body ?? "",
+        documentRevision: liveReview.request?.planReview?.documentRevision,
+        frontmatter: liveReview.request?.planReview?.frontmatter,
         previousPlan: liveReview.request?.planReview?.previousPlan || undefined,
         planVersions: liveReview.request?.planReview?.planVersions || undefined,
         projectId,
@@ -187,7 +194,7 @@ const reviewPayload = plan && liveReview
         }`,
     }
     : null;
-const Layout = reviewPayload ? ReviewLayout : WorkspaceLayout;
+const Layout = reviewPayload || liveReview?.recovery || reviewError ? ReviewLayout : WorkspaceLayout;
 ---
 <Layout
     title={plan ? `${plan.planName} · RunWield Workspace` : "Project Plan · RunWield Workspace"}
@@ -195,7 +202,14 @@ const Layout = reviewPayload ? ReviewLayout : WorkspaceLayout;
     selectedTab="projects"
     url={Astro.url.href}
 >
-    {error ? (
+    {liveReview?.recovery || reviewError ? (
+        <section class="error-panel" role="alert">
+            <h2>{liveReview?.recovery ? "Recovery needed" : "Plan review could not be refreshed"}</h2>
+            <p>{liveReview?.recovery?.message || reviewError?.error}</p>
+            {reviewError?.repair && <p>{reviewError.repair}</p>}
+            <a href={Astro.url.pathname + Astro.url.search}>Reload review</a>
+        </section>
+    ) : error ? (
         <section class="error-panel">
             <h2>Project Plan lookup failed</h2>
             <p>{error.error}</p>

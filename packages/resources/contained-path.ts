@@ -1,5 +1,12 @@
+import type { BigIntStats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+
+/** The file and directory observed together before replacing a contained document. */
+export interface ContainedFileSnapshot {
+    parent: BigIntStats;
+    file: BigIntStats;
+}
 
 export class ContainedPathError extends Error {
     constructor(

@@ -1,16 +1,26 @@
-import { holdPlanFixtureCatalogLock } from "../../shared/testing/plan-state-fixture.ts";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { recordPlanEvent, holdPlanFixtureCatalogLock } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
-import type { FileSessionGeneration } from "../../shared/session/file-session-store-types.ts";
+import type { FileSessionGeneration } from "@runwield/session-runtime/persistence";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
-import { readFile as fsReadFile, rm as fsRm, stat as fsStat } from "node:fs/promises";
+import { readFile as fsReadFile, rm as fsRm, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { recordPlanEvent } from "../../plan-store/index.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { Buffer } from "node:buffer";
+import { setTimeout as delay } from "node:timers/promises";
+import { spawnNativeProcess } from "@runwield/resources/process";
+import { collectProcessOutput } from "../../testing/subprocess-output.ts";
+import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
+import { startWorkspaceServer } from "./server.ts";
+import { readPlanReviewImages } from "../../shared/session/image-attachments.ts";
+
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -22,7 +32,7 @@ import { loadOwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import { ownerSessionPlanWorkflowApi } from "./routes/owner-session-api.ts";
 
 interface PlanReviewReference {
-    expectedStatus: string | null;
+    planId: string;
     expectedRevision: string | null;
 }
 interface PlanReviewRequest extends Pick<RuntimeInteractionRequest, "prompt"> {
@@ -58,6 +68,247 @@ async function waitForOperationSettlement(service: WorkspaceSessionContinuationS
 }
 
 const repository = defineCommittedGitFixture({ ".gitignore": ".wld/internal/\n", "implementation.txt": "before\n" });
+
+for (const variant of [
+    { shape: "individual", approvalAction: "later" },
+    { shape: "individual", approvalAction: "run" },
+    { shape: "Sequence", approvalAction: "run" },
+] as const) {
+    test(`Workspace startup finishes ${variant.shape} ${variant.approvalAction} after the accepting process is killed`, async () => {
+        await withRuntimeCommandFixture(
+            "workspace-approved-review-restart-",
+            async ({ homeDir, setModelResponseFactory }) => {
+                const root = await repository.checkout();
+                const store = openOwnerCoordinationStore();
+                const project = store.projects.register({ root });
+                const runtime = createSessionRuntime({ sessionStore: store });
+                const planName = "review";
+                const planId = "restart-review-plan";
+                const childName = "review/first";
+                const imageBase64 =
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+                const feedback = "Use the annotated deployment evidence.";
+                const imagePath = variant.shape === "individual" ? join(homeDir, "deployment-evidence.png") : undefined;
+                const executionFields = {
+                    classification: "PLANNED_CHANGE",
+                    executionAgent: "engineer",
+                    collaborationRecommendation: "autonomous",
+                    targetBranch: "main",
+                } as const;
+                try {
+                    await seedPlan(root, planName, "# Review\n\nApproved after review.\n", {
+                        planId,
+                        status: "draft",
+                        ...(variant.shape === "Sequence"
+                            ? { classification: "PROJECT", type: "sequence" }
+                            : executionFields),
+                    });
+                    if (variant.shape === "Sequence") {
+                        await seedPlan(root, childName, "# First child\n\nImplement the change.\n", {
+                            ...executionFields,
+                            planId: "restart-review-first",
+                            parentPlan: planName,
+                            status: "draft",
+                            order: 1,
+                        });
+                    }
+                    const created = await runtime.createSession({ cwd: root });
+                    const managed = runtime.getSessionSnapshot(created.sessionId)?.managed;
+                    assert(managed);
+                    await runtime.closeAllSessionsWhenIdle();
+                    const { runwieldSessionId } = managed;
+                    const generation = store.inspectSessionActivation(runwieldSessionId).generation;
+                    assert(generation);
+                    const proof = store.acquireSessionActivation({
+                        runwieldSessionId,
+                        projectId: project.projectId,
+                        ownerInstanceId: "initial-review",
+                        ownerProcessKind: "test",
+                        expectedGeneration: generation.generation,
+                        expectedCurrentSegmentId: generation.currentSegmentId,
+                    });
+                    store.recordLastPlanReview(proof, {
+                        planId,
+                        planName,
+                        planningAgentName: variant.shape === "Sequence" ? "architect" : "planner",
+                    });
+                    store.releaseUnchangedActivation(proof);
+                    if (imagePath) await fsWriteFile(imagePath, Buffer.from(imageBase64, "base64"));
+                    const reference = { projectId: project.projectId, runwieldSessionId };
+                    const script = `
+                    import { writeSync } from "node:fs";
+                    import { openOwnerCoordinationStore } from ${JSON.stringify(new URL("../../shared/owner-coordination/index.ts", import.meta.url).href)};
+                    import { WorkspaceSessionContinuationService } from ${JSON.stringify(new URL("./server/session-continuation.ts", import.meta.url).href)};
+                    const store = openOwnerCoordinationStore();
+                    const service = new WorkspaceSessionContinuationService({ store });
+                    const reference = ${JSON.stringify(reference)};
+                    const opened = await service.startPlanReview({
+                        ...reference, requestId: "review-before-crash", expectedGeneration: ${generation.generation},
+                    });
+                    const operationId = opened.operationId;
+                    let live;
+                    for (let attempt = 0; attempt < 300; attempt++) {
+                        live = service.getOperation(operationId);
+                        if (live.liveInteraction?.request.planReview) break;
+                        if (live.status === "failed") throw new Error(live.error);
+                        await new Promise(resolve => setTimeout(resolve, 20));
+                    }
+                    const interactionId = live?.liveInteraction?.interactionId;
+                    if (!interactionId) throw new Error("Workspace did not open a review.");
+                    const address = { ...reference, operationId, interactionId };
+                    const page = await service.getLivePlanReview({ ...address, planId: ${JSON.stringify(planId)} });
+                    const review = page?.request.planReview;
+                    if (!review?.documentRevision) throw new Error("Workspace did not display a revision.");
+                    // Stop at the existing adapter boundary after the real Plan receipt commits.
+                    service.operations.get(operationId).answer.resolve = () => {
+                        writeSync(1, "Stopped before Session delivery");
+                        process.kill(process.pid, "SIGKILL");
+                    };
+                    await service.answerInteraction({
+                        ...address, requestId: "approval-before-crash", requirePlanDocumentRevision: true,
+                        response: {
+                            approved: true,
+                            approvalAction: ${JSON.stringify(variant.approvalAction)},
+                            documentRevision: review.documentRevision,
+                            ${imagePath ? `feedback: ${JSON.stringify(feedback)}, annotations: [{ images: [{ path: ${JSON.stringify(imagePath)}, name: "deployment evidence" }] }],` : ""}
+                            ...(review.sequenceDocuments
+                                ? { documents: review.sequenceDocuments.map(({ planId, plan }) => ({ planId, plan })) }
+                                : { executionAgent: "engineer", collaborationRecommendation: "autonomous" }),
+                        },
+                    });
+                    throw new Error("The Workspace process did not stop before Session delivery.");
+                `;
+                    const child = spawnNativeProcess(process.execPath, {
+                        args: runtimeSourceArgs([
+                            "eval",
+                            "--config",
+                            fileURLToPath(new URL("../../../deno.json", import.meta.url)),
+                            script,
+                        ]),
+                        cwd: root,
+                        stdin: "null",
+                        stdout: "piped",
+                        stderr: "piped",
+                    });
+                    const output = await collectProcessOutput(child);
+                    assert.equal(output.success, false);
+                    assert.match(
+                        new TextDecoder().decode(output.stdout),
+                        /Stopped before Session delivery/,
+                        new TextDecoder().decode(output.stderr),
+                    );
+                    if (imagePath) await fsRm(imagePath);
+                    const beforeRestart = store.getLastPlanReview(runwieldSessionId, project.projectId);
+                    assert(beforeRestart?.submission && beforeRestart.workspaceSubmission);
+                    assert.equal(beforeRestart.handledOperationId, undefined);
+                    assert.equal(
+                        (await checkoutPlanDocuments.open(root).load(planName))?.attrs.status,
+                        variant.shape === "Sequence" ? "ready_for_work" : "approved",
+                    );
+                    assert.equal(
+                        store.listSessionTranscriptSegments(runwieldSessionId).some(({ kind }) => kind === "execution"),
+                        false,
+                    );
+
+                    if (imagePath) {
+                        const saved = readPlanReviewImages(beforeRestart.approvalImages, {
+                            runwieldSessionId,
+                            store,
+                        });
+                        assert.deepEqual(saved, [
+                            { name: "deployment evidence", mimeType: "image/png", base64: imageBase64 },
+                        ]);
+                    }
+                    if (variant.approvalAction === "later") {
+                        // A Workspace receipt can survive a previous recovery attempt without a Session handoff.
+                        const { submission } = beforeRestart;
+                        const previousAttempt = store.createOrGetOperationReceipt({
+                            projectId: project.projectId,
+                            runwieldSessionId,
+                            deviceId: null,
+                            requestId: `recover-plan-review-${submission.operationId}`,
+                            requestHash: createHash("sha256").update(JSON.stringify(submission)).digest("hex"),
+                            expectedGeneration: null,
+                            kind: "plan_action",
+                        });
+                        assert(previousAttempt);
+                        store.updateOperationReceipt(previousAttempt.operationId, { status: "completed" });
+                    }
+                    let turns = 0;
+                    let executionInput = "";
+                    setModelResponseFactory((context) => {
+                        turns++;
+                        executionInput = JSON.stringify(context.messages);
+                        return fauxAssistantMessage(fauxText("Execution recovered from the accepted approval."));
+                    });
+                    const daemon = startWorkspaceServer({
+                        mode: "owner",
+                        store,
+                        host: "127.0.0.1",
+                        port: 0,
+                        publicOrigin: "http://127.0.0.1:8787",
+                    });
+                    try {
+                        const deadline = Date.now() + 20_000;
+                        while (Date.now() < deadline) {
+                            const review = store.getLastPlanReview(runwieldSessionId, project.projectId);
+                            if (
+                                review?.handledOperationId === beforeRestart.submission.operationId &&
+                                store.inspectSessionActivation(runwieldSessionId).activation?.state === "idle" &&
+                                (variant.approvalAction === "later" || turns > 0)
+                            )
+                                break;
+                            await delay(25);
+                        }
+                        const completed = store.getLastPlanReview(runwieldSessionId, project.projectId);
+                        assert.equal(completed?.handledOperationId, beforeRestart.submission.operationId);
+                        assert.equal(turns, variant.approvalAction === "run" ? 1 : 0);
+                        const executionSegments = store
+                            .listSessionTranscriptSegments(runwieldSessionId)
+                            .filter(({ kind }) => kind === "execution");
+                        assert.equal(executionSegments.length, variant.approvalAction === "run" ? 1 : 0);
+                        if (imagePath && variant.approvalAction === "run") {
+                            const transcript = await fsReadFile(executionSegments[0].transcriptPath, "utf8");
+                            const handoff = transcript.split("\n").find((line) => line.includes('"imageSegmentId"'));
+                            assert(handoff, "Execution handoff must bind the original image segment");
+                            assert(handoff.includes(beforeRestart.approvalImages!.segmentId));
+                            assert(handoff.includes(beforeRestart.submission.operationId));
+                            assert(!handoff.includes(imageBase64), "Execution handoff must carry references");
+                            assert(
+                                executionInput.includes(feedback),
+                                "Engineer input must retain the approved feedback",
+                            );
+                            assert(
+                                executionInput.includes(imageBase64),
+                                "Engineer input must include the original image bytes",
+                            );
+                        }
+                        const resultingPlan = await checkoutPlanDocuments
+                            .open(root)
+                            .load(variant.shape === "Sequence" ? childName : planName);
+                        assert.equal(
+                            resultingPlan?.attrs.status,
+                            variant.approvalAction === "run" ? "in_progress" : "ready_for_work",
+                        );
+                    } finally {
+                        await daemon.shutdown();
+                    }
+                    const reconnected = new WorkspaceSessionContinuationService({ store });
+                    try {
+                        const live = await reconnected.liveSession(project.projectId, runwieldSessionId);
+                        assert.equal(live.operation, null);
+                        assert.equal(turns, variant.approvalAction === "run" ? 1 : 0);
+                    } finally {
+                        await reconnected.close();
+                    }
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                    store.close();
+                }
+            },
+        );
+    });
+}
 
 for (const resumeStatus of ["in_progress", "failed"]) {
     test(`saved Plan review preserves Later, starts Run, and resumes ${resumeStatus} in its worktree`, async () => {
@@ -124,9 +375,9 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                         const interaction = service.getOperation(started.operationId).liveInteraction as
                             PlanReviewInteraction | undefined;
                         assertExists(interaction);
-                        const plan = await loadPlan(root, "saved-plan");
+                        const plan = await checkoutPlanDocuments.open(root).load("saved-plan");
                         assertEquals(plan?.attrs.status, "ready_for_work");
-                        assertEquals(interaction.request.planReview.expectedStatus, "ready_for_work");
+                        assertEquals(interaction.request.planReview.planId, plan?.attrs.planId);
                         assertExists(interaction.request.planReview.expectedRevision);
                         // A live review must not wait for board/catalog work elsewhere in the process.
                         const locked = Promise.withResolvers<void>();
@@ -155,6 +406,15 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                             await holdCatalog;
                         }
 
+                        const review = await service.getLivePlanReview({
+                            projectId: project.projectId,
+                            operationId: started.operationId,
+                            interactionId: interaction.interactionId,
+                            runwieldSessionId: managed.runwieldSessionId,
+                            planId: "saved-plan-id",
+                        });
+                        const documentRevision = review?.request.planReview?.documentRevision;
+                        assertExists(documentRevision);
                         const decision = await service.answerInteraction({
                             projectId: project.projectId,
                             operationId: started.operationId,
@@ -162,6 +422,7 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                             runwieldSessionId: managed.runwieldSessionId,
                             requestId: crypto.randomUUID(),
                             response: {
+                                documentRevision,
                                 approved: true,
                                 approvalAction,
                                 executionAgent: "engineer",
@@ -173,7 +434,10 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                         assertEquals(finished.status, "completed", JSON.stringify(finished));
                         if (approvalAction === "later") {
                             assertEquals(turns, 0);
-                            assertEquals((await loadPlan(root, "saved-plan"))?.attrs.status, "ready_for_work");
+                            assertEquals(
+                                (await checkoutPlanDocuments.open(root).load("saved-plan"))?.attrs.status,
+                                "ready_for_work",
+                            );
                             const progressResponse = await ownerProjectPlanProgressApi({
                                 req: new Request("http://workspace.local/api/progress"),
                                 params: { projectId: project.projectId, planId: "saved-plan-id" },
@@ -201,7 +465,7 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                     });
                     assertEquals(progress.plan.status, "in_progress");
                     if (resumeStatus === "failed") {
-                        const location = await resolveWorkflowPlanLocation(root, "saved-plan");
+                        const location = await checkoutPlanLocations.resolve(root, "saved-plan");
                         await recordPlanEvent({
                             cwd: location.documentRoot,
                             planName: "saved-plan",
@@ -274,7 +538,10 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                             .catch(() => false),
                         false,
                     );
-                    assertEquals((await loadPlan(workflow.executionCwd, "saved-plan"))!.attrs.status, "implemented");
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(workflow.executionCwd).load("saved-plan"))!.attrs.status,
+                        "implemented",
+                    );
                     await service.cancelOperation({ operationId: result.operationId });
                     for (let i = 0; i < 500 && service.getOperation(result.operationId).status === "running"; i++) {
                         const stopped = service.getOperation(result.operationId);

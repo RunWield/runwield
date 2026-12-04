@@ -1,4 +1,8 @@
-import { readLocalHomeStore } from "../../plan-store/index.ts";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import type { ArchivedPlanEntry, PlanListEntry as PlanEntry } from "@runwield/plans/project-plan-catalog";
+
 import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
 import { discoverPlanDocumentRoot } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
@@ -10,15 +14,16 @@ import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { parseArgs } from "../../shared/cli-args.ts";
 import { relative } from "node:path";
 import { CLI_BIN, getCwd } from "../../constants.ts";
-import { archiveSavedPlan, restoreSavedPlan, archivedPlanProjectRoot } from "../../plan-store/index.ts";
-import { isChildFeaturePlan } from "@runwield/plans/format";
 import {
-    type ArchivedPlanEntry,
-    type PlanListEntry as PlanEntry,
-    planDocumentsForCheckout,
+    archiveObservedPlan,
+    restoreObservedPlan,
+    observeCheckoutPlan,
+    archivedPlanProjectRoot,
+    type ObservedCheckoutPlan,
 } from "../../plan-store/index.ts";
+import { isChildFeaturePlan } from "@runwield/plans/format";
+
 import { formatArchiveRetentionNudge } from "../../shared/plan-archive-retention.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import {
     confirmMissingManagedProjectDirectory,
     confirmProjectDirectory,
@@ -62,9 +67,9 @@ function printArchiveHelp(): void {
   ${CLI_BIN} plans archive
   ${CLI_BIN} plans archive <plan-name-or-id> [--reason <text>] [--force]
   ${CLI_BIN} plans archive --all --status <status> [--reason <text>] [--force]
-  ${CLI_BIN} plans archive restore <archived-plan-name-or-id> [--to <plan-name>]
+  ${CLI_BIN} plans archive restore <archived-plan-name-or-id>
 
-Archived Plans remain available through the Plan store.`);
+Archived Plans remain available through the Plan store. Restore keeps the saved Plan name and ID.`);
 }
 
 function printArchivedPlans(plans: ArchivedPlanEntry[]): void {
@@ -120,24 +125,29 @@ function normalizePlanNameArgument(target: string): string {
         .replace(/\.md$/i, "");
 }
 
-async function resolveActiveArchiveTarget(cwd: string, target: string): Promise<{ name: string; revision?: string }> {
+async function resolveActiveArchiveTarget(cwd: string, target: string): Promise<ObservedCheckoutPlan> {
     const normalized = normalizePlanNameArgument(target);
-    const catalog = await planDocumentsForCheckout(cwd).list();
+    const catalog = await checkoutPlanDocuments.open(cwd).list();
     const named = catalog.find((plan) => plan.name === normalized);
     const identified = catalog.filter((plan) => plan.attrs.planId === target);
     if (!named && identified.length > 1)
         throw new Error(`Duplicate planId values found for ${target}; use a Plan name instead.`);
     const normalizedName = named?.name || identified[0]?.name || normalized;
+    const observed = (await checkoutPlanLocations.inspect(cwd, normalizedName)).plan;
     await confirmArchivePlanRoot(cwd, normalizedName);
-    const byName = (await resolveWorkflowPlanLocation(cwd, normalizedName, { readOnly: true })).plan;
-    if (byName) return { name: normalizedName, revision: byName.revision };
-    const matches = (await planDocumentsForCheckout(cwd).list()).filter((plan) => plan.attrs.planId === target);
+    const byName = (await checkoutPlanLocations.inspect(cwd, normalizedName)).plan;
+    if (byName)
+        return await observeCheckoutPlan(cwd, {
+            ...(observed?.attrs.planId ? observed : byName),
+            planName: normalizedName,
+        });
+    const matches = (await checkoutPlanDocuments.open(cwd).list()).filter((plan) => plan.attrs.planId === target);
     if (matches.length > 1) throw new Error(`Duplicate planId values found for ${target}; use a Plan name instead.`);
     if (matches.length !== 1) throw new Error(`Active Plan not found: ${target}`);
     await confirmArchivePlanRoot(cwd, matches[0].name);
-    const loaded = await planDocumentsForCheckout(cwd).load(matches[0].name);
+    const loaded = await checkoutPlanDocuments.open(cwd).load(matches[0].name);
     if (!loaded) throw new Error(`Active Plan not found: ${matches[0].name}`);
-    return { name: matches[0].name, revision: loaded.revision };
+    return await observeCheckoutPlan(cwd, { ...loaded, planName: matches[0].name });
 }
 
 async function archivePlansByStatusTransactionally(
@@ -145,8 +155,8 @@ async function archivePlansByStatusTransactionally(
     status: PlanStatus,
     archiveOptions: ArchiveOptions,
 ): Promise<BulkArchiveResult> {
-    for (const plan of await planDocumentsForCheckout(cwd).list()) await preparePlanWorkflow(cwd, plan.name);
-    const plans = await planDocumentsForCheckout(cwd).list();
+    for (const plan of await checkoutPlanDocuments.open(cwd).list()) await preparePlanWorkflow(cwd, plan.name);
+    const plans = await checkoutPlanDocuments.open(cwd).list();
     const childrenByParent = new Map<string, PlanEntry[]>();
     for (const plan of plans) {
         if (!isChildFeatureArchiveCandidate(plan)) continue;
@@ -160,7 +170,24 @@ async function archivePlansByStatusTransactionally(
         .filter((plan) => !isChildFeatureArchiveCandidate(plan) && plan.attrs.status === status)
         .sort((a, b) => a.name.localeCompare(b.name));
     const matchingPlans = matchingParentPlans.flatMap((plan) => [plan, ...(childrenByParent.get(plan.name) || [])]);
-    for (const plan of matchingPlans) await confirmArchivePlanRoot(cwd, plan.name);
+    const observedPlans = new Map<string, ObservedCheckoutPlan | Error>();
+    for (const plan of matchingPlans) {
+        try {
+            const { plan: loaded } = await checkoutPlanLocations.inspect(cwd, plan.name);
+            if (!loaded) throw new Error(`Active Plan not found: ${plan.name}`);
+            if (
+                loaded.attrs.status !== plan.attrs.status ||
+                (plan.attrs.planId && loaded.attrs.planId !== plan.attrs.planId)
+            )
+                throw new Error(`Plan changed while selecting Plans to archive: ${plan.name}`);
+            observedPlans.set(plan.name, await observeCheckoutPlan(cwd, { ...loaded, planName: plan.name }));
+        } catch (error) {
+            observedPlans.set(plan.name, error instanceof Error ? error : new Error(String(error)));
+        }
+    }
+    for (const plan of matchingPlans) {
+        if (!(observedPlans.get(plan.name) instanceof Error)) await confirmArchivePlanRoot(cwd, plan.name);
+    }
     const matched = matchingPlans.map((plan) => ({ name: plan.name, relativePath: relative(cwd, plan.path) }));
     const archived: BulkArchivePlanEntry[] = [];
     const failed: BulkArchivePlanFailure[] = [];
@@ -175,7 +202,12 @@ async function archivePlansByStatusTransactionally(
         ];
         for (const item of queue) {
             try {
-                const result = await archiveSavedPlan(cwd, item.plan.name, { ...item.options, now });
+                const observed = observedPlans.get(item.plan.name)!;
+                if (observed instanceof Error) throw observed;
+                const result = await archiveObservedPlan(cwd, observed, {
+                    ...item.options,
+                    now,
+                });
                 archived.push({ name: result.name, relativePath: result.relativePath });
             } catch (error) {
                 failed.push({
@@ -212,18 +244,27 @@ async function runPlansArchiveCommandInScope(argv: string[]): Promise<void> {
 
     const positionals = parsed._.map(String);
     if (positionals[0] === "restore") {
+        if (parsed.to !== undefined) throw new Error("Archive restore keeps the saved Plan name and ID. Remove --to.");
         if (parsed.all) throw new Error("Cannot use --all with archive restore.");
         if (parsed.status !== undefined) throw new Error("Cannot use --status with archive restore.");
         const target = positionals[1];
         if (!target) throw new Error("Missing archived Plan name or id for restore.");
         if (positionals.length > 2) throw new Error(`Unexpected restore argument: ${positionals[2]}`);
+        const source = await checkoutPlanDocuments.open(getCwd()).archived(target);
         const root = await archivedPlanProjectRoot(getCwd(), target);
         if (!(await confirmProjectDirectory(root))) return;
         if (!(await admitProjectWithIdentityChoice(root))) return;
-        const restored = await restoreSavedPlan(getCwd(), target, parsed.to);
+        if (!source) throw new Error(`Archived Plan not found: ${target}`);
+        const restored = await restoreObservedPlan(getCwd(), {
+            planName: source.name,
+            planId: source.attrs.planId,
+            revision: source.revision,
+        });
         console.log(`[RunWield] Restored ${target} to ${restored.relativePath}`);
         return;
     }
+
+    if (parsed.to !== undefined) throw new Error("Unexpected archive option: --to");
 
     if (parsed.all) {
         if (parsed.status === undefined) throw new Error("Missing --status for bulk archive.");
@@ -241,14 +282,13 @@ async function runPlansArchiveCommandInScope(argv: string[]): Promise<void> {
     if (parsed.status !== undefined) throw new Error("--status requires --all for bulk archive.");
 
     if (positionals.length === 0) {
-        printArchivedPlans(await planDocumentsForCheckout(getCwd()).archives());
+        printArchivedPlans(await checkoutPlanDocuments.open(getCwd()).archives());
         return;
     }
 
     if (positionals.length > 1) throw new Error(`Unexpected archive argument: ${positionals[1]}`);
     const target = await resolveActiveArchiveTarget(getCwd(), positionals[0]);
-    const archived = await archiveSavedPlan(getCwd(), target.name, {
-        expectedRevision: target.revision,
+    const archived = await archiveObservedPlan(getCwd(), target, {
         reason: parsed.reason,
         force: Boolean(parsed.force),
     });

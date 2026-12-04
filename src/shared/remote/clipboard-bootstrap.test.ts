@@ -8,7 +8,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
-import { listProjectsFromDisk } from "../session/file-session-storage.ts";
+import { listProjectsFromDisk } from "@runwield/session-runtime/persistence/host";
 import { startRemoteControlService } from "./control.ts";
 import { laptopClipboardFixture } from "./clipboard-test-fixture.ts";
 import process from "node:process";

@@ -1,16 +1,9 @@
 import { test } from "node:test";
 import type { TextContent } from "@earendil-works/pi-ai";
-import {
-    buildDiffInspectionSection,
-    createReviewDiffTool,
-    parseDiffFiles,
-    requiredReviewDiffFiles,
-    ReviewDiffParseError,
-} from "./review-diff-tool.ts";
-import { assertEquals, assertStringIncludes, assertThrows } from "../../testing/assertions.ts";
-
-import "../settings.ts";
-import { ReviewInspection } from "./review-inspection.ts";
+import { buildDiffInspectionSection } from "@runwield/workflow/review";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
+import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { ReviewInspection } from "@runwield/workflow/state";
 
 interface FixtureDiffParams {
     command: string;
@@ -90,7 +83,7 @@ test("review_diff pages preserve UTF-8 content and complete inspection", async (
     const bytes = new TextEncoder().encode(diff).byteLength;
     const emojiStart = new TextEncoder().encode(diff.slice(0, diff.indexOf("😀"))).byteLength;
     const inspection = new ReviewInspection([{ scope: "full", path: "src/unicode.js", byteLength: bytes }]);
-    const tool = createReviewDiffTool(diff, { inspection });
+    const tool = sessionValidationFeedback.createReviewDiffTool(diff, { inspection });
     const execute = tool.execute as FixtureExecute;
     const first = await execute("first", { command: "show", path: "unicode.js", maxBytes: emojiStart + 2 });
     assertEquals(first.details.path, "src/unicode.js");
@@ -117,27 +110,8 @@ test("review_diff pages preserve UTF-8 content and complete inspection", async (
     assertEquals(inspection.unread(), []);
 });
 
-test("buildDiffInspectionSection lists changed files without inlining the diff", () => {
-    const section = buildDiffInspectionSection(SAMPLE_INLINE_DIFF);
-
-    // The diff is never inlined — the Reviewer reads it through review_diff.
-    assertEquals(section.includes("new line"), false);
-    assertEquals(section.includes("brand new"), false);
-    assertEquals(section.includes("removed line1"), false);
-
-    assertStringIncludes(section, "src/a.js");
-    assertStringIncludes(section, "src/b.js");
-    assertStringIncludes(section, "src/c.js");
-    assertStringIncludes(section, "review_diff");
-});
-
-test("buildDiffInspectionSection documents the repair scope only when one exists", () => {
-    assertEquals(buildDiffInspectionSection(SAMPLE_INLINE_DIFF).includes('scope: "repair"'), false);
-    assertStringIncludes(buildDiffInspectionSection(SAMPLE_INLINE_DIFF, { hasRepairScope: true }), 'scope: "repair"');
-});
-
 test("review_diff tool responds to list command", async () => {
-    const tool = createReviewDiffTool(SAMPLE_INLINE_DIFF);
+    const tool = sessionValidationFeedback.createReviewDiffTool(SAMPLE_INLINE_DIFF);
     const result = await (tool.execute as FixtureExecute)("test-1", { command: "list" });
     assertStringIncludes(result.content[0].text, "src/a.js");
     assertStringIncludes(result.content[0].text, "src/b.js");
@@ -154,7 +128,7 @@ test("review_diff tool responds to list command", async () => {
 });
 
 test("review_diff describes full scope as the proposed branch patch", () => {
-    const tool = createReviewDiffTool({ full: SAMPLE_INLINE_DIFF, repair: "" });
+    const tool = sessionValidationFeedback.createReviewDiffTool({ full: SAMPLE_INLINE_DIFF, repair: "" });
     const description = tool.description || tool.promptSnippet || "";
     assertStringIncludes(String(description), "entire proposed branch patch");
     assertStringIncludes(
@@ -172,7 +146,7 @@ index 8888888..9999999 100644
 -broken
 +fixed
 `;
-    const tool = createReviewDiffTool({ full: SAMPLE_INLINE_DIFF, repair: repairOnly });
+    const tool = sessionValidationFeedback.createReviewDiffTool({ full: SAMPLE_INLINE_DIFF, repair: repairOnly });
 
     const full = await (tool.execute as FixtureExecute)("scope-1", { command: "list" });
     assertEquals(full.details.scope, "full");
@@ -185,7 +159,7 @@ index 8888888..9999999 100644
 });
 
 test("review_diff tool explains the repair scope is absent in the first round", async () => {
-    const tool = createReviewDiffTool({ full: SAMPLE_INLINE_DIFF });
+    const tool = sessionValidationFeedback.createReviewDiffTool({ full: SAMPLE_INLINE_DIFF });
     const result = await (tool.execute as FixtureExecute)("scope-3", { command: "list", scope: "repair" });
 
     assertEquals(result.details.available, false);
@@ -194,7 +168,7 @@ test("review_diff tool explains the repair scope is absent in the first round", 
 });
 
 test("review_diff tool responds to show command", async () => {
-    const tool = createReviewDiffTool(SAMPLE_INLINE_DIFF);
+    const tool = sessionValidationFeedback.createReviewDiffTool(SAMPLE_INLINE_DIFF);
     const result = await (tool.execute as FixtureExecute)("test-2", { command: "show", path: "src/a.js" });
     assertStringIncludes(result.content[0].text, "new line");
     assertEquals(result.details.command, "show");
@@ -202,49 +176,29 @@ test("review_diff tool responds to show command", async () => {
 });
 
 test("review_diff tool reports error for missing path in show", async () => {
-    const tool = createReviewDiffTool(SAMPLE_INLINE_DIFF);
+    const tool = sessionValidationFeedback.createReviewDiffTool(SAMPLE_INLINE_DIFF);
     const result = await (tool.execute as FixtureExecute)("test-3", { command: "show" });
     assertEquals(result.isError, true);
     assertStringIncludes(result.content[0].text, "required");
 });
 
 test("review_diff tool reports error for unknown command", async () => {
-    const tool = createReviewDiffTool(SAMPLE_INLINE_DIFF);
+    const tool = sessionValidationFeedback.createReviewDiffTool(SAMPLE_INLINE_DIFF);
     const result = await (tool.execute as FixtureExecute)("test-4", { command: "unknown" });
     assertEquals(result.isError, true);
     assertStringIncludes(result.content[0].text, "unknown command");
 });
 
 test("review_diff tool reports not-found for nonexistent file", async () => {
-    const tool = createReviewDiffTool(SAMPLE_INLINE_DIFF);
+    const tool = sessionValidationFeedback.createReviewDiffTool(SAMPLE_INLINE_DIFF);
     const result = await (tool.execute as FixtureExecute)("test-5", { command: "show", path: "nonexistent.js" });
     assertEquals(result.isError, true);
     assertStringIncludes(result.content[0].text, "not found");
 });
 
 test("review_diff tool returns no-files message for empty diff", async () => {
-    const tool = createReviewDiffTool("");
+    const tool = sessionValidationFeedback.createReviewDiffTool("");
     const result = await (tool.execute as FixtureExecute)("test-6", { command: "list" });
     assertEquals(result.details.fileCount, 0);
     assertStringIncludes(result.content[0].text, "No changed files");
 });
-
-// ─── Large-diff / error-handling integration tests ──────────────────────────
-
-test("required review files are empty only for an empty patch", () => {
-    assertEquals(requiredReviewDiffFiles(""), []);
-    assertEquals(requiredReviewDiffFiles("  \n"), []);
-    assertEquals(requiredReviewDiffFiles(SAMPLE_INLINE_DIFF), parseDiffFiles(SAMPLE_INLINE_DIFF));
-});
-
-for (const text of [
-    "diff --git x/f y/f\n-old\n+new\n",
-    "diff --git f f\n-old\n+new\n",
-    "\x1b[1mdiff --git a/f b/f\x1b[m\n-old\n+new\n",
-    "external diff output",
-]) {
-    test(`required review files reject unreadable content: ${JSON.stringify(text)}`, () => {
-        assertThrows(() => requiredReviewDiffFiles(text), ReviewDiffParseError, "The change was not approved");
-        assertEquals(parseDiffFiles(text), []);
-    });
-}

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
@@ -5,10 +6,10 @@ import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
-import { createWorktreeGitArtifacts, removeWorktreeGitArtifacts, settleWorktreeAttempt } from "../worktree.ts";
-import { updateEntry } from "../worktree-registry.ts";
+import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
+import { updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { prepareEditedSiblingPlans } from "../../plan-store/index.ts";
 
 type PlanFixtureAttribute = string | number | string[];
@@ -79,7 +80,7 @@ test("scope moves synchronize an unstarted sibling's registered worktree and sur
     const repo = await familyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
         await withSiblingWorktree(repo, async (authority) => {
-            const sibling = await loadPlan(repo, "epic/02-approved");
+            const sibling = await checkoutPlanDocuments.open(repo).load("epic/02-approved");
             await fsWriteFile(
                 sibling!.path,
                 sibling!.markdown.replace("Original scope.", "Use the laptop save bridge."),
@@ -89,14 +90,14 @@ test("scope moves synchronize an unstarted sibling's registered worktree and sur
                 assertEquals(await prepareEditedSiblingPlans(repo, "epic/01-current", CURRENT_PATH), [
                     "docs/plans/epic/02-approved.md",
                 ]);
-                const local = await loadPlan(repo, "epic/02-approved");
-                const remote = await loadPlan(authority, "epic/02-approved");
+                const local = await checkoutPlanDocuments.open(repo).load("epic/02-approved");
+                const remote = await checkoutPlanDocuments.open(authority).load("epic/02-approved");
                 assertEquals(local?.attrs.status, "draft");
                 assertEquals(remote?.attrs.status, "draft");
                 assertEquals(local?.body, remote?.body);
                 assertStringIncludes(remote!.body, "Use the laptop save bridge.");
             }
-            const synchronized = await loadPlan(authority, "epic/02-approved");
+            const synchronized = await checkoutPlanDocuments.open(authority).load("epic/02-approved");
             await seedPlanState(
                 authority,
                 "epic/02-approved",
@@ -107,9 +108,15 @@ test("scope moves synchronize an unstarted sibling's registered worktree and sur
                 },
             );
             await prepareEditedSiblingPlans(repo, "epic/01-current", CURRENT_PATH);
-            assertEquals((await loadPlan(authority, "epic/02-approved"))?.attrs.status, "ready_for_work");
-            assertEquals((await loadPlan(repo, "epic/02-approved"))?.attrs.status, "ready_for_work");
-            const reapproved = await loadPlan(authority, "epic/02-approved");
+            assertEquals(
+                (await checkoutPlanDocuments.open(authority).load("epic/02-approved"))?.attrs.status,
+                "ready_for_work",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(repo).load("epic/02-approved"))?.attrs.status,
+                "ready_for_work",
+            );
+            const reapproved = await checkoutPlanDocuments.open(authority).load("epic/02-approved");
             await seedPlanState(
                 authority,
                 "epic/02-approved",
@@ -120,8 +127,14 @@ test("scope moves synchronize an unstarted sibling's registered worktree and sur
                 },
             );
             await prepareEditedSiblingPlans(repo, "epic/01-current", CURRENT_PATH);
-            assertEquals((await loadPlan(authority, "epic/02-approved"))?.attrs.status, "in_progress");
-            assertEquals((await loadPlan(repo, "epic/02-approved"))?.attrs.status, "in_progress");
+            assertEquals(
+                (await checkoutPlanDocuments.open(authority).load("epic/02-approved"))?.attrs.status,
+                "in_progress",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(repo).load("epic/02-approved"))?.attrs.status,
+                "in_progress",
+            );
         });
     });
 });
@@ -129,23 +142,23 @@ test("scope moves synchronize an unstarted sibling's registered worktree and sur
 test("independent sibling edits merge without losing either planning session's work", async () => {
     const repo = await familyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        const sibling = await loadPlan(repo, "epic/02-approved");
+        const sibling = await checkoutPlanDocuments.open(repo).load("epic/02-approved");
         const body = "# Original title\n\nContext.\n\nOriginal scope.\n\nVerification.\n";
         await fsWriteFile(sibling!.path, sibling!.markdown.replace(sibling!.body, body));
         await git(repo, ["add", "."]);
         await git(repo, ["commit", "-m", "Detailed sibling"]);
         await withSiblingWorktree(repo, async (authority) => {
-            const local = await loadPlan(repo, "epic/02-approved");
-            const remote = await loadPlan(authority, "epic/02-approved");
+            const local = await checkoutPlanDocuments.open(repo).load("epic/02-approved");
+            const remote = await checkoutPlanDocuments.open(authority).load("epic/02-approved");
             await fsWriteFile(local!.path, local!.markdown.replace("Original scope.", "Use the laptop save bridge."));
             await fsWriteFile(remote!.path, remote!.markdown.replace("Original title", "Revised title"));
 
             await prepareEditedSiblingPlans(repo, "epic/01-current", CURRENT_PATH);
 
-            const merged = await loadPlan(authority, "epic/02-approved");
+            const merged = await checkoutPlanDocuments.open(authority).load("epic/02-approved");
             assertStringIncludes(merged!.body, "Revised title");
             assertStringIncludes(merged!.body, "Use the laptop save bridge.");
-            assertEquals((await loadPlan(repo, "epic/02-approved"))?.body, merged?.body);
+            assertEquals((await checkoutPlanDocuments.open(repo).load("epic/02-approved"))?.body, merged?.body);
         });
     });
 });
@@ -154,8 +167,8 @@ test("conflicting sibling scope is preserved in both worktrees", async () => {
     const repo = await familyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
         await withSiblingWorktree(repo, async (authority) => {
-            const local = await loadPlan(repo, "epic/02-approved");
-            const remote = await loadPlan(authority, "epic/02-approved");
+            const local = await checkoutPlanDocuments.open(repo).load("epic/02-approved");
+            const remote = await checkoutPlanDocuments.open(authority).load("epic/02-approved");
             const localText = local!.markdown.replace("Original scope.", "Use the laptop save bridge.");
             const remoteText = remote!.markdown.replace("Original scope.", "Use a different persistence design.");
             await fsWriteFile(local!.path, localText);
@@ -176,7 +189,7 @@ test("a sibling started in its authoritative worktree cannot be reshaped from a 
     const repo = await familyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
         await withSiblingWorktree(repo, async (authority) => {
-            const remote = await loadPlan(authority, "epic/02-approved");
+            const remote = await checkoutPlanDocuments.open(authority).load("epic/02-approved");
             await seedPlanState(
                 authority,
                 "epic/02-approved",
@@ -186,14 +199,14 @@ test("a sibling started in its authoritative worktree cannot be reshaped from a 
                     expectedRevision: remote!.revision,
                 },
             );
-            const local = await loadPlan(repo, "epic/02-approved");
+            const local = await checkoutPlanDocuments.open(repo).load("epic/02-approved");
             await fsWriteFile(local!.path, `${local!.markdown}\nMoved scope.\n`);
             await assertRejects(
                 () => prepareEditedSiblingPlans(repo, "epic/01-current", CURRENT_PATH),
                 Error,
                 "has already started",
             );
-            assertEquals((await loadPlan(authority, "epic/02-approved"))?.body, remote?.body);
+            assertEquals((await checkoutPlanDocuments.open(authority).load("epic/02-approved"))?.body, remote?.body);
         });
     });
 });
@@ -201,7 +214,7 @@ test("a sibling started in its authoritative worktree cannot be reshaped from a 
 test("metadata-only normalization of a started sibling does not block preparation", async () => {
     const repo = await familyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        const sibling = await loadPlan(repo, "epic/04-started");
+        const sibling = await checkoutPlanDocuments.open(repo).load("epic/04-started");
         await fsWriteFile(
             sibling!.path,
             sibling!.markdown.replace('classification: "PLANNED_CHANGE"', 'classification: "FEATURE"'),
@@ -209,14 +222,14 @@ test("metadata-only normalization of a started sibling does not block preparatio
         assertEquals(await prepareEditedSiblingPlans(repo, "epic/01-current", CURRENT_PATH), [
             "docs/plans/epic/04-started.md",
         ]);
-        assertEquals((await loadPlan(repo, "epic/04-started"))?.attrs.status, "in_progress");
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic/04-started"))?.attrs.status, "in_progress");
     });
 });
 
 test("an approved sibling whose scope moved goes back to draft and travels with the child", async () => {
     const repo = await familyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        const approved = await loadPlan(repo, "epic/02-approved");
+        const approved = await checkoutPlanDocuments.open(repo).load("epic/02-approved");
         await fsWriteFile(
             approved!.path,
             approved!.markdown.replace("Original scope.", "Original scope, plus the parser split out of child 1."),
@@ -225,28 +238,28 @@ test("an approved sibling whose scope moved goes back to draft and travels with 
         const paths = await prepareEditedSiblingPlans(repo, "epic/01-current", CURRENT_PATH);
 
         assertEquals(paths, ["docs/plans/epic/02-approved.md"]);
-        assertEquals((await loadPlan(repo, "epic/02-approved"))?.attrs.status, "draft");
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic/02-approved"))?.attrs.status, "draft");
     });
 });
 
 test("an edited draft sibling and a new split-out draft travel with the child unchanged in status", async () => {
     const repo = await familyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        const draft = await loadPlan(repo, "epic/03-draft");
+        const draft = await checkoutPlanDocuments.open(repo).load("epic/03-draft");
         await fsWriteFile(draft!.path, `${draft!.markdown}\nMoved here from child 1.\n`);
         await writePlan(repo, "epic/05-split", childAttrs(5, "draft"), "# Split out of child 1\n");
 
         const paths = await prepareEditedSiblingPlans(repo, "epic/01-current", CURRENT_PATH);
 
         assertEquals(paths.sort(), ["docs/plans/epic/03-draft.md", "docs/plans/epic/05-split.md"]);
-        assertEquals((await loadPlan(repo, "epic/03-draft"))?.attrs.status, "draft");
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic/03-draft"))?.attrs.status, "draft");
     });
 });
 
 test("a started sibling stays as it is", async () => {
     const repo = await familyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        const started = await loadPlan(repo, "epic/04-started");
+        const started = await checkoutPlanDocuments.open(repo).load("epic/04-started");
         await fsWriteFile(started!.path, `${started!.markdown}\nMore scope.\n`);
 
         const error = await assertRejects(() => prepareEditedSiblingPlans(repo, "epic/01-current", CURRENT_PATH));

@@ -1,3 +1,4 @@
+import type { PlanReviewSubmissionSource } from "@runwield/plans/live-review";
 /** Per-conversation runtime state owned by a Session Host entry. */
 
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
@@ -7,10 +8,11 @@ import type {
     WorkflowEventJournalWriter,
 } from "@runwield/workflow/events";
 import type { SessionHostEventSink } from "./host.ts";
-import type { ThinkingLevel } from "../../src/shared/session/named-invocation.ts";
-import type { ContextUsageState } from "../../src/shared/session/session-context-report.ts";
+import type { ThinkingLevel } from "./named-invocation-record.ts";
+import type { ContextUsageState } from "./session-context-report.ts";
 import type { RuntimeContextModel, RuntimeContextSettingsManager } from "./runtime/types.ts";
 import type {
+    HostedRuntimeEventObservation,
     ImageAttachment,
     NotificationSurface,
     RuntimeManagedSyncStateEvent,
@@ -19,33 +21,30 @@ import type {
 } from "./events.ts";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type {
+    ReviewConversation,
     RuntimeInteractionAdapter,
     RuntimeInteractionRequest,
     RuntimeInteractionResponse,
 } from "./interactions.ts";
-import type { RemoteSessionRecords } from "../../src/shared/remote/session-protocol.ts";
-import type {
-    WorkflowContextInput,
-    WorkflowTriageContextDetails,
-} from "../../src/shared/session/workflow-context-session.ts";
-import type { TutorialContext, TutorialContextUpdate } from "../../src/shared/session/tutorial-context-session.ts";
-import type { ManagedOperationCapability } from "../../src/shared/session/managed-operation.ts";
-import type { McpServerDefinition } from "../../src/shared/mcp/config.ts";
+import type { RemoteSessionRecords } from "./remote/protocol.ts";
+import type { WorkflowContextInput, WorkflowTriageContextDetails } from "./workflow-context-session.ts";
+import type { TutorialContext, TutorialContextUpdate } from "./tutorial-context-session.ts";
+import type { ManagedOperationCapability } from "./managed-operation.ts";
+import type { McpRequestServer } from "./mcp/host.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
-import type { ManifestPlanAssociation, PlanAssociation } from "../../src/shared/session/plan-association.ts";
+import type { ManifestPlanAssociation, PlanAssociation } from "./plan-association.ts";
 import type { AgentHandler } from "../../src/shared/session/agent-handler.ts";
 import type { ProjectedSessionSnapshot } from "./session-transcript-manifest.ts";
-import type { TranscriptRecord } from "./session-transcript-projection.ts";
+import type { SessionTranscriptReader, SessionTranscriptWriter } from "./transcript-records.ts";
 
-import { setCurrentValidationProgress } from "../../src/shared/workflow/validation-progress.ts";
+import { setCurrentValidationProgress } from "./validation-progress.ts";
 import { isAbsolute } from "node:path";
-import { MAX_DELEGATED_READERS } from "../../src/constants.ts";
-import { normalizePlanAssociation, PLAN_ASSOCIATION_CUSTOM_TYPE } from "../../src/shared/session/plan-association.ts";
+import { normalizePlanAssociation, PLAN_ASSOCIATION_CUSTOM_TYPE } from "./plan-association.ts";
 import {
     applyTutorialContextUpdate,
     readPersistedTutorialContext,
     recordTutorialContext,
-} from "../../src/shared/session/tutorial-context-session.ts";
+} from "./tutorial-context-session.ts";
 import {
     deriveWorkflowContextFromExecutionWorkflow,
     readPersistedWorkflowContext,
@@ -53,14 +52,16 @@ import {
     recordWorkflowPlanName,
     recordWorkflowTriageContext,
     workflowContextsEqual,
-} from "../../src/shared/session/workflow-context-session.ts";
+} from "./workflow-context-session.ts";
 import { RuntimeEventTypes } from "./events.ts";
 import { emitHostedSessionRuntimeEvent } from "./event-publication.ts";
-import { clearPairCheckpoint } from "../../src/shared/session/pair-checkpoint-session.ts";
-import { recordExecutionWorkflowSnapshot } from "../../src/shared/session/execution-workflow-session.ts";
-import { BackgroundTasks } from "../../src/shared/session/background-tasks.ts";
+import { clearPairCheckpoint } from "./pair-checkpoints.ts";
+import { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
+import { BackgroundTasks } from "./background-tasks.ts";
 import { clearBackgroundSteeringForCompletion } from "./runtime/background-steering.ts";
-import { PlanReviewConversationOwner } from "../../src/shared/session/plan-review-conversation.ts";
+import { PlanReviewConversationOwner } from "./plan-review-conversation.ts";
+
+const MAX_DELEGATED_READERS = 3;
 
 export type { ThinkingLevel };
 
@@ -74,14 +75,6 @@ export interface AgentInfo {
 
 /** Agent display information paired with the token used to remove it. */
 export type AgentInfoRecord = AgentInfo & { sessionInfoId: string };
-
-/** Event fields used by in-process observers and Plan Review capture. */
-export interface HostedRuntimeEventObservation {
-    type: string;
-    delta?: string;
-    messageId?: string;
-    agentName?: string;
-}
 
 /** Port for a root or delegated Agent's disposal, model, and context usage. */
 export interface DisposableLike {
@@ -116,11 +109,8 @@ export interface SessionManagerExtensions {
 }
 
 /** Session manager operations available to the host for transcript reuse and recording. */
-export interface MinimalSessionManagerShape extends SessionManagerExtensions {
-    /** Read the transcript entries leading to the selected leaf. */
-    getBranch?: () => TranscriptRecord[];
-    /** Read all transcript entries, including those on other branches. */
-    getEntries?: () => TranscriptRecord[];
+export interface MinimalSessionManagerShape
+    extends SessionManagerExtensions, SessionTranscriptReader, SessionTranscriptWriter {
     /** Read the manager’s native Session ID. */
     getSessionId?: () => string;
     /** Read the selected terminal entry ID, or null for an empty transcript. */
@@ -139,8 +129,6 @@ export interface MinimalSessionManagerShape extends SessionManagerExtensions {
     appendModelChange?: (provider: string, modelId: string) => void;
     /** Append a message to the current transcript branch. */
     appendMessage?: SessionManager["appendMessage"];
-    /** Append a typed custom record to the current transcript branch. */
-    appendCustomEntry?: (...args: Parameters<SessionManager["appendCustomEntry"]>) => void;
 }
 
 /** A Pi session manager or a compatible transcript adapter. */
@@ -150,6 +138,8 @@ export type MinimalSessionManagerLike = MinimalSessionManagerShape | (SessionMan
 export interface ActiveInteractionRecord {
     request?: RuntimeInteractionRequest;
     abortController?: AbortController;
+    lastPlanReview?: import("@runwield/session-runtime/persistence").LastPlanReviewReference;
+    planReviewSubmissionSource?: PlanReviewSubmissionSource;
     answer?: (response: RuntimeInteractionResponse, source?: NotificationSurface) => void;
 }
 
@@ -207,7 +197,9 @@ interface WorkflowContextReplacementOptions {
     persist?: boolean;
 }
 
-type PlanAssociationInput = Partial<Pick<PlanAssociation, "planId" | "planName" | "purpose">>;
+type PlanAssociationInput = Partial<
+    Pick<PlanAssociation, "planId" | "planName" | "purpose" | "reviewOperationId" | "reviewAttemptId">
+>;
 
 /** Agent and model choices to apply when the next managed operation acquires its writer. */
 export interface PendingManagedTurnIntent {
@@ -286,7 +278,8 @@ export class HostedSession {
     declare rootSessionManager: MinimalSessionManagerLike | null;
     #eventSink: HostedSessionOptions["eventSink"];
     readonly #eventObservers = new Set<(event: HostedRuntimeEventObservation) => void>();
-    declare planReviewConversations: PlanReviewConversationOwner;
+    declare readonly planReviewConversations: PlanReviewConversationOwner;
+    #disposal?: Promise<void>;
     declare interactionAdapter: RuntimeInteractionAdapter | null;
     declare activeInteractions: Map<string, ActiveInteractionRecord>;
     declare liveCodeReviewUrl: string;
@@ -319,7 +312,7 @@ export class HostedSession {
     declare managedOperationCapability: ManagedOperationCapability | null;
     declare pendingManagedTurnIntent: PendingManagedTurnIntent;
     declare mcpIntegration: McpIntegration | null;
-    declare mcpRequestServers: McpServerDefinition[];
+    declare mcpRequestServers: McpRequestServer[];
 
     /** Initialize a session and restore context from its transcript. */
     constructor(options: HostedSessionOptions) {
@@ -675,7 +668,7 @@ export class HostedSession {
     }
 
     /** Select the conversation attached to a Plan review and planning Agent. */
-    getPlanReviewConversation(review: PlanReviewLookup) {
+    getPlanReviewConversation(review: PlanReviewLookup): ReviewConversation {
         this.assertActive();
         return this.planReviewConversations.select(review.planId, review.planningAgentName);
     }
@@ -704,7 +697,7 @@ export class HostedSession {
     }
 
     /** Set the MCP server definitions for the session's current request. */
-    setMcpRequestServers(servers: McpServerDefinition[]) {
+    setMcpRequestServers(servers: McpRequestServer[]) {
         this.assertActive();
         this.mcpRequestServers = servers.map((server) => ({ ...server }));
     }
@@ -1226,6 +1219,8 @@ export class HostedSession {
             planId: details?.planId,
             planName: details?.planName,
             purpose: details?.purpose,
+            reviewOperationId: details?.reviewOperationId,
+            reviewAttemptId: details?.reviewAttemptId,
             segmentId: managed?.currentSegmentId,
             segmentKind: capability?.getCurrentSegmentKind?.() || "session",
             recordedAt: new Date().toISOString(),
@@ -1370,8 +1365,11 @@ export class HostedSession {
     }
 
     /** Cancel owned work, release session resources, and clear references. */
-    async dispose() {
-        if (this.disposed) return;
+    dispose(): Promise<void> {
+        return (this.#disposal ??= this.#dispose());
+    }
+
+    async #dispose(): Promise<void> {
         await this.backgroundTasks.cancelAllAndSuppress();
         await this.planReviewConversations.dispose();
         const pendingDisposals = [

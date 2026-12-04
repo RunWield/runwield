@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projects, type ProjectLaunchContext } from "@runwield/projects";
 import { tmpdir } from "node:os";
@@ -21,8 +22,6 @@ import {
     archivePlanPackage,
     restorePlanPackage,
 } from "@runwield/plans/package-storage";
-
-import { loadPlan, listPlans } from "./shared/testing/plan-query-fixture.ts";
 
 test("packages persist plain documents and separate versioned metadata across processes", async () => {
     const f = await packageFixture();
@@ -323,12 +322,15 @@ test("explicit retained checkout discovery excludes canonical packages", async (
             const before = await tree(getPlansDir(f.root));
             await create(f.identity);
             deepEqual(await tree(getPlansDir(f.root)), before);
-            ok(await loadPlan(f.root, "legacy"));
-            equal(await loadPlan(f.root, "one"), null);
-            ok((await listPlans(f.root)).every((p) => p.name !== "one"));
+            ok(await checkoutPlanDocuments.open(f.root).load("legacy"));
+            equal(await checkoutPlanDocuments.open(f.root).load("one"), null);
+            ok((await checkoutPlanDocuments.open(f.root).list()).every((p) => p.name !== "one"));
             await rejects(() => fs.lstat(join(f.root, ".wld", "plans")), { code: "ENOENT" });
         });
-        ok(await loadPlan(f.root, "one"), "Normal local discovery selects the canonical package");
+        ok(
+            await checkoutPlanDocuments.open(f.root).load("one"),
+            "Normal local discovery selects the canonical package",
+        );
     } finally {
         await f.cleanup();
     }

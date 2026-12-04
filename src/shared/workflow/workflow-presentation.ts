@@ -1,3 +1,4 @@
+import type { WorkflowProgressFact } from "@runwield/workflow/state";
 import type { RuntimeValidationProgressPresentationInput } from "./validation-progress-presentation.ts";
 
 export interface LiveValidationProgress extends RuntimeValidationProgressPresentationInput {
@@ -17,17 +18,6 @@ export type WorkflowPresentationActionKind =
     | "resume"
     | "resume_from_hold"
     | "recover";
-
-export interface WorkflowProgressFact {
-    kind: "validation_checkpoint" | "publication" | "registry" | "session";
-    phase?: string | null;
-    state?: string | null;
-    status?: string | null;
-    repairKind?: string | null;
-    updatedAt?: string | null;
-    failure?: boolean | null;
-    message?: string | null;
-}
 
 export interface WorkflowPresentationInput {
     planName?: string | null;

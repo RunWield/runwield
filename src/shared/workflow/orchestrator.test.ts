@@ -1,8 +1,11 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import {
     fauxAssistantMessage,
     fauxText,
@@ -13,18 +16,17 @@ import {
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan, listPlans } from "../testing/plan-query-fixture.ts";
 
 import { git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { listPendingTaskCompletions } from "../session/task-completion-session.ts";
+import { listPendingTaskCompletions } from "@runwield/workflow/completion-outbox";
 import { setCustomSetting } from "../settings.ts";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { dispatchPostTriage, type DispatchPostTriageArgs, readLatestTriageOutcome } from "./orchestrator.ts";
 import { getWorkflowMetricsFilePath } from "./metrics.ts";
-import { workflowEvents } from "@runwield/workflow/events";
-import type { LocalCIPort, LocalCIResult } from "./validation-local-ci.ts";
+import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, workflowEvents } from "@runwield/workflow/events";
+import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 
 interface SessionFixture {
     events: SessionRuntimeEvent[];
@@ -55,7 +57,7 @@ function createSessionFixture(projectRoot: string, interaction?: InteractionHand
     return { events, hostedSession, sessionManager };
 }
 
-function defineLocalCIFixture(results: LocalCIResult[] = []): LocalCIFixture {
+function defineLocalCIFixture(results: ValidationLocalCIResult[] = []): LocalCIFixture {
     const remaining = [...results];
     const calls: string[] = [];
     return {
@@ -243,6 +245,18 @@ test("OPERATION completion stays with Operator without validation", async () => 
 
         assertEquals(fixture.hostedSession.getRootAgentName(), "operator");
         assertEquals(ci.calls, []);
+        const records = fixture.hostedSession.getWorkflowEventJournalReader()?.read(WORKFLOW_TOOL_EVENT_CUSTOM_TYPE);
+        assertExists(records);
+        const accepted = records.find(
+            (entry) => entry.state === "accepted" && "kind" in entry && entry.kind === "task_completed",
+        );
+        assertExists(accepted);
+        const completionId = "eventId" in accepted ? accepted.eventId : undefined;
+        assertEquals(typeof completionId, "string");
+        assertEquals(
+            records.some((entry) => entry.state === "settled" && "eventId" in entry && entry.eventId === completionId),
+            true,
+        );
         fixture.hostedSession.dispose();
     });
 });
@@ -289,6 +303,42 @@ test("QUICK_FIX completion runs real Mechanical Validation around the CI port", 
     });
 });
 
+for (const routingIntent of ["OPERATION", "QUICK_FIX"] as const) {
+    test(`${routingIntent} does not claim an earlier completion when the fresh turn stops without a report`, async () => {
+        await withRuntimeCommandFixture("orchestrator-stale-completion-", async ({ projectRoot, setModelMessages }) => {
+            await initializeGitProject(projectRoot);
+            setModelMessages([fauxAssistantMessage(fauxText("I did not complete the new request."))]);
+            const fixture = createSessionFixture(projectRoot);
+            const ci = defineLocalCIFixture();
+            if (routingIntent === "QUICK_FIX") fixture.hostedSession.beginTurn("shared-runtime-turn");
+            const existing = workflowEvents(fixture.hostedSession).publish({
+                toolCallId: "earlier-call",
+                kind: "task_completed",
+                payload: {
+                    outcome: "task_completed",
+                    agentName: routingIntent === "OPERATION" ? "operator" : "engineer",
+                    message: "The earlier request was completed.",
+                },
+            });
+
+            await dispatchPostTriage({
+                hostedSession: fixture.hostedSession,
+                triage: { routingIntent, complexity: "LOW", summary: "distinct request" },
+                userRequest: "Handle a different request.",
+                images: [],
+                sessionManager: fixture.sessionManager,
+                localCI: ci.port,
+            });
+
+            const [pending] = workflowEvents(fixture.hostedSession).pending();
+            assertEquals(pending?.eventId, existing.eventId);
+            assertEquals(pending?.claimed, false);
+            assertEquals(ci.calls, []);
+            fixture.hostedSession.dispose();
+        });
+    });
+}
+
 test("QUICK_FIX keeps its real workflow when Engineer stops before task_completed", async () => {
     await withRuntimeCommandFixture("orchestrator-quick-fix-paused-", async ({ projectRoot, setModelMessages }) => {
         await initializeGitProject(projectRoot);
@@ -316,8 +366,9 @@ test("QUICK_FIX keeps its real workflow when Engineer stops before task_complete
     });
 });
 
-test("non-Git QUICK_FIX cancellation stops before creating an Agent session", async () => {
+test("non-Git Quick Fix requests its own consent when only Plan execution is approved", async () => {
     await withRuntimeCommandFixture("orchestrator-quick-fix-cancel-", async ({ projectRoot }) => {
+        workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
         const interactions: RuntimeInteractionRequest[] = [];
         const fixture = createSessionFixture(projectRoot, (request) => {
             interactions.push(request);
@@ -338,10 +389,16 @@ test("non-Git QUICK_FIX cancellation stops before creating an Agent session", as
             localCI: ci.port,
         });
 
+        assertEquals(interactions.length, 1);
+        const [approval] = interactions;
+        if (approval.type !== "select") throw new Error(`Unexpected approval type ${approval.type}.`);
+        assertStringIncludes(approval.prompt, "QUICK_FIX");
         assertEquals(
-            interactions.map((request) => request.type),
-            ["select"],
+            approval.options?.map(({ value }) => value),
+            ["proceed", "cancel"],
         );
+        assertEquals(workflowExecutionPreferences.hasNonGitConsent(projectRoot, "featurePlan"), true);
+        assertEquals(workflowExecutionPreferences.hasNonGitConsent(projectRoot, "quickFix"), false);
         assertEquals(fixture.hostedSession.getRootAgentName(), null);
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow(), null);
         assertEquals(ci.calls, []);
@@ -370,7 +427,7 @@ test("planned work with no Plan declaration stays with the real Planner", async 
         });
 
         assertEquals(fixture.hostedSession.getRootAgentName(), "planner");
-        assertEquals(await listPlans(projectRoot), []);
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).list(), []);
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow(), null);
         assertEquals(ci.calls, []);
         fixture.hostedSession.dispose();
@@ -472,7 +529,10 @@ test("PROJECT approval runs the real readiness transition and Slicer", async () 
             localCI: ci.port,
         });
 
-        assertEquals((await loadPlan(projectRoot, "epic-a"))?.attrs.status, "ready_for_decomposition");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("epic-a"))?.attrs.status,
+            "ready_for_decomposition",
+        );
         assertEquals(fixture.hostedSession.getRootAgentName(), "slicer");
         assertEquals(ci.calls, []);
         fixture.hostedSession.dispose();
@@ -520,7 +580,7 @@ test("approved planned work executes through real lifecycle machinery and pauses
             localCI: ci.port,
         });
 
-        const plan = await loadPlan(projectRoot, "feature-a");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("feature-a");
         assertEquals(plan?.attrs.status, "in_progress");
         assertEquals(plan?.attrs.executionMode, "non_git_in_place");
         assertEquals(fixture.hostedSession.getRootAgentName(), "plan-engineer");
@@ -576,7 +636,7 @@ test("a Pair checkpoint keeps Plan Engineer active while waiting for feedback", 
             localCI: ci.port,
         });
 
-        const plan = await loadPlan(projectRoot, "feature-a");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("feature-a");
         assertEquals(plan?.attrs.status, "in_progress");
         assertEquals(plan?.attrs.executionMode, "non_git_in_place");
         assertEquals(fixture.hostedSession.getRootAgentName(), "plan-engineer");
@@ -648,7 +708,10 @@ test("completed planned work runs the real validation lifecycle around external 
         });
 
         assertEquals(result?.kind, "verified");
-        assertEquals((await loadPlan(projectRoot, "feature-validated"))?.attrs.status, "verified");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("feature-validated"))?.attrs.status,
+            "verified",
+        );
         assertEquals(await fsReadFile(`${projectRoot}/implemented.txt`, "utf8"), "implemented\n");
         assertEquals(ci.calls, [projectRoot]);
         assertEquals(

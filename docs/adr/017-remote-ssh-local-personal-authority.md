@@ -49,6 +49,13 @@ Split execution from personal authority:
   Non-Git completion instead matches the reserved attempt and an independent execution-host identity check. Its durable
   receipt retains non-Git evidence without a commit or target branch and authorizes recording retries.
   Reconnection retains operation IDs and proof. Disconnection never selects remote-account personal storage.
+- The laptop owner records review answer proof with the managed Plan operation. The proof binds the authenticated
+  Project and repository, Plan, operation, displayed revision, and a digest of the accepted answer. A reconnecting
+  [Workspace review](../prd/runwield-workspace-prd.md#browser-plan-review-and-workflow) uses a read-only lookup for
+  its original answer. The owner verifies completion and the digest of the saved decision before acknowledging.
+  The lookup sends digests and returns an acknowledgement without transferring review content, dispatch data, or
+  attachments. Earlier receipts without this proof require reopening the review after the live interaction ends.
+  Review writes request proof through transport metadata, preserving the original command identity across upgrades.
 - OpenSSH supplies terminal transport and forwarding. A connection-scoped laptop service supplies model and personal
   operations; no permanent daemon or hosted Workspace dependency is required.
 - Remote SSHFS mounts the laptop's full `~/.wld` at a fresh private remote path through standard OpenSSH SFTP. Personal

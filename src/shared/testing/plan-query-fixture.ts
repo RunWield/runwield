@@ -1,22 +1,18 @@
+export { archiveSavedPlan, restoreSavedPlan, archivePlansByStatus } from "../../plan-store/archiving.ts";
 import { plans } from "@runwield/plans";
 
-/** Historical checkout queries for fixtures that assert on retained and managed Plan state. */
+/** Checkout mutations used by retained and managed integration fixtures. */
+export { archivePlan, deleteArchivedPlanUnit, restoreArchivedPlan } from "../../plan-store/checkout-mutations.ts";
+
 export {
-    deleteArchivedPlanUnit,
-    findPlanById,
-    findPlanEvidenceById,
-    findPlansByParent,
-    listArchivedPlans,
-    listPlanResources,
-    listPlans,
-    loadArchivedPlan,
-    loadPlan,
-    loadPlanBodyById,
-    loadPlanStrict,
-    readPlanResourceCatalog,
-    resolvePlan,
-    restoreArchivedPlan,
-} from "../../plan-store/queries.ts";
+    applyPlanReviewForExecution,
+    applySharedPlanReviewDecision,
+    type SharedPlanReviewActionOptions,
+} from "../../plan-store/review.ts";
+// The interruption and managed-owner process drivers still exercise the underlying transaction.
+export { applySequenceReviewDecision, type SequenceDocumentDecision } from "../../plan-store/sequence-review.ts";
+
+export { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";
 
 async function fixturePlanStore(cwd: string) {
     const { openPlanStoreForCheckout } = await import("../../plan-store/index.ts");

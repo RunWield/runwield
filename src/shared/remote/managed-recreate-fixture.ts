@@ -1,13 +1,14 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { ok } from "node:assert/strict";
 import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { getCommandDefinition } from "../../cmd/registry.ts";
 import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "../../cmd/load-plan/plan-recovery-flow.ts";
 import type { PlanSessionSurface } from "../../cmd/load-plan/plan-session-types.ts";
 import { createSilentUiApi } from "../../ui/tui/api.ts";
-import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
-import { RemoteSessionControl } from "./session-control-client.ts";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
+import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import type { RemoteInteractiveConfig } from "./entry.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 
 /** Drive Load Plan recovery with scripted user input and stop at the Agent boundary. */
 export async function recreateManagedFixturePlan(
@@ -19,6 +20,7 @@ export async function recreateManagedFixturePlan(
     let executions = 0;
     let confirmations = 0;
     let selectedRecreate = false;
+    const promptEvidence: { offeredPlanning?: true } = {};
     const errors: string[] = [];
     const executePlan = () => {
         executions++;
@@ -26,6 +28,11 @@ export async function recreateManagedFixturePlan(
     };
     const uiAPI = createSilentUiApi();
     uiAPI.promptSelect = (title, options) => {
+        if (
+            title === "What would you like to do?" &&
+            options.some(({ value, label }) => value === "resume" && label === "Resume planning")
+        )
+            promptEvidence.offeredPlanning = true;
         if (confirmation && !selectedRecreate && options.some(({ value }) => value === "reset")) {
             selectedRecreate = true;
             return Promise.resolve("reset");
@@ -41,6 +48,7 @@ export async function recreateManagedFixturePlan(
     };
     if (connection) {
         configureRemoteSettingsConnection(connection);
+        const clearMcp = configureRemoteMcpConnection(connection);
         const runtime = createInteractiveSessionRuntime({ remoteSessionControl: new RemoteSessionControl(connection) });
         const { sessionId } = await runtime.createSession({ cwd });
         const loadPlan = getCommandDefinition("load-plan");
@@ -50,11 +58,12 @@ export async function recreateManagedFixturePlan(
             await loadPlan.execute([planName], { uiAPI, sessionRuntime: runtime, sessionId, slashSurface: "tui" });
         } finally {
             await runtime.closeAllSessions();
+            await clearMcp();
         }
-        return { confirmations, executions, errors };
+        return { confirmations, executions, errors, ...promptEvidence };
     }
 
-    const loaded = await planDocumentsForCheckout(cwd).load(planName);
+    const loaded = await checkoutPlanDocuments.open(cwd).load(planName);
     ok(loaded?.revision, "Recovery Plan is unavailable.");
     const unavailable = () => {
         throw new Error("Unexpected Session action during managed recovery.");
@@ -84,5 +93,5 @@ export async function recreateManagedFixturePlan(
         session,
         ports: SYSTEM_RECOVERY_FLOW_PORTS,
     });
-    return { confirmations, executions, errors };
+    return { confirmations, executions, errors, ...promptEvidence };
 }

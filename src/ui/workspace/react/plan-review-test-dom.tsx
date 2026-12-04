@@ -151,7 +151,11 @@ export async function withReview(verify, reviewedPlan, options = {}) {
                     });
                     pendingError = undefined;
                 }
-                return Promise.resolve(Response.json({ ok: true }));
+                return Promise.resolve(
+                    decision.response
+                        ? Response.json({ status: "accepted" }, { status: 202 })
+                        : Response.json({ ok: true }),
+                );
             }
             if (String(url) === "/operation") {
                 const liveInteraction =

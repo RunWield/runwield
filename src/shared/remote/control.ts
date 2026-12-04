@@ -10,25 +10,29 @@ import { handleBrowserOpen } from "./browser-bridge.ts";
 import { serveHttp } from "../http-server.ts";
 /* Connection-scoped local control and authenticated laptop model bridge. */
 
-import { readPersonalMcpConfig } from "../mcp/config.ts";
-import { LaptopMcpBridge } from "./mcp-bridge.ts";
+import { LaptopMcpBridge } from "@runwield/session-runtime/mcp/host";
 import { USE_PROJECT_MEMORY } from "../memory-collection.ts";
 import { LaptopMemoryService } from "./memory-service.ts";
 import { createRunWieldModelRuntime } from "@runwield/pi-ai/models";
 import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-models";
-import type { SettingsUpdate } from "./settings-bridge.ts";
+import type { SettingsUpdate } from "@runwield/pi-ai/settings/remote";
 import { readSystemClipboardImage } from "../../ui/tui/clipboard.ts";
 import { validateClipboardImage } from "./clipboard-bridge.ts";
-import { MAX_SESSION_BYTES, type RemoteSessionRequest, validateSessionRequest } from "./session-protocol.ts";
+import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";
+import {
+    validateSessionControlRequest,
+    validateSessionRequest,
+    type RemoteSessionControlRequest,
+    type RemoteSessionRequest,
+} from "@runwield/session-runtime/remote";
 import {
     getRemoteSessionOwner,
     releaseRemoteSessionOperation,
     type RemoteSessionOwner,
 } from "../session/file-session-store.ts";
 import { LaptopSessionControl, type LaptopSessionTarget } from "./laptop-session-control.ts";
-import { type RemoteSessionControlRequest, validateSessionControlRequest } from "./session-protocol.ts";
 
-import { applyLaptopGlobalSettingsUpdate, readLaptopGlobalSettingsSnapshot } from "../settings.ts";
+import { applyLaptopGlobalSettingsUpdate, readLaptopGlobalSettingsSnapshot } from "@runwield/pi-ai/settings";
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 interface UpdateRequest {
@@ -70,6 +74,21 @@ function validate(request: UpdateRequest): void {
             !validJson(update.value)
         ) {
             throw new Error("Invalid settings update");
+        }
+    } else if (update.kind === "patch") {
+        const allowed =
+            update.key === "plans"
+                ? ["autoMergeIntoTargetBranch", "deliveryCopies"]
+                : update.key === "workRecords"
+                  ? ["autoGenerateOnPlanCompletion", "deliveryCopies"]
+                  : [];
+        if (
+            Object.keys(update).sort().join(",") !== "fields,key,kind" ||
+            !record(update.fields) ||
+            Object.keys(update.fields).length === 0 ||
+            !Object.entries(update.fields).every(([key, value]) => allowed.includes(key) && typeof value === "boolean")
+        ) {
+            throw new Error("Invalid settings patch");
         }
     } else if (update.kind === "model") {
         if (
@@ -420,32 +439,7 @@ export function startRemoteControlService(
                 void mcp.close();
                 return Response.json({ shutdown: true });
             }
-            if (path === "/mcp/config") {
-                if (shutdown || !ready) return new Response(null, { status: 403 });
-                if (request.method !== "GET") return new Response(null, { status: 405 });
-                try {
-                    const config = await readPersonalMcpConfig();
-                    if (shutdown || closed || !ready) return new Response(null, { status: 403 });
-                    return Response.json({
-                        servers: config.servers.map((server) => ({
-                            name: server.name,
-                            source: "global",
-                            location: "laptop",
-                            command: "",
-                            args: [],
-                            env: {},
-                        })),
-                        warnings: config.warnings.map((warning) => ({
-                            source: warning.source,
-                            stage: warning.stage,
-                            message: "Personal MCP configuration could not be loaded.",
-                        })),
-                    });
-                } catch {
-                    return new Response(null, { status: 503 });
-                }
-            }
-            if (path.startsWith("/mcp/transport/")) {
+            if (path === "/mcp/config" || path.startsWith("/mcp/transport/")) {
                 return await mcp.handle(request, () => ready && !shutdown && !closed);
             }
             if (path === "/memory") {

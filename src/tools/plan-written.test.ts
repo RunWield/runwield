@@ -1,9 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { projects } from "@runwield/projects";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
-import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
-import { applySharedPlanReviewDecision } from "../plan-store/index.ts";
-import { capturePlanReviewInput } from "../plan-store/index.ts";
+import { recordPlanEvent, seedPlan } from "../shared/testing/plan-state-fixture.ts";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { applySharedPlanReviewDecision } from "../shared/testing/plan-query-fixture.ts";
+import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { importUnfinishedPlanFixture, withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { importPlans } from "../plan-store/index.ts";
 import process from "node:process";
@@ -23,12 +25,11 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanWrittenTool } from "./plan-written.ts";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { defineCommittedGitFixture, git } from "../shared/git-test-fixture.ts";
 import { makeManagedSessionFixture } from "../testing/managed-session-fixture.ts";
-import { inspectWorktreeRegistry } from "../shared/worktree-registry.ts";
+import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { existsSync } from "node:fs";
 import { WORKTREE_REGISTRY_FILE } from "@runwield/project-runtime/legacy-paths";
 
@@ -37,7 +38,7 @@ const LINKED_REVIEW_GIT = defineCommittedGitFixture();
 const EXTENSION_CONTEXT = {} as ExtensionToolContext;
 
 async function acceptCurrentReview(cwd: string, planName: string) {
-    const plan = await loadPlan(cwd, planName);
+    const plan = await checkoutPlanDocuments.open(cwd).load(planName);
     if (!plan) throw new Error("Plan unavailable");
     const evidence = await loadPlanActionEvidence(cwd, plan.attrs.planId!);
     if (evidence.kind !== "success") throw new Error(evidence.message);
@@ -90,7 +91,7 @@ test("plan_written reviews an explicitly imported legacy Plan after controller m
                 requestInteraction: async (request) => {
                     assertEquals(request.type, "plan_review");
                     reviews++;
-                    await loadPlan(projectRoot, "demo");
+                    await checkoutPlanDocuments.open(projectRoot).load("demo");
                     return {
                         outcome: "accepted",
                         _meta: { ...(await acceptCurrentReview(projectRoot, "demo")) },
@@ -105,7 +106,11 @@ test("plan_written reviews an explicitly imported legacy Plan after controller m
                 EXTENSION_CONTEXT,
             );
             assertEquals(reviews, 1, resultText(result));
-            assertEquals((await loadPlan(projectRoot, "demo"))?.attrs.status, "ready_for_work", resultText(result));
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("demo"))?.attrs.status,
+                "ready_for_work",
+                resultText(result),
+            );
             assertEquals((result.details as { outcome: string }).outcome, "saved");
         } finally {
             hostedSession.dispose();
@@ -147,8 +152,9 @@ test("plan_written rejects the reserved Epic Artifact name before review", async
 
 test("direct Plan retains explicit verification through skipped Init, reload, and deliberate changes", async () => {
     await withRuntimeCommandFixture("plan-command-", async ({ projectRoot }) => {
-        const { getExactProjectCustomSetting, setExactProjectCustomSetting } = await import("../shared/settings.ts");
-        const { runLocalCI } = await import("../shared/workflow/validation-local-ci.ts");
+        const { setExactProjectCustomSetting } = await import("../shared/settings.ts");
+        const { getExactProjectCustomSetting } = await import("@runwield/pi-ai/settings");
+        const { sessionMechanicalValidation } = await import("@runwield/session-runtime/mechanical-validation");
         const session = new HostedSession({ id: "plan-command", cwd: projectRoot });
         try {
             await seedPlan(projectRoot, "demo", "# Demo", { classification: "PLANNED_CHANGE", status: "draft" });
@@ -183,7 +189,7 @@ test("direct Plan retains explicit verification through skipped Init, reload, an
                 requestInteraction: () => Promise.reject(new Error("must not ask again")),
             });
             try {
-                const result = await runLocalCI({
+                const result = await sessionMechanicalValidation.run({
                     hostedSession: reloaded,
                     cwd: projectRoot,
                     settingsPolicy: "exact-project",
@@ -196,7 +202,7 @@ test("direct Plan retains explicit verification through skipped Init, reload, an
                 const escapedSpace = process.platform === "win32" ? "echo verify^ " : "printf '%s' verify\\ ";
                 await submit(escapedSpace, "user_selected");
                 assertEquals(getExactProjectCustomSetting("verification_command", projectRoot), escapedSpace);
-                const escapedResult = await runLocalCI({
+                const escapedResult = await sessionMechanicalValidation.run({
                     hostedSession: reloaded,
                     cwd: projectRoot,
                     settingsPolicy: "exact-project",
@@ -254,7 +260,10 @@ test("plan_written returns a conversation outcome and the reply-or-revise rule w
             assertStringIncludes(resultText(result), "When in doubt, revise.");
             assertStringIncludes(resultText(result), "do not call plan_written for an unchanged Plan");
             assertEquals(await fsReadFile(before.path, "utf8"), before.markdown);
-            assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
+                "ready_for_work",
+            );
         } finally {
             await session.dispose();
         }
@@ -277,7 +286,7 @@ test("plan_written reviews a canonical Plan from an unregistered linked checkout
                 collaborationRecommendation: "autonomous",
                 affectedPaths: [],
             });
-            const plan = await loadPlan(linked, "linked-only");
+            const plan = await checkoutPlanDocuments.open(linked).load("linked-only");
             if (!plan) throw new Error("Linked Plan missing");
             assertEquals(existsSync(join(primary, "docs", "plans")), false);
             assertEquals((await inspectWorktreeRegistry(linked)).entries, []);
@@ -290,14 +299,10 @@ test("plan_written reviews a canonical Plan from an unregistered linked checkout
                     assertEquals(request._meta?.planId, "linked-only-id");
                     assertEquals(request._meta?.planPath, plan.path);
                     assertEquals(request._meta?.expectedRevision, plan.revision);
-                    assertEquals(request._meta?.reviewedSource, {
-                        planName: "linked-only",
-                        path: plan.path,
-                        markdown: plan.markdown,
+                    assertEquals(request._meta?.displayedVersion, {
+                        planId: "linked-only-id",
                         revision: plan.revision,
-                        attrs: plan.attrs,
                     });
-                    assertEquals(request._meta?.expectedWorktree, { kind: "none" });
                     reviewed = true;
                     return {
                         outcome: "accepted",
@@ -323,7 +328,10 @@ test("plan_written reviews a canonical Plan from an unregistered linked checkout
                 fixture.store.listSessionArtifacts(fixture.session.runwieldSessionId).map((artifact) => artifact.path),
                 ["plans/linked-only-id/context.md"],
             );
-            assertEquals((await loadPlan(linked, "linked-only"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(linked).load("linked-only"))?.attrs.status,
+                "ready_for_work",
+            );
             assertEquals(existsSync(join(primary, "docs", "plans")), false);
             assertEquals(await git(primary, ["rev-parse", "HEAD"]), primaryHead);
             assertEquals(await git(primary, ["status", "--porcelain"]), primaryStatus);
@@ -350,7 +358,7 @@ test("submitting plain Plan text assigns identity before review", async () => {
         session.setInteractionAdapter({
             requestInteraction: async (request) => {
                 assertEquals(request.type, "plan_review");
-                const plan = await loadPlan(projectRoot, "plain");
+                const plan = await checkoutPlanDocuments.open(projectRoot).load("plain");
                 assertEquals(Boolean(plan?.attrs.planId), true);
                 reviewed = true;
                 return { outcome: "canceled" };
@@ -371,7 +379,7 @@ test("submitting plain Plan text assigns identity before review", async () => {
     });
 });
 
-import { authorLocalPlan, recordPlanEvent, renamePlan } from "../plan-store/index.ts";
+import { renamePlan } from "../plan-store/index.ts";
 
 test("plan_written persists policy in the original checkout selected for an unfinished import", async () => {
     const root = await LINKED_REVIEW_GIT.checkout();
@@ -410,13 +418,13 @@ test("plan_written reopens the changed approved child during Sequence review", a
         const childName = "sequence/first";
         const siblingName = "sequence/second";
         const names = [parentName, childName, siblingName];
-        await authorLocalPlan(projectRoot, {
+        await authorCheckoutPlan(projectRoot, {
             planName: parentName,
             contextMarkdown: "# Sequence\n",
             definition: { classification: "PROJECT", type: "sequence" },
         });
         for (const [index, name] of [childName, siblingName].entries()) {
-            await authorLocalPlan(projectRoot, {
+            await authorCheckoutPlan(projectRoot, {
                 planName: name,
                 parentPlan: parentName,
                 contextMarkdown: `# Child ${index + 1}\n`,
@@ -424,7 +432,7 @@ test("plan_written reopens the changed approved child during Sequence review", a
             });
         }
         for (const planName of names) await recordPlanEvent({ cwd: projectRoot, planName, event: "review_approved" });
-        const child = (await loadPlan(projectRoot, childName))!;
+        const child = (await checkoutPlanDocuments.open(projectRoot).load(childName))!;
         const session = new HostedSession({ id: "sequence-child-reopen", cwd: projectRoot });
         try {
             let reviews = 0;
@@ -442,13 +450,13 @@ test("plan_written reopens the changed approved child during Sequence review", a
             await fsWriteFile(child.path, revisedBody);
             const reopened = await submit();
 
-            const updated = (await loadPlan(projectRoot, childName))!;
+            const updated = (await checkoutPlanDocuments.open(projectRoot).load(childName))!;
             assertEquals(reviews, 2, JSON.stringify(reopened));
             assertEquals(updated.attrs.planId, child.attrs.planId);
             assertEquals(updated.attrs.status, "draft");
             assertEquals(updated.body, revisedBody);
-            assertEquals((await loadPlan(projectRoot, parentName))?.attrs.status, "approved");
-            assertEquals((await loadPlan(projectRoot, siblingName))?.attrs.status, "approved");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load(parentName))?.attrs.status, "approved");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load(siblingName))?.attrs.status, "approved");
         } finally {
             session.dispose();
         }
@@ -457,7 +465,7 @@ test("plan_written reopens the changed approved child during Sequence review", a
 
 test("plan_written prose revision preserves PROJECT metadata without planType or triage defaults", async () => {
     await withRuntimeCommandFixture("prose-plan-review-", async ({ projectRoot }) => {
-        await authorLocalPlan(projectRoot, {
+        await authorCheckoutPlan(projectRoot, {
             planName: "epic",
             contextMarkdown: "# Epic\n",
             definition: {
@@ -468,13 +476,13 @@ test("plan_written prose revision preserves PROJECT metadata without planType or
                 order: 4,
             },
         });
-        const before = (await loadPlan(projectRoot, "epic"))!;
+        const before = (await checkoutPlanDocuments.open(projectRoot).load("epic"))!;
         const session = new HostedSession({ id: "prose-plan-review", cwd: projectRoot });
         let reviewed = false;
         session.setInteractionAdapter({
             requestInteraction: async (request) => {
                 assertEquals(request.type, "plan_review");
-                const plan = (await loadPlan(projectRoot, "epic"))!;
+                const plan = (await checkoutPlanDocuments.open(projectRoot).load("epic"))!;
                 assertEquals(plan.attrs.classification, "PROJECT");
                 assertEquals(plan.attrs.type, "epic");
                 assertEquals(plan.attrs.summary, "Saved summary");
@@ -506,14 +514,14 @@ test("plan_written prose revision preserves PROJECT metadata without planType or
 test("plan_written cannot revise a replacement for the Session's bound Plan", async () => {
     await withRuntimeCommandFixture("bound-plan-review-", async ({ projectRoot }) => {
         const draft = "# Original Plan\n";
-        await authorLocalPlan(projectRoot, { planName: "proposal", contextMarkdown: draft });
-        const original = (await loadPlan(projectRoot, "proposal"))!;
+        await authorCheckoutPlan(projectRoot, { planName: "proposal", contextMarkdown: draft });
+        const original = (await checkoutPlanDocuments.open(projectRoot).load("proposal"))!;
         const session = new HostedSession({ id: "bound-plan-review", cwd: projectRoot });
         try {
             session.setWorkflowExecutionContext({ planName: "proposal", triageMeta: original.attrs });
             await renamePlan(projectRoot, original.attrs.planId!, "renamed", original.revision);
-            await authorLocalPlan(projectRoot, { planName: "proposal", contextMarkdown: draft });
-            const replacement = (await loadPlan(projectRoot, "proposal"))!;
+            await authorCheckoutPlan(projectRoot, { planName: "proposal", contextMarkdown: draft });
+            const replacement = (await checkoutPlanDocuments.open(projectRoot).load("proposal"))!;
             assertEquals(replacement.revision, original.revision);
             await rejects(
                 createPlanWrittenTool({ hostedSession: session }).execute(
@@ -525,8 +533,8 @@ test("plan_written cannot revise a replacement for the Session's bound Plan", as
                 ),
                 /bound Plan identity changed/,
             );
-            assertEquals((await loadPlan(projectRoot, "proposal"))?.body, draft);
-            assertEquals((await loadPlan(projectRoot, "renamed"))?.body, draft);
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("proposal"))?.body, draft);
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("renamed"))?.body, draft);
         } finally {
             session.dispose();
         }
@@ -543,7 +551,7 @@ test("hosted plan_written refuses a retained Plan from another Session Project b
                 status: "draft",
                 classification: "PLANNED_CHANGE",
             });
-            const previous = (await loadPlan(projectRoot, "proposal"))!;
+            const previous = (await checkoutPlanDocuments.open(projectRoot).load("proposal"))!;
             const session = new HostedSession({ id: "retained-session", cwd: projectRoot });
             session.setManagedMetadata({
                 runwieldSessionId: session.id,
@@ -566,7 +574,10 @@ test("hosted plan_written refuses a retained Plan from another Session Project b
                     ),
                     /another Session Project/,
                 );
-                assertEquals((await loadPlan(projectRoot, "proposal"))?.revision, previous.revision);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("proposal"))?.revision,
+                    previous.revision,
+                );
                 assertEquals(await fsReadFile(previous.path, "utf8"), previous.markdown);
             } finally {
                 await session.dispose();

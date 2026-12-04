@@ -25,8 +25,9 @@ import {
 } from "@earendil-works/pi-ai";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { getModelRuntime } from "@runwield/pi-ai/models";
-import { expandPromptTemplate, listPromptTemplates, resolveModel } from "../session/session.ts";
-import { expandSkillRecord, listSkills } from "../session/skill-catalog.ts";
+import { selectInvocationModel } from "../session/invocation-model-selection.ts";
+import { expandPromptTemplate, listPromptTemplates } from "@runwield/session-runtime/native-commands";
+import { expandSkillRecord, listSkills } from "@runwield/session-runtime/native-commands";
 import { createBoundedRemoteModelSession, resolveBoundedRemoteModelSelection } from "./bounded-model-session.ts";
 import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-models";
 import type { RemoteMount } from "./sftp-mount.ts";
@@ -244,36 +245,24 @@ test("bounded remote Pi session reads its project through a tool and sends the r
             assertEquals((await registry.getApiKeyAndHeaders(registry.find("laptop-only", "allowed")!)).ok, false);
             assertThrows(() => getModelRegistry(), Error, "explicit control connection");
             assertThrows(() => getModelRuntime(), Error, "explicit control connection");
+            const resolveFromPackage = (modelOverride?: string) =>
+                selectInvocationModel({
+                    projectRoot: project,
+                    agent: { name: "engineer" },
+                    agentName: "engineer",
+                    registry,
+                    modelOverride,
+                });
             for (const selection of ["claude-cli/sonnet", "agy-cli/gemini-3.1-pro"]) {
                 await assertRejects(
-                    () =>
-                        resolveModel(
-                            selection,
-                            { name: "engineer" } as Parameters<typeof resolveModel>[1],
-                            "engineer",
-                            registry,
-                            undefined,
-                            project,
-                        ),
+                    () => resolveFromPackage(selection),
                     Error,
                     selection.startsWith("agy-cli/")
                         ? "Antigravity (agy-cli) was removed"
                         : "Unsupported model execution backend",
                 );
             }
-            await assertRejects(
-                () =>
-                    resolveModel(
-                        undefined,
-                        { name: "engineer" } as Parameters<typeof resolveModel>[1],
-                        "engineer",
-                        registry,
-                        undefined,
-                        project,
-                    ),
-                Error,
-                "Unsupported model execution backend",
-            );
+            await assertRejects(() => resolveFromPackage(), Error, "Unsupported model execution backend");
             // Each project has its own real settings file. A valid catalog model in
             // the global default must not silently replace a strict CLI choice.
             const piDefault = { defaultProvider: "laptop-only", defaultModel: "allowed" };

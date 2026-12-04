@@ -1,3 +1,5 @@
+import { crc32 } from "node:zlib";
+import { Buffer } from "node:buffer";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { randomBytes } from "node:crypto";
@@ -33,21 +35,37 @@ import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { startRemoteControlService } from "./control.ts";
 import { writeManagedStoreSshFixture } from "./managed-store-ssh-fixture.ts";
-import { RemoteSessionControl } from "./session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import {
     type RemoteSessionControlRequest,
     type RemoteSessionControlResponse,
     type RemoteSessionRequest,
-} from "./session-protocol.ts";
+} from "@runwield/session-runtime/remote";
 import {
     type RuntimeClientCommand,
     type RuntimeClientInput,
     type RuntimeClientReport,
     type RuntimeReviewConfiguration,
 } from "./remote-runtime-test-client.ts";
+import type { ResolvedRemoteTarget } from "./target.ts";
 import process from "node:process";
 
 const repositories = defineCommittedGitFixture({ "sentinel.txt": "remote initial\n" });
+/** A valid 1x1 PNG with an ancillary chunk larger than the ordinary Session append limit. */
+export function largeReviewPng() {
+    const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+    );
+    const textLength = 17 * 1024 * 1024;
+    const text = Buffer.alloc(textLength + 12, 57);
+    text.writeUInt32BE(textLength);
+    text.write("tEXt", 4, "ascii");
+    text.write("review\0", 8, "ascii");
+    text.writeUInt32BE(crc32(text.subarray(4, -4)), text.length - 4);
+    return Buffer.concat([png.subarray(0, 33), text, png.subarray(33)]);
+}
+
 export function latch() {
     let release = () => {};
     const promise = new Promise<void>((resolve) => (release = resolve));
@@ -113,7 +131,7 @@ export interface RuntimeFixture extends RuntimeCommandFixture {
     modelRequests: RuntimeModelRequest[];
     mcpTraffic: CapturedMcpTraffic[];
     policy: RuntimeProxyPolicy;
-    start(): Promise<RuntimeProcess>;
+    start(cwd?: string): Promise<RuntimeProcess>;
     dropConnection(): Promise<void>;
 }
 export interface RuntimeProcess {
@@ -198,6 +216,10 @@ async function startProcess(
         },
     };
 }
+interface SourceRuntimeFixture extends RuntimeFixture {
+    target: ResolvedRemoteTarget;
+}
+
 interface RemoteRuntimeFixtureOptions extends RuntimeCommandFixtureOptions {
     planSource?: RuntimeClientInput["planSource"];
 }
@@ -211,7 +233,7 @@ export function withRetainedRemoteRuntimeFixture(
 }
 
 export async function withRemoteRuntimeFixture(
-    run: (fixture: RuntimeFixture) => Promise<void>,
+    run: (fixture: SourceRuntimeFixture) => Promise<void>,
     options: RemoteRuntimeFixtureOptions = {},
 ) {
     await withRuntimeCommandFixture(
@@ -266,29 +288,30 @@ export async function withRemoteRuntimeFixture(
                 // The enclosing runtime fixture holds the process lock and restores PATH.
                 process.env.PATH = [transportBin, process.env.PATH].join(delimiter);
             }
+            const target: ResolvedRemoteTarget = {
+                host: {
+                    hostname: "remote-runtime.example",
+                    user: "tester",
+                    port: 22,
+                    hostKeyFingerprint: "SHA256:runtime",
+                },
+                cwd: remoteProject,
+                home: remoteHome,
+                os: "Linux",
+                arch: "x86_64",
+                gitRoot: remoteProject,
+                gitDir: join(remoteProject, ".git"),
+                gitCommonDir: join(remoteProject, ".git"),
+                primaryRoot: remoteProject,
+                isWorktree: false,
+            };
             const startService = () =>
                 startRemoteControlService(
                     identity,
                     {
                         baseDir: store.path,
                         targetLabel: `fixture:${remoteProject}`,
-                        target: {
-                            host: {
-                                hostname: "remote-runtime.example",
-                                user: "tester",
-                                port: 22,
-                                hostKeyFingerprint: "SHA256:runtime",
-                            },
-                            cwd: remoteProject,
-                            home: remoteHome,
-                            os: "Linux",
-                            arch: "x86_64",
-                            gitRoot: remoteProject,
-                            gitDir: join(remoteProject, ".git"),
-                            gitCommonDir: join(remoteProject, ".git"),
-                            primaryRoot: remoteProject,
-                            isWorktree: false,
-                        },
+                        target,
                     },
                     memoryCollection,
                     review.origin,
@@ -374,6 +397,7 @@ export async function withRemoteRuntimeFixture(
                 }
                 await run({
                     ...local,
+                    target,
                     review,
                     browserRequests,
                     remoteProject,
@@ -393,7 +417,7 @@ export async function withRemoteRuntimeFixture(
                     async dropConnection() {
                         await service.close();
                     },
-                    async start() {
+                    async start(cwd = remoteProject) {
                         if (service.status().closed) {
                             service = startService();
                             baseUrl = `http://127.0.0.1:${service.port}`;
@@ -416,7 +440,7 @@ export async function withRemoteRuntimeFixture(
                                 resources,
                                 laptopHome: local.homeDir,
                                 memoryCollection,
-                                cwd: remoteProject,
+                                cwd,
                                 review,
                                 planSource: options.planSource,
                             },
@@ -447,7 +471,7 @@ export function assertSmallControlBodies(f: RuntimeFixture) {
             exchange.request.kind === "create"
                 ? ["kind", "name", "sessionId", "admissionId"]
                 : exchange.request.kind === "begin"
-                  ? ["kind", "sessionId", "admissionId"]
+                  ? ["kind", "sessionId", "admissionId", "expectedGeneration"]
                   : exchange.request.kind === "list"
                     ? ["kind", "sessionId"]
                     : exchange.request.kind === "markUncertain"
@@ -459,19 +483,30 @@ export function assertSmallControlBodies(f: RuntimeFixture) {
         );
         const receipt: RemoteSessionControlResponse = JSON.parse(exchange.response);
         assert(
-            Object.keys(receipt).every((key) => ["operation", "sessions"].includes(key)),
+            Object.keys(receipt).every((key) => ["operation", "sessions", "refreshRequired"].includes(key)),
             exchange.response,
         );
         if (Array.isArray(receipt.sessions)) {
             for (const summary of receipt.sessions) {
                 assert(
                     Object.keys(summary).every((key) =>
-                        ["id", "name", "firstMessage", "messageCount", "modified", "generation", "contents"].includes(
-                            key,
-                        ),
+                        [
+                            "id",
+                            "name",
+                            "firstMessage",
+                            "messageCount",
+                            "modified",
+                            "generation",
+                            "contents",
+                            "active",
+                        ].includes(key),
                     ),
                     exchange.response,
                 );
+                if ("active" in summary) {
+                    assert(exchange.request.kind === "list" && exchange.request.sessionId === summary.id);
+                    assertEquals(summary.active, true);
+                }
             }
         }
         assertEquals(

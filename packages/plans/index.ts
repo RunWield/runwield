@@ -33,3 +33,4 @@ export type {
     WorktreeDeliveryEvidence,
 } from "./document.ts";
 export type { ParsedPlanFrontMatter, ParsePlanFrontMatterResult } from "./format.ts";
+export { TargetBranchSnapshotUnavailableError } from "./store-errors.ts";

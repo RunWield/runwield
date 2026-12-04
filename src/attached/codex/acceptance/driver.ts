@@ -9,7 +9,10 @@ export interface AcceptanceOptions extends WorldOptions {
     keep: boolean;
 }
 const EXPECTED_TOOLS = [
+    "get_role_instructions",
+    "start_planning",
     "activate",
+    "open_sequence_review",
     "triage_report",
     "review_reply",
     "status",

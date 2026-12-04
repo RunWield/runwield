@@ -191,7 +191,15 @@ in-memory projections. Projection must not rerun a model turn, tool call, workfl
 effect. Normal resumes remain dormant and do not construct a writable root Agent Session until the user's next message.
 On that message, RunWield acquires the Session lock, hydrates the transcript, restores the last persisted Agent and
 model, and continues normally. Router and current configuration defaults are fallbacks only when the transcript does not
-contain an available choice.
+contain an available choice. The [Session selection contract](../architecture.md#persisted-agent-and-model-selection)
+keeps branch reads, marker parsing, and root selection writes in Session Runtime. The transcript carries both effective
+model changes and explicit overrides because an override belongs to one Agent activation. The Agent registry supplies
+canonical identities and definitions during hydration.
+
+An unfinished, explicitly submitted Plan approval has its own recovery path. On reattachment the original Session
+checks its saved submission reference with Plans. A confirmed decision resumes readiness. Only an explicit Run
+decision can resume or create the reviewed execution attempt. Workspace performs the same check on startup for its
+own Sessions. Other Sessions keep their normal dormant restore behavior.
 
 Opening an older single Pi transcript silently creates its bundle and planning segment. If manifests are missing,
 RunWield groups lineage-bearing transcripts by stable Session ID and orders them through parent segment and parent Pi
@@ -239,10 +247,19 @@ are process-local, not manifest state. Saved delivered results remain transcript
 replay, or transfer an unfinished task to another host. Stop and host shutdown cancel owned tasks, while ordinary turn
 settlement and a browser tab closure do not. The Session manifest also keeps the most recently presented Plan review's
 Plan ID, name, and planning Agent as a durable bookmark. It is updated under the Session Writer Lock before presenting
-the review. The bookmark does not store a pending interaction, decision, or approval. A later request to review again
-checks the current Plan's identity and eligibility and starts a new managed review when the Session is idle; if the
-original review is still live, Core returns its current link when available or reports that the review is starting. The
-bookmark does not reconstruct a lost wait or grant authority to execute the Plan.
+the review. Before submitting an approval, the Session also saves the Plan owner's operation reference under the
+same writer lock. For an individual approval with images, the Session saves the submitted bytes in the original
+segment's attachment directory and records their references and checksums. Plans owns the decision.
+
+A remote worker can retrieve those attachments from the original segment after execution moves to a successor.
+When a Pi user message containing approval images exceeds the ordinary append limit, the Session owner verifies
+the referenced attachments and the reconstructed message before appending one transcript entry. A disconnect
+during transfer leaves the last committed transcript intact.
+
+A later request to review again checks the current Plan's identity and eligibility and starts a new managed review
+when the Session is idle. If the original review is still live, Core returns its current link when available or
+reports that the review is starting. On recovery, the Session checks its reference against the owner's receipt and
+reconciles any existing execution attempt before dispatch. Workspace tracks delivery of the HTTP response separately.
 
 A pending interaction remains an in-memory wait in its live process. An ACP interview can end a question's protocol
 request while keeping that Runtime operation and writer lock active for a later answer request. The connection retains

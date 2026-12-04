@@ -18,7 +18,7 @@ import { createInteractiveSessionRuntime } from "@runwield/session-runtime/servi
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
 import { startRemoteControlService } from "../shared/remote/control.ts";
-import { RemoteSessionControl } from "../shared/remote/session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { runtimeSourceArgs } from "../testing/runtime-source-args.ts";
 import { makeManagedSessionFixture } from "../testing/managed-session-fixture.ts";
 

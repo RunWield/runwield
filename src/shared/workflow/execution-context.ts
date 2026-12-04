@@ -1,35 +1,44 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { projects } from "@runwield/projects";
+import {
+    executionWorktreePathExists,
+    openHostCheckoutWorktrees,
+    readCheckoutWorktree,
+    readCheckoutWorktreeForPlan,
+    readLegacyActiveCheckoutWorktree,
+    requireWorktreePlanId,
+} from "@runwield/project-runtime/retained-worktrees";
 import { restoreNonGitPlanExecution, reconcilePlanExecutionBinding } from "../../plan-store/index.ts";
-import { executionWorktreePathExists } from "./execution-worktree-rescue.ts";
+import { recoverMissingExecutionWorktree } from "./execution-worktree-rescue.ts";
 import { preparePlanController } from "../../plan-store/index.ts";
 import { resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { findExistingProjectPath } from "@runwield/project-runtime/checkout";
-import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
+import { resolveReviewTarget, type ReviewTarget } from "@runwield/workflow/review-target";
 /**
  * Fail-closed resolver for Workflow Validation execution context.
  */
 
-import { isPlannedChangeClassification, normalizeExecutionMode } from "@runwield/plans/format";
+import { isPlannedChangeClassification, normalizeExecutionMode, parsePlanFrontMatter } from "@runwield/plans/format";
 
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
+import { describeRegistryAmbiguity } from "@runwield/project-runtime/retained-registry";
+import { restoreRetainedCheckout, type RetainedWorktreeReference } from "@runwield/project-runtime/retained-recovery";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import {
-    describeRegistryAmbiguity,
-    findActiveByPlanName as findWorktreeRegistryEntryByPlanName,
-    findById as findWorktreeRegistryEntryById,
-    findByPlanId as findWorktreeRegistryEntryByPlanId,
-    reconcileEntryGitLocation,
-    restoreEntryFromPlanEvidence,
-    updateEntry as updateWorktreeRegistryEntry,
-} from "../worktree-registry.ts";
-import { prepareExecutionPlanFile } from "../../plan-store/index.ts";
-import { enterProjectRuntime, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
-import { resolveTargetBranchName } from "../worktree.ts";
-import { getWorkflowDiff } from "./git-snapshot.ts";
+    enterProjectRuntime,
+    ProjectRuntimeReadPendingError,
+    withProjectRuntimeReadScope,
+} from "@runwield/project-runtime/layout";
+import { getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { isInValidation } from "@runwield/plans/lifecycle";
-import { hasImplementationDiff, requiresImplementationDiff } from "./validation-scope.ts";
-import type { ValidationRecoveryNotice } from "./validation-user-messages.ts";
+import {
+    hasImplementationDiff,
+    requiresImplementationDiff,
+    type ValidationRecoveryNotice,
+} from "@runwield/workflow/decisions";
 
 const VALIDATION_ELIGIBLE_WORKTREE_STATUSES = new Set(["active", "completed", "validation_failed", "validated"]);
 
@@ -51,6 +60,10 @@ export interface ExecutionContextCandidate {
     nonGitInPlace?: boolean;
     baseCommit?: string;
     baseRef?: string;
+    inPlaceAttemptId?: string;
+    packageSelection?: import("@runwield/plans/checkout-access").PlanAccess;
+    packageAttemptId?: string;
+    packageInput?: import("@runwield/plans/store").PackageWorkflowInput;
 }
 
 export interface ResolvedWorktreeValidationContext {
@@ -172,6 +185,17 @@ function blocked(reason: string, message: string): BlockedValidationContext {
     return { kind: "blocked", reason, message };
 }
 
+async function conflictsWithRetainedWorktree(plan: Partial<PlanFrontMatter>, expected: RetainedWorktreeReference) {
+    return Boolean(
+        (plan.planId && plan.planId !== expected.planId) ||
+        (plan.worktreeId && plan.worktreeId !== expected.id) ||
+        (plan.worktreeBranch && plan.worktreeBranch !== expected.branch) ||
+        (plan.worktreeBaseBranch && plan.worktreeBaseBranch !== expected.baseBranch) ||
+        (plan.worktreeBaseCommit && plan.worktreeBaseCommit !== expected.baseCommit) ||
+        (plan.worktreePath && (await findExistingProjectPath(plan.worktreePath)) !== expected.path),
+    );
+}
+
 function selectCandidateContext({
     explicitContext,
     activeWorkflow,
@@ -215,8 +239,39 @@ async function recordResolutionMetric({
 export async function resolveValidationExecutionContext(
     options: ResolveValidationExecutionContextOptions,
 ): Promise<ValidationContextResolution> {
+    const { projectRoot, planName } = options;
+    try {
+        const recorded = await readLegacyActiveCheckoutWorktree(projectRoot, planName).catch(async (error) => {
+            if (!(error instanceof ProjectRuntimeReadPendingError)) throw error;
+            await enterProjectRuntime(projectRoot);
+            return await readLegacyActiveCheckoutWorktree(projectRoot, planName);
+        });
+        if (recorded && (await executionWorktreePathExists(recorded.path))) {
+            const primary = await findExistingProjectPath(projects.checkout.primaryRoot(projectRoot));
+            if (primary && (await findExistingProjectPath(recorded.path)) === primary)
+                return blocked(
+                    "primary_checkout_is_not_execution_worktree",
+                    "The recorded execution path is the primary checkout.",
+                );
+            const attempt = (await openHostCheckoutWorktrees(projectRoot)).forAttempt(recorded.id);
+            if (recorded.reattachment) {
+                const recovery = await attempt.recover();
+                if (recovery.kind === "blocked") return blocked("worktree_recovery_blocked", recovery.reason);
+            }
+            const attachment = await attempt.inspectGit();
+            if (attachment.kind !== "attached")
+                return blocked(
+                    "worktree_recovery_blocked",
+                    attachment.kind === "unattached" ? attachment.reason : "The saved worktree is missing.",
+                );
+        }
+    } catch (error) {
+        const ambiguity = describeRegistryAmbiguity(error);
+        if (ambiguity) return blocked("worktree_registry_ambiguous", ambiguity);
+        throw error;
+    }
     const documentRoot = await preparePlanController(options.projectRoot, options.planName);
-    const document = await planDocumentsForCheckout(documentRoot).load(options.planName);
+    const document = await checkoutPlanDocuments.open(documentRoot).load(options.planName);
     if (document && !document.attrs.planId) await ensurePlanIdentity(documentRoot, options.planName);
     return await withProjectRuntimeReadScope(() => resolveValidationExecutionContextInScope(options));
 }
@@ -231,22 +286,22 @@ async function resolveValidationExecutionContextInScope({
     const selected = selectCandidateContext({ explicitContext, activeWorkflow });
     const selectedExecutionCwd =
         selected.context?.executionMode === "worktree" ? asString(selected.context.executionCwd) : undefined;
-    const executionPlan = selectedExecutionCwd
-        ? await planDocumentsForCheckout(selectedExecutionCwd)
-              .load(planName)
-              .catch(() => null)
-        : null;
     let plan;
     try {
         // Resolve the controller's directory before opening any primary Plan.
         // The identity/Git recovery below owns validation's legacy-ID repair.
-        const recorded = await findWorktreeRegistryEntryByPlanName(projectRoot, planName);
+        const recorded = await readLegacyActiveCheckoutWorktree(projectRoot, planName);
         plan =
             (recorded && (await executionWorktreePathExists(recorded.path))
-                ? await planDocumentsForCheckout(recorded.path).load(planName)
+                ? await checkoutPlanDocuments.open(recorded.path).load(planName)
                 : null) ||
-            executionPlan ||
-            (await planDocumentsForCheckout(projectRoot).load(planName));
+            (!recorded && selectedExecutionCwd
+                ? await checkoutPlanDocuments
+                      .open(selectedExecutionCwd)
+                      .load(planName)
+                      .catch(() => null)
+                : null) ||
+            (await checkoutPlanDocuments.open(projectRoot).load(planName));
     } catch (error) {
         const described = describeRegistryAmbiguity(error);
         if (!described) throw error;
@@ -299,16 +354,16 @@ async function resolveValidationExecutionContextInScope({
     const durableMode = normalizeExecutionMode(attrs.executionMode);
     const candidateWorktreeId = asString(attrs.worktreeId) || asString(candidate.worktreeId);
     const canonicalPlanId = asString(attrs.planId);
-    let recoveredRegistryEntry: Awaited<ReturnType<typeof findWorktreeRegistryEntryById>>;
+    let recoveredRegistryEntry: Awaited<ReturnType<typeof readCheckoutWorktree>>;
     try {
         recoveredRegistryEntry = candidateWorktreeId
-            ? await findWorktreeRegistryEntryById(projectRoot, candidateWorktreeId)
+            ? await readCheckoutWorktree(projectRoot, candidateWorktreeId)
             : null;
         if (!recoveredRegistryEntry && canonicalPlanId) {
-            recoveredRegistryEntry = await findWorktreeRegistryEntryByPlanId(projectRoot, canonicalPlanId);
+            recoveredRegistryEntry = await readCheckoutWorktreeForPlan(projectRoot, canonicalPlanId);
         }
         if (!recoveredRegistryEntry) {
-            recoveredRegistryEntry = await findWorktreeRegistryEntryByPlanName(projectRoot, planName);
+            recoveredRegistryEntry = await readLegacyActiveCheckoutWorktree(projectRoot, planName);
         }
     } catch (error) {
         // A damaged registry is RunWield's bookkeeping, not the user's mistake. Let it
@@ -371,20 +426,15 @@ async function resolveValidationExecutionContextInScope({
             : undefined;
     const recordedWorktreePath = asString(attrs.worktreePath);
     const worktreeId = asString(recoveredRegistryEntry?.id) || candidateWorktreeId;
-    const worktreePath = asString(recoveredRegistryEntry?.path) || candidateWorktreePath || recordedWorktreePath;
+    let worktreePath = asString(recoveredRegistryEntry?.path) || candidateWorktreePath || recordedWorktreePath;
     const worktreeBranch =
         asString(recoveredRegistryEntry?.branch) ||
         asString(candidate.worktreeBranch) ||
         asString(attrs.worktreeBranch);
-    let worktreeBaseBranch =
+    const worktreeBaseBranch =
         asString(recoveredRegistryEntry?.baseBranch) ||
         asString(candidate.worktreeBaseBranch) ||
         asString(attrs.worktreeBaseBranch);
-    let baselineTree =
-        asString(recoveredRegistryEntry?.executionBaselineTree) ||
-        asString(recoveredRegistryEntry?.baseTree) ||
-        asString(candidate.baselineTree) ||
-        asString(attrs.executionBaselineTree);
     if (!worktreeId || !worktreePath || !worktreeBranch || !worktreeBaseBranch) {
         await recordResolutionMetric({
             cwd: projectRoot,
@@ -408,16 +458,15 @@ async function resolveValidationExecutionContextInScope({
     const primaryPath = await findExistingProjectPath(attachedWorktrees[0]?.path);
     const recordedPath = await findExistingProjectPath(worktreePath);
     const branchCheckout = attachedWorktrees.find((entry) => entry.branch === worktreeBranch);
-    if (
-        primaryPath &&
-        (recordedPath === primaryPath || (await findExistingProjectPath(branchCheckout?.path)) === primaryPath)
-    ) {
+    const branchCheckoutPath = await findExistingProjectPath(branchCheckout?.path);
+    if (primaryPath && (recordedPath === primaryPath || branchCheckoutPath === primaryPath)) {
         return blocked(
             "primary_checkout_is_not_execution_worktree",
             "Recovery cannot use the primary checkout as an execution worktree. Its branch and files were left unchanged.",
         );
     }
-    const authoritativePlan = await planDocumentsForCheckout(worktreePath)
+    const authoritativePlan = await checkoutPlanDocuments
+        .open(worktreePath)
         .load(planName)
         .catch(() => null);
     if (authoritativePlan) {
@@ -445,29 +494,111 @@ async function resolveValidationExecutionContextInScope({
         // Blocking here stranded Plans at "implemented" over metadata RunWield owns.
         selfHealNotices.push({ kind: "session_plan_fixed", planName });
     }
-    let registryEntry = recoveredRegistryEntry || (await findWorktreeRegistryEntryById(projectRoot, worktreeId));
-    if (!registryEntry) {
-        const restored = await restoreEntryFromPlanEvidence(projectRoot, {
+    let registryEntry = recoveredRegistryEntry || (await readCheckoutWorktree(projectRoot, worktreeId));
+    // The projected Plan can omit legacy worktree fields before an attempt is
+    // registered. Verify both the view and the saved document before recovery.
+    const savedCheckout = authoritativePlan ? parsePlanFrontMatter(authoritativePlan.markdown).attrs : undefined;
+    const checkoutPlanId = asString(authoritativePlan?.attrs.planId);
+    const sessionBaseCommit = asString(candidate.worktreeBaseCommit) || asString(candidate.baseCommit);
+    const savedBaseCommit = asString(attrs.worktreeBaseCommit) || asString(savedCheckout?.worktreeBaseCommit);
+    const retainedBaseCommit = savedBaseCommit || sessionBaseCommit;
+    if (!registryEntry && checkoutPlanId && branchCheckoutPath && savedCheckout) {
+        const expected = {
             id: worktreeId,
+            planId: checkoutPlanId,
             planName,
-            planId: canonicalPlanId || "",
-            baseBranch: worktreeBaseBranch,
-            baseRef: asString(candidate.worktreeBaseRef),
-            baseCommit: asString(candidate.worktreeBaseCommit),
-            executionBaselineTree: baselineTree,
             branch: worktreeBranch,
-            path: worktreePath,
-            status: "completed",
-        });
-        if (restored.restored && restored.entry) {
-            registryEntry = restored.entry;
-            selfHealNotices.push({ kind: "worktree_record_rebuilt", planName });
-        } else {
+            path: branchCheckoutPath,
+            baseBranch: worktreeBaseBranch,
+            baseCommit: retainedBaseCommit,
+        };
+        const projectedBaseline = asString(attrs.executionBaselineTree);
+        const explicitBaseline = asString(savedCheckout.executionBaselineTree);
+        if (
+            (savedBaseCommit && sessionBaseCommit && savedBaseCommit !== sessionBaseCommit) ||
+            (projectedBaseline && explicitBaseline && projectedBaseline !== explicitBaseline) ||
+            (await conflictsWithRetainedWorktree(attrs, expected)) ||
+            (await conflictsWithRetainedWorktree(savedCheckout, expected))
+        )
             return blocked(
                 "missing_registry_entry",
-                `RunWield has worktree metadata for "${planName}", but registry entry ${worktreeId} is missing. Use /load-plan ${planName}, inspect the recovery report, then choose "Restore worktree record and continue", "Delete/recreate worktree and start over", or "Re-open for review". Restore was not automatic: ${
-                    restored.reason || "evidence did not agree"
-                }.`,
+                `The saved Plan's checkout evidence disagrees with execution attempt ${worktreeId}. Your files are preserved.`,
+            );
+    }
+    const worktree = (await openHostCheckoutWorktrees(projectRoot)).forAttempt(worktreeId);
+    if (
+        !registryEntry ||
+        !registryEntry.planId ||
+        ("reattachmentPending" in registryEntry && registryEntry.reattachmentPending) ||
+        (branchCheckoutPath && branchCheckoutPath !== recordedPath)
+    ) {
+        const recovered = await worktree.recover();
+        if (recovered.kind === "blocked") return blocked("worktree_recovery_blocked", recovered.reason);
+        if (recovered.kind === "recovered") {
+            const repairedPath = recovered.worktree.path !== registryEntry?.path;
+            const repairedIdentity = recovered.worktree.planId !== registryEntry?.planId;
+            if (!registryEntry) selfHealNotices.push({ kind: "worktree_record_rebuilt", planName });
+            else if (repairedIdentity) selfHealNotices.push({ kind: "execution_plan_fixed", planName });
+            if (registryEntry && repairedPath) selfHealNotices.push({ kind: "worktree_path_fixed", planName });
+            registryEntry = recovered.worktree;
+            worktreePath = registryEntry.path;
+        }
+    }
+    const savedCheckoutBaseline =
+        asString(authoritativePlan?.attrs.executionBaselineTree) || asString(savedCheckout?.executionBaselineTree);
+    const retainedBaselineTree =
+        savedCheckoutBaseline || asString(candidate.baselineTree) || asString(attrs.executionBaselineTree);
+    if (!registryEntry) {
+        const agreesWithSavedPlan =
+            (attrs.worktreeId || savedCheckout?.worktreeId) === worktreeId &&
+            (attrs.worktreeBranch || savedCheckout?.worktreeBranch) === worktreeBranch &&
+            Boolean(attrs.worktreePath || savedCheckout?.worktreePath);
+        // Pre-registry Session continuations carried the attempt ID, checkout,
+        // branch and baseline separately from the saved execution document.
+        const agreesWithRetainedContext =
+            selected.source !== "durable_recovery" &&
+            candidate.planName === planName &&
+            normalizedCandidateMode === "worktree" &&
+            candidate.worktreeId === worktreeId &&
+            candidate.worktreeBranch === worktreeBranch &&
+            candidate.worktreeBaseBranch === worktreeBaseBranch &&
+            Boolean(candidate.baselineTree) &&
+            Boolean(selectedExecutionCwd) &&
+            (await findExistingProjectPath(selectedExecutionCwd)) === branchCheckoutPath &&
+            (!candidate.triageMeta?.planId || candidate.triageMeta.planId === checkoutPlanId);
+        if (
+            !checkoutPlanId ||
+            (!agreesWithSavedPlan && !agreesWithRetainedContext) ||
+            !branchCheckoutPath ||
+            branchCheckoutPath !== recordedPath
+        ) {
+            return blocked(
+                "missing_registry_entry",
+                `RunWield cannot match the saved Plan to execution attempt ${worktreeId}. Your files are preserved.`,
+            );
+        }
+        try {
+            const { restored, entry } = await restoreRetainedCheckout(
+                projectRoot,
+                {
+                    id: worktreeId,
+                    planName,
+                    planId: checkoutPlanId,
+                    baseBranch: worktreeBaseBranch,
+                    baseCommit: retainedBaseCommit,
+                    executionBaselineTree: retainedBaselineTree,
+                    branch: worktreeBranch,
+                    path: worktreePath,
+                },
+                "completed",
+                "resume",
+            );
+            registryEntry = entry;
+            if (restored) selfHealNotices.push({ kind: "worktree_record_rebuilt", planName });
+        } catch (error) {
+            return blocked(
+                "missing_registry_entry",
+                `RunWield has worktree metadata for "${planName}", but could not restore attempt ${worktreeId}: ${error instanceof Error ? error.message : String(error)}`,
             );
         }
     }
@@ -483,7 +614,8 @@ async function resolveValidationExecutionContextInScope({
             `Worktree registry entry ${worktreeId} is ${registryEntry.status}, not validation-eligible.`,
         );
     }
-    if (!baselineTree) baselineTree = asString(registryEntry.executionBaselineTree) || asString(registryEntry.baseTree);
+    let baselineTree =
+        asString(registryEntry.executionBaselineTree) || asString(registryEntry.baseTree) || retainedBaselineTree;
     const candidateBaseCommit =
         asString(registryEntry.baseCommit) || asString(candidate.worktreeBaseCommit) || asString(candidate.baseCommit);
     const candidateBaseRef =
@@ -509,45 +641,22 @@ async function resolveValidationExecutionContextInScope({
             `RunWield found the worktree for "${planName}", but it cannot recover the execution baseline needed for validation. Use /load-plan ${planName}, inspect the recovery report, then choose "Delete/recreate worktree and start over" or "Re-open for review".`,
         );
     }
-    const attachedForBranch = attachedWorktrees.filter((entry) => entry.branch === worktreeBranch);
     let canonicalRegistryPath = await findExistingProjectPath(registryEntry.path);
     let canonicalWorktreePath = await findExistingProjectPath(worktreePath);
-    if (attachedForBranch.length === 1) {
-        const gitPath = await findExistingProjectPath(attachedForBranch[0].path);
-        if (gitPath && (!canonicalRegistryPath || canonicalRegistryPath !== gitPath)) {
-            registryEntry = await reconcileEntryGitLocation(projectRoot, worktreeId, {
-                path: attachedForBranch[0].path,
-                branch: worktreeBranch,
-            });
-            canonicalRegistryPath = gitPath;
-            canonicalWorktreePath = gitPath;
-            selfHealNotices.push({ kind: "worktree_path_fixed", planName });
-        }
+    if (branchCheckoutPath && branchCheckoutPath !== canonicalRegistryPath) {
+        return blocked("worktree_path_mismatch", "Git does not attach the recorded branch at the recorded path.");
     }
     if (!canonicalRegistryPath && !canonicalWorktreePath) {
-        let branchExists = await runGit(projectRoot, ["rev-parse", "--verify", `refs/heads/${worktreeBranch}`])
-            .then(() => true)
-            .catch(() => false);
-        if (!branchExists) {
-            const staleRecord = attachedWorktrees.find(
-                (entry) => entry.path === registryEntry.path || entry.branch === worktreeBranch,
-            );
-            if (staleRecord?.head) {
-                await runGit(projectRoot, ["rev-parse", "--verify", `${staleRecord.head}^{commit}`]);
-                await runGit(projectRoot, ["worktree", "prune"]);
-                await runGit(projectRoot, ["branch", worktreeBranch, staleRecord.head]);
-                branchExists = true;
-                selfHealNotices.push({ kind: "branch_restored", branch: worktreeBranch });
-            }
-        }
-        if (branchExists) {
-            // The folder is derived from the branch. Pruning an absent worktree's
-            // Git admin record removes no files and lets Git attach it again.
-            await runGit(projectRoot, ["worktree", "prune"]);
-            await runGit(projectRoot, ["worktree", "add", registryEntry.path, worktreeBranch]);
+        const restored = await recoverMissingExecutionWorktree(projectRoot, registryEntry);
+        if (restored.recovered) {
             canonicalRegistryPath = await findExistingProjectPath(registryEntry.path);
             canonicalWorktreePath = canonicalRegistryPath;
+            if (restored.sourceRef !== `refs/heads/${worktreeBranch}`) {
+                selfHealNotices.push({ kind: "branch_restored", branch: worktreeBranch });
+            }
             selfHealNotices.push({ kind: "worktree_restored", planName, branch: worktreeBranch });
+        } else if (restored.reason) {
+            return blocked("worktree_path_mismatch", restored.reason);
         }
     }
     if (!canonicalRegistryPath || !canonicalWorktreePath || canonicalRegistryPath !== canonicalWorktreePath) {
@@ -563,16 +672,16 @@ async function resolveValidationExecutionContextInScope({
             `Execution worktree ${worktreeId} is not attached to the Project repository.`,
         );
     }
+    const attachment = await worktree.inspectGit();
+    if (attachment.kind !== "attached" || attachment.path !== canonicalWorktreePath)
+        return blocked(
+            "worktree_recovery_blocked",
+            attachment.kind === "unattached"
+                ? attachment.reason
+                : "The saved worktree attachment could not be verified.",
+        );
     await enterProjectRuntime(canonicalWorktreePath);
-    let checkedOutBranch = await runGit(canonicalWorktreePath, ["branch", "--show-current"]);
-    const recordedBranchExists = await runGit(projectRoot, ["rev-parse", "--verify", `refs/heads/${worktreeBranch}`])
-        .then(() => true)
-        .catch(() => false);
-    if (!recordedBranchExists) {
-        await runGit(canonicalWorktreePath, ["switch", "-c", worktreeBranch]);
-        checkedOutBranch = worktreeBranch;
-        selfHealNotices.push({ kind: "branch_restored", branch: worktreeBranch });
-    }
+    const checkedOutBranch = await runGit(canonicalWorktreePath, ["branch", "--show-current"]);
     if (checkedOutBranch !== worktreeBranch) {
         return blocked(
             "worktree_branch_mismatch",
@@ -581,21 +690,22 @@ async function resolveValidationExecutionContextInScope({
     }
     // The registry describes where execution started. The freshly loaded Plan
     // owns where it will be delivered; session snapshots cannot override an edit.
-    const requestedTarget = effectiveDeliveryBranch(attrs);
-    if (requestedTarget) {
-        try {
-            worktreeBaseBranch = await resolveTargetBranchName(projectRoot, requestedTarget);
-        } catch (error) {
-            return blocked("invalid_target_branch", error instanceof Error ? error.message : String(error));
-        }
+    let reviewTarget: ReviewTarget;
+    try {
+        reviewTarget = await resolveReviewTarget(projectRoot, attrs, {
+            branch: registryEntry.baseBranch,
+            baseRef: registryEntry.baseRef,
+        });
+    } catch (error) {
+        return blocked("invalid_target_branch", error instanceof Error ? error.message : String(error));
     }
-    const targetBranchExists = await runGit(projectRoot, ["rev-parse", `refs/heads/${worktreeBaseBranch}`])
+    const targetBranchExists = await runGit(projectRoot, ["rev-parse", `refs/heads/${reviewTarget.branch}`])
         .then(() => true)
         .catch(() => false);
     if (!targetBranchExists) {
         return blocked(
             "missing_target_branch",
-            `Target branch ${worktreeBaseBranch} is missing. Restore or create that branch, then run validation again.`,
+            `Target branch ${reviewTarget.branch} is missing. Restore or create that branch, then run validation again.`,
         );
     }
     const actualBaselineTree = await runGit(canonicalWorktreePath, ["rev-parse", `${baselineTree}^{tree}`]);
@@ -620,13 +730,20 @@ async function resolveValidationExecutionContextInScope({
         // a resume accidentally replaced the review range. Repair that owned state
         // instead of asking the user to reconstruct internal metadata.
         baselineTree = worktreeBaseTree;
-        await updateWorktreeRegistryEntry(projectRoot, worktreeId, {
+        if (!registryEntry.planId || registryEntry.status === "planning") {
+            return blocked("worktree_recovery_blocked", "The execution baseline has no stable worktree attempt.");
+        }
+        await worktree.recordOutcome({
+            planId: requireWorktreePlanId(registryEntry.planId),
+            status: registryEntry.status,
+            expectedStatus: registryEntry.status,
+            expectedExecutionBaselineTree: registryEntry.executionBaselineTree,
             executionBaselineTree: worktreeBaseTree,
         });
         selfHealNotices.push({ kind: "review_range_fixed", planName });
     }
 
-    const planFile = await prepareExecutionPlanFile({
+    const planFile = await checkoutExecutionDocuments.prepare({
         projectRoot,
         executionCwd: canonicalWorktreePath,
         planName,
@@ -678,8 +795,8 @@ async function resolveValidationExecutionContextInScope({
             baselineTree,
             worktreeId,
             worktreeBranch,
-            worktreeBaseBranch,
-            worktreeBaseRef: candidateBaseRef,
+            worktreeBaseBranch: reviewTarget.branch,
+            worktreeBaseRef: reviewTarget.baseRef,
             worktreeBaseCommit: candidateBaseCommit,
             worktreeBaseTree,
             source: selected.source,

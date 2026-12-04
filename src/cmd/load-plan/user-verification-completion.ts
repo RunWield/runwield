@@ -1,9 +1,10 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { retainUserVerifiedPlan, clearPlanRecoveryAfterCleanup } from "../../plan-store/index.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { discardWorktreeGitArtifacts, validateWorktreeDiscard } from "../../shared/worktree.ts";
-import { listEntries, pruneEntry } from "../../shared/worktree-registry.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+
+import { cleanupConfirmedCheckoutWorktree } from "./plan-recovery-discard.ts";
+import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
 import { hasWorktreeContext, resolveRecoveryWorktree } from "./plan-recovery-worktree.ts";
 import type { HoldablePlan } from "./plan-hold.ts";
@@ -25,7 +26,7 @@ export async function completeUserVerification({
     session,
 }: CompleteUserVerificationOptions): Promise<boolean> {
     const primaryRoot = projects.checkout.primaryRoot(projectRoot);
-    const location = await resolveWorkflowPlanLocation(projectRoot, plan.planName);
+    const location = await checkoutPlanLocations.resolve(projectRoot, plan.planName);
     const accepted = location.plan;
     if (!accepted || accepted.attrs.status !== "user_verified") {
         throw new Error("User Verification must be recorded before completing the worktree.");
@@ -35,7 +36,7 @@ export async function completeUserVerification({
     // Archive action can retry without making the old document authoritative.
     const retired =
         !recorded &&
-        (await listEntries(primaryRoot))
+        (await readCheckoutWorktrees(primaryRoot))
             .filter(
                 (entry) =>
                     entry.planName === plan.planName &&
@@ -52,7 +53,10 @@ export async function completeUserVerification({
             forceRebuild: true,
         });
     }
-    Object.assign(plan, await planDocumentsForCheckout(primaryRoot).load(plan.planName));
+    const retained = await checkoutPlanDocuments.open(primaryRoot).load(plan.planName);
+    if (!retained || retained.attrs.status !== "user_verified" || retained.attrs.planId !== accepted.attrs.planId)
+        throw new Error("The saved User Verified Plan changed before cleanup.");
+    Object.assign(plan, retained);
     if (hasWorktreeContext(attempt)) {
         uiAPI.appendSystemMessage(
             "The User Verified Plan is saved in the primary checkout. Removing its worktree discards remaining uncommitted changes; branches with unmerged commits are kept.",
@@ -64,25 +68,37 @@ export async function completeUserVerification({
             { value: "cancel", label: "Keep worktree for now" },
         ]);
         if (answer !== "confirm") {
-            Object.assign(plan, await planDocumentsForCheckout(primaryRoot).load(plan.planName));
+            Object.assign(plan, await checkoutPlanDocuments.open(primaryRoot).load(plan.planName));
             return false;
         }
-        await validateWorktreeDiscard({ projectRoot: primaryRoot, ...attempt });
     }
-    if (hasWorktreeContext(attempt)) {
+    if (attempt && hasWorktreeContext(attempt)) {
         const cleanup = await runPlanRecoveryEffects({
             projectRoot: primaryRoot,
             planName: plan.planName,
             planId: accepted.attrs.planId,
             worktreeId: attempt?.id,
             action: "recover",
-            recover: async ({ markEffect }) => {
-                for await (const result of discardWorktreeGitArtifacts({ projectRoot: primaryRoot, ...attempt })) {
-                    if (result.status === "blocked") throw new Error(result.message);
-                    await markEffect(`user_verified_cleanup_${result.status}`, { ...result });
-                    if (result.status !== "path_removed") uiAPI.appendSystemMessage(result.message, false, "RunWield");
-                }
-                if (attempt?.id) await pruneEntry(primaryRoot, attempt.id);
+            expectedRevision: retained.revision,
+            recover: async ({ beforePlan, markEffect }) => {
+                if (
+                    beforePlan?.revision !== retained.revision ||
+                    beforePlan.attrs.status !== "user_verified" ||
+                    beforePlan.attrs.planId !== accepted.attrs.planId
+                )
+                    throw new Error("The saved User Verified Plan changed while confirming cleanup.");
+                const result = await cleanupConfirmedCheckoutWorktree(primaryRoot, attempt, {
+                    kind: "user_verified",
+                    planName: plan.planName,
+                    planId: accepted.attrs.planId || "",
+                    acceptedRevision: retained.revision,
+                });
+                const message = result.details.join("\n");
+                if (result.worktree !== "removed" || result.branch === "blocked") throw new Error(message);
+                await markEffect(`user_verified_cleanup_${result.branch === "retained" ? "retained" : "complete"}`, {
+                    ...result,
+                });
+                if (message) uiAPI.appendSystemMessage(message, false, "RunWield");
                 await clearPlanRecoveryAfterCleanup(primaryRoot, plan.planName, accepted.attrs.planId);
             },
         });
@@ -90,7 +106,7 @@ export async function completeUserVerification({
             throw new Error(cleanup.message || "User Verification cleanup is incomplete.");
         }
     }
-    const primary = await planDocumentsForCheckout(primaryRoot).load(plan.planName);
+    const primary = await checkoutPlanDocuments.open(primaryRoot).load(plan.planName);
     if (primary) Object.assign(plan, primary);
     return true;
 }

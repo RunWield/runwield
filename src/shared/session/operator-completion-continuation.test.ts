@@ -7,7 +7,7 @@ import { createInteractiveCompositionHarness } from "../../ui/tui/testing/intera
 import { setCustomSetting } from "../settings.ts";
 import { openFileSessionStore } from "./file-session-store.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { readRequestAttemptEntries } from "./request-dispatch.ts";
+import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 
 test("Operator accepts a follow-up after task_completed settles", async () => {

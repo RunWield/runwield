@@ -1,27 +1,28 @@
-import { openWorkflow } from "@runwield/workflow";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import type { ReviewerSubAgentMode } from "@runwield/agents";
 import type { HostValidationMetric } from "./testing/validation-host-fixture.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { notDeepStrictEqual as assertNotEquals, partialDeepStrictEqual as assertObjectMatch } from "node:assert/strict";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { getHomeDir } from "../../constants.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "../settings.ts";
 import { executeWorkflowTestTools, type WorkflowTestToolCall } from "../../testing/workflow-agent-tools.ts";
-import { captureWorktreeTree, getWorktreeReviewDiff } from "./git-snapshot.ts";
+import { captureWorktreeTree, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     parseDiffFiles,
     type ReviewDiffDetails,
     type ReviewDiffParams,
     type ReviewDiffTexts,
-} from "./review-diff-tool.ts";
+} from "@runwield/workflow/review";
 import { createEngineValidationArgs } from "./validation.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { runReviewerRound } from "./validation-semantic.ts";
 import { type ReviewLedger } from "@runwield/plans/controller-state";
-import { createLedger } from "./review-ledger.ts";
+import { createLedger, type TriageMeta } from "@runwield/workflow/state";
 import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import {
     git,
@@ -42,7 +43,6 @@ import { type AssistantMessage, type TextContent, type ToolResultMessage } from 
 import { type SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import { type WorkflowContext } from "@runwield/session-runtime/events";
-import type { TriageMeta } from "@runwield/workflow/state";
 import { type ReviewAdvisoryInput, type ReviewCompleteParams, type ReviewFindingInput } from "@runwield/tools";
 import { type ValidationLoopArgs } from "./validation-types.ts";
 
@@ -111,8 +111,8 @@ async function makeValidatedCiRun(
     const { makeRepo } = await import("../worktree-test-helpers.ts");
     const { seedPlan: savePlan, seedPlanState: updatePlanFrontMatter } =
         await import("../testing/plan-state-fixture.ts");
-    const { withLocalPlanWorkflow } = await import("../../plan-store/index.ts");
-    const { recordPlanEvent } = await import("../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
+    const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
     const { startActiveExecutionWorkflow, createExecutionStartPorts } = await import("./execution-start.ts");
     const root = await makeRepo();
     await savePlan(root, "p", "# p\n\nvalidation fixture\n", {
@@ -124,10 +124,10 @@ async function makeValidatedCiRun(
     await git(root, ["add", "."]);
     await git(root, ["commit", "--allow-empty", "-m", "canonical Plan fixture setup"]);
     const { uiAPI, hostedSession } = makeValidationUi();
-    const execution = await withLocalPlanWorkflow(root, "p", async () => {
+    const execution = await checkoutPlanAccess.withWorkflow(root, "p", async () => {
         await recordPlanEvent({ cwd: root, planName: "p", event: "review_approved", currentStatus: "draft" });
         await recordPlanEvent({ cwd: root, planName: "p", event: "readiness_passed", currentStatus: "approved" });
-        const ready = await loadPlan(root, "p");
+        const ready = await checkoutPlanDocuments.open(root).load("p");
         assertExists(ready);
         const active = await startActiveExecutionWorkflow({
             cwd: root,
@@ -140,7 +140,9 @@ async function makeValidatedCiRun(
         for (const [path, text] of Object.entries(implementationFiles))
             await fsWriteFile(`${active.executionCwd}/${path}`, text);
         await (
-            await openWorkflow({ cwd: root, planName: "p" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: root, planName: "p" })
+            ).resumeAttempt({
                 attemptId: active.packageAttemptId || active.worktreeId,
             })
         ).acceptCompletion({});
@@ -150,12 +152,12 @@ async function makeValidatedCiRun(
             event: "mechanical_validation_passed",
             currentStatus: "implemented",
         });
-        const plan = await loadPlan(root, "p");
+        const plan = await checkoutPlanDocuments.open(root).load("p");
         assertExists(plan);
         await updatePlanFrontMatter(root, "p", attrs, plan.attrs, { expectedRevision: plan.revision });
         return active;
     });
-    const plan = await loadPlan(root, "p");
+    const plan = await checkoutPlanDocuments.open(root).load("p");
     assertExists(plan);
     hostedSession.setWorkflowExecutionContext({ planName: "p", triageMeta: plan.attrs });
     hostedSession.setActiveExecutionWorkflow({ ...execution, triageMeta: plan.attrs });
@@ -329,7 +331,7 @@ test("runValidationPhase resumes at validated_ci and skips CI before recording s
         },
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(ciCalls, 0);
     assertEquals(result.kind, "paused");
     assertEquals(plan?.attrs.status, "reviewed");
@@ -364,7 +366,7 @@ test("runValidationPhase reviews the proposed branch patch from validated_ci", a
         }),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(reviewPrompts.length, 1);
     assertStringIncludes(reviewPrompts[0], "workflow.js");
     assertEquals(reviewPrompts[0].includes("+scoped workflow change"), false);
@@ -504,7 +506,7 @@ test("runValidationPhase rejects an approved verdict reached without inspecting 
         }),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(reviewCalls, 2);
     assertStringIncludes(reviewPrompts[1], "Read every remaining diff chunk");
     assertEquals(plan?.attrs.status, "reviewed");
@@ -724,7 +726,7 @@ test("runValidationPhase stops after one unknown Reviewer failure", async () => 
         }),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(reviewCalls, 1);
     assertEquals(result.kind, "failed");
     assertEquals(plan?.attrs.status, "implemented");
@@ -760,7 +762,7 @@ test("runValidationPhase treats a Reviewer 404 as an operational retry without c
         }),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(result.kind, "paused");
     assertEquals(reviewOpts.length, 2);
     assertEquals(reviewOpts[0].sessionManager, reviewOpts[1].sessionManager);
@@ -789,7 +791,7 @@ test("runValidationPhase pauses a Reviewer outage without recording feedback or 
         }),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(result.kind, "paused");
     assertEquals(plan?.attrs.status, "implemented");
     assertEquals(plan?.attrs.validationSemanticRounds, 1);
@@ -808,7 +810,7 @@ test("runValidationPhase dispatches semantic review feedback to Reviewer-Feedbac
         complexity: "MEDIUM",
         executionAgent: "frontend-engineer",
     });
-    const approvedPlanBody = (await loadPlan(projectRoot, "p"))?.body;
+    const approvedPlanBody = (await checkoutPlanDocuments.open(projectRoot).load("p"))?.body;
     assertExists(approvedPlanBody);
     const sessions: IsolatedAgentSessionOptions[] = /** @type {any[]} */ [];
     const reviewerWorkflowContexts: (WorkflowContext | null)[] =
@@ -851,7 +853,7 @@ test("runValidationPhase dispatches semantic review feedback to Reviewer-Feedbac
         }),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(result.kind, "semantic_repair_handoff");
     assertStringIncludes(result.semanticRepairHandoff?.findingsSection || "", "Missing guard");
     assertEquals(
@@ -925,7 +927,7 @@ test("runValidationPhase carries existing ledger identities and repair report in
         }),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertStringIncludes(reviewPrompts[0], "This is review round 2");
     assertStringIncludes(reviewPrompts[0], "R1-1");
     assertStringIncludes(reviewPrompts[0], "added the guard in file.js");
@@ -997,7 +999,8 @@ test("round-two origin metrics are recorded separately from durable repair state
     assertEquals(metric.repairRegressionCount, 1);
     assertEquals(metric.existingStillOpenCount, 1);
     assertEquals(metric.fixConfirmedCount, 1);
-    const saved = (await loadPlan(projectRoot, "p"))?.attrs.validationCheckpoint?.reviewState?.reviewLedger;
+    const saved = (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.validationCheckpoint?.reviewState
+        ?.reviewLedger;
     assertExists(saved);
     assertEquals(
         saved.items.map((item) => item.status),
@@ -1058,7 +1061,7 @@ test("an interrupted semantic repair pauses without recording validation failure
     });
 
     assertEquals(result.kind, "paused");
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(plan?.attrs.status, "implemented");
     assertEquals(plan?.attrs.worktreeStatus, "completed");
 });
@@ -1124,7 +1127,7 @@ test("runValidationPhase gives later semantic rounds a repair-scoped review_diff
 
     assertStringIncludes(repairDiffTexts[0], "-export const scopedWorkflowChange = true;");
     assertStringIncludes(repairDiffTexts[0], "+export const repairedWorkflowChange = true;");
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "reviewed");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "reviewed");
 });
 
 test("runValidationPhase refuses semantic approval while a prior finding is unmentioned", async () => {
@@ -1172,7 +1175,7 @@ test("runValidationPhase refuses semantic approval while a prior finding is unme
         }),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(reviewCalls, 2);
     assertStringIncludes(reviewPrompts[1], "Account for every open finding: R1-1");
     assertStringIncludes(reviewPrompts[1], "Reuse the existing identities exactly");
@@ -1261,7 +1264,7 @@ test("semantic feedback hands off repair before offering human review", async ()
         },
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(interactions.length, 0);
     assertEquals(result.kind, "semantic_repair_handoff");
     assertEquals(result.semanticRepairHandoff?.semanticRound, 3);
@@ -1333,7 +1336,7 @@ test("inline round-limit repair records passing CI before another Reviewer round
     assertEquals(typeof controllerRequestIds[0], "string");
     assertNotEquals(controllerRequestIds[1], controllerRequestIds[0]);
     assertEquals(result.kind, "paused");
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "reviewed");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "reviewed");
 });
 
 test("look again re-enters at the focused reviewer, after the repair and its tests", async () => {
@@ -1388,7 +1391,7 @@ test("look again re-enters at the focused reviewer, after the repair and its tes
     assertEquals(round, 1);
     assertEquals(result.kind, "semantic_repair_handoff");
     assertEquals(result.semanticRepairHandoff?.semanticRound, 3);
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "implemented");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "implemented");
 });
 
 test("transcript provenance cannot waive production diff inspection", async () => {
@@ -1428,7 +1431,7 @@ test("transcript provenance cannot waive production diff inspection", async () =
 
     assertEquals(reviewCalls, 4);
     assertEquals(reviewPrompts[1].includes("Read every remaining diff chunk"), true);
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "implemented");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "implemented");
 
     // An otherwise identical result without provenance also requires actual reads.
     const second = await makeValidatedCiRun();
@@ -1461,7 +1464,7 @@ test("transcript provenance cannot waive production diff inspection", async () =
         }),
     });
     assertEquals(untrustedCalls, 2);
-    assertEquals((await loadPlan(second.projectRoot, "p"))?.attrs.status, "reviewed");
+    assertEquals((await checkoutPlanDocuments.open(second.projectRoot).load("p"))?.attrs.status, "reviewed");
 
     // The ledger rules remain authoritative for bridge-stamped results too: an
     // accepted verdict that leaves an open ledger identity unmentioned is nudged.
@@ -1525,7 +1528,7 @@ test("transcript provenance cannot waive production diff inspection", async () =
     });
     assertEquals(ledgerCalls, 2);
     assertStringIncludes(ledgerPrompts[1], "Account for every open finding: R1-1");
-    assertEquals((await loadPlan(third.projectRoot, "p"))?.attrs.status, "reviewed");
+    assertEquals((await checkoutPlanDocuments.open(third.projectRoot).load("p"))?.attrs.status, "reviewed");
 });
 
 test("a non-empty unreadable review patch fails before a Reviewer starts", async () => {
@@ -1607,7 +1610,7 @@ test("Git prefix settings cannot let a list-only Reviewer approve unread changes
             },
         });
         assertEquals(prompts.length, 2);
-        assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "reviewed");
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "reviewed");
     } finally {
         hostedSession.dispose();
     }
@@ -1683,7 +1686,7 @@ test("runValidationPhase offers Code Review after automatic semantic rounds", as
         },
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(interactions.length, 0);
     assertEquals(result.kind, "semantic_repair_handoff");
     assertEquals(result.semanticRepairHandoff?.semanticRound, 3);
@@ -1723,7 +1726,7 @@ test("Stop at the review round limit keeps the passing tests and the open findin
     assertStringIncludes(result.reason || "", "Dispatching repair");
     assertEquals(result.semanticRepairHandoff?.semanticRound, 3);
     // Semantic feedback reopens implementation; Runtime rolls to a repair segment and resumes validation after repair.
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "implemented");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "implemented");
 });
 
 test("a retained QUICK_FIX with an empty proposed patch still skips semantic review", async () => {
@@ -1757,7 +1760,11 @@ test("a retained QUICK_FIX with an empty proposed patch still skips semantic rev
                 triageMeta: { classification: "QUICK_FIX", status: "validated_ci" },
                 semanticReviewPort: reviewPort(),
             });
-            assertEquals((await loadPlan(entry.path, "p"))?.attrs.status, "reviewed", JSON.stringify(result));
+            assertEquals(
+                (await checkoutPlanDocuments.open(entry.path).load("p"))?.attrs.status,
+                "reviewed",
+                JSON.stringify(result),
+            );
         } finally {
             hostedSession.dispose();
         }

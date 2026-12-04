@@ -132,12 +132,12 @@ uses `input_cache_creation`, not the Plan's provisional `input_cache_write`; it 
 From the repository, run the isolated test runner:
 
 ```sh
-bun scripts/run-tests.ts packages/langfuse-exporter
+./scripts/with-bun.sh scripts/run-tests.ts packages/langfuse-exporter
 ```
 
-Tests capture local HTTP requests through `deliver` and `confirm`. The integration test copies only production
-files, runs the real local installer and approval path, records real journal rows, grants consent, and runs Core's
-export cycle. A separate no-config subprocess proves the copied module needs no repository imports.
+Package tests capture local HTTP requests through `deliver` and `confirm`. A subprocess loads only the copied
+production files from a temporary directory with no repository configuration. The repository's installer integration
+test runs the real install and approval path, records journal rows, grants consent, and runs Core's export cycle.
 
 The synthetic `otlpQueued` fixture records the redacted self-hosted 4.56.0 acknowledgement shape observed through the
 pinned ARM64 web image `sha256:274ea1ae6c5d042aebea0712ca5709f3d1339f559e4b03824913bfa85ab8e164`. The compatibility

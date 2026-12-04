@@ -1,29 +1,40 @@
-import { syncTranscriptFileAndParent } from "../../../src/shared/session/file-session-storage.ts";
-import { resolvePersistedExecutionRootConfiguration } from "../../../src/shared/session/execution-workflow-recovery.ts";
+import { liveSession } from "../live/host.ts";
+import type { FileActivationProof } from "@runwield/session-runtime/persistence";
+import { sessionDirForCheckout } from "../persistence/file-session-storage.ts";
+import {
+    syncTranscriptFileAndParent,
+    isPathInside,
+    openPersistedRootSession,
+} from "@runwield/session-runtime/persistence/host";
+import {
+    resolvePersistedExecutionRootConfiguration,
+    restoreExecutionWorkflow,
+} from "../execution-workflow-recovery.ts";
 import { projects } from "@runwield/projects";
 import { stat as fsStat } from "node:fs/promises";
-import { restoreExecutionWorkflow } from "../../../src/shared/session/execution-workflow-recovery.ts";
 import {
     readPersistedActiveAgentName,
     readPersistedManualModelState,
     recordManualModelSelection,
     resolveResumeAgentName,
-} from "../../../src/shared/session/active-agent-session.ts";
-import { isPathInside, openPersistedRootSession } from "../../../src/shared/session/root-session.ts";
+} from "../session-agent-selection.ts";
+
 import { RuntimeEventTypes } from "../events.ts";
+import { RemoteSessionGenerationChanged } from "../remote/control-client.ts";
 import { captureTranscriptEvidence } from "../session-transcript-projection.ts";
-import { openLiveSessionConnection } from "../../../src/shared/session/live-session-connection.ts";
-import { recordSegmentLineageEvidence } from "../../../src/shared/session/workflow-context-session.ts";
+import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { parseProviderModel } from "@runwield/pi-ai";
-import { sessionDirForCheckout } from "../../../src/shared/session/file-session-storage.ts";
+
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import {
+    isRuntimeRootSessionManager,
     normalizeManagedActiveModelState,
     normalizeThinkingLevel,
     resolvePersistedResumeModel,
     resolvePersistedRootConfiguration,
-    restorePublishedSessionProjectRoot,
+    readPublishedSessionProjectRoot,
+    rebindPublishedSessionProjectRoot,
 } from "./support.ts";
 import type { RuntimeRootSessionManager } from "./support.ts";
 
@@ -52,7 +63,7 @@ type RuntimeQueuesDependency = Pick<
     RuntimeQueues,
     "getQueuedMessages" | "removeAllQueueSourceSubscriptions" | "reconcileQueuedMessageSources" | "steerSession"
 >;
-type RuntimeReadsDependency = Pick<RuntimeReads, "getSessionSnapshot">;
+type RuntimeReadsDependency = Pick<RuntimeReads, "getSessionSnapshot" | "listSessionCommandDisplayMetadata">;
 type RuntimeTurnsDependency = Pick<RuntimeTurns, "cancelSession" | "reconcileBackgroundResultConsumption">;
 type RuntimeLifecycleDependency = Pick<RuntimeLifecycle, "clearPendingProject" | "hasPendingProject">;
 type RuntimeAgentSettingsDependency = Pick<RuntimeAgentSettings, "activateSessionAgent">;
@@ -95,18 +106,16 @@ export class RuntimeManagedOperations {
         this.workflows = workflows;
     }
     private activeManagedOperation = new AsyncLocalStorage<import("./support.ts").ManagedOperationContext>();
-    private pendingManagedCreations = new Map<
-        string,
-        import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof
-    >();
-    private currentManagedOperations = new Map<
-        string,
-        import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability
-    >();
+    private pendingManagedCreations = new Map<string, FileActivationProof>();
+    private currentManagedOperations = new Map<string, import("../managed-operation.ts").ManagedOperationCapability>();
     private currentManagedOperationSettlements = new Map<string, Promise<void>>();
 
     getSessionSnapshot(sessionId: string) {
         return this.reads.getSessionSnapshot(sessionId);
+    }
+
+    listSessionCommandDisplayMetadata(sessionId: string) {
+        return this.reads.listSessionCommandDisplayMetadata(sessionId);
     }
 
     getQueuedMessages(sessionId: string) {
@@ -138,10 +147,7 @@ export class RuntimeManagedOperations {
         return this.currentManagedOperations.get(sessionId) || null;
     }
 
-    isCurrentContext(
-        sessionId: string,
-        capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability,
-    ) {
+    isCurrentContext(sessionId: string, capability: import("../managed-operation.ts").ManagedOperationCapability) {
         const context = this.activeManagedOperation.getStore();
         return context?.runtime === this && context.sessionId === sessionId && context.capability === capability;
     }
@@ -163,10 +169,7 @@ export class RuntimeManagedOperations {
         return this.pendingManagedCreations.get(sessionId) || null;
     }
 
-    setPendingCreationProof(
-        sessionId: string,
-        proof: import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof,
-    ) {
+    setPendingCreationProof(sessionId: string, proof: FileActivationProof) {
         this.pendingManagedCreations.set(sessionId, proof);
     }
 
@@ -182,8 +185,7 @@ export class RuntimeManagedOperations {
         name?: string,
     ) {
         const sessionStore = this.services.sessionStoreOwner.ensure();
-        let proof: import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof | null =
-            null;
+        let proof: FileActivationProof | null = null;
         try {
             const acquired = await sessionStore.ensureSessionCatalogRecordAndAcquire({
                 locator: {
@@ -244,10 +246,8 @@ export class RuntimeManagedOperations {
 
     async runPendingCreation<T>(
         hostedSession: import("../host.ts").HostedSession,
-        pendingCreation: import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof,
-        body: (
-            capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability,
-        ) => Promise<T>,
+        pendingCreation: FileActivationProof,
+        body: (capability: import("../managed-operation.ts").ManagedOperationCapability) => Promise<T>,
     ): Promise<T> {
         if (!this.services.sessionStore) throw new Error("Session coordination is unavailable");
         const managed = hostedSession.getManagedMetadata?.();
@@ -343,7 +343,7 @@ export class RuntimeManagedOperations {
     rejectManagedPublicMutation(
         hostedSession: import("../host.ts").HostedSession | null | undefined,
         operation: string,
-        capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability | null = null,
+        capability: import("../managed-operation.ts").ManagedOperationCapability | null = null,
     ) {
         if (!hostedSession?.getManagedMetadata?.()) return null;
         const currentCapability = this.currentManagedOperations.get(hostedSession.id) || null;
@@ -359,10 +359,10 @@ export class RuntimeManagedOperations {
 
     async runManagedStandaloneMutation<T>(
         sessionId: string,
-        name: import("../../../src/shared/session/managed-operation.ts").ManagedOperationName,
+        name: import("../managed-operation.ts").ManagedOperationName,
         operation: (
             session: import("../host.ts").HostedSession,
-            capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability | null,
+            capability: import("../managed-operation.ts").ManagedOperationCapability | null,
         ) => T | Promise<T>,
         options: { activateAgent?: boolean; hydrate?: boolean } = {},
     ): Promise<T | ManagedOperationFailure> {
@@ -409,11 +409,11 @@ export class RuntimeManagedOperations {
 
     private async runRemoteManagedOperation<T>(
         sessionId: string,
-        descriptor: import("../../../src/shared/session/managed-operation.ts").ManagedOperationDescriptor,
+        descriptor: import("../managed-operation.ts").ManagedOperationDescriptor,
         body: (context: {
             acceptedTurnId: string;
             hasPendingImages: boolean;
-            capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability;
+            capability: import("../managed-operation.ts").ManagedOperationCapability;
         }) => Promise<T>,
     ): Promise<T | import("./types.ts").ManagedOperationRunFailure> {
         const persistence = this.services.remotePersistence!;
@@ -433,13 +433,15 @@ export class RuntimeManagedOperations {
         const busy = options.emitBusyEvents !== false;
         if (busy) this.events.beginBusyOperation(sessionId);
         let hydration: Awaited<ReturnType<typeof persistence.open>> | null = null;
-        let capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability | null =
-            null;
+        let capability: import("../managed-operation.ts").ManagedOperationCapability | null = null;
         let cleanupTurnStart: (() => void) | undefined;
         const abort = new AbortController();
         let capabilitySettled = false;
         try {
-            hydration = await persistence.open(session);
+            hydration = await persistence.open(
+                session,
+                descriptor.pinRemoteGeneration ? options.expectedGeneration : undefined,
+            );
             const signal = AbortSignal.any([abort.signal, hydration.bridge.signal]);
             capability = {
                 runtimeSessionId: sessionId,
@@ -461,6 +463,19 @@ export class RuntimeManagedOperations {
                     this.assertLive();
                     return JSON.parse(hydration!.bridge.request("plan-review", JSON.stringify(review)).contents);
                 },
+                getLastPlanReview() {
+                    this.assertLive();
+                    return persistence.records(session).lastPlanReview;
+                },
+                async readPlanReviewImages(source) {
+                    this.assertLive();
+                    const { readPlanReviewImages } = await import("../../../src/shared/session/image-attachments.ts");
+                    const manager = session.getRootSessionManager();
+                    return readPlanReviewImages(source, {
+                        runwieldSessionId: managed.runwieldSessionId,
+                        manager: isRuntimeRootSessionManager(manager) ? manager : undefined,
+                    });
+                },
                 getCurrentSegmentKind() {
                     this.assertLive();
                     return JSON.parse(hydration!.bridge.request("segment").contents);
@@ -481,17 +496,18 @@ export class RuntimeManagedOperations {
             session.setRootSessionManager(hydration.manager, capability);
             // Idle connections can have older snapshots. The transcript hydrated
             // under fresh laptop ownership is authoritative for this operation.
+            const records = persistence.records(session);
             const hydratedMetadata = persistence.metadata(
                 managed.runwieldSessionId,
                 [hydration.manager.getHeader()!, ...hydration.manager.getEntries()],
                 managed.generation,
+                records.projectId,
             );
-            const records = persistence.records(session);
             session.setManagedMetadata({ ...hydratedMetadata, remoteRecords: records });
             if (options.initialTutorialContext !== undefined) {
                 session.updateTutorialContext(options.initialTutorialContext, records.planAssociations);
             }
-            await restoreExecutionWorkflow(session);
+            const releasedProjectRoot = await persistence.restoreWorkflowForOperation(session, hydratedMetadata);
             this.events.beginLiveCapture(sessionId);
             const pending = session.getPendingManagedTurnIntent();
             const manager = hydration.manager;
@@ -509,10 +525,13 @@ export class RuntimeManagedOperations {
                 this.events.emitSessionEvent(sessionId, { type: RuntimeEventTypes.TURN_START, turnId: acceptedTurnId });
             }
             if (descriptor.activateAgent !== false) {
-                const resumeAgent = await resolveResumeAgentName(manager);
                 const executionRootConfiguration = resolvePersistedExecutionRootConfiguration(session);
                 const agentName =
-                    executionRootConfiguration?.agentName || options.agentName || pending.agentName || resumeAgent;
+                    executionRootConfiguration?.agentName ||
+                    options.agentName ||
+                    pending.agentName ||
+                    (await resolveResumeAgentName(manager, releasedProjectRoot));
+                const cwd = executionRootConfiguration?.cwd || releasedProjectRoot;
                 const persistedManual = readPersistedManualModelState(manager, agentName);
                 const preparedModelOverride =
                     "preparedModelOverride" in options && typeof options.preparedModelOverride === "string"
@@ -535,9 +554,9 @@ export class RuntimeManagedOperations {
                     agentName,
                     model,
                     toolNames: options.toolNames,
-                    customTools:
-                        options.customTools || executionRootConfiguration?.customTools || configuration.customTools,
-                    ...(executionRootConfiguration?.cwd ? { cwd: executionRootConfiguration.cwd } : {}),
+                    customTools: options.customTools || configuration.customTools,
+                    usePairCheckpointTool: !options.customTools && executionRootConfiguration?.usePairCheckpointTool,
+                    ...(cwd ? { cwd } : {}),
                     ...(executionRootConfiguration?.projectStateContext
                         ? { projectStateContext: executionRootConfiguration.projectStateContext }
                         : {}),
@@ -565,6 +584,9 @@ export class RuntimeManagedOperations {
             return result;
         } catch (error) {
             session.dehydrateManagedSession();
+            if (error instanceof RemoteSessionGenerationChanged) {
+                return { ok: false, turns: 0, error: "refresh_required" };
+            }
             if (hydration) await persistence.control.markUncertain(hydration.operation).catch(() => {});
             throw error;
         } finally {
@@ -583,11 +605,11 @@ export class RuntimeManagedOperations {
 
     async runManagedOperation<T>(
         sessionId: string,
-        descriptor: import("../../../src/shared/session/managed-operation.ts").ManagedOperationDescriptor,
+        descriptor: import("../managed-operation.ts").ManagedOperationDescriptor,
         body: (context: {
             acceptedTurnId: string;
             hasPendingImages: boolean;
-            capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability;
+            capability: import("../managed-operation.ts").ManagedOperationCapability;
         }) => Promise<T>,
     ): Promise<T | import("./types.ts").ManagedOperationRunFailure> {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
@@ -667,26 +689,24 @@ export class RuntimeManagedOperations {
         );
         hostedSession.setManagedOperationCapability(capability);
         let hydrated = false;
+        let transcriptPath = managed.transcriptPath;
         let closeLiveConnection = null;
         let cleanupTurnStart = () => {};
         const shouldEmitBusyEvents = options.emitBusyEvents !== false;
         if (shouldEmitBusyEvents) this.events.beginBusyOperation(sessionId);
         try {
             const liveEvents = this.events.beginLiveCapture(sessionId);
-            closeLiveConnection = await openLiveSessionConnection(
-                this,
-                hostedSession,
-                activeProof.operationId,
-                liveEvents,
-            );
+            closeLiveConnection = await liveSession.open(this, hostedSession, activeProof.operationId, liveEvents);
             const pendingIntent = hostedSession.getPendingManagedTurnIntent?.() || {};
             let generationSegment = null;
+            let publishedProjectRoot: string | undefined;
             if (state.generation) {
                 generationSegment =
                     this.services.sessionStore
                         .listSessionTranscriptSegments(managed.runwieldSessionId)
                         .find((segment) => segment.segmentId === state.generation?.currentSegmentId) || null;
                 if (!generationSegment) throw new Error("Committed generation current segment is absent from manifest");
+                transcriptPath = generationSegment.transcriptPath;
                 const currentEvidence = await captureTranscriptEvidence({
                     transcriptPath: generationSegment.transcriptPath,
                     transcriptCwd: generationSegment.transcriptCwd,
@@ -706,6 +726,13 @@ export class RuntimeManagedOperations {
                         turns: 0,
                         error: "reconcile_required",
                     };
+                }
+                if (descriptor.hydrate !== false) {
+                    publishedProjectRoot = await readPublishedSessionProjectRoot(
+                        hostedSession,
+                        this.services.sessionStore,
+                        currentEvidence,
+                    );
                 }
             }
             const acceptedTurnId = options.turnId || crypto.randomUUID();
@@ -744,7 +771,6 @@ export class RuntimeManagedOperations {
             const transcriptProjectSessionDir = transcriptProjectRoot
                 ? sessionDirForCheckout(this.services.sessionStore.path, transcriptProjectRoot)
                 : "";
-            const transcriptPath = generationSegment?.transcriptPath || managed.transcriptPath;
             const managedProjectSessionDir =
                 generationSegment &&
                 transcriptProjectSessionDir &&
@@ -770,11 +796,11 @@ export class RuntimeManagedOperations {
                 managedSegmentCwd: managedProjectSessionDir ? generationSegment?.transcriptCwd : undefined,
             });
             hostedSession.setRootSessionManager(sessionManager, capability);
-            await restorePublishedSessionProjectRoot(hostedSession, this.services.sessionStore);
             if (options.initialTutorialContext !== undefined) {
                 hostedSession.updateTutorialContext(options.initialTutorialContext, committedPlanAssociations);
             }
             await restoreExecutionWorkflow(hostedSession);
+            rebindPublishedSessionProjectRoot(hostedSession, publishedProjectRoot);
             const executionRootConfiguration = resolvePersistedExecutionRootConfiguration(hostedSession);
             const preparedModelOverride =
                 "preparedModelOverride" in options && typeof options.preparedModelOverride === "string"
@@ -826,10 +852,8 @@ export class RuntimeManagedOperations {
                                 : persistedManualModel.model
                             : persistedModel),
                     toolNames: options.toolNames,
-                    customTools:
-                        options.customTools ||
-                        executionRootConfiguration?.customTools ||
-                        persistedRootConfiguration.customTools,
+                    customTools: options.customTools || persistedRootConfiguration.customTools,
+                    usePairCheckpointTool: !options.customTools && executionRootConfiguration?.usePairCheckpointTool,
                     includeEditFallback: options.includeEditFallback,
                     ...(executionRootConfiguration?.cwd ? { cwd: executionRootConfiguration.cwd } : {}),
                     ...(executionRootConfiguration?.projectStateContext
@@ -865,6 +889,9 @@ export class RuntimeManagedOperations {
             );
             const nextManaged = {
                 ...managed,
+                transcriptPath,
+                piSessionId: generationSegment?.piSessionId || managed.piSessionId,
+                currentSegmentId: generationSegment?.segmentId ?? managed.currentSegmentId,
                 generation: nextGeneration,
                 acknowledgedGeneration: nextGeneration,
                 name: hostedSession.getRootSessionManager?.()?.getSessionName?.() || managed.name || null,
@@ -882,9 +909,9 @@ export class RuntimeManagedOperations {
             this.turns.reconcileBackgroundResultConsumption(hostedSession);
             hostedSession.dehydrateManagedSession();
             this.queues.removeAllQueueSourceSubscriptions(sessionId);
-            await syncTranscriptFileAndParent(managed.transcriptPath);
+            await syncTranscriptFileAndParent(transcriptPath);
             const evidence = await captureTranscriptEvidence({
-                transcriptPath: managed.transcriptPath,
+                transcriptPath,
                 transcriptCwd: hostedSession.cwd,
             });
             this.services.sessionStore.publishGenerationAndRelease(activeProof, {
@@ -892,7 +919,7 @@ export class RuntimeManagedOperations {
                 byteLength: evidence.byteLength,
                 terminalEntryId: evidence.terminalEntryId,
                 digestHex: evidence.digestHex,
-                currentSegmentId: managed.currentSegmentId,
+                currentSegmentId: nextManaged.currentSegmentId,
             });
             hostedSession.setManagedMetadata(nextManaged);
             await this.sync.synchronizeManagedSession(sessionId, { emitEvents: false });
@@ -911,7 +938,7 @@ export class RuntimeManagedOperations {
             } else {
                 let uncertaintyRecorded = false;
                 try {
-                    await syncTranscriptFileAndParent(managed.transcriptPath);
+                    await syncTranscriptFileAndParent(transcriptPath);
                     this.services.sessionStore.markSessionUncertain(activeProof, {
                         reason: error instanceof Error ? error.message : String(error),
                     });

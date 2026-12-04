@@ -1,6 +1,7 @@
 import { rmdir as fsRmdir } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
+import { rejects } from "node:assert/strict";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -19,7 +20,7 @@ import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { createUiApiFixture } from "../tui/ui-api-test-fixture.ts";
 import { createTuiInteractionAdapter } from "../tui/runtime-interaction-adapter.ts";
-import { getWorktreeReviewDiff } from "../../shared/workflow/git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     startArtifactReadSurface,
     startCodeReviewSurface,
@@ -246,26 +247,98 @@ reviewLauncherTest("standalone Plan conversation reuses one token page across ag
     assertEquals(await revisedDecision, { approved: false, feedback: "", exit: true, canceled: true });
 });
 
-reviewLauncherTest("disposing a Session closes its retained standalone Plan review", async (projectRoot) => {
+reviewLauncherTest("disposing one Session closes only its own Plan review after reuse", async (projectRoot) => {
     const session = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot });
-    const first = await startPlanReviewSurface<PlanDecision>({
+    const other = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot });
+    const lookup = { planId: "epic-id", planningAgentName: "architect" };
+    const browser = recordingBrowser(false);
+    try {
+        const reviewConversation = session.getPlanReviewConversation(lookup);
+        const first = await startPlanReviewSurface<PlanDecision>({
+            cwd: projectRoot,
+            plan: "# Epic\n",
+            reviewConversation,
+            browser,
+        });
+        const another = await startPlanReviewSurface<PlanDecision>({
+            cwd: projectRoot,
+            plan: "# Same Epic in another Session\n",
+            reviewConversation: other.getPlanReviewConversation(lookup),
+            browser,
+        });
+        const endpoint = new URL(first.url);
+        endpoint.pathname = "/api/review/deny";
+        const decision = first.waitForDecision();
+        const response = await fetch(endpoint, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ approved: false, conversationTurn: true, feedback: "Revise this Epic." }),
+        });
+        assertEquals(response.status, 200);
+        await decision;
+        const revised = await startPlanReviewSurface<PlanDecision>({
+            cwd: projectRoot,
+            plan: "# Revised Epic\n",
+            reviewConversation: session.getPlanReviewConversation(lookup),
+            browser,
+        });
+        assertEquals(revised.url, first.url);
+        assertEquals(browser.urls, [first.url, another.url]);
+        const pending = revised.waitForDecision();
+        await Promise.all([session.dispose(), session.dispose()]);
+        assertEquals(await pending, { approved: false, feedback: "", exit: true, canceled: true });
+        assertEquals((await fetch(first.url)).ok, false);
+        assertStringIncludes(await (await fetch(another.url)).text(), "Same Epic in another Session");
+        await other.dispose();
+        assertEquals(
+            await fetch(another.url).then(
+                (page) => page.ok,
+                () => false,
+            ),
+            false,
+        );
+    } finally {
+        await Promise.all([session.dispose(), other.dispose()]);
+    }
+});
+
+reviewLauncherTest("Session disposal closes a Plan review while the browser is still opening", async (projectRoot) => {
+    const session = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot });
+    const openingUrl = Promise.withResolvers<string>();
+    const opened = Promise.withResolvers<boolean>();
+    const launching = startPlanReviewSurface<PlanDecision>({
         cwd: projectRoot,
-        plan: "# Epic\n",
+        plan: "# Epic",
         reviewConversation: session.getPlanReviewConversation({ planId: "epic-id", planningAgentName: "architect" }),
-        browser: recordingBrowser(false),
+        browser: {
+            open(url) {
+                openingUrl.resolve(url);
+                return opened.promise;
+            },
+        },
     });
-    const token = new URL(first.url).searchParams.get("token") || "";
-    const decision = first.waitForDecision();
-    const response = await fetch(`${new URL(first.url).origin}/api/review/deny?token=${encodeURIComponent(token)}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-runwield-review-token": token },
-        body: JSON.stringify({ approved: false, conversationTurn: true, feedback: "Revise this Epic." }),
-    });
-    assertEquals(response.status, 200);
-    await decision;
-    await session.dispose();
-    const closed = await fetch(first.url).catch(() => null);
-    assertEquals(closed?.ok, undefined);
+    const canceled = rejects(launching, { name: "AbortError" });
+    try {
+        const url = await Promise.race([
+            openingUrl.promise,
+            launching.then(() => {
+                throw new Error("The browser opener did not start");
+            }),
+        ]);
+        assertEquals((await fetch(url)).ok, true);
+        await session.dispose();
+        assertEquals(
+            await fetch(url).then(
+                (page) => page.ok,
+                () => false,
+            ),
+            false,
+        );
+    } finally {
+        opened.resolve(true);
+        await session.dispose();
+        await canceled;
+    }
 });
 
 reviewLauncherTest(
@@ -374,15 +447,30 @@ reviewLauncherTest("reloading Code Review recomputes the proposed branch patch",
         targetBranch: "target",
         browser: recordingBrowser(false),
     });
+    const loadReview = async () => {
+        const response = await fetch(server.url);
+        const html = await response.text();
+        const embedded = html.match(/<script[^>]*data-code-review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1] || "{}";
+        return { response, html, payload: JSON.parse(embedded) };
+    };
+    const reviewUrl = new URL(server.url);
+    const approve = (reviewRevision: number) =>
+        fetch(new URL(`/api/review/feedback${reviewUrl.search}`, reviewUrl), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ approved: true, reviewRevision }),
+        });
+    const original = await loadReview();
+    assertStringIncludes(original.payload.rawPatch, "+export const label = 'first';");
     await runGit(projectRoot, ["add", "review.ts"]);
     await runGit(projectRoot, ["commit", "-m", "advance target"]);
     await runGit(projectRoot, ["update-ref", "refs/heads/target", "HEAD"]);
     await fsWriteFile(`${projectRoot}/review.ts`, "export const label = 'second';\n");
+    const rejectedBeforeReload = await approve(original.payload.reviewRevision);
+    assertEquals(rejectedBeforeReload.status, 409);
+    assertStringIncludes(await rejectedBeforeReload.text(), "The diff changed");
     const expectedPatch = await getWorktreeReviewDiff(projectRoot, "target");
-    const response = await fetch(server.url);
-    const html = await response.text();
-    const embedded = html.match(/<script[^>]*data-code-review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1] || "{}";
-    const payload = JSON.parse(embedded);
+    const { response, html, payload } = await loadReview();
 
     assertEquals(response.status, 200);
     assertEquals(payload.rawPatch, expectedPatch);
@@ -392,22 +480,24 @@ reviewLauncherTest("reloading Code Review recomputes the proposed branch patch",
     assertEquals(html.includes("stale patch"), false);
     assertEquals(html.includes("targetBranch"), false);
     assertEquals(html.includes(projectRoot), false);
+    assertEquals((await approve(original.payload.reviewRevision)).status, 409);
+    assertEquals((await loadReview()).payload.reviewRevision, payload.reviewRevision);
 
     const indexPath = `${projectRoot}/.git/index`;
     const savedIndexPath = `${projectRoot}/.git/index.saved`;
     await fsRename(indexPath, savedIndexPath);
     await fsMkdir(indexPath);
     try {
-        const fallbackResponse = await fetch(server.url);
-        const fallbackHtml = await fallbackResponse.text();
-        const fallbackEmbedded =
-            fallbackHtml.match(/<script[^>]*data-code-review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1] || "{}";
-        assertEquals(fallbackResponse.status, 200);
-        assertEquals(JSON.parse(fallbackEmbedded).rawPatch, "stale patch");
+        const unavailable = await loadReview();
+        assertEquals(unavailable.response.status, 500);
+        assertStringIncludes(unavailable.html, "The current diff is unavailable");
+        assertEquals((await approve(payload.reviewRevision)).status, 409);
     } finally {
         await fsRmdir(indexPath);
         await fsRename(savedIndexPath, indexPath);
     }
+    assertEquals((await approve(payload.reviewRevision)).status, 200);
+    assertEquals((await server.waitForDecision()).approved, true);
 
     const unrelatedRoot = await fsMkdtemp(join(tmpdir(), "runwield-unrelated-review-target-"));
     try {
@@ -445,6 +535,9 @@ reviewLauncherTest("TUI Code Review interaction keeps planTitle through the real
                         assertStringIncludes(html, '"planTitle":"Readable Plan Title"');
                         assertStringIncludes(html, '"autoStart":true');
                         assertStringIncludes(html, '"untrackedFiles":["change.ts"]');
+                        const embedded =
+                            html.match(/<script[^>]*data-code-review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1] || "{}";
+                        const { reviewRevision } = JSON.parse(embedded);
                         const response = await fetch(
                             `${new URL(url).origin}/api/review/deny?token=${encodeURIComponent(token)}`,
                             {
@@ -453,7 +546,7 @@ reviewLauncherTest("TUI Code Review interaction keeps planTitle through the real
                                     "content-type": "application/json",
                                     "x-runwield-review-token": token,
                                 },
-                                body: JSON.stringify({ feedback: "Not yet.", reviewRevision: 0 }),
+                                body: JSON.stringify({ feedback: "Not yet.", reviewRevision }),
                             },
                         );
                         assertEquals(response.status, 200);

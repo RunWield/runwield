@@ -1,4 +1,4 @@
-import type { WorkRecordMnemotecaPort } from "../mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 
 export interface IndexedFixtureDocument {
     id: number;

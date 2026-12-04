@@ -2,24 +2,32 @@ import { inspectPlanFixtureController, seedPlanController } from "../testing/pla
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import lockfile from "proper-lockfile";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
+import { openWorkflow } from "@runwield/workflow/legacy-checkout";
 import { getCwd } from "../../constants.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
-import { readFile as fsReadFile, mkdir as fsMkdir, writeFile as fsWriteFile, rm as fsRm } from "node:fs/promises";
+import {
+    readFile as fsReadFile,
+    mkdir as fsMkdir,
+    writeFile as fsWriteFile,
+    rename as fsRename,
+    rm as fsRm,
+} from "node:fs/promises";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { setCustomSetting } from "../settings.ts";
-import { findById } from "../worktree-registry.ts";
+import { findById, updatePublication } from "@runwield/project-runtime/test-fixtures";
 
 import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import { UsageReporter } from "./usage-reporting.ts";
 import { workflowOutcomeEventId } from "./outcome-observations.ts";
 import { openPublication, type PublicationCleanupResult } from "@runwield/workflow/publication-runtime";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
+import { git } from "../git-test-fixture.ts";
 
 interface CleanupProcessResult {
     complete: boolean;
@@ -45,6 +53,158 @@ function runCleanupProcess(projectRoot: string, attempt: PublicationAttempt, bou
         ...(boundary === "coverage-slow" ? { timeoutMs: 15_000 } : {}),
     });
 }
+
+for (const tampered of [false, true]) {
+    test(`remote recovery proves a locally clean-filtered Work Record (tampered: ${tampered})`, async () => {
+        await withWorkflowMetricsFixture(async ({ homeDir, projectRoot }) => {
+            const fixture = await makePublicationOutcomeFixture(projectRoot, true, { filteredWorkRecord: true });
+            return await withRetainedPlanFixture(projectRoot, async () => {
+                try {
+                    const publicationConfig = join(homeDir, "publication.gitconfig");
+                    await git(projectRoot, [
+                        "config",
+                        "--file",
+                        publicationConfig,
+                        "filter.records.clean",
+                        `sed 's/^status: "approved"$/status: approved/'`,
+                    ]);
+                    // Only the original publisher gets the fixture's global driver.
+                    // Recovery has only the project checkout's relative driver.
+                    const previousConfig = process.env.GIT_CONFIG_GLOBAL;
+                    let attempt: PublicationAttempt;
+                    try {
+                        process.env.GIT_CONFIG_GLOBAL = publicationConfig;
+                        attempt = await fixture.confirm({ verify: false });
+                    } finally {
+                        if (previousConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+                        else process.env.GIT_CONFIG_GLOBAL = previousConfig;
+                    }
+                    assert(attempt.publishedCommit);
+                    await assertRejects(() => fsReadFile(join(attempt.publicationRoot, ".git", "clean-record.sh")));
+                    const upstream = await git(projectRoot, ["remote", "get-url", "origin"]);
+                    const recordPath = "docs/work-records/demo.md";
+                    const record = await git(upstream, ["show", `refs/heads/main:${recordPath}`]);
+                    assertStringIncludes(record, "\nstatus: approved\n");
+                    if (tampered) {
+                        await fsWriteFile(
+                            join(attempt.publicationRoot, recordPath),
+                            `${record}\n\nUnreviewed claim.\n`,
+                        );
+                        await git(attempt.publicationRoot, ["add", "--", recordPath]);
+                        await git(attempt.publicationRoot, ["commit", "-m", "Change the published Work Record"]);
+                        const forged = await git(attempt.publicationRoot, ["rev-parse", "HEAD"]);
+                        await git(attempt.publicationRoot, ["push", upstream, "HEAD:refs/heads/main"]);
+                        const reported = { ...attempt, integrationCommit: forged, publishedCommit: forged };
+                        await updatePublication(projectRoot, attempt.attemptId, attempt, reported);
+                        attempt = reported;
+                    }
+                    const publishedCommit = attempt.publishedCommit!;
+                    await fsRm(attempt.publicationRoot, { recursive: true, force: true });
+                    await assertRejects(() => git(projectRoot, ["cat-file", "-e", publishedCommit]));
+                    const recovery = openPublication(projectRoot).resume(attempt);
+                    if (tampered) {
+                        await assertRejects(() => recovery.verify(), Error, "Publication could not be verified");
+                    } else {
+                        assertEquals((await recovery.verify()).phase, "publication_verified");
+                    }
+                    await assertRejects(() => git(projectRoot, ["cat-file", "-e", publishedCommit]));
+                } finally {
+                    await fixture.dispose();
+                }
+            });
+        });
+    });
+}
+
+async function configureRecordedDeliveryRemote(projectRoot: string): Promise<string> {
+    await git(projectRoot, ["remote", "rename", "origin", "delivery"]);
+    const delivery = await git(projectRoot, ["remote", "get-url", "delivery"]);
+    const origin = join(dirname(delivery), "divergent-origin.git");
+    await git(projectRoot, ["clone", "--bare", ".", origin]);
+    await git(projectRoot, ["remote", "add", "origin", origin]);
+    await git(projectRoot, ["config", "branch.main.remote", "delivery"]);
+    return delivery;
+}
+
+test("a resumed host turn uses its recorded upstream after the target branch configuration changes", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot }) => {
+        const fixture = await makePublicationOutcomeFixture(projectRoot, true);
+        return await withRetainedPlanFixture(projectRoot, async () => {
+            try {
+                const originalRemote = await configureRecordedDeliveryRemote(projectRoot);
+                const published = await fixture.confirm();
+                assert(published.publishedCommit);
+                assertEquals(published.phase, "publication_verified");
+                assertEquals(published.upstreamRemote, "delivery");
+                const localHead = await git(projectRoot, ["rev-parse", "main"]);
+                await git(projectRoot, ["config", "branch.main.remote", "origin"]);
+                const origin = await git(projectRoot, ["remote", "get-url", "origin"]);
+                const host = openWorkflow({ cwd: projectRoot, planId: published.planId, planName: published.planName });
+                await assertRejects(
+                    () => host.resumeAttempt({ attemptId: "different-attempt" }),
+                    Error,
+                    "durable execution context is missing",
+                );
+                const resumed = await host.resumeAttempt({ attemptId: published.attemptId });
+                assertEquals(await resumed.advanceHostValidation(), {
+                    kind: "verified",
+                    planName: published.planName,
+                    completionMode: "publication",
+                    workRecord: undefined,
+                });
+                assertEquals(await findById(projectRoot, published.attemptId), null);
+                assertEquals(await git(projectRoot, ["rev-parse", "main"]), localHead);
+                assertEquals(await git(originalRemote, ["rev-parse", "main"]), published.publishedCommit);
+                assertEquals(await git(origin, ["rev-parse", "main"]), localHead);
+                assertEquals(await git(projectRoot, ["config", "--get", "branch.main.remote"]), "origin");
+            } finally {
+                await fixture.dispose();
+            }
+        });
+    });
+});
+
+test("a resumed host turn keeps its confirmed attempt while the recorded upstream is offline", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot }) => {
+        const fixture = await makePublicationOutcomeFixture(projectRoot, true);
+        return await withRetainedPlanFixture(projectRoot, async () => {
+            try {
+                const originalRemote = await configureRecordedDeliveryRemote(projectRoot);
+                const published = await fixture.confirm();
+                assertEquals(published.upstreamRemote, "delivery");
+                await git(projectRoot, ["config", "branch.main.remote", "origin"]);
+                const parkedRemote = `${originalRemote}-offline`;
+                const before = await findById(projectRoot, published.attemptId);
+                const executionHead = await git(fixture.executionCwd, ["rev-parse", "HEAD"]);
+                const beforePlan = await fsReadFile(join(fixture.executionCwd, "docs/plans/demo.md"), "utf8");
+                const host = openWorkflow({ cwd: projectRoot, planId: published.planId, planName: published.planName });
+                await fsRename(originalRemote, parkedRemote);
+                try {
+                    const resumed = await host.resumeAttempt({ attemptId: published.attemptId });
+                    const result = await resumed.advanceHostValidation();
+                    assert(result.kind === "paused", JSON.stringify(result));
+                    assertEquals(result.recovery?.kind, "retry_later");
+                    assertEquals(result.recovery?.code, "remote_unavailable");
+                    assertEquals(result.recovery?.nextPhase, "delivery");
+                    assertEquals(await findById(projectRoot, published.attemptId), before);
+                    assertEquals(await git(fixture.executionCwd, ["rev-parse", "HEAD"]), executionHead);
+                    assertEquals(
+                        await fsReadFile(join(fixture.executionCwd, "docs/plans/demo.md"), "utf8"),
+                        beforePlan,
+                    );
+                } finally {
+                    await fsRename(parkedRemote, originalRemote);
+                }
+                const retry = await host.resumeAttempt({ attemptId: published.attemptId });
+                assertEquals((await retry.advanceHostValidation()).kind, "verified");
+                assertEquals(await findById(projectRoot, published.attemptId), null);
+                assertEquals(await git(originalRemote, ["rev-parse", "main"]), published.publishedCommit);
+            } finally {
+                await fixture.dispose();
+            }
+        });
+    });
+});
 
 for (const early of [false, true]) {
     test(`confirmed publication is counted once through ${early ? "early" : "full"} cleanup`, async () => {

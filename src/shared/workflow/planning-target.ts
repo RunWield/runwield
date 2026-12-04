@@ -1,25 +1,13 @@
-import { TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
-import { stat as fsStat } from "node:fs/promises";
+import { TargetBranchSnapshotUnavailableError } from "@runwield/plans";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { resolvePublicationUpstream } from "../publication-target.ts";
+import { resolvePublicationUpstream } from "@runwield/project-runtime/git-upstream";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
-
-export { TargetBranchSnapshotUnavailableError };
+import { resolveExistingTargetSnapshot } from "@runwield/plans/project-plan-catalog";
 
 export interface PlanningPlanAttributes {
     planId?: string;
     targetBranch?: string;
     deliveryBranch?: string;
-}
-
-export async function pathExists(path: string): Promise<boolean> {
-    try {
-        await fsStat(path);
-        return true;
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
-        throw error;
-    }
 }
 
 export function targetBranchForPlan(attrs: PlanningPlanAttributes): string {
@@ -28,18 +16,9 @@ export function targetBranchForPlan(attrs: PlanningPlanAttributes): string {
     return targetBranch;
 }
 
-export async function runGit(cwd: string, args: string[]): Promise<string> {
-    const output = await captureForegroundProcess("git", { cwd, args, env: { GIT_NO_LAZY_FETCH: "1" } });
-    const stdout = new TextDecoder().decode(output.stdout);
-    const stderr = new TextDecoder().decode(output.stderr);
-    if (!output.success) {
-        if (["rev-parse", "ls-tree"].includes(args[0])) throw new TargetBranchSnapshotUnavailableError(args[1]);
-        throw new Error(`git ${args.join(" ")} failed: ${stderr || stdout}`.trim());
-    }
-    return stdout;
-}
-
-export async function gitRefExists(projectRoot: string, ref: string): Promise<boolean> {
+/** Observe whether this planning branch is already present without contacting a remote. */
+export async function hasLocalPlanningBranch(projectRoot: string, branch: string): Promise<boolean> {
+    const ref = `refs/heads/${branch}`;
     const result = await captureForegroundProcess("git", {
         cwd: projectRoot,
         env: { GIT_NO_LAZY_FETCH: "1" },
@@ -50,36 +29,18 @@ export async function gitRefExists(projectRoot: string, ref: string): Promise<bo
     throw new TargetBranchSnapshotUnavailableError(ref);
 }
 
-/** Preserve cached origin history for read-only lookups without overriding an explicit local remote. */
-export async function cachedTargetRemote(projectRoot: string, branch: string): Promise<string | undefined> {
-    const upstream = await resolvePublicationUpstream(projectRoot, branch);
-    if (upstream) return upstream.remote;
-    const configured = await captureForegroundProcess("git", {
+async function readLocalPlanningTarget(projectRoot: string, branch: string, targetBranch: string) {
+    if (!(await hasLocalPlanningBranch(projectRoot, branch)))
+        throw new TargetBranchSnapshotUnavailableError(targetBranch, "missing_ref");
+    const targetRef = `refs/heads/${branch}`;
+    const commitRef = `${targetRef}^{commit}`;
+    const result = await captureForegroundProcess("git", {
         cwd: projectRoot,
         env: { GIT_NO_LAZY_FETCH: "1" },
-        args: ["config", "--get", `branch.${branch}.remote`],
+        args: ["rev-parse", commitRef],
     });
-    return configured.code === 1 ? "origin" : undefined;
-}
-
-/** Read only locally available target evidence. */
-export async function resolveExistingTargetSnapshot(projectRoot: string, targetBranch: string) {
-    const target = targetBranch.trim();
-    if (!target || target === "HEAD" || target.startsWith("refs/")) {
-        throw new Error(`Invalid target branch name: ${targetBranch}`);
-    }
-    const branch = target.startsWith("origin/") ? target.slice("origin/".length) : target;
-    const remote = await cachedTargetRemote(projectRoot, branch);
-    const remoteRef = remote ? `refs/remotes/${remote}/${branch}` : "";
-    const baseRef =
-        remoteRef && (await gitRefExists(projectRoot, remoteRef))
-            ? remoteRef
-            : (await gitRefExists(projectRoot, `refs/heads/${branch}`))
-              ? `refs/heads/${branch}`
-              : "";
-    if (!baseRef) throw new TargetBranchSnapshotUnavailableError(targetBranch, "missing_ref");
-    const commit = (await runGit(projectRoot, ["rev-parse", `${baseRef}^{commit}`])).trim();
-    return { baseRef: commit, baseBranch: branch, targetRef: baseRef };
+    if (!result.success) throw new TargetBranchSnapshotUnavailableError(commitRef);
+    return { baseRef: new TextDecoder().decode(result.stdout).trim(), baseBranch: branch, targetRef };
 }
 
 /** Explicit workflow preparation owns remote refresh. */
@@ -101,28 +62,9 @@ export async function prepareExistingTargetSnapshot(projectRoot: string, targetB
         }
         if (!fetched.success) {
             // A removed remote branch must not leave a stale remote-tracking ref authoritative.
-            if (!(await gitRefExists(projectRoot, `refs/heads/${branch}`))) {
-                throw new TargetBranchSnapshotUnavailableError(targetBranch, "missing_ref");
-            }
-            const commit = (await runGit(projectRoot, ["rev-parse", `refs/heads/${branch}^{commit}`])).trim();
-            return { baseRef: commit, baseBranch: branch, targetRef: `refs/heads/${branch}` };
+            return await readLocalPlanningTarget(projectRoot, branch, targetBranch);
         }
         return await resolveExistingTargetSnapshot(projectRoot, targetBranch);
     }
-    const localRef = `refs/heads/${branch}`;
-    if (!(await gitRefExists(projectRoot, localRef)))
-        throw new TargetBranchSnapshotUnavailableError(targetBranch, "missing_ref");
-    const commit = (await runGit(projectRoot, ["rev-parse", `${localRef}^{commit}`])).trim();
-    return { baseRef: commit, baseBranch: branch, targetRef: localRef };
-}
-
-/** Only the primary checkout on the named target can supply unpublished family edits. */
-export async function isPrimaryTargetCheckout(projectRoot: string, targetBranch: string): Promise<boolean> {
-    const branch = targetBranch.trim().replace(/^origin\//, "");
-    const current = await captureForegroundProcess("git", {
-        cwd: projectRoot,
-        env: { GIT_NO_LAZY_FETCH: "1" },
-        args: ["symbolic-ref", "--quiet", "HEAD"],
-    });
-    return current.success && new TextDecoder().decode(current.stdout).trim() === `refs/heads/${branch}`;
+    return await readLocalPlanningTarget(projectRoot, branch, targetBranch);
 }

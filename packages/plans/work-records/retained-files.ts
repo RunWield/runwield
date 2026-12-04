@@ -39,7 +39,11 @@ export interface RecordingPreparation {
     settled?: boolean;
 }
 
-const mutations = new AsyncLocalStorage<string>();
+interface WorkRecordLockLease {
+    active: boolean;
+}
+
+const mutations = new AsyncLocalStorage<ReadonlyMap<string, WorkRecordLockLease>>();
 
 async function readOptionalFile(path: string) {
     try {
@@ -58,14 +62,22 @@ export function retainedFiles(identity: ProjectStoreIdentity, internal: string) 
     const recordingCreations = join(internal, "recording-creations");
 
     async function mutate<Result>(run: () => Promise<Result>): Promise<Result> {
-        if (mutations.getStore() === lockPath) return await run();
         projects.home.assertStoreIdentity(identity);
+        const held = mutations.getStore();
+        if (held?.get(lockPath)?.active) return await run();
         await assertWorkRecordContainedPath(home, lockPath);
         ensurePrivateDir(internal);
         const lock = openNativeFileLock(lockPath);
         try {
             await lock.lock(true);
-            return await mutations.run(lockPath, run);
+            const lease = { active: true };
+            const scope = new Map(held);
+            scope.set(lockPath, lease);
+            try {
+                return await mutations.run(scope, run);
+            } finally {
+                lease.active = false;
+            }
         } finally {
             lock.close();
         }

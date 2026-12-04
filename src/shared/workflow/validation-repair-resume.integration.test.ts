@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { readFile as fsReadFile, stat as fsStat, utimes as fsUtimes, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -8,15 +9,13 @@ import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts"
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 
-import { loadPlan } from "../testing/plan-query-fixture.ts";
-
 import { HostedSession } from "@runwield/session-runtime/host";
-import { TASK_COMPLETION_CUSTOM_TYPE } from "../session/task-completion-session.ts";
+import { TASK_COMPLETION_CUSTOM_TYPE } from "@runwield/workflow/completion-outbox";
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { type SemanticReviewPort } from "./validation-session-adapter.ts";
 import { continueWorkflowValidation } from "./validation.ts";
-import { runLocalCI } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeStubGitPort, makeUi, makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import process from "node:process";
 
@@ -92,7 +91,7 @@ async function runValidation(args: {
             | { kind: "canceled"; output: string }
             | {
                   kind: "operational_failure";
-                  failure: import("./validation-operational-errors.ts").ValidationOperationalFailure;
+                  failure: import("@runwield/workflow/decisions").ValidationOperationalFailure;
                   output: string;
               }
         >;
@@ -122,7 +121,7 @@ async function runValidation(args: {
 }
 
 async function saveRunningMechanicalCheckpoint(projectRoot: string, attrs: Record<string, unknown> = {}) {
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertExists(plan);
     await seedPlan(
         projectRoot,
@@ -181,7 +180,7 @@ test("human-review change repair resumes through CI and returns to Code Review",
         semanticReviewPort: makeRepairPort({ completed: true }, repairCounter),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertExists(plan);
     assertEquals(ciRuns, 2);
     assertEquals(repairCounter.runs, 1);
@@ -212,7 +211,7 @@ test("mechanical failure state is durable before CI repair dispatch", async () =
             {
                 completed: false,
                 onRun: async () => {
-                    const saved = await loadPlan(projectRoot, "p");
+                    const saved = await checkoutPlanDocuments.open(projectRoot).load("p");
                     assertExists(saved);
                     const checkpoint = saved.attrs.validationCheckpoint;
                     assertExists(checkpoint);
@@ -239,14 +238,17 @@ test("mechanical failure state is durable before CI repair dispatch", async () =
                         },
                     });
                     assertEquals(active.recovery?.code, "validation_owner_active");
-                    assertEquals((await loadPlan(projectRoot, "p"))?.controllerRevision, saved.controllerRevision);
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(projectRoot).load("p"))?.controllerRevision,
+                        saved.controllerRevision,
+                    );
                 },
             },
             repairCounter,
         ),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertExists(plan);
     assertEquals(result.kind, "paused");
     assertEquals("awaitingTaskCompletion" in result && result.awaitingTaskCompletion, true);
@@ -278,12 +280,12 @@ test("CI repair completion reloads the execution-tree settings command before va
         localCI: {
             run: async (args) => {
                 if (repairCounter.runs > 0) {
-                    const repaired = await loadPlan(projectRoot, "p");
+                    const repaired = await checkoutPlanDocuments.open(projectRoot).load("p");
                     assertEquals(repaired?.attrs.validationCheckpoint?.state, "ready");
                     assertEquals(repaired?.attrs.validationCheckpoint?.ownerPid, process.pid);
                     assertEquals(repaired?.attrs.validationCheckpoint?.ownerHostname, getLockHostname());
                 }
-                return await runLocalCI(args);
+                return await sessionMechanicalValidation.run(args);
             },
         },
         semanticReviewPort: makeRepairPort(
@@ -306,7 +308,7 @@ test("CI repair completion reloads the execution-tree settings command before va
         ),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertExists(plan);
     assertEquals(repairCounter.runs, 1, "repair must run exactly once after the failing command");
     assertEquals(ui.toolResults.length, 2, "validation must rerun CI after Task Completion");
@@ -395,7 +397,7 @@ test("process loss after repair changes the worktree reruns checks and does not 
         semanticReviewPort: makeRepairPort({ completed: true }, repairCounter),
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertExists(plan);
     assertEquals(result.kind, "paused");
     assertEquals(ciRuns, 1);
@@ -415,7 +417,7 @@ test("repair turn without task_completed settles paused and retry starts from Me
         localCI: { run: () => Promise.resolve({ kind: "completed", exitCode: 1, output: "first failure" }) },
         semanticReviewPort: makeRepairPort({ completed: false }, firstRepairCounter),
     });
-    const paused = await loadPlan(projectRoot, "p");
+    const paused = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertExists(paused);
     assertEquals(first.kind, "paused");
     assertEquals(paused.attrs.validationCheckpoint?.state, "paused");
@@ -446,7 +448,7 @@ test("repair turn without task_completed settles paused and retry starts from Me
 for (const oldOwner of [false, true]) {
     test(`validation ${oldOwner ? "reclaims a legacy checkpoint predating the current PID" : "keeps a live legacy owner"}`, async () => {
         const projectRoot = await makeImplementedPlan();
-        const plan = await loadPlan(projectRoot, "p");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertExists(plan);
         const checkpoint = makeValidationCheckpoint({
             attemptId: "in-place",
@@ -462,7 +464,7 @@ for (const oldOwner of [false, true]) {
             expectedRevision: plan.revision,
             expectedControllerRevision: plan.controllerRevision,
         });
-        assertEquals((await loadPlan(projectRoot, "p"))?.attrs.validationCheckpoint, checkpoint);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.validationCheckpoint, checkpoint);
         const hostedSession = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot });
         attachWorkflow(hostedSession, projectRoot);
         let ciRuns = 0;

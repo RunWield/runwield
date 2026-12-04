@@ -25,8 +25,12 @@ import {
     type LoadedPlanPackage,
 } from "./package-storage.ts";
 import { PlanNotFoundError, StalePlanWriteError } from "./store-errors.ts";
-import type { ProjectPlanArtifact, ProjectPlanArtifacts } from "./store.ts";
-import { hasManualQaSection } from "./manual-qa.ts";
+import type { ManualQaSection, ManualQaSectionAppend, ProjectPlanArtifact, ProjectPlanArtifacts } from "./store.ts";
+import { hasManualQaSection, prepareManualQaSection } from "./manual-qa.ts";
+import { packageWorkflowLocks, selectedPackage, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
+import { captureBatchOperation } from "./operation-receipts.ts";
+import { projectPlanFiles, type PackagePlanTarget } from "./project-plan-files.ts";
+import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
 
 export { hasManualQaSection, prepareManualQaSection } from "./manual-qa.ts";
 
@@ -237,4 +241,94 @@ export function packageArtifactFiles(
             };
         },
     };
+}
+
+/** Prepare the Epic document and retain the child's attempt evidence under the same family locks. */
+export async function appendGeneratedManualQaSection(
+    epicId: PlanId,
+    childId: PlanId,
+    section: ManualQaSection,
+): Promise<ManualQaSectionAppend["status"]> {
+    const identity = currentPackageProject();
+    if (!identity) throw new Error("Generated checklist requires the recorded child attempt.");
+    const epicTarget = { planId: epicId };
+    const childTarget = { planId: childId };
+    return await packageWorkflowLocks<ManualQaSectionAppend["status"]>([epicTarget, childTarget], async () => {
+        const epic = await readActiveArtifactPackage(identity, epicId);
+        const child = await readActiveArtifactPackage(identity, childId);
+        assertEpicPackageFamily(epic, child);
+        const existing = packageDocumentContent(epic, EPIC_MANUAL_QA_FILE_NAME);
+        const body = prepareManualQaSection(
+            existing?.body ?? null,
+            epic.metadata.name,
+            child.metadata.name,
+            childId,
+            section,
+        );
+        if (body === null) return "already_present";
+        await saveGeneratedManualQaArtifact(childTarget, epicTarget, existing?.packageHash ?? null, body);
+        return "recorded";
+    });
+}
+
+/** Durably record Core's generated checklist separately from the exact reviewed input. */
+async function saveGeneratedManualQaArtifact(
+    childName: PackagePlanTarget,
+    parentName: PackagePlanTarget,
+    beforeHash: string | null,
+    text: string,
+): Promise<void> {
+    await packageWorkflowLocks([childName, parentName], async () => {
+        const child = await selectedPackage(childName);
+        const parent = await selectedPackage(parentName);
+        const attempt = child.metadata.workflow?.attempt;
+        if (!attempt || child.metadata.parentPlanId !== parent.metadata.planId)
+            throw new Error("Generated checklist requires the recorded child attempt.");
+        const selection = currentPackageSelection();
+        if (!selection) throw new Error("Generated checklist requires the recorded child attempt.");
+        await projectPlanFiles.forOwner(selection.identity).assertReviewInput(childName, selection, attempt.input);
+        const artifact = child.metadata.workflow?.generatedArtifact;
+        if (artifact && (artifact.reusedByAttemptId ?? artifact.attemptId) !== attempt.attemptId)
+            throw new Error("Generated checklist belongs to another attempt.");
+        if (!artifact)
+            await updatePackageWorkflowMetadata(childName, {}, undefined, {
+                ...child.metadata.workflow,
+                generatedArtifact: {
+                    attemptId: attempt.attemptId,
+                    operationId: captureBatchOperation()?.operationId,
+                    planId: parent.metadata.planId,
+                    name: "manual-qa.md",
+                    beforeHash,
+                    text,
+                    hash: createHash("sha256").update(text).digest("hex"),
+                },
+            });
+        await recoverGeneratedManualQaArtifact(childName);
+    });
+}
+
+/** Replay only the recorded before/after bytes; ordinary concurrent edits still fail. */
+export async function recoverGeneratedManualQaArtifact(childName: PackagePlanTarget): Promise<void> {
+    const child = await selectedPackage(childName);
+    const artifact = child.metadata.workflow?.generatedArtifact;
+    if (!artifact) return;
+    const attempt = child.metadata.workflow?.attempt;
+    if (
+        !attempt ||
+        (artifact.reusedByAttemptId ?? artifact.attemptId) !== attempt.attemptId ||
+        artifact.planId !== child.metadata.parentPlanId
+    )
+        throw new Error("Generated checklist owner changed.");
+    const parent = await selectedPackage({ planId: artifact.planId });
+    const current = parent.documents.find((doc) => doc.name === artifact.name)?.hash ?? null;
+    if (current === artifact.hash) return;
+    if (artifact.reusedByAttemptId || current !== artifact.beforeHash)
+        throw new Error("Generated checklist document changed; review the current input.");
+    await savePlanPackageDocument(
+        currentPackageSelection()!.identity,
+        artifact.planId,
+        artifact.name,
+        artifact.beforeHash,
+        artifact.text,
+    );
 }

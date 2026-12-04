@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { recordingFixture } from "./package-recording-fixture.ts";
 import { read } from "../../testing/plan-package-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { listWorkRecords } from "../../work-records/store.ts";
-import { withWorkRecordOwner } from "../../work-records/owner.ts";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
+import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { git } from "../../git-test-fixture.ts";
-import { setExactProjectCustomSetting } from "../../settings.ts";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 
 export async function assertRecordingResumes(boundary: string) {
     const f = await recordingFixture();
@@ -16,8 +16,11 @@ export async function assertRecordingResumes(boundary: string) {
         equal(stopped.code, 86, stopped.text);
         const count = await f.turns();
         const target = await git(f.remote, ["rev-parse", "main"]);
-        setExactProjectCustomSetting("plans", { deliveryCopies: true }, f.root);
-        setExactProjectCustomSetting("workRecords", { deliveryCopies: false }, f.root);
+        await workflowExecutionPreferences.update(f.root, "project", { key: "planDeliveryCopies", enabled: true });
+        await workflowExecutionPreferences.update(f.root, "project", {
+            key: "workRecordDeliveryCopies",
+            enabled: false,
+        });
         await fs.writeFile(join(f.p.path, "context.md"), "# Later editor prose\n");
         const resumed = await f.validate();
         equal(resumed.code, 0, resumed.text);

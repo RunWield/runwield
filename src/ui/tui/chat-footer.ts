@@ -1,18 +1,18 @@
 import { execFileSync } from "node:child_process";
-import { RuntimeUsageTotals } from "../../shared/session/runtime-usage-totals.ts";
-import type { RuntimeUsage } from "@runwield/session-runtime/events";
+import { RuntimeEventTypes, RuntimeUsageTotals, type RuntimeUsage } from "@runwield/session-runtime/events";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { theme } from "../theme/theme.ts";
-import { AGENTS, agentRegistry } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd, getHomeDir } from "../../constants.ts";
 import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
-import { getSettingsManager } from "../../shared/settings.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { createSessionSnapshotWindow } from "./session-snapshot-window.ts";
-import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { readRunWieldPackageInstallSync } from "../../shared/package-install.ts";
 import type { Component } from "@earendil-works/pi-tui";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 export interface FooterTheme {
     fg(token: ThemeColor | string, text: string): string;
@@ -98,9 +98,9 @@ export function shouldShowFooterThinkingLevel(modelStr: string, thinkingLevel: s
 }
 
 const FOOTER_WORKFLOW_EXCLUDED_AGENT_NAMES: ReadonlySet<string> = new Set([
-    AGENTS.IDEATOR,
-    AGENTS.OPERATOR,
-    AGENTS.GUIDE,
+    primaryAgentIds.IDEATOR,
+    primaryAgentIds.OPERATOR,
+    primaryAgentIds.GUIDE,
 ]);
 const FOOTER_WORKFLOW_EXCLUDED_DISPLAY_NAMES = new Set(["ideator", "operator", "guide"]);
 const FOOTER_ROUTING_META = new Map([
@@ -304,9 +304,9 @@ export function createChatFooterController(options: CreateChatFooterControllerOp
             provider = model.slice(0, slashIndex);
             model = model.slice(slashIndex + 1);
         } else if (!model || !provider) {
-            const settingsManager = getSettingsManager(snapshot.cwd);
-            if (!model) model = settingsManager.getDefaultModel() ?? "";
-            if (!provider) provider = settingsManager.getDefaultProvider() ?? "";
+            const defaults = modelPreferences.defaults(snapshot.cwd);
+            if (!model) model = defaults.model ?? "";
+            if (!provider) provider = defaults.provider ?? "";
         }
         return { model, provider, thinkingLevel: snapshot.thinkingLevel };
     }

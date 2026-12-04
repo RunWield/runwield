@@ -53,10 +53,7 @@ async function createImageInput(projectRoot: string) {
         shouldBlockForModelSetup: () => false,
         isModelSetupRecoveryCommand: () => false,
         isInitCommandAvailable: () => false,
-        getPromptTemplateByName: () => new Map(),
-        getSkills: () => [],
         sessionStartedAt: new Date().toISOString(),
-        chatPromptAgentName: "operator",
         replaceRuntimeSession: () => {
             throw new Error("unexpected Session replacement");
         },

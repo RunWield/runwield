@@ -1,4 +1,5 @@
-import { openWorkflow } from "@runwield/workflow";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, writeFile as fsWriteFile, rm as fsRm } from "node:fs/promises";
@@ -7,13 +8,12 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { defineGitFixture } from "../git-test-fixture.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
+import { ok as assert, rejects, strictEqual as assertStrictEquals } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 
 import { type PlanFrontMatterInput } from "@runwield/plans";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import type {
@@ -27,10 +27,14 @@ import type { IsolatedAgentSessionOptions } from "./validation-session-adapter.t
 import type { CodeReviewConversation } from "./validation-types.ts";
 import type { ValidationLoopArgs } from "./validation.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
-import { createGitPort } from "../git-port.ts";
-import { getWorktreeReviewDiff } from "./git-snapshot.ts";
-import { parseDiffFiles } from "./review-diff.ts";
-import { readDeliveryEvidence, recordDeliveryEvidence } from "./delivery-evidence.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { parseDiffFiles } from "@runwield/workflow/review";
+import { candidateIdentity } from "@runwield/workflow/decisions";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import {
     attachRecorder,
     git,
@@ -170,7 +174,7 @@ test("runValidationLoop runs always human review after semantic approval and bef
         semanticReviewPort: NO_ISOLATED_AGENT_PORT,
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(result.kind, "paused");
     assertEquals(requests, ["code_review"]);
     assertEquals(plan?.attrs.status, "reviewed");
@@ -207,7 +211,7 @@ test("runValidationLoop ask mode can skip human review and merge", async () => {
         semanticReviewPort: NO_ISOLATED_AGENT_PORT,
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(result.kind, "paused");
     assertEquals(plan?.attrs.status, "reviewed");
     assertEquals(plan?.attrs.humanReviewDecision, "skipped");
@@ -249,7 +253,7 @@ test("runValidationLoop ask mode opens code review before merge when approved", 
         semanticReviewPort: NO_ISOLATED_AGENT_PORT,
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(result.kind, "paused");
     assertEquals(calls, 2);
     assertEquals(plan?.attrs.humanReviewMode, "ask");
@@ -291,7 +295,7 @@ test("runValidationLoop resumes at reviewed and records durable human-review met
         semanticReviewPort: NO_ISOLATED_AGENT_PORT,
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(result.kind, "paused");
     assertEquals(plan?.attrs.status, "reviewed");
     assertEquals(plan?.attrs.humanReviewMode, "none");
@@ -366,7 +370,7 @@ test("a code review closed with no answer asks instead of throwing the work back
     assertStringIncludes(result.reason || "", "without approving it");
     // The approved semantic review and passing tests survive: the Plan is still one
     // approval away from publishing, not back at the beginning.
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "reviewed");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "reviewed");
 });
 
 test("Retry reopens the code review that was closed without an answer", async () => {
@@ -394,7 +398,7 @@ test("Retry reopens the code review that was closed without an answer", async ()
     assertEquals(opened, 2, "Retry must open the same review again in this run");
     assertEquals(uiAPI.promptSelections.length, 1);
     assertEquals(result.kind, "paused");
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.humanReviewDecision, "approved");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.humanReviewDecision, "approved");
 });
 
 const conversationFixture = defineGitFixture(async (root) => {
@@ -404,8 +408,8 @@ const conversationFixture = defineGitFixture(async (root) => {
 });
 
 async function makeReviewedGitConversation() {
-    const { withLocalPlanWorkflow } = await import("../../plan-store/index.ts");
-    const { recordPlanEvent } = await import("../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
+    const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
     const { startActiveExecutionWorkflow, createExecutionStartPorts } = await import("./execution-start.ts");
     const root = await conversationFixture.checkout();
     await seedPlan(root, "p", "# p\n\nKeep the exported label.", {
@@ -413,10 +417,10 @@ async function makeReviewedGitConversation() {
         classification: "PLANNED_CHANGE",
         status: "draft",
     });
-    const execution = await withLocalPlanWorkflow(root, "p", async () => {
+    const execution = await checkoutPlanAccess.withWorkflow(root, "p", async () => {
         await recordPlanEvent({ cwd: root, planName: "p", event: "review_approved", currentStatus: "draft" });
         await recordPlanEvent({ cwd: root, planName: "p", event: "readiness_passed", currentStatus: "approved" });
-        const ready = await loadPlan(root, "p");
+        const ready = await checkoutPlanDocuments.open(root).load("p");
         assert(ready);
         const active = await startActiveExecutionWorkflow({
             cwd: root,
@@ -428,7 +432,9 @@ async function makeReviewedGitConversation() {
         assert(active.executionCwd);
         await fsWriteFile(join(active.executionCwd, "review-chat.ts"), "export const label = 'first';\n");
         await (
-            await openWorkflow({ cwd: root, planName: "p" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: root, planName: "p" })
+            ).resumeAttempt({
                 attemptId: active.packageAttemptId || active.worktreeId,
             })
         ).acceptCompletion({});
@@ -444,7 +450,7 @@ async function makeReviewedGitConversation() {
             event: "semantic_review_passed",
             currentStatus: "implemented",
         });
-        const plan = await loadPlan(root, "p");
+        const plan = await checkoutPlanDocuments.open(root).load("p");
         assert(plan);
         const triageMeta = await seedPlanState(
             root,
@@ -475,7 +481,7 @@ for (const reportedFix of [false, true]) {
             let conversation: CodeReviewConversation | undefined;
             let ciRuns = 0;
             await preparePlanWorkflow(projectRoot, "p");
-            const initialPlan = await loadPlan(projectRoot, "p");
+            const initialPlan = await checkoutPlanDocuments.open(projectRoot).load("p");
             const reviewedAt = initialPlan?.attrs.humanReviewedAt;
             const decision = initialPlan?.attrs.humanReviewDecision;
             const reply = reportedFix ? "I fixed the exported label." : "The exported label identifies this fixture.";
@@ -484,7 +490,7 @@ for (const reportedFix of [false, true]) {
                 const meta = reviewMetadata(request);
                 assert(meta);
                 rounds += 1;
-                const plan = await loadPlan(projectRoot, "p");
+                const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
                 if (rounds === 1) {
                     patch = meta.diffText;
                     conversation = meta.reviewConversation;
@@ -502,10 +508,10 @@ for (const reportedFix of [false, true]) {
                 const evidence = await readDeliveryEvidence(
                     projectRoot,
                     "p",
-                    (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
+                    (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.worktreeId || "in-place",
                 );
                 assertEquals(
-                    evidence.entries.filter((entry) => entry.kind === "human" || entry.kind === "human-revision"),
+                    evidence.filter((entry) => entry.kind === "human" || entry.kind === "human-revision"),
                     [],
                 );
                 return { outcome: "selected", _meta: { approved: true } };
@@ -515,6 +521,7 @@ for (const reportedFix of [false, true]) {
                 planName: "p",
                 planContent: "# p",
                 triageMeta: { classification: "QUICK_FIX", status: "reviewed", humanReviewMode: "always" },
+                git: createGitPort(),
                 localCI: {
                     run: () => {
                         ciRuns += 1;
@@ -537,8 +544,8 @@ for (const reportedFix of [false, true]) {
             });
             assertEquals(rounds, 2, JSON.stringify(result));
             assertEquals(ciRuns, 0);
-            assertEquals(result.kind, "verified");
-            assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "verified");
+            assertEquals(result.kind, "verified", JSON.stringify(result));
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "verified");
         },
     );
 }
@@ -571,7 +578,7 @@ async function makeConversationReview(nonGitInPlace = false) {
     await recordDeliveryEvidence(
         projectRoot,
         "p",
-        (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
+        (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.worktreeId || "in-place",
         "ci",
         "Passed",
         "Reviewed checks passed.",
@@ -579,7 +586,7 @@ async function makeConversationReview(nonGitInPlace = false) {
     await recordDeliveryEvidence(
         projectRoot,
         "p",
-        (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
+        (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.worktreeId || "in-place",
         "ai",
         "Approved",
         "Reviewed patch approved.",
@@ -590,11 +597,11 @@ async function makeConversationReview(nonGitInPlace = false) {
 test("a Code Review edit followed by a revert is reply-only", async () => {
     const { projectRoot, hostedSession, sourcePath, triageMeta } = await makeConversationReview();
     await preparePlanWorkflow(projectRoot, "p");
-    const initialPlan = await loadPlan(projectRoot, "p");
+    const initialPlan = await checkoutPlanDocuments.open(projectRoot).load("p");
     const initialEvidence = await readDeliveryEvidence(
         projectRoot,
         "p",
-        (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
+        (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.worktreeId || "in-place",
     );
     const source = await fsReadFile(sourcePath, "utf8");
     const reply = "I tried the rename and kept the original label.";
@@ -619,19 +626,17 @@ test("a Code Review edit followed by a revert is reply-only", async () => {
             conversation?.events.map((event) => event.delta),
             [reply],
         );
-        const plan = await loadPlan(projectRoot, "p");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertEquals(plan?.attrs.status, "reviewed");
         assertEquals(plan?.attrs.humanReviewDecision, initialPlan?.attrs.humanReviewDecision);
         assertEquals(plan?.attrs.humanReviewedAt, initialPlan?.attrs.humanReviewedAt);
         assertEquals(
-            (
-                await readDeliveryEvidence(
-                    projectRoot,
-                    "p",
-                    (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
-                )
-            ).entries,
-            initialEvidence.entries,
+            await readDeliveryEvidence(
+                projectRoot,
+                "p",
+                (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.worktreeId || "in-place",
+            ),
+            initialEvidence,
         );
         assertEquals(ciRuns, 0);
         return { outcome: "selected", _meta: { approved: true } };
@@ -641,6 +646,7 @@ test("a Code Review edit followed by a revert is reply-only", async () => {
         planName: "p",
         planContent: "# p",
         triageMeta,
+        git: createGitPort(),
         localCI: {
             run: () => {
                 ciRuns += 1;
@@ -657,7 +663,7 @@ test("a Code Review edit followed by a revert is reply-only", async () => {
     });
     assertEquals(rounds, 2, JSON.stringify(result));
     assertEquals(ciRuns, 0);
-    assertEquals(result.kind, "verified");
+    assertEquals(result.kind, "verified", JSON.stringify(result));
     assertEquals(await fsReadFile(join(projectRoot, "review-chat.ts"), "utf8"), source);
 });
 
@@ -697,7 +703,7 @@ test("a Code Review edit with a plain-text blocker invalidates review but pauses
     assertStringIncludes(result.reason || "", blocker);
     assertEquals(ciRuns, 0);
     assertEquals(rounds, 1);
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(plan?.attrs.status, "implemented");
     assertEquals(plan?.attrs.humanReviewDecision, "changes_requested");
     assertEquals(plan?.attrs.humanReviewedAt, null);
@@ -705,14 +711,14 @@ test("a Code Review edit with a plain-text blocker invalidates review but pauses
     const evidence = await readDeliveryEvidence(
         projectRoot,
         "p",
-        (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
+        (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.worktreeId || "in-place",
     );
     assertEquals(
-        evidence.entries.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
+        evidence.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
         ["Changes requested"],
     );
     assertEquals(
-        evidence.entries.filter((entry) => entry.kind === "human-revision"),
+        evidence.filter((entry) => entry.kind === "human-revision"),
         [],
     );
 });
@@ -721,11 +727,11 @@ for (const throws of [false, true]) {
     test(`a Code Review turn with ${throws ? "a failed agent" : "no agent answer"} rearms review with an error without CI`, async () => {
         const { projectRoot, hostedSession, triageMeta } = await makeConversationReview();
         await preparePlanWorkflow(projectRoot, "p");
-        const initialPlan = await loadPlan(projectRoot, "p");
+        const initialPlan = await checkoutPlanDocuments.open(projectRoot).load("p");
         const initialEvidence = await readDeliveryEvidence(
             projectRoot,
             "p",
-            (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
+            (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.worktreeId || "in-place",
         );
         let rounds = 0;
         let ciRuns = 0;
@@ -766,19 +772,17 @@ for (const throws of [false, true]) {
         assertEquals(Boolean(conversation?.error), true);
         assertEquals(ciRuns, 0);
         assertEquals(conversation?.events, []);
-        const plan = await loadPlan(projectRoot, "p");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertEquals(plan?.attrs.status, "reviewed");
         assertEquals(plan?.attrs.humanReviewDecision, initialPlan?.attrs.humanReviewDecision);
         assertEquals(plan?.attrs.humanReviewedAt, initialPlan?.attrs.humanReviewedAt);
         assertEquals(
-            (
-                await readDeliveryEvidence(
-                    projectRoot,
-                    "p",
-                    (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
-                )
-            ).entries,
-            initialEvidence.entries,
+            await readDeliveryEvidence(
+                projectRoot,
+                "p",
+                (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.worktreeId || "in-place",
+            ),
+            initialEvidence,
         );
     });
 }
@@ -804,7 +808,10 @@ test("non-Git Code Review chat keeps the repair path and reruns CI without a sou
         assertEquals(ciRuns, 1);
         assertStrictEquals(meta.reviewConversation, conversation);
         assertEquals(conversation?.events.length, 1);
-        assertEquals((await loadPlan(projectRoot, "p"))?.attrs.humanReviewDecision, "changes_requested");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.humanReviewDecision,
+            "changes_requested",
+        );
         return { outcome: "selected", _meta: { approved: true } };
     });
     const result = await runValidationLoop({
@@ -823,16 +830,16 @@ test("non-Git Code Review chat keeps the repair path and reruns CI without a sou
                 engineerRuns += 1;
                 assertEquals(options.userRequest.includes("## Code Review conversation turn"), false);
                 assertStringIncludes(options.userRequest, "call task_completed");
-                const plan = await loadPlan(projectRoot, "p");
+                const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
                 assertEquals(plan?.attrs.status, "implemented");
                 assertEquals(plan?.attrs.humanReviewDecision, "changes_requested");
                 const evidence = await readDeliveryEvidence(
                     projectRoot,
                     "p",
-                    (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
+                    (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.worktreeId || "in-place",
                 );
                 assertEquals(
-                    evidence.entries.filter((entry) => entry.kind === "human-revision").map((entry) => entry.outcome),
+                    evidence.filter((entry) => entry.kind === "human-revision").map((entry) => entry.outcome),
                     ["Started"],
                 );
                 await executeWorkflowTestTools(options, [
@@ -853,14 +860,14 @@ test("non-Git Code Review chat keeps the repair path and reruns CI without a sou
     const evidence = await readDeliveryEvidence(
         projectRoot,
         "p",
-        (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
+        (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.worktreeId || "in-place",
     );
     assertEquals(
-        evidence.entries.filter((entry) => entry.kind === "human-revision").map((entry) => entry.outcome),
+        evidence.filter((entry) => entry.kind === "human-revision").map((entry) => entry.outcome),
         ["Started"],
     );
     assertEquals(
-        evidence.entries.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
+        evidence.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
         ["Changes requested", "Approved"],
     );
 });
@@ -925,13 +932,16 @@ test("Code Review chat repairs rerun CI before reopening the fresh diff", async 
     assertEquals(conversations[1].events.length, 1);
     assertEquals(conversations[1].events[0].type, "assistant_text_delta");
     assertEquals(result.kind, "paused");
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.humanReviewDecision, "changes_requested");
+    assertEquals(
+        (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.humanReviewDecision,
+        "changes_requested",
+    );
     const evidence = await readDeliveryEvidence(projectRoot, "p", execution.worktreeId || "in-place");
     assertEquals(
-        evidence.entries.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
+        evidence.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
         ["Changes requested"],
     );
-    assertEquals(evidence.entries.filter((entry) => entry.kind === "human-revision").length, 1);
+    assertEquals(evidence.filter((entry) => entry.kind === "human-revision").length, 1);
 });
 
 test("human code-review annotations are not duplicated in the engineer repair request", async () => {
@@ -1005,7 +1015,7 @@ test("your feedback goes to the engineer, then the tests, then straight back to 
     // Reviewer sweeping a diff the user had already taken ownership of.
     assertEquals(isolatedRuns, 1);
     assertEquals(result.kind, "verified");
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(plan?.attrs.status, "verified");
     assertEquals(plan?.attrs.humanReviewDecision, "approved");
 });
@@ -1020,7 +1030,7 @@ test("asking for changes makes you the reviewer, so the reviewer agent stands do
             planName: "p",
             planId: "core-reviewed-candidate",
         });
-        const original = await loadPlan(entry.path, "p");
+        const original = await checkoutPlanDocuments.open(entry.path).load("p");
         assert(original);
         await seedPlanState(
             entry.path,
@@ -1034,7 +1044,7 @@ test("asking for changes makes you the reviewer, so the reviewer agent stands do
             {},
             { expectedRevision: original.revision },
         );
-        const plan = await loadPlan(entry.path, "p");
+        const plan = await checkoutPlanDocuments.open(entry.path).load("p");
         assert(plan);
         const { hostedSession } = makeValidationUi();
         hostedSession.setActiveExecutionWorkflow({
@@ -1064,7 +1074,7 @@ test("asking for changes makes you the reviewer, so the reviewer agent stands do
         assertEquals(reviewerRuns, 0, "the Semantic Code Reviewer must not sweep a diff the user already owns");
         assertEquals(result.kind, "paused");
         assertStringIncludes(result.reason || "", "Reopening your code review");
-        assertEquals((await loadPlan(entry.path, "p"))?.attrs.status, "reviewed");
+        assertEquals((await checkoutPlanDocuments.open(entry.path).load("p"))?.attrs.status, "reviewed");
     } finally {
         await fsRm(worktreeRoot, { recursive: true });
         await fsRm(projectRoot, { recursive: true });
@@ -1104,7 +1114,7 @@ test("an unconfigured Plan offers human review and cancellation pauses before de
         requests[0].options?.map((option) => option.value),
         ["open", "skip", "close"],
     );
-    assertEquals((await loadPlan(projectRoot, "default-review"))?.attrs.status, "reviewed");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("default-review"))?.attrs.status, "reviewed");
 });
 
 const unansweredOffers: RuntimeInteractionResponse[] = [
@@ -1138,7 +1148,7 @@ for (const answer of unansweredOffers) {
             semanticReviewPort: NO_ISOLATED_AGENT_PORT,
         });
         assertEquals(result.kind, "paused");
-        assertEquals((await loadPlan(projectRoot, "p"))?.attrs.humanReviewDecision, null);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.humanReviewDecision, null);
         assertEquals(
             uiAPI.messages.some(
                 (message) => message.includes("Code Review skipped") || message.includes("You approved"),
@@ -1160,22 +1170,171 @@ const stoppedReviewRepository = defineGitFixture(async (root) => {
     await git(root, ["commit", "-m", "Plan and baseline"]);
 });
 
+const concurrentReviewRepository = defineGitFixture((root) =>
+    withRetainedPlanFixture(root, async () => {
+        await seedPlan(root, "p", "# Capture the reviewed implementation\n", {
+            planId: "semantic-review-edit",
+            classification: "PLANNED_CHANGE",
+            status: "implemented",
+            humanReviewMode: "always",
+        });
+        await fsWriteFile(join(root, "implementation.ts"), "export const value = 0;\n");
+        await git(root, ["add", "."]);
+        await git(root, ["commit", "-m", "Plan and implementation baseline"]);
+    }),
+);
+
+test("Semantic Review approval keeps the diff supplied before a concurrent checkout edit", async () => {
+    const projectRoot = await concurrentReviewRepository.checkout();
+    return await withRetainedPlanFixture(projectRoot, async () => {
+        const worktreeRoot = await fsMkdtemp(join(tmpdir(), "semantic-review-edit-"));
+        try {
+            const entry = await createTestWorktreeAttempt({
+                projectRoot,
+                worktreeRoot,
+                planName: "p",
+                planId: "semantic-review-edit",
+                baseBranch: "main",
+                baseRef: "refs/heads/main",
+            });
+            const implementation = join(entry.path, "implementation.ts");
+            await fsWriteFile(implementation, "export const value = 1;\n");
+            let shown = "";
+            const plan = await checkoutPlanDocuments.open(entry.path).load("p");
+            assert(plan);
+            const uiAPI = makeUi();
+            const hostedSession = attachRecorder(
+                new HostedSession({ id: "semantic-review-edit", cwd: projectRoot }),
+                uiAPI,
+            );
+            hostedSession.setActiveExecutionWorkflow({
+                planName: "p",
+                triageMeta: plan.attrs,
+                executionAgent: "engineer",
+                projectRoot,
+                executionCwd: entry.path,
+                executionMode: "worktree",
+                worktreeId: entry.id,
+                worktreeBranch: entry.branch,
+                worktreeBaseBranch: entry.baseBranch,
+                worktreeBaseRef: entry.baseRef,
+            });
+            setInteraction(hostedSession, (request) =>
+                Promise.reject(new Error(`Unexpected interaction with an unreviewed patch: ${request.type}`)),
+            );
+            let checks = 0;
+            const args: ValidationTestArgs = {
+                hostedSession,
+                planName: "p",
+                planContent: plan.markdown,
+                triageMeta: plan.attrs,
+                git: createGitPort(),
+                localCI: {
+                    run: () => {
+                        checks++;
+                        return Promise.resolve({ kind: "completed", exitCode: 0, output: "ok" });
+                    },
+                },
+                semanticReviewPort: {
+                    runIsolatedAgentSession: async (options) => {
+                        const files = parseDiffFiles(
+                            await getWorktreeReviewDiff(entry.path, entry.baseBranch, entry.baseRef),
+                        );
+                        const results = await executeWorkflowTestTools(
+                            options,
+                            files.map(({ path }) => ({
+                                name: "review_diff",
+                                arguments: {
+                                    command: "show",
+                                    scope: "full",
+                                    path,
+                                    maxBytes: 65536,
+                                },
+                            })),
+                        );
+                        shown = results
+                            .map(({ content }) => {
+                                const message = content[0];
+                                assert(message?.type === "text");
+                                const patch = message.text.match(/\n```diff\n([\s\S]+)\n```$/)?.[1];
+                                assert(patch);
+                                return patch;
+                            })
+                            .join("");
+                        assertStringIncludes(shown, "+export const value = 1;");
+                        await fsWriteFile(implementation, "export const value = 2;\n");
+                        await executeWorkflowTestTools(options, [
+                            { name: "review_complete", arguments: { approved: true } },
+                        ]);
+                        return [];
+                    },
+                },
+            };
+            const mechanical = await runValidationPhase(args);
+            assertEquals(mechanical.kind, "paused");
+            const semantic = await runValidationPhase(args);
+            assertEquals(semantic.kind, "paused");
+            const reviewed = await checkoutPlanDocuments.open(entry.path).load("p");
+            assertEquals(
+                reviewed?.attrs.status,
+                "reviewed",
+                JSON.stringify({ mechanical, semantic, messages: uiAPI.messages }),
+            );
+            assertEquals(reviewed?.attrs.validationCheckpoint?.candidateIdentity, candidateIdentity(shown, "p"));
+            assertStringIncludes(
+                await getWorktreeReviewDiff(entry.path, entry.baseBranch, entry.baseRef),
+                "+export const value = 2;",
+            );
+            assertEquals((await runValidationPhase(args)).kind, "paused");
+            assertEquals(checks, 2);
+            const revalidating = await checkoutPlanDocuments.open(entry.path).load("p");
+            assertEquals(revalidating?.attrs.status, "implemented");
+            assertEquals(revalidating?.attrs.validationPhase, "semantic");
+            assertEquals(revalidating?.attrs.validationCheckpoint?.candidateIdentity, undefined);
+            assertEquals(await git(projectRoot, ["rev-parse", entry.baseRef]), entry.baseCommit);
+            assertEquals(
+                uiAPI.messages.some((message) => message.includes("reviewed diff changed")),
+                true,
+            );
+        } finally {
+            await fsRm(worktreeRoot, { recursive: true });
+            await fsRm(projectRoot, { recursive: true });
+        }
+    });
+});
+
 test("Core resumes an edited reviewed candidate through CI and Semantic Review before a new Code Review", async () => {
     const projectRoot = await stoppedReviewRepository.checkout();
     const worktreeRoot = await fsMkdtemp(join(tmpdir(), "core-reviewed-candidate-"));
     try {
+        const origin = join(projectRoot, ".git", "review-origin.git");
+        await git(projectRoot, ["clone", "--bare", "--single-branch", "--branch", "main", ".", origin]);
+        await git(projectRoot, ["remote", "add", "origin", origin]);
+        await git(projectRoot, ["fetch", "origin"]);
         const entry = await createTestWorktreeAttempt({
             projectRoot,
             worktreeRoot,
             planName: "p",
             planId: "core-reviewed-candidate",
+            baseBranch: "main",
+            baseRef: "refs/remotes/origin/main",
         });
-        const initial = await loadPlan(entry.path, "p");
+        assertEquals(entry.baseRef, "refs/remotes/origin/main");
+        const initial = await checkoutPlanDocuments.open(entry.path).load("p");
         assert(initial);
         await seedPlanState(entry.path, "p", { humanReviewMode: "always" }, {}, { expectedRevision: initial.revision });
-        const plan = await loadPlan(entry.path, "p");
+        const plan = await checkoutPlanDocuments.open(entry.path).load("p");
         assert(plan);
         await fsWriteFile(join(entry.path, "implementation.ts"), "export const value = 1;\n");
+        await git(entry.path, ["add", "implementation.ts"]);
+        await git(entry.path, ["commit", "-m", "First implementation"]);
+        await git(entry.path, ["branch", "release"]);
+        await git(entry.path, ["config", "branch.release.remote", "."]);
+        assertEquals(await git(entry.path, ["merge-base", entry.baseBranch, "HEAD"]), entry.baseCommit);
+        assertEquals(
+            await git(entry.path, ["merge-base", "release", "HEAD"]),
+            await git(entry.path, ["rev-parse", "HEAD"]),
+        );
         const uiAPI = makeUi();
         const hostedSession = attachRecorder(new HostedSession({ id: "core-resume", cwd: projectRoot }), uiAPI);
         hostedSession.setActiveExecutionWorkflow({
@@ -1188,13 +1347,16 @@ test("Core resumes an edited reviewed candidate through CI and Semantic Review b
             worktreeId: entry.id,
             worktreeBranch: entry.branch,
             worktreeBaseBranch: entry.baseBranch,
+            worktreeBaseRef: entry.baseRef,
         });
         const events: string[] = [];
         const diffs: string[] = [];
+        const titles: string[] = [];
         setInteraction(hostedSession, (request) => {
             if (request.type === "code_review") {
                 events.push("code_review");
                 diffs.push(String(request._meta?.diffText));
+                titles.push(String(request._meta?.planTitle));
                 return Promise.resolve({ outcome: "canceled" });
             }
             return Promise.resolve({ outcome: "selected", value: "stop" });
@@ -1214,7 +1376,7 @@ test("Core resumes an edited reviewed candidate through CI and Semantic Review b
             semanticReviewPort: {
                 runIsolatedAgentSession: async (options) => {
                     events.push("reviewer");
-                    const current = await loadPlan(entry.path, "p");
+                    const current = await checkoutPlanDocuments.open(entry.path).load("p");
                     assertEquals(current?.attrs.status, "implemented");
                     assertEquals(current?.attrs.validationPhase, "semantic");
                     assertEquals(current?.attrs.humanReviewDecision ?? null, null);
@@ -1237,17 +1399,67 @@ test("Core resumes an edited reviewed candidate through CI and Semantic Review b
         };
         const first = await runValidationLoop(args);
         assertEquals(first.kind, "paused");
-        assertEquals((await loadPlan(entry.path, "p"))?.attrs.status, "reviewed");
+        const reviewed = await checkoutPlanDocuments.open(entry.path).load("p");
+        assertEquals(reviewed?.attrs.status, "reviewed");
         assertEquals(events, ["ci", "reviewer", "code_review"], JSON.stringify({ first, messages: uiAPI.messages }));
+        assertStringIncludes(diffs[0], "+export const value = 1;");
+        assertEquals(reviewed?.attrs.validationCheckpoint?.attemptId, entry.id);
+        assertEquals(reviewed?.attrs.validationCheckpoint?.candidateIdentity, candidateIdentity(diffs[0], "p"));
         await fsWriteFile(join(entry.path, "implementation.ts"), "export const value = 9;\n");
         assertEquals((await runValidationLoop(args)).kind, "paused");
         assertEquals(events, ["ci", "reviewer", "code_review", "ci", "reviewer", "code_review"]);
         assertStringIncludes(diffs[1], "+export const value = 9;");
-        assertEquals((await loadPlan(entry.path, "p"))?.attrs.status, "reviewed");
+        const revised = await checkoutPlanDocuments.open(entry.path).load("p");
+        assert(revised);
+        assertEquals(revised.attrs.status, "reviewed");
+        const checkpoint = revised.attrs.validationCheckpoint;
+        assert(checkpoint);
+        assertEquals(checkpoint.candidateIdentity, candidateIdentity(diffs[1], "p"));
+        await checkoutPlanAccess.withWorkflow(projectRoot, "p", async () => {
+            assertEquals(
+                await checkoutPlanPublication.withScope(projectRoot, "p", (entry) => Promise.resolve(entry)),
+                null,
+            );
+        });
         assertEquals(
-            uiAPI.messages.some((message) => message.includes("code changed after review")),
+            uiAPI.messages.some((message) => message.includes("reviewed diff changed")),
             true,
         );
+        await seedPlanState(
+            entry.path,
+            "p",
+            { deliveryBranch: "release" },
+            {},
+            { expectedRevision: revised.revision, expectedControllerRevision: revised.controllerRevision },
+        );
+        assertEquals((await runValidationLoop(args)).kind, "paused");
+        assertEquals(events.slice(6), ["ci", "reviewer", "code_review"]);
+        assertStringIncludes(diffs[1], "-export const value = 0;");
+        assertStringIncludes(diffs[2], "-export const value = 1;");
+        assertStringIncludes(diffs[2], "+export const value = 9;");
+        const retargeted = await checkoutPlanDocuments.open(entry.path).load("p");
+        assert(retargeted);
+        assertEquals(retargeted.attrs.validationCheckpoint?.candidateIdentity, candidateIdentity(diffs[2], "p"));
+
+        await seedPlan(entry.path, "p", "# Review for release\n", retargeted.attrs, {
+            expectedRevision: retargeted.revision,
+        });
+        assertEquals((await runValidationLoop(args)).kind, "paused");
+        assertEquals(events.slice(9), ["code_review"]);
+        assertEquals(candidateIdentity(diffs[3], "p"), candidateIdentity(diffs[2], "p"));
+        assertEquals(titles[3], "Review for release");
+
+        const renamed = await checkoutPlanDocuments.open(entry.path).load("p");
+        assert(renamed?.attrs.validationCheckpoint);
+        await seedPlanState(
+            entry.path,
+            "p",
+            { validationCheckpoint: { ...renamed.attrs.validationCheckpoint, attemptId: "different-attempt" } },
+            {},
+            { expectedRevision: renamed.revision, expectedControllerRevision: renamed.controllerRevision },
+        );
+        await rejects(runValidationLoop(args), /Cannot verify the execution checkout for the reviewed candidate/);
+        assertEquals(events.slice(9), ["code_review"]);
     } finally {
         await fsRm(worktreeRoot, { recursive: true });
         await fsRm(projectRoot, { recursive: true });

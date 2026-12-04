@@ -5,19 +5,19 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { readCurrentPairCheckpoint, restorePairExecutionState } from "../../shared/session/pair-checkpoint-session.ts";
+import { readCurrentPairCheckpoint, restorePairExecutionState } from "@runwield/session-runtime/pair-checkpoints";
 import { createPairCheckpointTool } from "../pair-checkpoint.ts";
 import { attachSessionEventSubscribers, buildAgentSession, runPrompt } from "../../shared/session/session.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { readFile, writeFile } from "node:fs/promises";
-import { readExecutionWorkflowSnapshot } from "../../shared/session/execution-workflow-session.ts";
-import { readRequestAttemptEntries } from "../../shared/session/request-dispatch.ts";
+import { readExecutionWorkflowSnapshot } from "@runwield/session-runtime/transcript";
+import { readRequestAttemptEntries, recordRequestAttemptSnapshot } from "@runwield/session-runtime/request-attempts";
 import { makeToolProjectFixture, withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import type { TextContent } from "@earendil-works/pi-ai";
 import type { PairCheckpointDetails } from "../pair-checkpoint.ts";
-import type { RequestDispatchKind, RequestPromptMode } from "../../shared/session/request-dispatch.ts";
+import type { RequestDispatchKind, RequestPromptMode } from "@runwield/session-runtime/request-attempts";
 
 type PairCheckpointTool = ReturnType<typeof createPairCheckpointTool>;
 
@@ -58,7 +58,7 @@ function makePairSession(projectRoot = PAIR_PROJECT_ROOT) {
     });
     session.setActiveExecutionWorkflow({
         planName: "visual-plan",
-        triageMeta: { classification: "PLANNED_CHANGE" },
+        triageMeta: { classification: "PLANNED_CHANGE", planId: "visual-plan-id" },
         executionAgent: "frontend-engineer",
         executionStarted: true,
         executionAttemptStartedAtMs: 1234,
@@ -84,7 +84,7 @@ function beginRequest(
     const activeTurnId = session.getActiveTurnId();
     if (activeTurnId) session.endTurn(activeTurnId);
     session.beginTurn(turnId);
-    sessionManager.appendCustomEntry("runwield.request_attempt", {
+    recordRequestAttemptSnapshot(sessionManager, {
         version: 1,
         requestId,
         attemptId: `attempt:${crypto.randomUUID()}`,
@@ -123,6 +123,8 @@ test("pair_checkpoint report is durable and ends the turn without a form", async
     beginRequest(session, sessionManager, { dispatchKind: "plan_execution" });
     const result = await execute(createPairCheckpointTool({ hostedSession: session }), "checkpoint-1", reportParams);
     const checkpoint = readCurrentPairCheckpoint(session);
+    assertEquals(checkpoint?.report.workflowAttemptKey, "started:1234");
+    assertEquals(checkpoint?.report.workflow.triageMeta?.planId, "visual-plan-id");
 
     assertEquals(result.terminate, true);
     assertEquals(result.details.outcome, "reported");
@@ -154,21 +156,6 @@ test("pair_checkpoint resolves from a later original user turn", async () => {
     });
     assertEquals(resolved.terminate, false);
     assertEquals(readCurrentPairCheckpoint(session)?.resolution?.decision, "continue");
-});
-
-test("Pair restoration does not replace a different active attempt", async () => {
-    const { session, sessionManager } = makePairSession();
-    beginRequest(session, sessionManager, { dispatchKind: "plan_execution" });
-    await execute(createPairCheckpointTool({ hostedSession: session }), "checkpoint-1", reportParams);
-    const activeWorkflow = session.getActiveExecutionWorkflow();
-    if (!activeWorkflow) throw new Error("Expected active Pair workflow");
-    session.setActiveExecutionWorkflow({
-        ...activeWorkflow,
-        executionAttemptStartedAtMs: 9999,
-    });
-
-    assertEquals(restorePairExecutionState(session), null);
-    assertEquals(session.getActiveExecutionWorkflow()?.executionAttemptStartedAtMs, 9999);
 });
 
 test("pair_checkpoint rejects same-turn resolution", async () => {

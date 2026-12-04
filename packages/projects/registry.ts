@@ -1,4 +1,4 @@
-import { resolvePrimaryCheckoutRoot } from "./checkout.ts";
+import { normalizeGitWorktreeList, resolvePrimaryCheckoutRoot } from "./checkout.ts";
 import { encodeCwdForSessionDir } from "./directory-key.ts";
 import {
     DIRECTORY_WARNING,
@@ -10,6 +10,7 @@ import {
 } from "./directory.ts";
 import {
     admitProjectIdentity,
+    admitRegisteredGitCheckout,
     admitProjectForStorage,
     assertProjectStoreIdentity,
     assertUnclaimedSessionRoot,
@@ -19,7 +20,11 @@ import {
     findHomeProjectOwner,
     inspectHomeProjectOwner,
     inspectProjectCheckoutRoots,
+    hasOtherCheckoutRegistration,
+    checkoutIdAt,
     inspectProjectIdentity,
+    matchesProjectCheckout,
+    bindProjectCheckoutPath,
     inspectProjectStorage,
     inspectSessionProjectRoots,
     inspectSessionStorageBindings,
@@ -30,18 +35,25 @@ import {
     projectStoreLocation,
     registerHomeProjectOwner,
     requireProjectCheckout,
+    verifyCurrentStorageCheckout,
     verifyExecutionAccountHome,
     withHomeProjectOwner,
     withProjectLaunchContext,
 } from "./identity.ts";
-import { openProjectRegistry, requireRegisteredProjectRoot } from "./registration.ts";
+import { inspectActiveProjectRoot, openProjectRegistry, requireRegisteredProjectRoot } from "./registration.ts";
 
 export const projects = {
     checkout: {
         inspect: inspectProjectIdentity,
+        matchesProject: matchesProjectCheckout,
+        bindPath: bindProjectCheckoutPath,
         admit: admitProjectIdentity,
+        admitRegisteredGitCheckout,
         admitForStorage: admitProjectForStorage,
         primaryRoot: resolvePrimaryCheckoutRoot,
+        normalizeWorktreeList: normalizeGitWorktreeList,
+        gitRegistrationId: checkoutIdAt,
+        hasOtherRegistration: hasOtherCheckoutRegistration,
         historicalRoots: inspectProjectCheckoutRoots,
         isOtherProjectRoot: isOtherProjectCheckoutRoot,
     },
@@ -58,6 +70,7 @@ export const projects = {
     },
     storage: {
         inspect: inspectProjectStorage,
+        currentCheckout: verifyCurrentStorageCheckout,
         sessionRoots: inspectSessionProjectRoots,
         sessionBindings: inspectSessionStorageBindings,
         establishSession: establishProjectSessionStorage,
@@ -81,6 +94,7 @@ export const projects = {
     },
     registrations: {
         open: openProjectRegistry,
+        inspectActiveRoot: inspectActiveProjectRoot,
         requireActiveRoot: requireRegisteredProjectRoot,
     },
 } as const;

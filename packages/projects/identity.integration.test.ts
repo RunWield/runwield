@@ -331,3 +331,35 @@ test("activated managed owner never falls back after its verified mount is detac
         await rm(root, { recursive: true, force: true });
     }
 });
+
+test("a stale Git checkout pointer cannot reclaim a moved worktree's Project", async () => {
+    const root = await fixture.checkout();
+    const paths = await mkdtemp(join(tmpdir(), "checkout-current-root-"));
+    const checkout = join(paths, "original");
+    const moved = join(paths, "moved");
+    const nonGit = join(paths, "non-git");
+    try {
+        const identity = admitted(await projects.checkout.admit(root));
+        await git(root, ["worktree", "add", "-b", "moved-catalog", checkout]);
+        const checkoutDotGit = await readFile(join(checkout, ".git"), "utf8");
+        equal(projects.checkout.matchesProject(checkout, root, identity.projectId), true);
+        await git(root, ["worktree", "move", checkout, moved]);
+        await mkdir(join(moved, "nested"));
+        await mkdir(join(checkout, "nested"), { recursive: true });
+        await writeFile(join(checkout, ".git"), checkoutDotGit);
+        equal(await git(checkout, ["rev-parse", "--show-toplevel"]), await realpath(checkout));
+        equal(projects.checkout.matchesProject(checkout, root, identity.projectId), false);
+        equal(projects.checkout.matchesProject(join(checkout, "nested"), root, identity.projectId), false);
+        equal(projects.checkout.matchesProject(moved, root, identity.projectId), true);
+        equal(projects.checkout.matchesProject(join(moved, "nested"), root, identity.projectId), true);
+
+        await mkdir(join(nonGit, "nested"), { recursive: true });
+        const local = admitted(await projects.checkout.admit(nonGit));
+        equal(projects.checkout.matchesProject(nonGit, nonGit, local.projectId), true);
+        equal(projects.checkout.matchesProject(join(nonGit, "nested"), nonGit, local.projectId), true);
+    } finally {
+        await git(root, ["worktree", "remove", "--force", moved]).catch(() => {});
+        await rm(paths, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true });
+    }
+});

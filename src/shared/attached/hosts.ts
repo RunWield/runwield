@@ -8,6 +8,7 @@ export interface AttachedHost {
     clientNames: readonly string[];
     implementEntrypoint: string;
     reviewEntrypoint: string;
+    sequenceReviewEntrypoint: string;
     requestEntrypoint: string;
     ideatorEntrypoint: string;
     guideEntrypoint: string;
@@ -23,6 +24,7 @@ export const ATTACHED_HOSTS: Record<AttachedHostId, AttachedHost> = {
         clientNames: ["claude-code"],
         implementEntrypoint: "/runwield:implement",
         reviewEntrypoint: "/runwield:plan-review",
+        sequenceReviewEntrypoint: "/runwield:plan-review",
         requestEntrypoint: "/runwield:request",
         ideatorEntrypoint: "/runwield:ideator",
         guideEntrypoint: "/runwield:guide",
@@ -38,6 +40,7 @@ export const ATTACHED_HOSTS: Record<AttachedHostId, AttachedHost> = {
         clientNames: ["codex-mcp-client"],
         implementEntrypoint: "$runwield:run implement",
         reviewEntrypoint: "$runwield:run resume",
+        sequenceReviewEntrypoint: "$runwield:run review sequence",
         requestEntrypoint: "$runwield:run",
         ideatorEntrypoint: "$runwield:ideator",
         guideEntrypoint: "$runwield:guide",

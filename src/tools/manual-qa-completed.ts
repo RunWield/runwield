@@ -1,7 +1,7 @@
 import { toolRegistry } from "@runwield/tools";
-import { defineTool, type SessionManager } from "@earendil-works/pi-coding-agent";
-import { emitAssistantMessage, type HostedSession } from "@runwield/session-runtime/host";
-import { recordManualQaChecklistMessage } from "../shared/session/workflow-messages.ts";
+import { defineTool } from "@earendil-works/pi-coding-agent";
+import type { HostedSession } from "@runwield/session-runtime/host";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { workflowEvents } from "@runwield/workflow/events";
 
 const manualQa = toolRegistry.get("manual_qa_completed");
@@ -24,17 +24,12 @@ export function createManualQaCompletedTool(options: ManualQaOptions) {
                     details: { accepted: false },
                 });
             }
-            recordManualQaChecklistMessage(options.hostedSession.getRootSessionManager() as SessionManager | null, {
+            sessionValidationFeedback.presentManualQaChecklist(options.hostedSession, {
                 agentName: "Operator",
                 toolCallId,
                 text,
                 name: options.name,
                 classification: options.classification,
-            });
-            emitAssistantMessage(options.hostedSession, "operator", text, {
-                messageKind: "workflow",
-                workflowMessage: "manual_qa_completed",
-                toolCallId,
             });
             workflowEvents(options.hostedSession).publish({
                 toolCallId,

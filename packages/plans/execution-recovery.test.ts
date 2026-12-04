@@ -15,7 +15,7 @@ import {
     readPlanPackage,
     updatePlanPackageMetadata,
 } from "./package-storage.ts";
-import type { ExecutionRecoveryEvidence, ExecutionRecoveryRequest } from "./project-store-wire.ts";
+import type { ExecutionRecoveryEvidence, ExecutionRecoveryRequest } from "./execution.ts";
 
 const repository = defineCommittedGitFixture();
 

@@ -7,8 +7,7 @@ import { stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { makeValidationCheckpoint } from "../workflow/validation-checkpoint.ts";
-import { createLedger } from "../workflow/review-ledger.ts";
+import { makeValidationCheckpoint, createLedger } from "@runwield/workflow/state";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { CLI_PATH, DENO_CONFIG_PATH, EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
@@ -161,7 +160,7 @@ test("fresh CLI workers complete CI repair, direct review, semantic repair, and 
             const action: AttachedNextAction = workflow.nextAction;
             assert(action.kind === "validation" && action.request.kind === "reviewer");
             verified ||= action.request.reviewMode === "verify";
-            const { parseDiffFiles } = await import("../workflow/review-diff.ts");
+            const { parseDiffFiles } = await import("@runwield/workflow/review");
             for (const file of parseDiffFiles(
                 action.request.requiredScope === "full" ? action.request.fullDiff : action.request.repairDiff,
             )) {

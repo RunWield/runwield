@@ -1,9 +1,8 @@
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 
-import { createAgentRegistry } from "@runwield/agents";
+import { agentRegistry } from "@runwield/agents";
 
-const agentRegistry = createAgentRegistry();
 const { isolated: SUBAGENTS } = agentRegistry.ids;
 
 test("Manual QA loads a bare prompt with the checklist completion tool", async () => {

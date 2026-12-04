@@ -4,3 +4,4 @@ export {
     ProjectRuntimeEntryRefusedError,
     type ProjectRuntimeLayout,
 } from "./layout-contract.ts";
+export * from "./worktrees.ts";

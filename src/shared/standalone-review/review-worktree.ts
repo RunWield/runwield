@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { removeWorktreeGitArtifacts, resolveWorktreeParent } from "../worktree.ts";
+import { join } from "node:path";
+import { removeCleanReviewCheckout, reviewCheckoutParent } from "@runwield/project-runtime/review-checkout";
 import type { ReviewTarget } from "./review-target.ts";
 import { git } from "./git.ts";
 export interface ReviewWorktree {
@@ -40,7 +40,7 @@ export async function ensureReviewWorktree(target: ReviewTarget): Promise<Review
             });
         }
     }
-    const parent = join(dirname(resolveWorktreeParent(target.projectRoot, undefined)), "review-worktrees");
+    const parent = reviewCheckoutParent(target.projectRoot);
     await mkdir(parent, { recursive: true });
     const path = target.worktree?.path || join(parent, crypto.randomUUID());
     if (!target.worktree) {
@@ -105,7 +105,7 @@ export async function settleReviewWorktree(worktree?: ReviewWorktree) {
         !dirty &&
         (upstream === head || (worktree.setupReady === false && head === worktree.initialHead))
     ) {
-        await removeWorktreeGitArtifacts({ projectRoot: worktree.projectRoot, path: worktree.path });
+        await removeCleanReviewCheckout(worktree.projectRoot, worktree.path, head);
         return { removed: true, message: "Review worktree removed." };
     }
     return {

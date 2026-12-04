@@ -1,7 +1,7 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { isPlannedChangeClassification } from "@runwield/plans/format";
 import type { PlanFrontMatter } from "@runwield/plans";
-import { shouldAutoMergePlansIntoTargetBranch } from "../settings.ts";
-import { ensureTargetBranchRef, slugify } from "../worktree.ts";
+import { ensureTargetBranchRef, slugify } from "@runwield/project-runtime/retained-worktree-git";
 
 export const PLAN_BRANCH_PREFIX = "plan/";
 
@@ -31,6 +31,6 @@ export function shouldAdoptPlanBranch(projectRoot: string, attrs: Partial<PlanFr
         isStandalonePlannedChange(attrs) &&
         !attrs.deliveryBranch?.trim() &&
         !attrs.targetBranch?.trim().startsWith(PLAN_BRANCH_PREFIX) &&
-        !shouldAutoMergePlansIntoTargetBranch(projectRoot)
+        !workflowExecutionPreferences.read(projectRoot).autoMergePlansIntoTargetBranch
     );
 }

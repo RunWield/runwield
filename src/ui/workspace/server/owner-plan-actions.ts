@@ -2,11 +2,8 @@
 
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "./owner-projects.ts";
-import {
-    executePlanAction,
-    type PlanActionRequest,
-    type PlanActionResult,
-} from "../../../shared/workflow/plan-actions.ts";
+import { executePlanAction } from "../../../plan-store/index.ts";
+import { type PlanActionRequest, type PlanActionResult } from "@runwield/workflow/plan-actions";
 
 export type OwnerPlanActionServiceRequest = {
     projectId: string;

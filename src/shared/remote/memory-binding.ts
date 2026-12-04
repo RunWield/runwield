@@ -4,8 +4,12 @@ import { link, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { getHomeDir } from "../../constants.ts";
 import { resolveMemoryCollection, USE_PROJECT_MEMORY } from "../memory-collection.ts";
-import { listProjectsFromDisk, remoteProjectRoot } from "../session/file-session-storage.ts";
-import { getRunWieldSessionsBaseDir } from "../session/root-session.ts";
+import {
+    listProjectsFromDisk,
+    remoteProjectRoot,
+    getRunWieldSessionsBaseDir,
+} from "@runwield/session-runtime/persistence/host";
+
 import type { ResolvedRemoteTarget } from "./target.ts";
 
 export interface RemoteMemoryIdentity {

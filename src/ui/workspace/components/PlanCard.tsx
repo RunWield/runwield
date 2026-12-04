@@ -1,4 +1,4 @@
-import type { PlanReadAvailability } from "../../../plan-store/index.ts";
+import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
 import { PLAN_SEARCH_QUERY_PARAM, PLAN_UI_TOKEN_QUERY } from "../constants.ts";
 import { RunWieldCard } from "../../design-system/components/react/RunWieldPrimitives.tsx";
 

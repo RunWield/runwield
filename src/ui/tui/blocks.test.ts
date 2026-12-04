@@ -1,4 +1,5 @@
-import type { RuntimeValidationCheckResult, RuntimeValidationProgress } from "@runwield/session-runtime/events";
+import type { RuntimeValidationProgress } from "@runwield/session-runtime/events";
+import type { ValidationCheckResult } from "@runwield/workflow/state";
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
 import { ok as assert, notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
@@ -264,7 +265,7 @@ test("ValidationHandoffBlock renders owner validation labels and latest handoff 
 });
 
 test("ValidationHandoffBlock shows each workflow check once as verification advances", () => {
-    const states = ["running", "failed", "passed"] satisfies RuntimeValidationCheckResult[];
+    const states = ["running", "failed", "passed"] satisfies ValidationCheckResult[];
     for (const state of states) {
         const block = new ValidationHandoffBlock({
             progress: {

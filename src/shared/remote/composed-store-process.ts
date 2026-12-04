@@ -1,17 +1,30 @@
-import { openWorkflow } from "@runwield/workflow";
-import type { ReviseProjectPlan } from "@runwield/plans/store";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import type { CreateProjectPlan, ReviseProjectPlan } from "@runwield/plans/store";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { mkdir, stat, writeFile, readFile, mkdtemp, rename, symlink, unlink, link, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { activateRemoteProjectOwner, connectRemotePlanOwner } from "./managed-project-owner.ts";
 import type { RemoteInteractiveConfig } from "./entry.ts";
-import type { ProjectStoreRequest } from "./project-store-protocol.ts";
+import type { ProjectStoreRequest } from "@runwield/plans/project-store-wire";
 
 const [command, json] = process.argv.slice(2);
 interface ComposedRemoteInput extends Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> {
     attemptId?: string;
     planServer?: string;
+    defaultPlanServer?: string;
+    maintainerUrl?: string;
+    preferredName?: string;
+    confirmationUrl?: string;
+    forceUnshare?: boolean;
     planId?: string;
+    planIds?: readonly string[];
+    projectId?: string;
+    revision?: string;
 }
 const input: ComposedRemoteInput = JSON.parse(json);
 const managed = command.startsWith("managed");
@@ -158,7 +171,7 @@ async function qualifyManagedFileEdit(phase: ManagedEditDisconnectPhase): Promis
         },
     }));
     if (phase === "validated-reply") {
-        const { ProjectStoreClient } = await import("./project-store-client.ts");
+        const { ProjectStoreClient } = await import("@runwield/plans/project-store-wire");
         const execute = ProjectStoreClient.prototype.execute;
         ProjectStoreClient.prototype.execute = async function (command, signal) {
             const reply = await execute.call(this, command, signal);
@@ -247,10 +260,9 @@ async function qualifyManagedFileEdit(phase: ManagedEditDisconnectPhase): Promis
     }
     const closeFirst = await activateRemoteProjectOwner(input);
     try {
-        const { loadPlan } = await import("../testing/plan-query-fixture.ts");
         const { createMultiFileEditTool } = await import("../../tools/multi_file_edit.ts");
         const tool = createMultiFileEditTool(input.cwd);
-        const plan = await loadPlan(input.cwd, "mixed");
+        const plan = await checkoutPlanDocuments.open(input.cwd).load("mixed");
         ok(plan);
         const independentDir = await mkdtemp(join(dirname(input.resources.globalRoot), "source-only-"));
         const independent = join(independentDir, "source.txt");
@@ -350,7 +362,7 @@ async function qualifyManagedFileEdit(phase: ManagedEditDisconnectPhase): Promis
 
 async function qualifyManagedReconnect(): Promise<void> {
     const { projects } = await import("@runwield/projects");
-    const { openProjectPlanStore } = await import("../../plan-store/index.ts");
+    const { openProjectPlanStore } = await import("@runwield/plans/store");
     const entered = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     const oldRoutes: string[] = [];
@@ -525,7 +537,6 @@ async function qualifyManagedPruneReconnect(): Promise<void> {
     const { checkedProjectRuntimeLayout } = await import("@runwield/project-runtime/layout");
     const { openNativeFileLock } = await import("../native-file-lock.ts");
     const { runPlansCommand } = await import("../../cmd/plans/index.ts");
-    const { authorLocalPlan } = await import("../../plan-store/index.ts");
     const lockWaiting = Promise.withResolvers<void>();
     let cleanupLock: string | undefined;
     mock.module("../native-file-lock.ts", () => ({
@@ -603,7 +614,7 @@ async function qualifyManagedPruneReconnect(): Promise<void> {
     });
     let held: ReturnType<typeof openNativeFileLock> | undefined;
     try {
-        await authorLocalPlan(input.cwd, { planName: "prune-admission", contextMarkdown: "# Admitted\n" });
+        await authorCheckoutPlan(input.cwd, { planName: "prune-admission", contextMarkdown: "# Admitted\n" });
         const runtime = await checkedProjectRuntimeLayout(input.cwd);
         const cleanupDirectory = join(runtime.selected.internalRoot, "prune-copies");
         await mkdir(cleanupDirectory, { recursive: true });
@@ -676,32 +687,219 @@ const clear = managed ? await activateRemoteProjectOwner(input) : () => {};
 try {
     const { openPublication } = await import("@runwield/workflow/publication-runtime");
     const publication = openPublication(input.cwd);
-    const {
-        publicationCopiesForCheckout,
-        selectedPublicationCopies,
-        importPlans,
-        savePlanProse,
-        withLocalPlanWorkflow,
-        recordPlanEvent,
-        stageValidationPassedInExecutionWorktree,
-        settlePackagePublication,
-        workRecordsForCheckout,
-        readPublishedDeliverySources,
-    } = await import("../../plan-store/index.ts");
-    const { listPlans, loadPlan } = await import("../testing/plan-query-fixture.ts");
+    const { importPlans, savePlanProse, stageValidationPassedInExecutionWorktree } =
+        await import("../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
+    const { readPublishedDeliverySources, readPublishedRecordMarkdown } =
+        await import("@runwield/plans/published-sources");
+    const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
     if (command === "managed-share") {
         const { runPlansShareCommand } = await import("../../cmd/plans/share.ts");
         ok(input.planServer);
         await runPlansShareCommand(["repeatable", "--plan-server", input.planServer]);
-    } else if (command === "managed-share-desktop") {
+    } else if (command === "managed-pull") {
+        const { parsePlansPullArgs, pullPlanForRevision } = await import("../../cmd/plans/pull.ts");
+        const { getDefaultPlanServerUrl, setDefaultPlanServerUrl } = await import("../settings.ts");
+        ok(input.planServer);
+        await setDefaultPlanServerUrl(input.planServer);
+        equal(getDefaultPlanServerUrl(), input.planServer);
+        const { target, projectSecrets, to } = parsePlansPullArgs(["repeatable"]);
+        ok(target);
+        console.log(JSON.stringify(await pullPlanForRevision({ target, projectSecrets, to, cwd: input.cwd })));
+    } else if (command === "managed-push") {
+        const { runPlansPushCommand } = await import("../../cmd/plans/push.ts");
+        await runPlansPushCommand(["repeatable", ...(input.planServer ? ["--plan-server", input.planServer] : [])]);
+    } else if (command === "managed-unshare") {
+        const { runPlansUnshareCommand } = await import("../../cmd/plans/unshare.ts");
+        const originalPrompt = globalThis.prompt;
+        try {
+            globalThis.prompt = (message) => {
+                console.log(message);
+                return "yes";
+            };
+            await runPlansUnshareCommand(["repeatable", ...(input.forceUnshare ? ["--force"] : [])]);
+        } finally {
+            globalThis.prompt = originalPrompt;
+        }
+    } else if (
+        command === "managed-pull-link" ||
+        command === "managed-pull-desktop" ||
+        command === "managed-push-desktop" ||
+        command === "managed-unshare-desktop" ||
+        command === "managed-share-desktop"
+    ) {
         const { plans } = await import("@runwield/plans");
-        const { projects } = await import("@runwield/projects");
+        const { parseProjectId, projects } = await import("@runwield/projects");
         const { openPlanSharing } = await import("../../plan-store/index.ts");
+        const { getDefaultPlanServerUrl, setDefaultPlanServerUrl } = await import("../settings.ts");
         const checkout = projects.checkout.inspect(input.cwd);
+        ok(checkout.kind === "existing");
+        if (input.defaultPlanServer) {
+            await setDefaultPlanServerUrl(input.defaultPlanServer);
+            equal(getDefaultPlanServerUrl(), input.defaultPlanServer);
+        }
+        const projectId = input.projectId === undefined ? checkout.identity.projectId : parseProjectId(input.projectId);
+        ok(projectId);
+        const sharing = openPlanSharing({ projectId });
+        if (command === "managed-pull-link") {
+            ok(input.maintainerUrl);
+            console.log(
+                JSON.stringify(await sharing.pullFromLink(input.maintainerUrl, { preferredName: input.preferredName })),
+            );
+        } else {
+            const planId = plans.identity.parse(input.planId);
+            ok(planId);
+            if (command === "managed-pull-desktop") {
+                console.log(JSON.stringify(await sharing.pull(planId)));
+            } else if (command === "managed-push-desktop") {
+                console.log(JSON.stringify(await sharing.push(planId)));
+            } else if (command === "managed-unshare-desktop") {
+                const { confirmationUrl } = input;
+                ok(confirmationUrl);
+                const result = await sharing.unshare(planId, {
+                    async confirm(details) {
+                        const response = await fetch(confirmationUrl, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify(details),
+                        });
+                        equal(response.status, 200, await response.clone().text());
+                        return (await response.text()) === "approve";
+                    },
+                });
+                console.log(JSON.stringify(result));
+            } else {
+                console.log(
+                    JSON.stringify(
+                        await sharing.share(planId, input.planServer ? { serverUrl: input.planServer } : undefined),
+                    ),
+                );
+            }
+        }
+    } else if (command === "managed-save-definition") {
+        const { planId, revision, preferredName } = input;
+        ok(planId && revision && preferredName);
+        const saved = await checkoutPlanUpdates.saveDefinition(
+            input.cwd,
+            preferredName,
+            { summary: "Displayed before confirmation" },
+            { expectedPlanId: planId, expectedRevision: revision },
+        );
+        console.log(JSON.stringify(saved));
+    } else if (command === "managed-record-deviation") {
+        const { planId, revision, preferredName } = input;
+        ok(planId && revision && preferredName);
+        console.log(
+            JSON.stringify(
+                await checkoutPlanUpdates.recordDeviation(
+                    input.cwd,
+                    preferredName,
+                    {
+                        id: "confirmed-managed-deviation",
+                        supersededRequirement: "Original requirement",
+                        replacementRequirement: "Updated requirement",
+                        approvedAt: "2026-12-04T00:00:00.000Z",
+                    },
+                    { expectedPlanId: planId, expectedRevision: revision },
+                ),
+            ),
+        );
+    } else if (command === "managed-save-validation-checkpoint" || command === "managed-save-epic-review") {
+        const { makeValidationCheckpoint } = await import("@runwield/workflow/state");
+        const { planId, revision, preferredName, attemptId } = input;
+        ok(planId && revision && preferredName);
+        const guard = { expectedPlanId: planId, expectedRevision: revision };
+        if (command === "managed-save-validation-checkpoint") {
+            ok(attemptId);
+            const checkpoint = {
+                ...makeValidationCheckpoint({
+                    attemptId,
+                    generation: "named-checkpoint",
+                    status: "in_progress",
+                    phase: "mechanical",
+                    state: "ready",
+                }),
+                updatedAt: "2026-12-04T00:00:00.000Z",
+            };
+            console.log(
+                JSON.stringify(
+                    await checkoutPlanUpdates.saveValidationCheckpoint(input.cwd, preferredName, checkpoint, guard),
+                ),
+            );
+        } else {
+            const review = { round: 1, ledger: { sequence: 0, items: [] }, checkedCommit: "a".repeat(40) };
+            console.log(
+                JSON.stringify(
+                    await checkoutPlanUpdates.saveEpicIntegrationReview(input.cwd, preferredName, review, guard),
+                ),
+            );
+        }
+    } else if (command === "managed-lifecycle-implicit-checkpoint") {
+        const { plans } = await import("@runwield/plans");
+        const { openPlanLifecycleForCheckout } = await import("../../plan-store/index.ts");
+        const lifecycle = openPlanLifecycleForCheckout(input.cwd);
         const planId = plans.identity.parse(input.planId);
-        ok(checkout.kind === "existing" && planId && input.planServer);
-        const sharing = openPlanSharing({ projectId: checkout.identity.projectId, serverUrl: input.planServer });
-        console.log(JSON.stringify(await sharing.share(planId)));
+        ok(lifecycle && planId && input.revision);
+        console.log(
+            JSON.stringify(
+                await lifecycle.applyEvent(planId, { event: "execution_started", expectedRevision: input.revision }),
+            ),
+        );
+    } else if (command === "managed-compact-sequence-review" || command === "managed-compact-sequence-save-later") {
+        const { openPlanLifecycleForCheckout } = await import("../../plan-store/index.ts");
+        const { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } =
+            await import("@runwield/plans/retained-plan-review");
+        const lifecycle = openPlanLifecycleForCheckout(input.cwd);
+        const image = input.attemptId;
+        ok(lifecycle && image);
+        const documents = await prepareSequenceReviewPresentation(input.cwd, "compact-sequence");
+        const sessionId = "compact-sequence-session";
+        const displayedVersion = await prepareSequenceReviewVersion(
+            input.cwd,
+            "compact-sequence",
+            documents,
+            sessionId,
+        );
+        const approvalAction: "later" | "run" = command === "managed-compact-sequence-save-later" ? "later" : "run";
+        const decision = {
+            approvalAction,
+            feedback: "Reviewed sequence notes. ".repeat(3_000).trimEnd(),
+            documents: documents.map(({ plan, planId }, index) => ({
+                plan,
+                planId,
+                ...(index === 1 && { images: [{ path: image }] }),
+            })),
+        };
+        const { applySequencePlanReviewForWorkflow } = await import("../testing/plan-query-fixture.ts");
+        const submit = () =>
+            approvalAction === "later"
+                ? applySequencePlanReviewForWorkflow(input.cwd, displayedVersion, { ...decision, approved: true })
+                : lifecycle.applyEvent(displayedVersion.planId, {
+                      ...decision,
+                      event: "review_approved",
+                      displayedVersion,
+                  });
+        await rejects(submit, /refused \(503\)/);
+        console.log(JSON.stringify(await submit()));
+    } else if (command === "managed-live-review" || command === "managed-live-review-retry") {
+        const { openPlanLifecycleForCheckout } = await import("../../plan-store/index.ts");
+        const { preparePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
+        const plan = await checkoutPlanDocuments.open(input.cwd).load("repeatable");
+        const lifecycle = openPlanLifecycleForCheckout(input.cwd);
+        ok(plan && lifecycle);
+        const { displayedVersion } = await preparePlanReviewVersion(input.cwd, "repeatable", plan.path);
+        const retry = command === "managed-live-review-retry";
+        const apply = () =>
+            lifecycle.applyEvent(displayedVersion.planId, {
+                event: "review_approved",
+                displayedVersion,
+                approvalAction: "later",
+                ...(retry && { executionAgent: "frontend-engineer", collaborationRecommendation: "pair" }),
+            });
+        if (retry) await rejects(apply, /refused \(503\)/);
+        const reviewed = await apply();
+        const { approved, cancellationReason } = reviewed;
+        console.log(JSON.stringify(retry ? reviewed : { approved, cancellationReason }));
     } else if (command.startsWith("managed-author")) {
         const { openPlanStoreForCheckout, renamePlan, withPlanSubmission } = await import("../../plan-store/index.ts");
         if (command === "managed-author") {
@@ -713,6 +911,21 @@ try {
             );
             ok(planId);
             console.log(planId);
+        } else if (command === "managed-author-create") {
+            const { enterProjectRuntime } = await import("@runwield/project-runtime/layout");
+            await enterProjectRuntime(input.cwd);
+            const store = openPlanStoreForCheckout(input.cwd);
+            ok(store);
+            const draft: CreateProjectPlan = input.attemptId
+                ? JSON.parse(await readFile(input.attemptId, "utf8"))
+                : { planName: "repeatable", contextMarkdown: "# New Plan\n" };
+            console.log(JSON.stringify(await store.create(draft)));
+        } else if (command === "managed-author-read") {
+            const { plans } = await import("@runwield/plans");
+            const store = openPlanStoreForCheckout(input.cwd);
+            const planId = plans.identity.parse(input.attemptId || "");
+            ok(store && planId);
+            console.log(JSON.stringify(await store.read(planId)));
         } else if (command === "managed-author-revise" || command === "managed-author-by-reference") {
             const { plans } = await import("@runwield/plans");
             const store = openPlanStoreForCheckout(input.cwd);
@@ -735,17 +948,17 @@ try {
             await mkdir(directory, { recursive: true, mode: 0o700 });
             console.log(directory);
         } else if (command === "managed-author-rename") {
-            const plan = await loadPlan(input.cwd, "repeatable");
+            const plan = await checkoutPlanDocuments.open(input.cwd).load("repeatable");
             ok(plan?.attrs.planId);
             await renamePlan(input.cwd, "repeatable", "renamed", plan.revision);
             console.log(plan.attrs.planId);
         }
     } else if (command.startsWith("managed-artifact-")) {
         const { plans } = await import("@runwield/plans");
-        const { authorLocalPlan, openPlanStoreForCheckout, reservePlanExecution, saveChildFeaturePlans } =
+        const { openPlanStoreForCheckout, reservePlanExecution, saveChildFeaturePlans } =
             await import("../../plan-store/index.ts");
         if (command === "managed-artifact-seed") {
-            await authorLocalPlan(input.cwd, {
+            await authorCheckoutPlan(input.cwd, {
                 planName: "artifact-family",
                 contextMarkdown: "# Family\n",
                 definition: { classification: "PROJECT", type: "epic" },
@@ -766,12 +979,14 @@ try {
             const planName = "artifact-family/child";
             await recordPlanEvent({ cwd: input.cwd, planName, event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd: input.cwd, planName, event: "readiness_passed", currentStatus: "approved" });
-            await withLocalPlanWorkflow(input.cwd, planName, () =>
+            await checkoutPlanAccess.withWorkflow(input.cwd, planName, () =>
                 reservePlanExecution(planName, { targetBranch: "main" }),
             );
         }
         const store = openPlanStoreForCheckout(input.cwd);
-        const epicId = plans.identity.parse((await loadPlan(input.cwd, "artifact-family"))?.attrs.planId);
+        const epicId = plans.identity.parse(
+            (await checkoutPlanDocuments.open(input.cwd).load("artifact-family"))?.attrs.planId,
+        );
         ok(store && epicId);
         if (command === "managed-artifact-save") {
             const change: { body: string; revision?: string } = JSON.parse(input.attemptId!);
@@ -781,7 +996,9 @@ try {
                 ),
             );
         } else if (command === "managed-artifact-qa") {
-            const childId = plans.identity.parse((await loadPlan(input.cwd, "artifact-family/child"))?.attrs.planId);
+            const childId = plans.identity.parse(
+                (await checkoutPlanDocuments.open(input.cwd).load("artifact-family/child"))?.attrs.planId,
+            );
             ok(childId);
             const result = await store.artifacts.appendManualQaSection(epicId, childId, {
                 childHeading: "Child",
@@ -792,9 +1009,8 @@ try {
             console.log(JSON.stringify(await store.read(epicId)));
         }
     } else if (command.startsWith("managed-mixed-")) {
-        const { authorLocalPlan } = await import("../../plan-store/index.ts");
         if (command === "managed-mixed-seed") {
-            await authorLocalPlan(input.cwd, { planName: "mixed", contextMarkdown: "Original Plan" });
+            await authorCheckoutPlan(input.cwd, { planName: "mixed", contextMarkdown: "Original Plan" });
             await writeFile(join(input.cwd, "source.txt"), "Original source");
         } else if (command === "managed-mixed-legacy-journal" || command === "managed-mixed-checkpoint-offset") {
             const { enterProjectRuntime } = await import("@runwield/project-runtime/layout");
@@ -825,7 +1041,7 @@ try {
             }
             await writeFile(path, JSON.stringify(records));
         } else {
-            const plan = await loadPlan(input.cwd, "mixed");
+            const plan = await checkoutPlanDocuments.open(input.cwd).load("mixed");
             ok(plan);
             if (command === "managed-mixed-inspect")
                 console.log(
@@ -897,11 +1113,10 @@ try {
         );
         console.log(created.attrs.recordId);
     } else if (command === "managed-edit-documents") {
-        const { authorLocalPlan, operatePlanFile, savePlanFileBatch, savePlanProse } =
-            await import("../../plan-store/index.ts");
+        const { operatePlanFile, savePlanFileBatch, savePlanProse } = await import("../../plan-store/index.ts");
         const prepared = [];
         for (const name of ["first", "second"]) {
-            await authorLocalPlan(input.cwd, { planName: name, contextMarkdown: "Original" });
+            await authorCheckoutPlan(input.cwd, { planName: name, contextMarkdown: "Original" });
             await recordPlanEvent({ cwd: input.cwd, planName: name, event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({
                 cwd: input.cwd,
@@ -909,7 +1124,7 @@ try {
                 event: "readiness_passed",
                 currentStatus: "approved",
             });
-            const plan = await loadPlan(input.cwd, name);
+            const plan = await checkoutPlanDocuments.open(input.cwd).load(name);
             ok(plan);
             const selected = await operatePlanFile(input.cwd, { path: plan.path, mode: "prepare-edit" });
             ok(selected?.document);
@@ -917,26 +1132,26 @@ try {
         }
         await savePlanProse(input.cwd, "second", "Intervening edit", prepared[1]!.expectedRevision);
         await rejects(savePlanFileBatch(input.cwd, prepared));
-        equal((await loadPlan(input.cwd, "first"))?.revision, prepared[0]!.expectedRevision);
-        equal((await loadPlan(input.cwd, "first"))?.attrs.status, "ready_for_work");
-        const second = await loadPlan(input.cwd, "second");
+        equal((await checkoutPlanDocuments.open(input.cwd).load("first"))?.revision, prepared[0]!.expectedRevision);
+        equal((await checkoutPlanDocuments.open(input.cwd).load("first"))?.attrs.status, "ready_for_work");
+        const second = await checkoutPlanDocuments.open(input.cwd).load("second");
         ok(second);
         equal(second.body, "Intervening edit");
         prepared[1]!.expectedRevision = second.revision;
         await savePlanFileBatch(input.cwd, prepared);
         for (const name of ["first", "second"]) {
-            const changed = await loadPlan(input.cwd, name);
+            const changed = await checkoutPlanDocuments.open(input.cwd).load(name);
             equal(changed?.body, "Changed");
             equal(changed?.attrs.status, "draft");
         }
         console.log("verified");
     } else if (command === "manual-prune-seed" || command === "managed-prune" || command === "manual-prune-list") {
         const { runWorkRecordsCommand } = await import("../../cmd/wr/index.ts");
-        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
+        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
         const { setExactProjectCustomSetting } = await import("../settings.ts");
         if (!managed) process.env.SSH_CONNECTION = "192.0.2.2 54321 192.0.2.1 22";
         if (command === "manual-prune-seed") {
-            const { restoreWorkRecordDocument } = await import("../work-records/store.ts");
+            const { restoreWorkRecordDocument } = await import("@runwield/plans/work-record-store");
             const { recordAttrs, recordBody } = await import("../work-records/test-fixtures/package-records.ts");
             await restoreWorkRecordDocument(
                 input.cwd,
@@ -948,11 +1163,41 @@ try {
             await runWorkRecordsCommand(["prune", "--yes"], { mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT });
         } else
             console.log(
-                JSON.stringify((await workRecordsForCheckout(input.cwd).list()).map((record) => record.attrs.recordId)),
+                JSON.stringify(
+                    (await workRecordCollections.forCheckout(input.cwd).list()).map((record) => record.attrs.recordId),
+                ),
             );
+    } else if (
+        command === "managed-close-plan" ||
+        command === "managed-archive-plan" ||
+        command === "managed-restore-plan"
+    ) {
+        const { openPlanLifecycleForCheckout } = await import("../../plan-store/index.ts");
+        const { plans } = await import("@runwield/plans");
+        const lifecycle = openPlanLifecycleForCheckout(input.cwd);
+        const planId = plans.identity.parse(input.planId);
+        ok(lifecycle && planId && input.revision);
+        const expectedRevision = input.revision;
+        if (command === "managed-close-plan") {
+            console.log(
+                JSON.stringify(
+                    await lifecycle.applyEvent(planId, {
+                        event: "manual_closed_without_verification",
+                        expectedRevision,
+                        details: { closedWithoutVerificationReason: "R".repeat(600000) },
+                    }),
+                ),
+            );
+        } else if (command === "managed-archive-plan") {
+            console.log(
+                JSON.stringify(await lifecycle.archive(planId, { expectedRevision, reason: "R".repeat(600000) })),
+            );
+        } else {
+            console.log(JSON.stringify(await lifecycle.restore(planId, expectedRevision)));
+        }
     } else if (command.startsWith("managed-history-")) {
         const { runPlansCommand } = await import("../../cmd/plans/index.ts");
-        const { authorLocalPlan, openPlanStoreForCheckout } = await import("../../plan-store/index.ts");
+        const { openPlanStoreForCheckout } = await import("../../plan-store/index.ts");
         if (command === "managed-history-missing") {
             await rejects(runPlansCommand(["history", "missing"]), /requires an admitted Plan/);
             await rejects(
@@ -960,7 +1205,7 @@ try {
                 /requires an admitted Plan/,
             );
         } else if (command === "managed-history-seed") {
-            await authorLocalPlan(input.cwd, { planName: "proposal", contextMarkdown: "# Original\n" });
+            await authorCheckoutPlan(input.cwd, { planName: "proposal", contextMarkdown: "# Original\n" });
             await recordPlanEvent({ cwd: input.cwd, planName: "proposal", event: "review_approved" });
             const store = openPlanStoreForCheckout(input.cwd);
             ok(store);
@@ -973,16 +1218,76 @@ try {
         } else {
             await runPlansCommand(["history", "show", "proposal", input.attemptId!]);
         }
-    } else if (command === "managed-recovery-seed") {
-        const { authorLocalPlan, openProjectPlanStore } = await import("../../plan-store/index.ts");
-        const { plans } = await import("@runwield/plans");
-        const { projects } = await import("@runwield/projects");
-        const planName = "recovery";
-        await authorLocalPlan(input.cwd, { planName, contextMarkdown: "# Canonical recovery\n" });
+    } else if (command === "managed-in-place-publication-scope") {
+        const { reservePlanExecution } = await import("../../plan-store/index.ts");
+        const { git } = await import("../git-test-fixture.ts");
+        const { addEntry, getWorktreeRegistryPath } = await import("@runwield/project-runtime/test-fixtures");
+        const planName = "in-place";
+        await authorCheckoutPlan(input.cwd, { planName, contextMarkdown: "# In-place Plan\n" });
         await recordPlanEvent({ cwd: input.cwd, planName, event: "review_approved", currentStatus: "draft" });
         await recordPlanEvent({ cwd: input.cwd, planName, event: "readiness_passed", currentStatus: "approved" });
-        const { state } = await openWorkflow({ cwd: input.cwd, planName }).startOrResume();
-        const plan = await loadPlan(input.cwd, planName);
+        const attemptId = await checkoutPlanAccess.withWorkflow(input.cwd, planName, () =>
+            reservePlanExecution(planName, { executionMode: "non_git_in_place" }),
+        );
+        const documents = checkoutPlanDocuments.open(input.cwd);
+        const plan = await documents.load(planName);
+        ok(plan?.attrs.planId);
+        const staleCheckout = `${input.cwd}-stale-git-attempt`;
+        await addEntry(input.cwd, {
+            id: attemptId,
+            planName,
+            planId: plan.attrs.planId,
+            baseBranch: "main",
+            baseRef: "refs/heads/main",
+            baseCommit: await git(input.cwd, ["rev-parse", "HEAD"]),
+            branch: "rw/stale-in-place",
+            path: staleCheckout,
+            status: "active",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+        });
+        const registryPath = getWorktreeRegistryPath(input.cwd);
+        const registry = await readFile(registryPath, "utf8");
+        const check = await checkoutPlanAccess.withWorkflow(input.cwd, planName, () =>
+            checkoutPlanPublication.withScope(input.cwd, planName, async (entry) => {
+                equal(entry, null);
+                await rejects(stat(staleCheckout), { code: "ENOENT" });
+                return "in-place";
+            }),
+        );
+        equal(check, "in-place");
+        equal(await checkoutPlanPublication.readReference(input.cwd, planName, plan.attrs.planId), undefined);
+        equal((await documents.load(planName))?.revision, plan.revision);
+        equal(await readFile(registryPath, "utf8"), registry);
+    } else if (command === "managed-workflow-observe") {
+        const { plans } = await import("@runwield/plans");
+        const { projects } = await import("@runwield/projects");
+        const { openProjectWorkflows } = await import("@runwield/workflow");
+        const inspection = projects.checkout.inspect(input.cwd);
+        const planId = plans.identity.parse(input.planId || "");
+        const missing = plans.identity.parse("missing-workflow-id");
+        ok(inspection.kind === "existing" && planId && missing);
+        const project = openProjectWorkflows(inspection.identity.projectId);
+        const requestedIds = (input.planIds ?? [planId]).map((id) => {
+            const parsed = plans.identity.parse(id);
+            ok(parsed);
+            return parsed;
+        });
+        const activity = await project.readActivity([missing, ...requestedIds, planId]);
+        const progress = await project.forPlan(planId).readProgress();
+        console.log(JSON.stringify({ progress, activity: [...activity] }));
+    } else if (command === "managed-recovery-seed" || command === "managed-publication-missing-registry-row") {
+        const { openProjectPlanStore } = await import("@runwield/plans/store");
+        const { plans } = await import("@runwield/plans");
+        const { projects } = await import("@runwield/projects");
+        const planName = input.preferredName ?? "recovery";
+        await authorCheckoutPlan(input.cwd, { planName, contextMarkdown: "# Canonical recovery\n" });
+        await recordPlanEvent({ cwd: input.cwd, planName, event: "review_approved", currentStatus: "draft" });
+        await recordPlanEvent({ cwd: input.cwd, planName, event: "readiness_passed", currentStatus: "approved" });
+        const { state } = await (
+            await openCheckoutWorkflow({ cwd: input.cwd, planName })
+        ).startOrResume({ executionCheckout: input.cwd });
+        const plan = await checkoutPlanDocuments.open(input.cwd).load(planName);
         const checkout = projects.checkout.inspect(input.cwd);
         ok(plan && plans.identity.isValid(plan.attrs.planId) && state.worktreeId && checkout.kind === "existing");
         const store = openProjectPlanStore(checkout.identity.projectId);
@@ -991,10 +1296,33 @@ try {
         equal(document.attrs.status, "in_progress");
         equal(document.attrs.worktreeStatus, undefined);
         const { resolveProjectRuntimeLayout } = await import("@runwield/project-runtime/layout");
-        const { findById } = await import("../worktree-registry.ts");
+        const { findById } = await import("@runwield/project-runtime/test-fixtures");
         const layout = resolveProjectRuntimeLayout(input.cwd);
         const original = await findById(input.cwd, state.worktreeId);
         ok(original);
+        if (command === "managed-publication-missing-registry-row") {
+            const registryPath = layout.primary.worktreeRegistryPath;
+            const saved = await readFile(registryPath, "utf8");
+            const empty = JSON.stringify({ version: 2, entries: [] });
+            await writeFile(registryPath, empty);
+            try {
+                let callbackRan = false;
+                await rejects(
+                    checkoutPlanAccess.withWorkflow(input.cwd, planName, () =>
+                        checkoutPlanPublication.withScope(input.cwd, planName, (entry) => {
+                            callbackRan = true;
+                            return Promise.resolve(entry);
+                        }),
+                    ),
+                    /recorded publication attempt is unavailable/,
+                );
+                equal(callbackRan, false);
+                equal(await readFile(registryPath, "utf8"), empty);
+                equal((await checkoutPlanDocuments.open(input.cwd).load(planName))?.revision, plan.revision);
+            } finally {
+                await writeFile(registryPath, saved);
+            }
+        }
         console.log(
             JSON.stringify({
                 planId: document.planId,
@@ -1019,8 +1347,44 @@ try {
         console.log(
             JSON.stringify(await recreateManagedFixturePlan(input.cwd, "recovery", confirmation, input.connection)),
         );
+    } else if (command === "managed-recovery-owner-resume") {
+        const { executionRecoveryEvidence } = await import("@runwield/plans/execution-recovery-evidence");
+        ok(input.planId);
+        const request = { planName: "recovery", planId: input.planId, complete: true };
+        console.log(JSON.stringify(await executionRecoveryEvidence.recreation.resume(request)));
+    } else if (command === "managed-recovery-interrupt-abandonment") {
+        const { cleanupConfirmedCheckoutWorktree } = await import("../../cmd/load-plan/plan-recovery-discard.ts");
+        const { runPlanRecoveryEffects } = await import("../../plan-store/index.ts");
+        const { readCheckoutWorktree } = await import("@runwield/project-runtime/retained-worktrees");
+        const { pruneEntry } = await import("@runwield/project-runtime/test-fixtures");
+        ok(input.attemptId);
+        const original = await readCheckoutWorktree(input.cwd, input.attemptId);
+        ok(original?.planId);
+        const { publication: _publication, ...retired } = original;
+        const { id, planId, planName } = original;
+        const transition = await runPlanRecoveryEffects({
+            projectRoot: input.cwd,
+            planName,
+            planId,
+            worktreeId: id,
+            action: "abandon",
+            recover: async ({ markEffect }) => {
+                const cleanup = await cleanupConfirmedCheckoutWorktree(input.cwd, retired, {
+                    kind: "abandonment",
+                    planId,
+                    planName,
+                });
+                equal(cleanup.worktree, "removed", cleanup.details.join("\n"));
+                equal(cleanup.branch, "removed", cleanup.details.join("\n"));
+                // Older registries removed the row after cleanup. Preserve that on-disk case.
+                await pruneEntry(input.cwd, id);
+                await markEffect("recovery_discard_registry_settled", { worktreeId: id, retained: false });
+                process.exit(75);
+            },
+        });
+        throw new Error(transition.message ?? "The abandonment fixture did not reach the saved discard.");
     } else if (command === "managed-recovery-abandon") {
-        const { updateEntry } = await import("../worktree-registry.ts");
+        const { updateEntry } = await import("@runwield/project-runtime/test-fixtures");
         ok(input.attemptId);
         await updateEntry(input.cwd, input.attemptId, { status: "abandoned" });
     } else if (command === "managed-route-import") {
@@ -1031,7 +1395,7 @@ try {
         await mkdir(join(selected, ".."), { recursive: true });
         await writeFile(selected, original);
         await rejects(resolvePlanWithPrimaryRecovery(input.cwd, "explicit"), /No canonical Plan/);
-        equal((await listPlans(input.cwd)).length, 0);
+        equal((await checkoutPlanDocuments.open(input.cwd).list()).length, 0);
         const imported = await resolvePlanWithPrimaryRecovery(input.cwd, selected);
         equal(imported.plan.attrs.planId, "explicit-id");
         ok(imported.plan.markdown.includes("Explicit remote source"));
@@ -1039,24 +1403,26 @@ try {
         await savePlanProse(input.cwd, "explicit", "# Current canonical prose\n", imported.plan.revision);
         const repeated = await resolvePlanWithPrimaryRecovery(input.cwd, selected);
         ok(repeated.plan.markdown.includes("Current canonical prose"));
-        equal((await listPlans(input.cwd)).length, 1);
+        equal((await checkoutPlanDocuments.open(input.cwd).list()).length, 1);
         equal(await readFile(selected, "utf8"), original);
         console.log(JSON.stringify({ planId: repeated.plan.attrs.planId }));
     } else if (command === "managed-resume") {
         ok(input.attemptId);
-        await withLocalPlanWorkflow(input.cwd, "family/first", async () => {
+        await checkoutPlanAccess.withWorkflow(input.cwd, "family/first", async () => {
             const attempt = await publication.attempt(input.attemptId!).load();
             ok(attempt);
             ok((await publication.resume(attempt).cleanup()).complete);
         });
-        equal((await loadPlan(input.cwd, "family/first"))?.attrs.status, "verified");
+        equal((await checkoutPlanDocuments.open(input.cwd).load("family/first"))?.attrs.status, "verified");
         console.log(
             JSON.stringify({
-                records: (await workRecordsForCheckout(input.cwd).list()).map((record) => record.attrs.recordId),
+                records: (await workRecordCollections.forCheckout(input.cwd).list()).map(
+                    (record) => record.attrs.recordId,
+                ),
             }),
         );
     } else if (command.endsWith("read")) {
-        const plan = await loadPlan(input.cwd, "family/second");
+        const plan = await checkoutPlanDocuments.open(input.cwd).load("family/second");
         ok(plan);
         ok(plan.markdown.includes(managed ? "Laptop sibling sentinel" : "Remote personal decoy"));
         console.log(
@@ -1085,11 +1451,11 @@ try {
                 join(sources, `${name}.md`),
                 `---\nplanId: ${id}\n${name === "family" ? "status: closed_without_verification\nepicCompletionMode: done_enough\nclosedWithoutVerificationReason: Accepted scope" : "status: draft"}\ntargetBranch: main\n${attrs}\n---\n# ${body}\n`,
             );
-        equal((await listPlans(input.cwd)).length, command === "manual-deliver" ? 3 : 0);
+        equal((await checkoutPlanDocuments.open(input.cwd).list()).length, command === "manual-deliver" ? 3 : 0);
         equal((await importPlans(input.cwd, sources)).kind, command === "manual-deliver" ? "existing" : "committed");
         await importPlans(input.cwd, sources);
-        equal((await listPlans(input.cwd)).length, 3);
-        const sibling = await loadPlan(input.cwd, "family/second");
+        equal((await checkoutPlanDocuments.open(input.cwd).list()).length, 3);
+        const sibling = await checkoutPlanDocuments.open(input.cwd).load("family/second");
         ok(sibling);
         if (managed) await savePlanProse(input.cwd, "family/second", "# Laptop sibling sentinel\n", sibling.revision);
         if (command === "manual-seed") {
@@ -1100,10 +1466,16 @@ try {
             const { prepareSessionPlanningWorktree } = await import("../workflow/session-planning-worktree.ts");
             const { git } = await import("../git-test-fixture.ts");
             const { publishExecutionWorktreeIsolated } = await import("../isolated-publication.ts");
-            const { setExactProjectCustomSetting } = await import("../settings.ts");
-            setExactProjectCustomSetting("plans", { deliveryCopies: false }, input.cwd);
-            setExactProjectCustomSetting("workRecords", { deliveryCopies: false }, input.cwd);
-            const execution = await withLocalPlanWorkflow(input.cwd, "family/first", async () => {
+            const { workflowExecutionPreferences } = await import("@runwield/workflow/execution-preferences");
+            await workflowExecutionPreferences.update(input.cwd, "project", {
+                key: "planDeliveryCopies",
+                enabled: false,
+            });
+            await workflowExecutionPreferences.update(input.cwd, "project", {
+                key: "workRecordDeliveryCopies",
+                enabled: false,
+            });
+            const execution = await checkoutPlanAccess.withWorkflow(input.cwd, "family/first", async () => {
                 await recordPlanEvent({
                     cwd: input.cwd,
                     planName: "family/first",
@@ -1116,13 +1488,15 @@ try {
                     event: "readiness_passed",
                     currentStatus: "approved",
                 });
-                const plan = await loadPlan(input.cwd, "family/first");
+                const plan = await checkoutPlanDocuments.open(input.cwd).load("family/first");
                 ok(plan);
-                const attempt = await openWorkflow({
-                    cwd: input.cwd,
-                    planName: "family/first",
-                    planId: plan.attrs.planId,
-                }).startOrResume();
+                const attempt = await (
+                    await openCheckoutWorkflow({
+                        cwd: input.cwd,
+                        planName: "family/first",
+                        planId: plan.attrs.planId,
+                    })
+                ).startOrResume({ executionCheckout: input.cwd });
                 const execution = attempt.state;
                 ok(execution.executionCwd && execution.worktreeId);
                 await writeFile(
@@ -1139,18 +1513,34 @@ try {
                     });
                 return execution;
             });
-            const later = await withLocalPlanWorkflow(input.cwd, "family/second", () =>
+            const later = await checkoutPlanAccess.withWorkflow(input.cwd, "family/second", () =>
                 prepareSessionPlanningWorktree(input.cwd, "family/second"),
             );
             ok(later.plan?.markdown.includes(managed ? "Laptop sibling sentinel" : "Remote personal decoy"));
-            await withLocalPlanWorkflow(input.cwd, "family/first", async () => {
-                await selectedPublicationCopies.freezePolicy("family/first", execution.worktreeId!, {
+            await checkoutPlanAccess.withWorkflow(input.cwd, "family/first", async () => {
+                await checkoutPlanPublication.freezePolicy("family/first", execution.worktreeId!, {
                     plans: false,
                     workRecords: false,
                     autoGenerateRecords: true,
                 });
-                const commit = await git(execution.executionCwd!, ["rev-parse", "HEAD"]);
+                let commit = await git(execution.executionCwd!, ["rev-parse", "HEAD"]);
                 if (managed) {
+                    const { openHostCheckoutWorktrees, requireWorktreePlanId } =
+                        await import("@runwield/project-runtime/retained-worktrees");
+                    const plan = await checkoutPlanDocuments.open(input.cwd).load("family/first");
+                    const candidate = await (
+                        await openHostCheckoutWorktrees(input.cwd)
+                    )
+                        .forAttempt(execution.worktreeId!)
+                        .checkpoint({
+                            phase: "candidate",
+                            planId: requireWorktreePlanId(plan?.attrs.planId),
+                            checkpointId: "legacy",
+                            targetBranch: "main",
+                            mergeTargetRef: await git(input.cwd, ["rev-parse", "main"]),
+                        });
+                    ok(candidate.commit);
+                    commit = candidate.commit;
                     await rejects(
                         stageValidationPassedInExecutionWorktree({
                             projectRoot: input.cwd,
@@ -1187,17 +1577,16 @@ try {
                 });
                 equal(staging.attrs.status, "reviewed");
                 ok(staging.planPaths.includes("docs/plans/family/first.md"));
-                equal((await loadPlan(input.cwd, "family/first"))?.attrs.status, "reviewed");
-                await selectedPublicationCopies.seal("family/first", execution.worktreeId!, commit, "main", true);
+                equal((await checkoutPlanDocuments.open(input.cwd).load("family/first"))?.attrs.status, "reviewed");
+                await checkoutPlanPublication.seal("family/first", execution.worktreeId!, commit, "main", true);
                 const { autoGenerateWorkRecordForCompletedPlan } = await import("../work-records/auto-generation.ts");
-                const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
+                const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
                 const recordId = managed ? crypto.randomUUID() : undefined;
                 if (recordId) {
-                    const { savePlanValidationCheckpoint } = await import("../../plan-store/index.ts");
                     const { recorderCheckpoint } = await import("../work-records/test-fixtures/package-records.ts");
-                    const child = await loadPlan(input.cwd, "family/first");
+                    const child = await checkoutPlanDocuments.open(input.cwd).load("family/first");
                     ok(child);
-                    await savePlanValidationCheckpoint(
+                    await checkoutPlanUpdates.saveValidationCheckpoint(
                         input.cwd,
                         "family/first",
                         recorderCheckpoint(execution.worktreeId!, execution.executionCwd!, recordId),
@@ -1252,35 +1641,28 @@ try {
                         attempt = await publication.resume(attempt).verify();
                     },
                 });
-                await settlePackagePublication(input.cwd, attempt);
-                equal((await loadPlan(input.cwd, "family/first"))?.attrs.status, "verified");
+                await checkoutPlanPublication.settle(input.cwd, attempt);
+                equal((await checkoutPlanDocuments.open(input.cwd).load("family/first"))?.attrs.status, "verified");
                 const cleanup = await publication.resume(attempt).cleanup();
                 ok(cleanup.complete, JSON.stringify(cleanup));
                 const delivered = await readPublishedDeliverySources(input.cwd, cleanup.attempt);
                 const recordPath = delivered.workRecordOwner?.attrs.workRecord?.path;
                 ok(recordPath);
-                const record = await publicationCopiesForCheckout(input.cwd).readPublishedWorkRecord(
-                    cleanup.attempt,
-                    recordPath,
-                );
+                const record = await readPublishedRecordMarkdown(input.cwd, cleanup.attempt, recordPath);
                 ok(record?.includes(managed ? "Laptop composed delivery" : "Manual composed delivery"));
-                equal(
-                    await publicationCopiesForCheckout(input.cwd).readPublishedWorkRecord(
-                        cleanup.attempt,
-                        "../another-record.md",
-                    ),
-                    null,
-                );
+                equal(await readPublishedRecordMarkdown(input.cwd, cleanup.attempt, "../another-record.md"), null);
             });
-            equal((await loadPlan(input.cwd, "family/first"))?.attrs.status, "verified");
+            equal((await checkoutPlanDocuments.open(input.cwd).load("family/first"))?.attrs.status, "verified");
             for (const [name, , , body] of originals)
                 ok((await readFile(join(sources, `${name}.md`), "utf8")).includes(`# ${body}`));
             console.log(
                 JSON.stringify({
                     executionCwd: execution.executionCwd,
                     attemptId: execution.worktreeId,
-                    sibling: (await loadPlan(input.cwd, "family/second"))?.markdown,
-                    records: (await workRecordsForCheckout(input.cwd).list()).map((record) => record.attrs.recordId),
+                    sibling: (await checkoutPlanDocuments.open(input.cwd).load("family/second"))?.markdown,
+                    records: (await workRecordCollections.forCheckout(input.cwd).list()).map(
+                        (record) => record.attrs.recordId,
+                    ),
                 }),
             );
         }

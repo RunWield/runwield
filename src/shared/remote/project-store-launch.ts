@@ -1,10 +1,12 @@
+import type { RetainedFamilyIdentity, RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
+import { sameProjectStoreBinding, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 import {
-    sameProjectStoreBinding,
     validateExecutionRecoveryEvidence,
     type ExecutionRecoveryEvidence,
     type ExecutionRecoveryRequest,
-    type ProjectStoreBinding,
-} from "@runwield/plans/project-store-wire";
+    type ManagedExecutionIdentity,
+    type NonGitExecutionEvidence,
+} from "@runwield/plans/execution";
 import type { PreparedPlanImport } from "@runwield/plans/store";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { projects, type HomeProjectOwner, type ProjectIdentity } from "@runwield/projects";
@@ -189,7 +191,7 @@ async function transferManagedRuntime(
 
 export async function proveManagedRetainedPublication(
     launch: ManagedProjectStoreLaunch,
-    execution: import("../../plan-store/index.ts").RetainedManagedExecution,
+    execution: RetainedManagedExecution,
     retained?: PublicationAttempt,
     signal?: AbortSignal,
     candidateOnly = false,
@@ -228,13 +230,13 @@ export async function proveManagedRetainedPublication(
 
 export interface RetainedRecordingProof {
     proof: PublicationAttempt;
-    sources: import("../../plan-store/index.ts").PublishedDeliverySources;
+    sources: import("@runwield/plans/work-records").PublishedDeliverySources;
     recordCopy: import("@runwield/plans/publication-copies").DeliveryCopy | null;
 }
 /** Source bytes are read by the trusted execution process from the independently proven commit. */
 export async function readManagedRetainedRecordingProof(
     launch: ManagedProjectStoreLaunch,
-    execution: import("../../plan-store/index.ts").RetainedManagedExecution,
+    execution: RetainedManagedExecution,
     retained: PublicationAttempt | undefined,
     pendingPublication: boolean,
     signal?: AbortSignal,
@@ -298,8 +300,8 @@ export async function proveManagedExecutionRecovery(
 
 export async function proveManagedRetainedFamily(
     launch: ManagedProjectStoreLaunch,
-    execution: import("../../plan-store/index.ts").RetainedManagedExecution,
-    member: import("../../plan-store/index.ts").RetainedFamilyIdentity,
+    execution: RetainedManagedExecution,
+    member: RetainedFamilyIdentity,
     signal?: AbortSignal,
 ): Promise<import("../../plan-store/index.ts").RetainedFamilyMember | null> {
     const recovery: ExecutionRecoveryRequest = {
@@ -365,9 +367,44 @@ export async function readManagedImportSource(
     return prepared;
 }
 
+export async function proveManagedPublicationCandidate(
+    launch: ManagedProjectStoreLaunch,
+    request: import("@runwield/plans/lifecycle").ManagedPublicationCandidateRequest,
+    signal?: AbortSignal,
+): Promise<import("@runwield/plans").WorktreeDeliveryEvidence> {
+    const result = await captureForegroundProcess("ssh", {
+        cwd: getCwd(),
+        args: ["-T", "--", launch.host, PUBLICATION_PROOF],
+        signal,
+        stdinText:
+            JSON.stringify({
+                executable: launch.executable,
+                proof: { cwd: launch.cwd, ownerIdentity: getHomeDir(), publicationCandidate: request },
+            }) + "\n",
+    });
+    if (!result.success || result.stdout.byteLength > 64 * 1024)
+        throw new Error("The execution host could not prove the reviewed Git candidate.");
+    const proof: {
+        request: typeof request;
+        evidence: import("@runwield/plans").WorktreeDeliveryEvidence;
+    } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(result.stdout));
+    if (
+        JSON.stringify(proof.request) !== JSON.stringify(request) ||
+        proof.evidence?.version !== 1 ||
+        proof.evidence.mode !== "worktree_merge" ||
+        !proof.evidence.targetBranch ||
+        ![proof.evidence.executionCommit, proof.evidence.targetHeadBeforeMerge].every((commit) =>
+            /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit),
+        )
+    )
+        throw new Error("Publication candidate proof changed its execution identity.");
+    signal?.throwIfAborted();
+    return proof.evidence;
+}
+
 export async function proveManagedNonGitExecution(
     launch: ManagedProjectStoreLaunch,
-    identity: import("../workflow/execution-recovery-proof.ts").ManagedExecutionIdentity,
+    identity: ManagedExecutionIdentity,
     signal?: AbortSignal,
 ): Promise<void> {
     const result = await captureForegroundProcess("ssh", {
@@ -381,9 +418,7 @@ export async function proveManagedNonGitExecution(
             }) + "\n",
     });
     if (!result.success || result.stdout.byteLength > 65536) throw new Error("Non-Git execution proof is unavailable.");
-    const proof: { identity: typeof identity; executionMode: string } = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(result.stdout),
-    );
+    const proof: NonGitExecutionEvidence = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(result.stdout));
     if (proof.executionMode !== "non_git_in_place" || JSON.stringify(proof.identity) !== JSON.stringify(identity))
         throw new Error("Non-Git execution proof changed ownership.");
 }

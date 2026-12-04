@@ -1,10 +1,10 @@
+import { bindProjectPlanStoreOperations } from "./project-plan-authoring.ts";
 import type { ProjectId, ProjectRegistry, ProjectStoreIdentity } from "@runwield/projects";
 import type { PlanFrontMatter } from "./document.ts";
 import type { EpicArtifactName } from "./format/artifacts.ts";
 import type { PackageDocuments, PlanHistory } from "./history.ts";
 import type { PlanId } from "@runwield/plan-storage-format";
 import type { ProjectPublicationCopies } from "./publication-copies.ts";
-import type { PlanEvent, PlanEventDetails } from "./lifecycle.ts";
 import type { ProjectWorkRecord, WorkRecordFrontMatter } from "./work-records.ts";
 export type { ProjectWorkRecord } from "./work-records.ts";
 
@@ -117,21 +117,9 @@ export interface ProjectPlanCatalog {
     diagnostics: ProjectPlanDiagnostic[];
 }
 
-export interface ArchiveProjectPlan {
-    expectedRevision: string;
-    reason?: string;
-    force?: boolean;
-}
-
 export interface EditProjectPlanBody {
     body: string;
     expectedRevision: string;
-}
-
-export interface ApplyProjectPlanEvent {
-    event: PlanEvent;
-    expectedRevision: string;
-    details?: Omit<PlanEventDetails, "triageMeta" | "now">;
 }
 
 export interface ProjectPlanHistory {
@@ -188,15 +176,19 @@ export interface ProjectPlanStore {
     list(): Promise<ProjectPlanCatalog>;
     read(planId: PlanId): Promise<ProjectPlanDocument>;
     readArchived(planId: PlanId): Promise<ProjectPlanDocument>;
+    /** Create a Plan with a store-assigned ID and return the document this write committed. */
     create(input: CreateProjectPlan): Promise<ProjectPlanDocument>;
+    /** Revise the observed Plan generation and return the document this write committed. */
     revise(planId: PlanId, input: ReviseProjectPlan): Promise<ProjectPlanDocument>;
     editBody(planId: PlanId, input: EditProjectPlanBody): Promise<ProjectPlanDocument>;
-    applyEvent(planId: PlanId, request: ApplyProjectPlanEvent): Promise<ProjectPlanDocument>;
-    archive(planId: PlanId, options: ArchiveProjectPlan): Promise<ProjectPlanDocument>;
-    restore(planId: PlanId, expectedRevision: string): Promise<ProjectPlanDocument>;
 }
 
-export { PlanNotFoundError, StalePlanWriteError } from "./store-errors.ts";
+/** Open a Project's Plan store from its registration or an already admitted owner. */
+export function openProjectPlanStore(projectId: ProjectId, options: ProjectPlanStoreOptions = {}): ProjectPlanStore {
+    return bindProjectPlanStoreOperations(projectId, options).store;
+}
+
+export { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";
 export type {
     PackageAttemptContinuation,
     PackagePublicationManifest,

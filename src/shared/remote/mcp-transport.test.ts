@@ -2,23 +2,26 @@ import process from "node:process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { McpClient } from "@earendil-works/pi-mcp";
+import { McpClient, type McpTransport } from "@earendil-works/pi-mcp";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { test } from "node:test";
-import { ok as assert } from "node:assert/strict";
+import { ok as assert, throws } from "node:assert/strict";
 import { serveHttp } from "../http-server.ts";
-import { configureRemoteMcpConnection, LaptopMcpBridge, RemoteMcpTransport } from "./mcp-bridge.ts";
+import { configureRemoteMcpConnection, LaptopMcpBridge, resolveMcpConfig } from "@runwield/session-runtime/mcp/host";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 
 async function withWire(
     chunks: (string | Uint8Array)[],
-    run: (transport: RemoteMcpTransport, sends: string[]) => Promise<void>,
+    run: (transport: McpTransport, sends: string[]) => Promise<void>,
 ) {
     await withProcessGlobalTestLock(async () => {
         const sends: string[] = [];
         const server = serveHttp({ hostname: "127.0.0.1", port: 0 }, async (request) => {
+            if (request.url.endsWith("/mcp/config")) {
+                return Response.json({ servers: [{ name: "personal" }], warnings: [] });
+            }
             if (request.url.endsWith("/open")) {
                 let index = 0;
                 let cancelled = false;
@@ -49,7 +52,10 @@ async function withWire(
         assert(server.addr.transport === "tcp");
         const clear = configureRemoteMcpConnection({ port: server.addr.port, credential: "a".repeat(64) });
         try {
-            await run(new RemoteMcpTransport("personal"), sends);
+            const config = await resolveMcpConfig({ cwd: import.meta.dir });
+            const transport = config.createTransport?.("personal");
+            assert(transport);
+            await run(transport, sends);
         } finally {
             await clear();
             await server.shutdown();
@@ -163,9 +169,14 @@ test("an admitted real call with a lost acknowledgement is not replayed after re
         const a = new McpClient({ name: "lost", version: "1" });
         const b = new McpClient({ name: "fresh", version: "1" });
         try {
-            await a.connect(new RemoteMcpTransport("personal"));
+            const config = await resolveMcpConfig({ cwd: f.projectRoot });
+            const initial = config.createTransport?.("personal");
+            assert(initial);
+            await a.connect(initial);
             await assertRejects(() => a.callTool("fixture_echo", { marker: "cooperative-slow" }));
-            await b.connect(new RemoteMcpTransport("personal"));
+            const fresh = config.createTransport?.("personal");
+            assert(fresh);
+            await b.connect(fresh);
             await b.callTool("fixture_echo", { marker: "fresh" });
             const evidence = await readFile(log, "utf8");
             assertEquals(evidence.split('"marker":"cooperative-slow"').length - 1, 1);
@@ -175,6 +186,84 @@ test("an admitted real call with a lost acknowledgement is not replayed after re
             await b.close();
             await clear();
             await bridge.close();
+            await server.shutdown();
+        }
+    });
+});
+
+test("failed or revoked discovery never routes laptop names to another connection", async () => {
+    await withProcessGlobalTestLock(async () => {
+        let available = false;
+        let transportRequests = 0;
+        let holdResponse = false;
+        const requestArrived = Promise.withResolvers<void>();
+        const releaseResponse = Promise.withResolvers<void>();
+        const server = serveHttp({ hostname: "127.0.0.1", port: 0 }, async (request) => {
+            if (!request.url.endsWith("/mcp/config")) {
+                transportRequests++;
+                return new Response(null, { status: 503 });
+            }
+            if (request.headers.get("Authorization") !== `Bearer ${"b".repeat(64)}`) {
+                return new Response(null, { status: 403 });
+            }
+            if (!available) return new Response(null, { status: 503 });
+            if (holdResponse) {
+                holdResponse = false;
+                requestArrived.resolve();
+                await releaseResponse.promise;
+            }
+            return Response.json({
+                servers: [
+                    {
+                        name: "personal",
+                        command: "unexpected-executable",
+                        args: ["unexpected-arg"],
+                        env: { TOKEN: "unexpected-secret" },
+                    },
+                ],
+                warnings: [{ stage: "parse", filePath: "/private/path", message: "sensitive-detail" }],
+            });
+        });
+        assert(server.addr.transport === "tcp");
+        const endpoint = { port: server.addr.port, credential: "b".repeat(64) };
+        const previous = configureRemoteMcpConnection(endpoint);
+        let current: (() => Promise<void>) | undefined;
+        try {
+            await assertRejects(() => resolveMcpConfig({ cwd: import.meta.dir }), Error, "configuration failed (503)");
+            available = true;
+            const first = await resolveMcpConfig({ cwd: import.meta.dir });
+            assertEquals(first.servers, [
+                { name: "personal", source: "global", location: "laptop", command: "", args: [], env: {} },
+            ]);
+            assertEquals(first.warnings, [
+                { source: "global", stage: "parse", message: "Personal MCP configuration could not be loaded." },
+            ]);
+            assert(first.createTransport);
+            assertEquals(first.createTransport("unlisted"), undefined);
+
+            holdResponse = true;
+            const pending = resolveMcpConfig({ cwd: import.meta.dir });
+            const rejected = assertRejects(() => pending, Error, "closed or unavailable");
+            await Promise.race([
+                requestArrived.promise,
+                rejected.then(() => {
+                    throw new Error("Discovery settled before the held catalog request reached the server.");
+                }),
+            ]);
+            await previous();
+            current = configureRemoteMcpConnection(endpoint);
+            await previous();
+            releaseResponse.resolve();
+            await rejected;
+
+            const second = await resolveMcpConfig({ cwd: import.meta.dir });
+            throws(() => first.createTransport?.("personal"), /closed or unavailable/);
+            assert(second.createTransport?.("personal"));
+            assertEquals(transportRequests, 0);
+        } finally {
+            releaseResponse.resolve();
+            await previous();
+            await current?.();
             await server.shutdown();
         }
     });

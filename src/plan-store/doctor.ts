@@ -1,13 +1,20 @@
+import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { withLocalProjectAction, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
+import type { DoctorIssue } from "@runwield/plans/maintenance";
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { inspectWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
 import { readControllerRecordAtPath, TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
-import { resolveExistingTargetSnapshot, prepareExistingTargetSnapshot } from "../shared/workflow/planning-target.ts";
-import { managedPlanStoreActive, inspectManagedOwner, readManagedRetainedExecution } from "./managed.ts";
-import { currentPackageProject } from "./workflows.ts";
-import { readLocalHomeStore, withLocalProjectAction } from "./index.ts";
+import { inspectTargetBranchPlansByParent, resolveExistingTargetSnapshot } from "@runwield/plans/project-plan-catalog";
+import { prepareExistingTargetSnapshot } from "../shared/workflow/planning-target.ts";
+import { inspectManagedOwner } from "./managed.ts";
+import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
+
 import { listPlanPackages, recoverPlanPackages } from "@runwield/plans/package-storage";
-import { listArchivedPlans } from "./queries.ts";
-import { inspectControllerDocumentWorktrees } from "./controllers.ts";
-import { hasApplicablePublicationReceipt, effectiveDeliveryBranch } from "@runwield/workflow/publication";
+
+import { inspectControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
+import { hasApplicablePublicationReceipt } from "@runwield/workflow/publication";
 import { platform } from "node:process";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { opendir as fsOpendir } from "node:fs/promises";
@@ -25,8 +32,10 @@ import {
     parsePlanFrontMatter,
     isEpicArtifactPlanName,
 } from "@runwield/plans/format";
-import { CLI_BIN, WORKTREE_BRANCH_PREFIX } from "../constants.ts";
-import { getPlanDocumentRoot, getPlansDir, inspectPlanFileStrict } from "../plan-store.ts";
+import { CLI_BIN } from "../constants.ts";
+import { WORKTREE_BRANCH_PREFIX } from "@runwield/project-runtime/legacy-paths";
+import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
+import { getPlansDir } from "../plan-store.ts";
 import { ensurePlanIdentity } from "./index.ts";
 import {
     enterProjectRuntime,
@@ -44,35 +53,17 @@ import {
     isLockHolderGone,
     isLockHolderUnattributable,
 } from "@runwield/resources/locks";
-import { inspectPlanIdentityDocuments } from "./index.ts";
-import { getTransitionJournalDir } from "./transitions.ts";
-import { reconcileTransitionRecoveryRecords, type TransitionReconciliation } from "./index.ts";
-import { buildEffectProver, listGitWorktreePaths, runGitLines } from "../shared/workflow/transition-recovery.ts";
-import { prepareWorktreeRegistry, pruneEntry, reconcileEntryIdentity } from "../shared/worktree-registry.ts";
-import {
-    inspectTargetBranchPlansByParent,
-    prepareTargetBranchPlansByParent,
-} from "../shared/workflow/planning-worktree.ts";
-import { prepareControllerView } from "./controllers.ts";
-import { verifyRecordedPublication } from "../shared/workflow/validation-merge-verification.ts";
+import { getTransitionJournalDir } from "@runwield/plans/transition-journal";
+import { transitionRecovery, type TransitionReconciliation } from "@runwield/plans/transition-recovery";
+import { listGitWorktreeLocations } from "@runwield/project-runtime/retained-worktree-git";
+import { inspectPlanIdentityDocuments, prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
+import { pruneMissingSettledAttempt, repairRegistryPlanIdentity } from "@runwield/project-runtime/registry-maintenance";
+import { prepareTargetBranchPlansByParent } from "./index.ts";
+import { prepareControllerView } from "@runwield/plans/workflow-controller";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 
 /** A registry attempt as stored, before doctor proves anything about it. */
 type RegistryEntry = Awaited<ReturnType<typeof inspectWorktreeRegistryAtPath>>["entries"][number];
-
-export interface DoctorIssue {
-    kind: string;
-    message: string;
-    planName?: string;
-    worktreeId?: string;
-    repairable?: boolean;
-    /**
-     * Commands for this exact occurrence, ready to paste. Instance-specific paths
-     * and ids belong here; `IssueGuidance.nextSteps` covers the general advice.
-     */
-    commands?: string[];
-    /** What --repair did, or would do. Printed so the action is never a surprise. */
-    repairSummary?: string;
-}
 
 function migrationRefusalGuidance(blocked: ProjectRuntimeMigrationBlockedResult): string[] {
     switch (blocked.reason) {
@@ -169,7 +160,7 @@ async function collectPlanIssues(
             }
             if (!isPlanPath) continue;
             if (isEpicArtifactPlanName(planName)) continue;
-            const result = await inspectPlanFileStrict(entryPath);
+            const result = await checkoutPlanDocumentFiles.inspect(entryPath);
             if (result.kind === "malformed") {
                 issues.push({
                     kind: "malformed_plan",
@@ -249,7 +240,7 @@ function collectPlanAttributeIssues(
     }
 }
 
-type LoadedPlanInspection = Extract<Awaited<ReturnType<typeof inspectPlanFileStrict>>, { kind: "loaded" }>;
+type LoadedPlanInspection = Extract<Awaited<ReturnType<typeof checkoutPlanDocumentFiles.inspect>>, { kind: "loaded" }>;
 
 interface ArchivedPlanInspection {
     name: string;
@@ -279,7 +270,7 @@ async function collectArchivedPlanParseIssues(
                 const planName = [...prefix, entry.name.replace(/\.md$/, "")].join("/");
                 if (isEpicArtifactPlanName(planName)) continue;
                 try {
-                    const parsed = await inspectPlanFileStrict(entryPath);
+                    const parsed = await checkoutPlanDocumentFiles.inspect(entryPath);
                     if (parsed.kind !== "loaded") {
                         if (parsed.kind === "malformed") throw parsed.error;
                         throw new Error("Archived Plan could not be read.");
@@ -393,15 +384,14 @@ async function collectWorktreeJournalIssues(
                 .catch(() => false))
         )
             continue;
-        const reconciliations = await reconcileTransitionRecoveryRecords(entry.path, {
-            apply: repair,
-            diagnostic: !repair,
-        }).catch(() => []);
-        for (const reconciliation of reconciliations) {
-            if (reconciliation.resolved) {
-                results.push({ repaired: true });
-                continue;
-            }
+        const { closed, remaining } = await transitionRecovery
+            .reconcile(entry.path, {
+                apply: repair,
+                evidenceProjectRoot: projectRoot,
+            })
+            .catch(() => ({ closed: [], remaining: [] }));
+        results.push(...closed.map(() => ({ repaired: true })));
+        for (const reconciliation of remaining) {
             const issue = describeUnresolvedTransition(reconciliation);
             results.push({
                 issue: {
@@ -504,14 +494,14 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
     else await collectPlanIssues(projectRoot, getPlansDir(projectRoot), [], issues, discoveredPlanIds);
     const archivedPlans =
         owner || managedPlanStoreActive()
-            ? await listArchivedPlans(projectRoot)
+            ? await checkoutPlanDocuments.open(projectRoot).archives()
             : await collectArchivedPlanParseIssues(projectRoot, issues, discoveredPlanIds);
 
     // Read the registry without enforcing invariants first. A violated invariant
     // must not blind the report: the per-entry facts below are what the user needs
     // in order to act, and they are exactly what a throwing read would discard.
     const inspection = await inspectWorktreeRegistryAtPath(layout.primary.worktreeRegistryPath);
-    const gitWorktreePaths = await listGitWorktreePaths(projectRoot);
+    const gitWorktreePaths = (await listGitWorktreeLocations(projectRoot).catch(() => [])).map(({ path }) => path);
     if (inspection.readError) {
         issues.push({
             kind: "registry_integrity_error",
@@ -537,27 +527,9 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
     }
     const entries = inspection.entries;
 
-    // Retire the journals whose records repository facts prove are finished. Until
-    // one is cleared it blocks every later transition on its Plan, so leaving a
-    // provably-settled record in place would strand the Plan over RunWield's own
-    // bookkeeping.
-    const proveEffect = buildEffectProver(
-        projectRoot,
-        { registryEntries: entries, gitWorktreePaths },
-        { diagnostic: !repair },
-    );
-    const reconciliations = await reconcileTransitionRecoveryRecords(projectRoot, {
-        apply: repair,
-        proveEffect,
-        diagnostic: !repair,
-    });
-    for (const reconciliation of reconciliations) {
-        if (reconciliation.resolved) {
-            repaired += 1;
-            continue;
-        }
-        issues.push(describeUnresolvedTransition(reconciliation));
-    }
+    const { closed, remaining } = await transitionRecovery.reconcile(projectRoot, { apply: repair });
+    repaired += closed.length;
+    issues.push(...remaining.map(describeUnresolvedTransition));
     for (const worktreeJournal of await collectWorktreeJournalIssues(projectRoot, entries, repair)) {
         if (worktreeJournal.repaired) repaired += 1;
         else if (worktreeJournal.issue) issues.push(worktreeJournal.issue);
@@ -589,11 +561,13 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
         }
     }
     const registryBranches = new Set(entries.map((entry) => entry.branch).filter(Boolean));
-    for (const branch of await runGitLines(projectRoot, [
-        "for-each-ref",
-        "--format=%(refname:short)",
-        `refs/heads/${WORKTREE_BRANCH_PREFIX}`,
-    ])) {
+    const refs = await captureForegroundProcess("git", {
+        cwd: projectRoot,
+        env: { GIT_NO_LAZY_FETCH: "1" },
+        args: ["for-each-ref", "--format=%(refname:short)", `refs/heads/${WORKTREE_BRANCH_PREFIX}`],
+    });
+    const branches = refs.success ? new TextDecoder().decode(refs.stdout).trim().split("\n").filter(Boolean) : [];
+    for (const branch of branches) {
         if (!registryBranches.has(branch)) {
             issues.push({
                 kind: "orphan_worktree_branch",
@@ -730,7 +704,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
             const raw = parsePlanFrontMatter(await fsReadFile(plan.path, "utf8")).attrs;
             await prepareControllerView(documentRoot, { planId: raw.planId, planName: plan.name }, raw);
             if (plan.attrs.planId) continue;
-            const inspected = await inspectPlanFileStrict(plan.path);
+            const inspected = await checkoutPlanDocumentFiles.inspect(plan.path);
             if (inspected.kind !== "loaded" || inspected.pendingControllerRepairs.length > 0) continue;
             const resource = await ensurePlanIdentity(documentRoot, plan.name);
             if (!resource.planId) continue;
@@ -741,7 +715,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
     const inspectedIdentityDocuments = await Promise.all(
         identityDocuments.map(async (plan) => {
             if (currentPackageProject() || managedPlanStoreActive()) return { ...plan, pendingControllerRepairs: [] };
-            const inspected = await inspectPlanFileStrict(plan.path);
+            const inspected = await checkoutPlanDocumentFiles.inspect(plan.path);
             return inspected.kind === "loaded" && "attrs" in inspected
                 ? { ...plan, attrs: inspected.attrs, pendingControllerRepairs: inspected.pendingControllerRepairs }
                 : { ...plan, pendingControllerRepairs: [] };
@@ -769,10 +743,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
             continue;
         }
         if (!isPlannedChangeClassification(plan.attrs.classification)) continue;
-        const evidence = plan.attrs.deliveryEvidence;
-        const legacy = evidence?.mode === "worktree_merge" ? evidence : undefined;
-        const commit = plan.attrs.validatedCommit || legacy?.executionCommit;
-        const targetBranch = effectiveDeliveryBranch(plan.attrs) || legacy?.targetBranch;
+        const { commit, targetBranch } = planPublicationRecovery.recordedClaim(plan.attrs);
         // Older documents may make no Git publication claim at all. Missing
         // disposable metadata alone is not a new publication failure.
         if (!commit && !targetBranch) continue;
@@ -797,11 +768,13 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
         {
             const markdown = await fsReadFile(plan.path, "utf8").catch(() => undefined);
             const publication = repair
-                ? await verifyRecordedPublication(
-                      projectRoot,
-                      plan.attrs,
-                      markdown === undefined ? undefined : { planName: plan.name, markdown },
-                  ).catch(() => ({ published: false, unavailable: true }))
+                ? await planPublicationRecovery
+                      .inspectRecorded(
+                          projectRoot,
+                          plan.attrs,
+                          markdown === undefined ? undefined : { planName: plan.name, markdown },
+                      )
+                      .catch(() => ({ published: false, unavailable: true }))
                 : {
                       published: hasApplicablePublicationReceipt(plan.attrs),
                       unavailable: !hasApplicablePublicationReceipt(plan.attrs),
@@ -912,8 +885,13 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
                     : "Restore the archived Plan before touching the attempt, so the attempt has an owner that can resolve it.",
             });
             if (repair && renamable && owner) {
-                await reconcileEntryIdentity(projectRoot, entry.id, { planName: owner.name });
-                repaired += 1;
+                if (
+                    await repairRegistryPlanIdentity(projectRoot, entry, {
+                        name: owner.name,
+                        attrs: { planId: entry.planId },
+                    })
+                )
+                    repaired += 1;
             }
         }
         if (!entry.planId) {
@@ -951,11 +929,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
                       : "Inspect the branch above. If it holds work you want, resolve it through load-plan; if not, the attempt can be abandoned there.",
             });
             if (repair && claimant) {
-                await reconcileEntryIdentity(projectRoot, entry.id, {
-                    planId: claimant.attrs.planId,
-                    ...(claimant.name !== entry.planName ? { planName: claimant.name } : {}),
-                });
-                repaired += 1;
+                if (await repairRegistryPlanIdentity(projectRoot, entry, claimant)) repaired += 1;
             }
         }
         try {
@@ -984,8 +958,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
                       "If the directory was deleted but the branch is intact, load-plan can merge or recreate from it.",
             });
             if (repair && safelyPrunable) {
-                await pruneEntry(projectRoot, entry.id);
-                repaired += 1;
+                if (await pruneMissingSettledAttempt(projectRoot, entry)) repaired += 1;
             }
         }
     }
