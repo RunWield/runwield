@@ -1,5 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
-import { AGENTS, agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { emitSystemStatus } from "@runwield/session-runtime/host";
 import { runActiveAgentTurn } from "../session/agent-switching.ts";
 import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
@@ -8,6 +8,8 @@ import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "@runwield
 import { pairCheckpointMatchesWorkflow, readCurrentPairCheckpoint } from "../session/pair-checkpoint-session.ts";
 import { CollaborationStyles, PairPauseReasons } from "./execution-collaboration.ts";
 import { resolvePlanExecutionRuntimeAgent } from "./execution-agent.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 export async function runEngineerWithPlan(
     planName,
@@ -19,7 +21,7 @@ export async function runEngineerWithPlan(
     routerMessage,
     reviewFeedback,
     reviewImages,
-    executionAgent: string = AGENTS.ENGINEER,
+    executionAgent: string = primaryAgentIds.ENGINEER,
     resumePreviousRequest = false,
 ) {
     if (!hostedSession) throw new Error("runEngineerWithPlan: hostedSession is required");
@@ -95,7 +97,7 @@ export async function runEngineerWithPlan(
  * @param {Error|string} [reason]
  * @param {string} [projectRoot]
  */
-export function buildEngineerPausedMessage(reason, projectRoot, executionAgent = AGENTS.ENGINEER) {
+export function buildEngineerPausedMessage(reason, projectRoot, executionAgent = primaryAgentIds.ENGINEER) {
     const base = `${agentRegistry.displayName(
         executionAgent,
         projectRoot,
@@ -107,7 +109,7 @@ export function buildEngineerPausedMessage(reason, projectRoot, executionAgent =
  * @param {"stop"|"canceled"} pauseReason
  * @param {string} [projectRoot]
  */
-export function buildPairPausedMessage(pauseReason, projectRoot, executionAgent: string = AGENTS.ENGINEER) {
+export function buildPairPausedMessage(pauseReason, projectRoot, executionAgent: string = primaryAgentIds.ENGINEER) {
     const owner = agentRegistry.displayName(resolvePlanExecutionRuntimeAgent(executionAgent), projectRoot);
     return pauseReason === PairPauseReasons.STOP
         ? `${owner} stopped Pair Execution at your checkpoint direction. The Plan remains In Progress; say "continue" to resume Pair Execution.`

@@ -5,7 +5,7 @@ import { fileExists } from "../helpers.ts";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { resolveInstalledPackagePromptResources } from "../package-resources.ts";
 import { assertPersonalResourcePath, PersonalResourcePathError } from "../remote/personal-resources.ts";
-import { agentRegistry } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getPromptTemplatePaths } from "./session.ts";
 import { expandSkillRecord, findSkill } from "./skill-catalog.ts";
 import {

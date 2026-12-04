@@ -7,8 +7,10 @@ import type { PlanFrontMatter } from "@runwield/plans";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { TicketReference } from "@runwield/plans/format";
 
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 export interface TriageReportContext {
     routingIntent?: string;
@@ -198,23 +200,23 @@ export function buildSlicerRequest(input: SlicerRequest | string, legacyTriageMe
  * diff — so it is never re-anchored.
  */
 const RE_ANCHOR_ARTIFACTS: Readonly<Record<string, ReAnchorArtifact>> = Object.freeze({
-    [AGENTS.PLANNER]: {
+    [primaryAgentIds.PLANNER]: {
         label: "draft Plan",
         sections: "Objective, Approach, Implementation Steps, and Verification Plan",
     },
-    [AGENTS.ARCHITECT]: {
+    [primaryAgentIds.ARCHITECT]: {
         label: "Epic",
         sections: "Objective, Vertical Slice Findings, Expected Change Surface, and Verification Plan",
     },
-    [AGENTS.PLAN_ENGINEER]: {
+    [primaryAgentIds.PLAN_ENGINEER]: {
         label: "Plan",
         sections: "Implementation Steps, Verification Plan, and Edge Cases & Considerations",
     },
-    [AGENTS.FRONTEND_ENGINEER]: {
+    [primaryAgentIds.FRONTEND_ENGINEER]: {
         label: "Plan",
         sections: "Implementation Steps, Verification Plan, and Edge Cases & Considerations",
     },
-    [AGENTS.REVIEWER_FEEDBACK_ENGINEER]: {
+    [primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER]: {
         label: "Plan",
         sections: "Implementation Steps and Verification Plan",
     },
@@ -238,9 +240,9 @@ export function buildReAnchorMessage(context: ReAnchorContext = {}): string | nu
     if (!planName) return null;
 
     const executionAgent =
-        agentName === AGENTS.PLAN_ENGINEER ||
-        agentName === AGENTS.FRONTEND_ENGINEER ||
-        agentName === AGENTS.REVIEWER_FEEDBACK_ENGINEER;
+        agentName === primaryAgentIds.PLAN_ENGINEER ||
+        agentName === primaryAgentIds.FRONTEND_ENGINEER ||
+        agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER;
     const planBody = typeof context.planBody === "string" ? projectEngineerPlanBody(context.planBody) : "";
     if (executionAgent && !planBody) return null;
 
@@ -262,7 +264,7 @@ export function buildReAnchorMessage(context: ReAnchorContext = {}): string | nu
               ]),
     ];
 
-    if (agentName === AGENTS.REVIEWER_FEEDBACK_ENGINEER) {
+    if (agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER) {
         const openReviewItems = typeof context.openReviewItems === "string" ? context.openReviewItems.trim() : "";
         if (openReviewItems && openReviewItems !== "(none)") {
             lines.push("", "## Open Review Issue Ledger", "", openReviewItems);

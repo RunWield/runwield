@@ -14,7 +14,7 @@ import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
  */
 
 import { extractYaml } from "../front-matter.ts";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
@@ -73,8 +73,10 @@ export async function resolvePhaseContext(
         };
     }
     const context = resolution.context;
-    const policyAgent = activeWorkflow?.executionAgent || args.executionContext?.executionAgent || AGENTS.ENGINEER;
-    const executionAgent = policyAgent === AGENTS.FRONTEND_ENGINEER ? "frontend-engineer" : "engineer";
+    const policyAgent =
+        activeWorkflow?.executionAgent || args.executionContext?.executionAgent || agentRegistry.ids.primary.ENGINEER;
+    const executionAgent =
+        policyAgent === agentRegistry.ids.primary.FRONTEND_ENGINEER ? "frontend-engineer" : "engineer";
     const workflowBase: ValidationWorkflowState = {
         ...(activeWorkflow || {}),
         planName: args.planName,

@@ -28,7 +28,7 @@ import {
 } from "./routes/owner-session-api.ts";
 import { associatedPlanSession } from "./routes/owner-api.ts";
 import { createOwnerConnectionRegistry } from "./server/owner-connections.ts";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getHomeDir } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
@@ -45,6 +45,8 @@ import {
     syncOperationBrowserNotificationLifecycle,
 } from "./islands/SessionSurface.tsx";
 import { readSessionName, WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 class BrowserNotification {
     static permission = "granted";
@@ -661,13 +663,13 @@ test("Workspace Agent defaults follow presets and manual choices expire on an Ag
                 );
                 await setCustomSetting("activeModelPreset", "chosen", "project", projectRoot);
                 const options = await service.listSessionOptions(fixture.project.projectId);
-                assert(options.agents.some((agent) => agent.name === AGENTS.ROUTER));
-                assertEquals(options.agents.find((agent) => agent.name === AGENTS.IDEATOR).defaults, {
+                assert(options.agents.some((agent) => agent.name === primaryAgentIds.ROUTER));
+                assertEquals(options.agents.find((agent) => agent.name === primaryAgentIds.IDEATOR).defaults, {
                     model: "alternate-model",
                     provider: "runtime-command-fixture",
                     thinkingLevel: "high",
                 });
-                assertEquals(options.agents.find((agent) => agent.name === AGENTS.GUIDE).defaults, {
+                assertEquals(options.agents.find((agent) => agent.name === primaryAgentIds.GUIDE).defaults, {
                     model: "alternate-model",
                     provider: "runtime-command-fixture",
                     thinkingLevel: "medium",
@@ -679,7 +681,7 @@ test("Workspace Agent defaults follow presets and manual choices expire on an Ag
                     projectId: fixture.project.projectId,
                     requestId: "agent-defaults",
                     text: "Start here.",
-                    agentName: AGENTS.IDEATOR,
+                    agentName: primaryAgentIds.IDEATOR,
                 });
                 const completed = await waitForOperation(service, created.operationId);
                 assertEquals(completed.status, "completed", JSON.stringify(completed));
@@ -712,10 +714,10 @@ test("Workspace Agent defaults follow presets and manual choices expire on an Ag
                     projectId: fixture.project.projectId,
                     runwieldSessionId: completed.runwieldSessionId,
                     expectedGeneration: timeline.generation,
-                    agentName: AGENTS.GUIDE,
+                    agentName: primaryAgentIds.GUIDE,
                 });
                 timeline = await readTimeline();
-                assertEquals(timeline.snapshot.activeAgent, AGENTS.GUIDE);
+                assertEquals(timeline.snapshot.activeAgent, primaryAgentIds.GUIDE);
                 assertEquals(timeline.snapshot.model, "alternate-model");
                 assertEquals(timeline.snapshot.thinkingLevel, "medium");
             } finally {
@@ -758,11 +760,14 @@ test("Workspace configuration stages Agent changes during a local active operati
                     runwieldSessionId: fixture.session.runwieldSessionId,
                     projectId: fixture.project.projectId,
                     expectedGeneration: 0,
-                    agentName: AGENTS.ROUTER,
+                    agentName: primaryAgentIds.ROUTER,
                 });
                 assertEquals(staged.status, "staged");
-                assertEquals(staged.pendingConfiguration?.agentName, AGENTS.ROUTER);
-                assertEquals(service.getOperation(started.operationId).pendingConfiguration?.agentName, AGENTS.ROUTER);
+                assertEquals(staged.pendingConfiguration?.agentName, primaryAgentIds.ROUTER);
+                assertEquals(
+                    service.getOperation(started.operationId).pendingConfiguration?.agentName,
+                    primaryAgentIds.ROUTER,
+                );
 
                 const thinkingChanged = await service.configureSession({
                     runwieldSessionId: fixture.session.runwieldSessionId,
@@ -771,7 +776,7 @@ test("Workspace configuration stages Agent changes during a local active operati
                     thinkingLevel: "low",
                 });
                 assertEquals(thinkingChanged.status, "staged");
-                assertEquals(thinkingChanged.pendingConfiguration?.agentName, AGENTS.ROUTER);
+                assertEquals(thinkingChanged.pendingConfiguration?.agentName, primaryAgentIds.ROUTER);
 
                 releaseTurn();
                 const completed = await waitForOperation(service, started.operationId);
@@ -781,7 +786,7 @@ test("Workspace configuration stages Agent changes during a local active operati
                     projectId: fixture.project.projectId,
                     limit: 20,
                 });
-                assertEquals(timeline.snapshot.activeAgent, AGENTS.ROUTER);
+                assertEquals(timeline.snapshot.activeAgent, primaryAgentIds.ROUTER);
                 assertEquals(timeline.snapshot.thinkingLevel, "low");
                 assertEquals(timeline.generation > 1, true);
             } finally {
@@ -1080,7 +1085,7 @@ test("a new Workspace Session is discoverable before its first response finishes
                     projectId: fixture.project.projectId,
                     requestId: "first-message",
                     text: "Start here.",
-                    agentName: AGENTS.IDEATOR,
+                    agentName: primaryAgentIds.IDEATOR,
                     thinkingLevel: "low",
                     images: [
                         {
@@ -1104,14 +1109,14 @@ test("a new Workspace Session is discoverable before its first response finishes
                 }
                 assert(operation.runwieldSessionId, JSON.stringify(operation));
                 assertEquals(operation.status, "running");
-                assertEquals(operation.sessionInfo.activeAgent, AGENTS.IDEATOR);
+                assertEquals(operation.sessionInfo.activeAgent, primaryAgentIds.IDEATOR);
                 assertEquals(operation.sessionInfo.activeModel.model, "runtime-command-fixture/fixture-model");
                 assertEquals(operation.sessionInfo.thinkingLevel, "low");
                 const observer = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
                 try {
                     const attached = await observer.liveSession(fixture.project.projectId, operation.runwieldSessionId);
                     assertEquals(attached.operation.remote, true);
-                    assertEquals(attached.operation.sessionInfo.activeAgent, AGENTS.IDEATOR);
+                    assertEquals(attached.operation.sessionInfo.activeAgent, primaryAgentIds.IDEATOR);
                     assertEquals(attached.operation.sessionInfo.activeModel, operation.sessionInfo.activeModel);
                     assertEquals(attached.operation.sessionInfo.thinkingLevel, "low");
                     assertEquals(attached.operation.sessionInfo.planAssociations, []);
@@ -1355,7 +1360,7 @@ test("Workspace rejects a retired Agent image model before accepting a new turn 
                 requestId: "image-request",
                 expectedGeneration: 0,
                 text: "  inspect image  ",
-                agentName: AGENTS.IDEATOR,
+                agentName: primaryAgentIds.IDEATOR,
                 images: [{ base64: btoa("img"), mimeType: "image/png" }],
             };
             const request = () =>
@@ -1370,7 +1375,7 @@ test("Workspace rejects a retired Agent image model before accepting a new turn 
                     projectId: params.projectId,
                     requestId: "initial-text",
                     text: "Start a conversation.",
-                    agentName: AGENTS.IDEATOR,
+                    agentName: primaryAgentIds.IDEATOR,
                 });
                 const completed = await waitForOperation(service, initial.operationId);
                 assertEquals(completed.status, "completed");
@@ -1391,7 +1396,7 @@ test("Workspace rejects a retired Agent image model before accepting a new turn 
                 const beforeRejection = await readTranscriptEvidence(saved.transcriptPath);
                 await setCustomSetting(
                     "agents",
-                    { [AGENTS.IDEATOR]: { model: "agy-cli/gemini-3.8-flash" } },
+                    { [primaryAgentIds.IDEATOR]: { model: "agy-cli/gemini-3.8-flash" } },
                     "project",
                     projectRoot,
                 );
@@ -1409,7 +1414,7 @@ test("Workspace rejects a retired Agent image model before accepting a new turn 
                 assertEquals(service.createRequests.size, 1);
                 await setCustomSetting(
                     "agents",
-                    { [AGENTS.IDEATOR]: { model: "runtime-command-fixture/fixture-model" } },
+                    { [primaryAgentIds.IDEATOR]: { model: "runtime-command-fixture/fixture-model" } },
                     "project",
                     projectRoot,
                 );

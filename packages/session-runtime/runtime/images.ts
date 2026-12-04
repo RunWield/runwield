@@ -1,5 +1,5 @@
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
-import { AGENTS, agentRegistry } from "../../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import {
     readPersistedManualModelState,
     resolveResumeAgentName,
@@ -187,8 +187,14 @@ export class RuntimeImages {
         const activeAgentInfo = session.getActiveAgentInfo?.() || null;
         const agentName =
             namedInvocation.kind === "prompt_template"
-                ? namedInvocation.agentName || options.agentName || activeAgentInfo?.agentName || AGENTS.OPERATOR
-                : options.agentName || activeAgentInfo?.agentName || session.getRootAgentName?.() || AGENTS.ROUTER;
+                ? namedInvocation.agentName ||
+                  options.agentName ||
+                  activeAgentInfo?.agentName ||
+                  agentRegistry.ids.primary.OPERATOR
+                : options.agentName ||
+                  activeAgentInfo?.agentName ||
+                  session.getRootAgentName?.() ||
+                  agentRegistry.ids.primary.ROUTER;
         const modelOverride =
             namedInvocation.kind === "prompt_template"
                 ? options.preparedModelOverride || namedInvocation.model

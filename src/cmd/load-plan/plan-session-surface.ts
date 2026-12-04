@@ -8,7 +8,7 @@ import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
  * file lets it do.
  */
 
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN } from "../../constants.ts";
 import { resolveActiveWorkflowRuntimeAgent } from "../../shared/workflow/execution-agent.ts";
 import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
@@ -207,5 +207,8 @@ export async function restorePreviousAgentFlow(
  * Otherwise restore the specialist the user was already using.
  */
 export function selectPlanFlowRestoreAgent(initialAgentName: string, planAgentName: string): string {
-    return initialAgentName === AGENTS.ROUTER || initialAgentName === AGENTS.SLICER ? planAgentName : initialAgentName;
+    return initialAgentName === agentRegistry.ids.primary.ROUTER ||
+        initialAgentName === agentRegistry.ids.primary.SLICER
+        ? planAgentName
+        : initialAgentName;
 }

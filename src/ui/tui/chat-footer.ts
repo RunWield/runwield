@@ -3,7 +3,7 @@ import { RuntimeEventTypes, RuntimeUsageTotals, type RuntimeUsage } from "@runwi
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { theme } from "../theme/theme.ts";
-import { AGENTS, agentRegistry } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd, getHomeDir } from "../../constants.ts";
 import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
 import { getSettingsManager } from "../../shared/settings.ts";
@@ -11,6 +11,8 @@ import { createSessionSnapshotWindow } from "./session-snapshot-window.ts";
 import { readRunWieldPackageInstallSync } from "../../shared/package-install.ts";
 import type { Component } from "@earendil-works/pi-tui";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 export interface FooterTheme {
     fg(token: ThemeColor | string, text: string): string;
@@ -96,9 +98,9 @@ export function shouldShowFooterThinkingLevel(modelStr: string, thinkingLevel: s
 }
 
 const FOOTER_WORKFLOW_EXCLUDED_AGENT_NAMES: ReadonlySet<string> = new Set([
-    AGENTS.IDEATOR,
-    AGENTS.OPERATOR,
-    AGENTS.GUIDE,
+    primaryAgentIds.IDEATOR,
+    primaryAgentIds.OPERATOR,
+    primaryAgentIds.GUIDE,
 ]);
 const FOOTER_WORKFLOW_EXCLUDED_DISPLAY_NAMES = new Set(["ideator", "operator", "guide"]);
 const FOOTER_ROUTING_META = new Map([

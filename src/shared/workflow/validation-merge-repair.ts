@@ -6,7 +6,7 @@ import type { MergeRepairError } from "@runwield/project-runtime/retained-worktr
  * dispatch for the publication phase.
  */
 
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { requestHostRepair } from "./validation-host-state.ts";
@@ -287,7 +287,7 @@ export async function dispatchMergeRepair(
     args.session.setActiveWorkflow({ ...context.workflowBase });
     const outcome = await args.session.runIndependentRepairTurn({
         kind: "publication",
-        agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+        agentName: agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER,
         userRequest: prompt,
         cwd: repairCwd,
     });

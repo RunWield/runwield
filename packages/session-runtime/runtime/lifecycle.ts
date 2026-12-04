@@ -11,7 +11,7 @@ import {
 import type { CloseSessionResult, CreatedSession } from "../contract.ts";
 import { projects } from "@runwield/projects";
 import { stat as fsStat } from "node:fs/promises";
-import { AGENTS } from "../../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 
 import { RuntimeEventTypes } from "../events.ts";
 import { captureTranscriptEvidence } from "../session-transcript-projection.ts";
@@ -392,7 +392,7 @@ export class RuntimeLifecycle {
             options.deferPersistenceUntilFirstMessage === true || Boolean(this.services.remotePersistence);
         const created = await this.createSessionShell(options.cwd, deferPersistence);
         const { agentName: requestedAgentName, mcpServers, selectDefaultAgent } = options;
-        const agentName = requestedAgentName ?? (selectDefaultAgent ? AGENTS.ROUTER : undefined);
+        const agentName = requestedAgentName ?? (selectDefaultAgent ? agentRegistry.ids.primary.ROUTER : undefined);
         if (!agentName && !mcpServers) return created;
         const hostedSession = this.services.sessionHost.requireSession(created.sessionId);
         try {

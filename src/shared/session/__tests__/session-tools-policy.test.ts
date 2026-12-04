@@ -4,7 +4,7 @@ import type { createSetSessionNameTool } from "../../../tools/set-session-name.t
 import type { createBackgroundTaskTool } from "../../../tools/background-task.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { DelegatedSubAgentDefinitionId } from "@runwield/agents";
+import { agentRegistry, type DelegatedSubAgentDefinitionId } from "@runwield/agents";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { withRuntimeCommandFixture } from "../../../cmd/testing/runtime-command-fixture.ts";
 import { bashFixtureExecutable } from "../../../../scripts/bash-fixture.ts";
@@ -33,7 +33,6 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withProcessGlobalTestLock } from "../../../testing/process-global-lock.ts";
-import { AGENTS, SUBAGENTS, agentRegistry } from "../agent-registry.ts";
 import { __resetSettingsForTests, getSettingsManager } from "../../settings.ts";
 import { HostedSession, type HostedRuntimeEventObservation } from "@runwield/session-runtime/host";
 import {
@@ -45,6 +44,8 @@ import {
 import { createReviewDiffTool } from "../../workflow/review-diff-tool.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../../mcp/integration-fixture.ts";
+
+const { primary: primaryAgentIds, isolated: isolatedAgentIds } = agentRegistry.ids;
 
 interface WorkRecordAccessDetails {
     accessMode: WorkRecordAccessMode;
@@ -150,12 +151,12 @@ test("Claude CLI bridges the session name tool", async () => {
         cwd: tempHome,
         sessionManager: sessionManager,
     });
-    const agentDef = await agentRegistry.get(AGENTS.ENGINEER, REPO_ROOT);
+    const agentDef = await agentRegistry.get(primaryAgentIds.ENGINEER, REPO_ROOT);
 
     try {
         const claudeTools = await composeClaudeCliBridgedTools({
             agentDef,
-            agentName: AGENTS.ENGINEER,
+            agentName: primaryAgentIds.ENGINEER,
             hostedSession,
             triageMeta: undefined,
             cwd: tempHome,
@@ -200,9 +201,9 @@ test("root Pi Agent builds keep MCP tools when using a subagent definition", asy
             const mcpTool = mcpFixture.tools[0];
             const built = await buildAgentSession({
                 hostedSession,
-                agentName: AGENTS.PLANNER,
+                agentName: primaryAgentIds.PLANNER,
                 modelOverride: "test/text",
-                subAgentDefinition: { id: SUBAGENTS.SLICER },
+                subAgentDefinition: { id: isolatedAgentIds.SLICER },
                 mcpRootTools: [mcpTool],
             });
             session = built.session;
@@ -236,9 +237,9 @@ test("bounded Pi and Claude subagent builds do not inherit root MCP tools", asyn
             const mcpTool = mcpFixture.tools[0];
             const built = await buildAgentSession({
                 hostedSession,
-                agentName: AGENTS.REVIEWER,
+                agentName: primaryAgentIds.REVIEWER,
                 modelOverride: "test/text",
-                subAgentDefinition: { id: SUBAGENTS.REVIEWER },
+                subAgentDefinition: { id: isolatedAgentIds.REVIEWER },
                 mcpRootTools: [],
             });
             session = built.session;
@@ -248,10 +249,10 @@ test("bounded Pi and Claude subagent builds do not inherit root MCP tools", asyn
                 false,
             );
 
-            const agentDef = await agentRegistry.get(AGENTS.GUIDE, tempHome);
+            const agentDef = await agentRegistry.get(primaryAgentIds.GUIDE, tempHome);
             const rootClaudeTools = await composeClaudeCliBridgedTools({
                 agentDef,
-                agentName: AGENTS.GUIDE,
+                agentName: primaryAgentIds.GUIDE,
                 hostedSession,
                 triageMeta: undefined,
                 cwd: tempHome,
@@ -259,7 +260,7 @@ test("bounded Pi and Claude subagent builds do not inherit root MCP tools", asyn
             });
             const isolatedClaudeTools = await composeClaudeCliBridgedTools({
                 agentDef,
-                agentName: AGENTS.GUIDE,
+                agentName: primaryAgentIds.GUIDE,
                 hostedSession,
                 triageMeta: undefined,
                 cwd: tempHome,
@@ -295,7 +296,7 @@ test("buildAgentSession auto-wires Guide docs-only tools when requested", async 
             const hostedSession = new HostedSession({ id: "guide-docs-tools", cwd: tempHome });
             const built = await buildAgentSession({
                 hostedSession,
-                agentName: AGENTS.GUIDE,
+                agentName: primaryAgentIds.GUIDE,
                 modelOverride: "test/text",
             });
             session = built.session;
@@ -389,7 +390,7 @@ test("buildAgentSession auto-wires set_session_name for user-facing Agents", asy
 
             const built = await buildAgentSession({
                 hostedSession,
-                agentName: AGENTS.GUIDE,
+                agentName: primaryAgentIds.GUIDE,
                 modelOverride: "test/text",
                 toolNames: ["read"],
             });
@@ -432,13 +433,13 @@ test("buildAgentSession wires review_complete and file tools into the Semantic R
             const hostedSession = new HostedSession({ id: "reviewer-tools-policy", cwd: REPO_ROOT });
             const built = await buildAgentSession({
                 hostedSession,
-                agentName: AGENTS.REVIEWER,
+                agentName: primaryAgentIds.REVIEWER,
                 modelOverride: "test/text",
                 subAgentDefinition: {
-                    id: SUBAGENTS.REVIEWER,
+                    id: isolatedAgentIds.REVIEWER,
                     options: { reviewerMode: "discovery" },
                 },
-                toolNames: [...agentRegistry.isolated.toolCeiling(SUBAGENTS.REVIEWER)],
+                toolNames: [...agentRegistry.isolated.toolCeiling(isolatedAgentIds.REVIEWER)],
                 customTools: [createReviewDiffTool({ full: "diff" })],
                 includeEditFallback: false,
             });
@@ -512,8 +513,8 @@ test("Engineer model fallback is one regular system message per Agent", async ()
             for (let index = 0; index < 2; index++) {
                 const built = await buildAgentSession({
                     hostedSession,
-                    agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
-                    subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                    agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
+                    subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
                 });
                 sessions.push(built.session);
             }
@@ -580,7 +581,7 @@ test("Validation Repair Engineer thinking falls back through repair, Engineer, t
                 JSON.stringify({
                     agents: {
                         engineer: { thinkingLevel: "high" },
-                        [AGENTS.REVIEWER_FEEDBACK_ENGINEER]: { model: "test/text" },
+                        [primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER]: { model: "test/text" },
                     },
                     defaultThinkingLevel: "low",
                 }),
@@ -588,9 +589,9 @@ test("Validation Repair Engineer thinking falls back through repair, Engineer, t
             __resetSettingsForTests();
             const engineerFallback = await buildAgentSession({
                 cwd: tempHome,
-                agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+                agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
                 modelOverride: "test/text",
-                subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
             });
             sessions.push(engineerFallback.session);
             assertEquals(engineerFallback.resolvedThinkingLevel, "high");
@@ -601,7 +602,7 @@ test("Validation Repair Engineer thinking falls back through repair, Engineer, t
                 JSON.stringify({
                     agents: {
                         engineer: { model: "test/model", thinkingLevel: "high" },
-                        [AGENTS.REVIEWER_FEEDBACK_ENGINEER]: { thinkingLevel: "minimal" },
+                        [primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER]: { thinkingLevel: "minimal" },
                     },
                     defaultThinkingLevel: "low",
                 }),
@@ -609,8 +610,8 @@ test("Validation Repair Engineer thinking falls back through repair, Engineer, t
             __resetSettingsForTests();
             const repairSpecific = await buildAgentSession({
                 cwd: tempHome,
-                agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
-                subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
+                subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
             });
             sessions.push(repairSpecific.session);
             assertEquals(repairSpecific.resolvedThinkingLevel, "minimal");
@@ -621,7 +622,7 @@ test("Validation Repair Engineer thinking falls back through repair, Engineer, t
                 JSON.stringify({
                     agents: {
                         engineer: { thinkingLevel: "high" },
-                        [AGENTS.REVIEWER_FEEDBACK_ENGINEER]: { thinkingLevel: "off" },
+                        [primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER]: { thinkingLevel: "off" },
                     },
                     defaultThinkingLevel: "low",
                 }),
@@ -629,9 +630,9 @@ test("Validation Repair Engineer thinking falls back through repair, Engineer, t
             __resetSettingsForTests();
             const repairOff = await buildAgentSession({
                 cwd: tempHome,
-                agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+                agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
                 modelOverride: "test/text",
-                subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
             });
             sessions.push(repairOff.session);
             assertEquals(repairOff.resolvedThinkingLevel, "off");
@@ -646,9 +647,9 @@ test("Validation Repair Engineer thinking falls back through repair, Engineer, t
             __resetSettingsForTests();
             const offFallback = await buildAgentSession({
                 cwd: tempHome,
-                agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+                agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
                 modelOverride: "test/text",
-                subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
             });
             sessions.push(offFallback.session);
             assertEquals(offFallback.resolvedThinkingLevel, "off");
@@ -662,9 +663,9 @@ test("Validation Repair Engineer thinking falls back through repair, Engineer, t
             __resetSettingsForTests();
             const defaultFallback = await buildAgentSession({
                 cwd: tempHome,
-                agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+                agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
                 modelOverride: "test/text",
-                subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
             });
             sessions.push(defaultFallback.session);
             assertEquals(defaultFallback.resolvedThinkingLevel, "low");
@@ -687,19 +688,19 @@ test("Validation Repair Engineer thinking falls back through repair, Engineer, t
             __resetSettingsForTests();
             const presetFallback = await buildAgentSession({
                 cwd: tempHome,
-                agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+                agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
                 modelOverride: "test/text",
-                subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
             });
             sessions.push(presetFallback.session);
             assertEquals(presetFallback.resolvedThinkingLevel, "medium");
 
             const invocationOverride = await buildAgentSession({
                 cwd: tempHome,
-                agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+                agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
                 modelOverride: "test/text",
                 thinkingLevelOverride: "xhigh",
-                subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
             });
             sessions.push(invocationOverride.session);
             assertEquals(invocationOverride.resolvedThinkingLevel, "xhigh");
@@ -725,7 +726,7 @@ test("Validation Repair Engineer thinking fallback reaches CLI execution session
                 JSON.stringify({
                     agents: {
                         engineer: { thinkingLevel: "high" },
-                        [AGENTS.REVIEWER_FEEDBACK_ENGINEER]: { model: "claude-cli/sonnet" },
+                        [primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER]: { model: "claude-cli/sonnet" },
                     },
                     defaultThinkingLevel: "low",
                 }),
@@ -734,8 +735,8 @@ test("Validation Repair Engineer thinking fallback reaches CLI execution session
 
             const built = await buildExecutionSession({
                 cwd: tempHome,
-                agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
-                subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
+                subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
             });
             assertEquals(built.resolvedModel.executionBackend, "claude-cli");
             assertEquals(built.resolvedThinkingLevel, "high");
@@ -811,7 +812,7 @@ test("buildAgentSession wires bundled background shell and retained delegate too
             const enabled = await buildAgentSession({
                 hostedSession,
                 cwd: tempHome,
-                agentName: AGENTS.GUIDE,
+                agentName: primaryAgentIds.GUIDE,
                 modelOverride: "test/vision",
             });
             sessions.push(enabled.session);
@@ -821,7 +822,7 @@ test("buildAgentSession wires bundled background shell and retained delegate too
             const disabled = await buildAgentSession({
                 hostedSession,
                 cwd: tempHome,
-                agentName: AGENTS.ROUTER,
+                agentName: primaryAgentIds.ROUTER,
                 modelOverride: "test/vision",
             });
             sessions.push(disabled.session);
@@ -996,8 +997,8 @@ test("buildAgentSession auto-wires Work Record tools with role access modes", as
                 return built;
             };
 
-            const guideBuilt = await build(AGENTS.GUIDE);
-            const plannerBuilt = await build(AGENTS.PLANNER);
+            const guideBuilt = await build(primaryAgentIds.GUIDE);
+            const plannerBuilt = await build(primaryAgentIds.PLANNER);
             const customBuilt = await build("custom-agent");
             for (const built of [guideBuilt, plannerBuilt, customBuilt]) {
                 assert(built.finalCustomTools.find((tool) => tool.name === "work_record_search"));
@@ -1066,7 +1067,11 @@ test("Guide bash policy reaches Pi and background tools and refreshes after root
             await setPolicy("[git version]");
             getSettingsManager(cwd).setShellPath(bashFixtureExecutable());
             getSettingsManager(cwd).setShellCommandPrefix("printf 'configured shell' > shell-prefix.txt; ");
-            await ensureRootAgentSession({ hostedSession, agentName: AGENTS.GUIDE, modelOverride: "test/text" });
+            await ensureRootAgentSession({
+                hostedSession,
+                agentName: primaryAgentIds.GUIDE,
+                modelOverride: "test/text",
+            });
             const execute = (tool: ToolDefinition | undefined, params: PolicyToolInput) => {
                 assert(tool);
                 return tool.execute("call", params, new AbortController().signal, () => {}, {
@@ -1105,7 +1110,7 @@ test("Guide bash policy reaches Pi and background tools and refreshes after root
             await setPolicy("[git status]");
             await ensureRootAgentSession({
                 hostedSession,
-                agentName: AGENTS.GUIDE,
+                agentName: primaryAgentIds.GUIDE,
                 modelOverride: "test/text",
                 ...getRootSessionRebuildOptions(hostedSession),
             });
@@ -1133,7 +1138,7 @@ test("Guide bash policy reaches Pi and background tools and refreshes after root
             await setPolicy("[]");
             await ensureRootAgentSession({
                 hostedSession,
-                agentName: AGENTS.GUIDE,
+                agentName: primaryAgentIds.GUIDE,
                 modelOverride: "test/text",
                 ...getRootSessionRebuildOptions(hostedSession),
             });
@@ -1141,7 +1146,7 @@ test("Guide bash policy reaches Pi and background tools and refreshes after root
             await setPolicy("null");
             await ensureRootAgentSession({
                 hostedSession,
-                agentName: AGENTS.GUIDE,
+                agentName: primaryAgentIds.GUIDE,
                 modelOverride: "test/text",
                 ...getRootSessionRebuildOptions(hostedSession),
             });
@@ -1174,7 +1179,7 @@ test("read and write delegated Pi sessions inherit only the parent's available b
             ) => {
                 const built = await buildAgentSession({
                     hostedSession,
-                    agentName: AGENTS.DELEGATED,
+                    agentName: primaryAgentIds.DELEGATED,
                     subAgentDefinition: { id },
                     toolNames,
                     inheritedBashAllowedCommands,
@@ -1183,7 +1188,7 @@ test("read and write delegated Pi sessions inherit only the parent's available b
                 sessions.push(built.session);
                 return built;
             };
-            const read = await build(SUBAGENTS.DELEGATED_READ, ["bash", "read"], ["git status"]);
+            const read = await build(isolatedAgentIds.DELEGATED_READ, ["bash", "read"], ["git status"]);
             const readBash = read.finalCustomTools.find((tool) => tool.name === "bash");
             assert(readBash);
             await assertRejects(
@@ -1195,7 +1200,7 @@ test("read and write delegated Pi sessions inherit only the parent's available b
                 "git status",
             );
             assertEquals(read.tools.includes("background_task"), false);
-            const write = await build(SUBAGENTS.DELEGATED, ["bash", "read"], ["pwd"]);
+            const write = await build(isolatedAgentIds.DELEGATED, ["bash", "read"], ["pwd"]);
             const writeBash = write.finalCustomTools.find((tool) => tool.name === "bash");
             assert(writeBash);
             await assertRejects(
@@ -1206,13 +1211,13 @@ test("read and write delegated Pi sessions inherit only the parent's available b
                 Error,
                 "pwd",
             );
-            const noBash = await build(SUBAGENTS.DELEGATED_READ, ["read"], undefined);
+            const noBash = await build(isolatedAgentIds.DELEGATED_READ, ["read"], undefined);
             assertEquals(noBash.tools.includes("bash"), false);
             assertEquals(
                 noBash.finalCustomTools.some((tool) => tool.name === "bash"),
                 false,
             );
-            const unrestrictedWrite = await build(SUBAGENTS.DELEGATED, ["bash", "read"], undefined);
+            const unrestrictedWrite = await build(isolatedAgentIds.DELEGATED, ["bash", "read"], undefined);
             const unrestrictedBash = unrestrictedWrite.finalCustomTools.find((tool) => tool.name === "bash");
             assert(unrestrictedBash);
             await unrestrictedBash.execute(
@@ -1223,7 +1228,7 @@ test("read and write delegated Pi sessions inherit only the parent's available b
                 { sessionManager: SessionManager.inMemory(cwd) } as PolicyToolContext,
             );
             assertEquals((await fsStat(join(cwd, "write-delegate-file"))).isFile(), true);
-            const defaultRead = await build(SUBAGENTS.DELEGATED_READ, ["bash", "read"], undefined);
+            const defaultRead = await build(isolatedAgentIds.DELEGATED_READ, ["bash", "read"], undefined);
             const defaultReadBash = defaultRead.finalCustomTools.find((tool) => tool.name === "bash");
             assert(defaultReadBash);
             const restrictedInput = { command: "cat 'write-delegate-file'" };
@@ -1275,10 +1280,10 @@ test("external CLI bridge filters RunWield background starts but not native host
     const cwd = await fsMkdtemp(join(tmpdir(), "runwield-bridge-bash-policy-"));
     const hostedSession = new HostedSession({ id: "bridge-bash-policy", cwd });
     try {
-        const agentDef = await agentRegistry.get(AGENTS.GUIDE, cwd);
+        const agentDef = await agentRegistry.get(primaryAgentIds.GUIDE, cwd);
         const bridged = await composeClaudeCliBridgedTools({
             agentDef,
-            agentName: AGENTS.GUIDE,
+            agentName: primaryAgentIds.GUIDE,
             hostedSession,
             cwd,
             triageMeta: undefined,

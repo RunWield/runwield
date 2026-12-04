@@ -1,4 +1,4 @@
-import { AGENTS, agentRegistry } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { readPersistedActiveAgentName, readPersistedManualModelState } from "./active-agent-session.ts";
 import {
     assertThinkingLevelBackendSupportedForInvocation,
@@ -12,6 +12,8 @@ import { resolveActiveWorkflowRuntimeAgent } from "../workflow/execution-agent.t
 import type { HostedSession, ThinkingLevel } from "@runwield/session-runtime/host";
 import type { PromptTemplateInvocation } from "./named-invocation.ts";
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 /** Template omissions inherit the conversation; an untouched new session starts with Operator. */
 export async function resolvePromptTemplateSettings(
@@ -31,8 +33,9 @@ export async function resolvePromptTemplateSettings(
         session.getActiveAgentInfo()?.agentName ||
         managed?.activeAgent ||
         "";
-    const sessionAgent = currentAgent !== AGENTS.ROUTER || hasConversation || pending.agentName ? currentAgent : "";
-    const agentName = invocation.agentName || sessionAgent || AGENTS.OPERATOR;
+    const sessionAgent =
+        currentAgent !== primaryAgentIds.ROUTER || hasConversation || pending.agentName ? currentAgent : "";
+    const agentName = invocation.agentName || sessionAgent || primaryAgentIds.OPERATOR;
     const keepsAgent = agentName === currentAgent;
     const activeModel = session.getActiveModelState();
     const manualModel = session.isUserModelOverride() ? activeModel : null;
@@ -86,7 +89,7 @@ export function promptTemplateWorkflowConflict(session: HostedSession, agentName
     const hasConversation = manager
         ?.getBranch()
         .some((entry) => entry.type === "message" && entry.message.role === "user");
-    if (hasConversation && (currentAgent === AGENTS.PLANNER || currentAgent === AGENTS.ARCHITECT)) {
+    if (hasConversation && (currentAgent === primaryAgentIds.PLANNER || currentAgent === primaryAgentIds.ARCHITECT)) {
         return "an unfinished planning workflow";
     }
     return null;

@@ -1,4 +1,4 @@
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
 import { decidePostExecution } from "@runwield/workflow/decisions";
 import { validatePostExecutionDecision } from "./plan-execution.ts";
@@ -35,7 +35,7 @@ export async function startReopenedPlanExecution(
     const decision = decidePostExecution(executionResult, {
         planName: options.planName,
         triageMeta: options.triageMeta || {},
-        executionAgentName: policy.ok ? policy.policy.executionAgent : AGENTS.ENGINEER,
+        executionAgentName: policy.ok ? policy.policy.executionAgent : agentRegistry.ids.primary.ENGINEER,
     });
     const surface = createPlanSessionSurface(runtime, sessionId, {
         executePlan: (request) => runtime.executePlan(sessionId, request),

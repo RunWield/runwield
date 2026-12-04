@@ -12,7 +12,7 @@ import { type ChatView, createPastedImagePreview } from "./chat-view.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { UiAPI } from "./api.ts";
 import type { TutorialContext } from "@runwield/session-runtime/events";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { ClaudeCliBackendError } from "../../shared/session/backends/claude-cli/failure.ts";
 import { resourceExhaustionMessage } from "../../shared/resource-exhaustion.ts";
 
@@ -358,7 +358,7 @@ export function createChatInputController(options: ChatInputControllerOptions): 
         if (ownsProcessingState) isProcessingSubmission = true;
         try {
             await submitToActiveRoot(request, [], undefined, {
-                agentName: AGENTS.PLANNER,
+                agentName: agentRegistry.ids.primary.PLANNER,
                 initialTutorialContext: context,
             });
         } finally {

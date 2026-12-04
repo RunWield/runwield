@@ -1,12 +1,12 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
 import { emitSystemStatus } from "@runwield/session-runtime/host";
 
 export function resolveExecutionOwner(meta) {
     const policy = resolvePlanExecutionPolicy(meta);
     if (policy.ok) return policy.policy.executionAgent;
-    if (policy.reason === "project_epic") return /** @type {"engineer"} */ AGENTS.ENGINEER;
+    if (policy.reason === "project_epic") return /** @type {"engineer"} */ agentRegistry.ids.primary.ENGINEER;
     throw new Error(policy.error);
 }
 

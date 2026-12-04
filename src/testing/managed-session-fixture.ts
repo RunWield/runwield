@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { join } from "node:path";
-import { AGENTS } from "../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { type WorkflowContext } from "@runwield/session-runtime/events";
 import { ACTIVE_AGENT_CUSTOM_TYPE } from "../shared/session/active-agent-session.ts";
 import { openOwnerCoordinationStore } from "../shared/owner-coordination/index.ts";
@@ -83,7 +83,7 @@ async function writeManagedTranscript(
             id: "entry-agent",
             timestamp,
             customType: ACTIVE_AGENT_CUSTOM_TYPE,
-            data: { agentName: AGENTS.IDEATOR },
+            data: { agentName: agentRegistry.ids.primary.IDEATOR },
         },
         { type: "message", id: "entry-user", timestamp, message: { role: "user", content: "Hello" } },
         {

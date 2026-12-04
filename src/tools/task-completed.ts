@@ -9,7 +9,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import { AGENTS } from "../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { readRequestAttemptEntries } from "../shared/session/request-dispatch.ts";
 import {
@@ -75,7 +75,10 @@ function isExecutionAgent(agentName: string): boolean {
 
 function isValidationRepairAgent(agentName: string): boolean {
     const normalized = normalizeAgentName(agentName);
-    return normalized === AGENTS.REVIEWER_FEEDBACK_ENGINEER || normalized === "validation-repair-engineer";
+    return (
+        normalized === agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER ||
+        normalized === "validation-repair-engineer"
+    );
 }
 
 function reportKindForAgent(agentName: string): TaskCompletedReportKind {

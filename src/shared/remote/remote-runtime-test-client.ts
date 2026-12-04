@@ -6,7 +6,7 @@ import { createMnemotecaTools } from "../../extensions/mnemoteca/tools.ts";
 import type { MemoryParams } from "@runwield/tools";
 import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
 import { assembleFinalSystemPrompt } from "../session/session.ts";
-import { agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { runSleepCommand, SYSTEM_SLEEP_MNEMOTECA_PORT } from "../../cmd/sleep/index.ts";
 import { startInteractiveSession } from "../../ui/tui/chat-session.ts";
 import { stdinStream } from "../../testing/stdin-stream.ts";

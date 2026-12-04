@@ -16,7 +16,7 @@ import {
 
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { executePlan, runPlanningAgent } from "./workflow.ts";
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
@@ -35,6 +35,8 @@ import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 const TERMINAL_CHILD_STATUSES = new Set(["validated", "verified", "user_verified", "closed_without_verification"]);
 
@@ -302,7 +304,7 @@ export async function runEpicChildContinuation({
     let approvalEvidence: PlanActionEvidence | undefined;
     if (resolution.kind === "plan") {
         const outcome = await runPlanningAgent({
-            agentName: AGENTS.PLANNER,
+            agentName: primaryAgentIds.PLANNER,
             initialRequest: buildResumeRequest(planName, plan.attrs),
             triageMeta: plan.attrs,
             sessionManager,
@@ -311,7 +313,7 @@ export async function runEpicChildContinuation({
             cwd: planRoot,
         });
         const decision = decidePostPlanning(outcome, {
-            planningAgentName: AGENTS.PLANNER,
+            planningAgentName: primaryAgentIds.PLANNER,
             fallbackTriageMeta: plan.attrs,
         });
         if (decision.kind !== "execute_plan") return null;
@@ -345,7 +347,7 @@ export async function runEpicChildContinuation({
     const executionDecision = decidePostExecution(executionResult, {
         planName,
         triageMeta: plan.attrs,
-        executionAgentName: hostedSession.getActiveExecutionWorkflow?.()?.executionAgent || AGENTS.ENGINEER,
+        executionAgentName: hostedSession.getActiveExecutionWorkflow?.()?.executionAgent || primaryAgentIds.ENGINEER,
     });
     if (executionDecision.kind !== "run_validation") return null;
     const latestPlan = await planDocumentsForCheckout(planRoot).load(planName);
@@ -355,7 +357,7 @@ export async function runEpicChildContinuation({
         planContent: latestPlan?.markdown || plan.markdown || plan.body || "",
         triageMeta: latestPlan?.attrs || plan.attrs,
         sessionManager,
-        finalAgentName: AGENTS.ROUTER,
+        finalAgentName: primaryAgentIds.ROUTER,
         executionContext: executionResult.executionContext,
         git: createGitPort(),
         localCI: systemLocalCIPort,

@@ -3,7 +3,7 @@
  * Login/logout/status commands for RunWield-owned model authentication.
  */
 
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getModelRegistry, isExternalCliProvider, type ModelRegistry } from "@runwield/pi-ai";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { UiAPI } from "../../ui/tui/api.ts";
@@ -227,7 +227,7 @@ async function configureInteractiveSessionAfterLogin(
         : undefined;
     if (availableModels.length > 0) await options.uiAPI.showModelSelector(initialSearchInput);
     if (options.sessionId && options.sessionRuntime) {
-        await options.sessionRuntime.switchAgent(options.sessionId, { agentName: AGENTS.ROUTER });
+        await options.sessionRuntime.switchAgent(options.sessionId, { agentName: agentRegistry.ids.primary.ROUTER });
     }
 }
 

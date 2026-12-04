@@ -19,7 +19,7 @@ import { finishAcceptedIndividualPlanReadiness } from "../../shared/workflow/acc
  * lifecycle, planning, execution, and Slicer handoffs.
  */
 
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN } from "../../constants.ts";
 import { plans, type PlanFrontMatter } from "@runwield/plans";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
@@ -344,7 +344,7 @@ export async function reviewLoadedPlanDirectly({
         const executionDecision = decidePostExecution(execRes, {
             planName: sequence.planName,
             triageMeta: sequence.planAttrs,
-            executionAgentName: policy.ok ? policy.policy.executionAgent : AGENTS.ENGINEER,
+            executionAgentName: policy.ok ? policy.policy.executionAgent : agentRegistry.ids.primary.ENGINEER,
         });
         await validatePostExecutionDecision({
             executionDecision,
@@ -556,7 +556,7 @@ export async function reviewLoadedPlanDirectly({
             const executionDecision = decidePostExecution(execRes, {
                 planName: plan.planName,
                 triageMeta: plan.attrs,
-                executionAgentName: policy.ok ? policy.policy.executionAgent : AGENTS.ENGINEER,
+                executionAgentName: policy.ok ? policy.policy.executionAgent : agentRegistry.ids.primary.ENGINEER,
             });
             await validatePostExecutionDecision({
                 executionDecision,

@@ -1,8 +1,8 @@
-import { createAgentRegistry } from "@runwield/agents";
+import { agentRegistry } from "@runwield/agents";
 import { toolRegistry, type RoutingIntent, type TriageOutcome, type TriageOutcomeInput } from "@runwield/tools";
 
 const { normalizeOutcome: normalizeTriageOutcome } = toolRegistry.get("triage_report");
-const { primary: agents } = createAgentRegistry().ids;
+const { primary: agents } = agentRegistry.ids;
 
 const interactiveRoutes = {
     INQUIRY: { kind: "conversation", agentName: agents.GUIDE },

@@ -15,8 +15,10 @@
  * record: it is a runtime identity, never a policy value.
  */
 
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 /** The owner a Plan may name. This is what gets written down. */
 export type PlanExecutionPolicyAgent = "engineer" | "frontend-engineer";
@@ -29,12 +31,12 @@ const PLAN_ENGINEER: PlanExecutionRuntimeAgent = "plan-engineer";
 const FRONTEND_ENGINEER: PlanExecutionRuntimeAgent = "frontend-engineer";
 
 export function isPlanExecutionPolicyAgent(value: unknown): value is PlanExecutionPolicyAgent {
-    return value === AGENTS.ENGINEER || value === AGENTS.FRONTEND_ENGINEER;
+    return value === primaryAgentIds.ENGINEER || value === primaryAgentIds.FRONTEND_ENGINEER;
 }
 
 /** Whether an Agent identity is one of the two Plan executors. */
 export function isPlanExecutionRuntimeAgent(value: unknown): value is PlanExecutionRuntimeAgent {
-    return value === AGENTS.PLAN_ENGINEER || value === AGENTS.FRONTEND_ENGINEER;
+    return value === primaryAgentIds.PLAN_ENGINEER || value === primaryAgentIds.FRONTEND_ENGINEER;
 }
 
 /**
@@ -47,7 +49,7 @@ export function isPlanExecutionRuntimeAgent(value: unknown): value is PlanExecut
  * not fall back to the QUICK_FIX helper.
  */
 export function resolvePlanExecutionRuntimeAgent(policyAgent: string | undefined | null): PlanExecutionRuntimeAgent {
-    return policyAgent === AGENTS.FRONTEND_ENGINEER ? FRONTEND_ENGINEER : PLAN_ENGINEER;
+    return policyAgent === primaryAgentIds.FRONTEND_ENGINEER ? FRONTEND_ENGINEER : PLAN_ENGINEER;
 }
 
 /**
@@ -62,7 +64,7 @@ export function resolvePlanExecutionRuntimeAgent(policyAgent: string | undefined
 export function resolveActiveWorkflowRuntimeAgent(workflow: ActiveExecutionWorkflow | null | undefined): string | null {
     const owner = typeof workflow?.executionAgent === "string" ? workflow.executionAgent.trim() : "";
     if (!owner) return null;
-    if (isQuickFixWorkflow(workflow)) return AGENTS.ENGINEER;
+    if (isQuickFixWorkflow(workflow)) return primaryAgentIds.ENGINEER;
     return resolvePlanExecutionRuntimeAgent(owner);
 }
 

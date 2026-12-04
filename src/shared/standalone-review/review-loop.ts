@@ -1,5 +1,5 @@
 import process from "node:process";
-import { AGENTS, agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import type { ReviewConversation } from "@runwield/session-runtime/interactions";
 import { formatCodeReviewAnnotations, runCodeReview } from "../../ui/review/code-review.ts";
@@ -25,7 +25,7 @@ export async function runStandaloneReview(
     let unsubscribe: (() => void) | undefined;
     const conversation: ReviewConversation = {
         id: crypto.randomUUID(),
-        agentLabel: agentRegistry.displayName(AGENTS.ENGINEER),
+        agentLabel: agentRegistry.displayName(agentRegistry.ids.primary.ENGINEER),
         revision: 0,
         events: [],
         onExit: interruptReview,
@@ -154,7 +154,7 @@ export async function runStandaloneReview(
                     print(`Engineer workspace: ${worktree.path} (${worktree.branch})`);
                     const created = await runtime.createSession({
                         cwd: worktree.path,
-                        agentName: AGENTS.ENGINEER,
+                        agentName: agentRegistry.ids.primary.ENGINEER,
                     });
                     sessionId = created.sessionId;
                     print(`Engineer Session: ${sessionId}`);

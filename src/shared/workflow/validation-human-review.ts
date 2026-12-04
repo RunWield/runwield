@@ -7,7 +7,7 @@ import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow
  */
 
 import { getCodeReviewMode, getGuidedReviewMode } from "../settings.ts";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { recordPlanHumanReview } from "../../plan-store/index.ts";
 import { type ValidationInteractionResponse, ValidationInteractionTypes } from "./validation-ports.ts";
 import type { PhaseContext, UserActionPause, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
@@ -109,7 +109,10 @@ export async function runHumanReviewPhase(
         : await getWorktreeReviewDiff(context.executionCwd, context.worktreeBaseBranch || "", context.worktreeBaseRef);
     const planAttrs = getPlanAttrs(args.planContent);
     const planTitle = codeReviewPlanTitle(args.planContent, args.planName);
-    const agentLabel = args.session.getAgentDisplayName(AGENTS.REVIEWER_FEEDBACK_ENGINEER, context.projectRoot);
+    const agentLabel = args.session.getAgentDisplayName(
+        agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER,
+        context.projectRoot,
+    );
     const conversationState = args.codeReviewConversation || { history: [] };
     const reviewConversation = (conversationState.conversation ||= {
         id: crypto.randomUUID(),

@@ -24,7 +24,7 @@ import {
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
-import { AGENTS, agentRegistry } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import {
     __getRootSessionMetadataForTests,
@@ -53,6 +53,8 @@ import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 type PromptTest = () => void | Promise<void>;
 type CompactionMessage = Pick<AssistantMessage, "role" | "stopReason">;
@@ -97,7 +99,7 @@ sessionPromptTest("assembleFinalSystemPrompt includes the Session naming reminde
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-prompt-session-name-"));
     try {
         const reminder = "If this Session is unnamed, call `set_session_name` early with a short descriptive name.";
-        const agentDef = await agentRegistry.get(AGENTS.GUIDE, projectRoot);
+        const agentDef = await agentRegistry.get(primaryAgentIds.GUIDE, projectRoot);
         const sessionManager = SessionManager.inMemory(projectRoot);
 
         const unnamed = await assembleFinalSystemPrompt(agentDef, agentDef.tools, [], projectRoot, "", {
@@ -122,7 +124,7 @@ sessionPromptTest("assembleFinalSystemPrompt suppresses the Session naming remin
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-prompt-sanitized-session-name-"));
     try {
         const reminder = "If this Session is unnamed, call `set_session_name` early with a short descriptive name.";
-        const agentDef = await agentRegistry.get(AGENTS.GUIDE, projectRoot);
+        const agentDef = await agentRegistry.get(primaryAgentIds.GUIDE, projectRoot);
         const sessionManager = SessionManager.inMemory(projectRoot);
         sessionManager.appendSessionInfo("  router\n\tsupplied name  ");
 
@@ -508,11 +510,11 @@ sessionPromptTest("task_completed assistant messages bypass post-turn auto-compa
 });
 
 sessionPromptTest("Engineer compaction uses 60 percent of context or 120K tokens", () => {
-    assertEquals(getEngineerCompactionThreshold(AGENTS.ENGINEER, 128_000), 76_800);
-    assertEquals(getEngineerCompactionThreshold(AGENTS.PLAN_ENGINEER, 128_000), 76_800);
-    assertEquals(getEngineerCompactionThreshold(AGENTS.FRONTEND_ENGINEER, 200_000), 120_000);
-    assertEquals(getEngineerCompactionThreshold(AGENTS.REVIEWER_FEEDBACK_ENGINEER, 1_000_000), 120_000);
-    assertEquals(getEngineerCompactionThreshold(AGENTS.PLANNER, 128_000), null);
+    assertEquals(getEngineerCompactionThreshold(primaryAgentIds.ENGINEER, 128_000), 76_800);
+    assertEquals(getEngineerCompactionThreshold(primaryAgentIds.PLAN_ENGINEER, 128_000), 76_800);
+    assertEquals(getEngineerCompactionThreshold(primaryAgentIds.FRONTEND_ENGINEER, 200_000), 120_000);
+    assertEquals(getEngineerCompactionThreshold(primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER, 1_000_000), 120_000);
+    assertEquals(getEngineerCompactionThreshold(primaryAgentIds.PLANNER, 128_000), null);
 });
 
 test("runPrompt compacts Engineer before Pi's configured threshold", async () => {
@@ -633,7 +635,7 @@ sessionPromptTest("Engineer post-response compaction re-arms after new context g
         },
     };
 
-    installEngineerAutoCompactionThreshold(session, AGENTS.ENGINEER);
+    installEngineerAutoCompactionThreshold(session, primaryAgentIds.ENGINEER);
     await session._checkCompaction({ role: "assistant", stopReason: "stop" });
     assertEquals(calls, []);
     tokens = 60;
@@ -663,7 +665,7 @@ sessionPromptTest("Engineer threshold respects disabled automatic compaction", a
         },
     };
 
-    installEngineerAutoCompactionThreshold(session, AGENTS.ENGINEER);
+    installEngineerAutoCompactionThreshold(session, primaryAgentIds.ENGINEER);
     await session._checkCompaction({ role: "assistant", stopReason: "stop" });
 
     assertEquals(calls, []);
@@ -772,11 +774,11 @@ test("runRootTurn completes through the real root prompt machinery", async () =>
     await withRuntimeCommandFixture("session-root-turn-", async ({ projectRoot, setModelResponse }) => {
         setModelResponse("The real root turn completed.");
         const hostedSession = makeHostedRuntimeSession(projectRoot, "turn-root");
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.GUIDE });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.GUIDE });
 
         const messages = await runRootTurn({
             hostedSession,
-            agentName: AGENTS.GUIDE,
+            agentName: primaryAgentIds.GUIDE,
             userRequest: "Explain the fixture.",
         });
 
@@ -823,7 +825,7 @@ test("a runaway root turn is recorded as failed and a new instruction gets a fre
         const hostedSession = makeHostedRuntimeSession(projectRoot, "root-loop-guard");
         const root = await ensureRootAgentSession({
             hostedSession,
-            agentName: AGENTS.GUIDE,
+            agentName: primaryAgentIds.GUIDE,
             customTools: [repeatTool],
             toolNames: ["repeat_tool"],
         });
@@ -834,7 +836,7 @@ test("a runaway root turn is recorded as failed and a new instruction gets a fre
                 () =>
                     runRootTurn({
                         hostedSession,
-                        agentName: AGENTS.GUIDE,
+                        agentName: primaryAgentIds.GUIDE,
                         userRequest: "Use the synthetic repeat tool",
                     }),
                 RunawayLoopGuardStoppedError,
@@ -849,7 +851,7 @@ test("a runaway root turn is recorded as failed and a new instruction gets a fre
 
             const messages = await runRootTurn({
                 hostedSession,
-                agentName: AGENTS.GUIDE,
+                agentName: primaryAgentIds.GUIDE,
                 userRequest: "Answer with a fresh synthetic instruction",
             });
             assertEquals(modelCalls, 4);

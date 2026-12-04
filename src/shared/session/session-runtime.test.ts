@@ -95,7 +95,7 @@ import { mcpFixtureHost, mcpFixtureServer } from "../mcp/integration-fixture.ts"
 import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
 import { buildSemanticRepairSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
-import { SUBAGENTS } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getHomeDir } from "../../constants.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 
@@ -1736,7 +1736,7 @@ test("SessionRuntime reload preserves the canonical hidden-agent selection", asy
     };
     await switchActiveAgent(session, {
         agentName: "slicer",
-        subAgentDefinition: { id: SUBAGENTS.SLICER },
+        subAgentDefinition: { id: agentRegistry.ids.isolated.SLICER },
         customTools: [customTool],
         toolNames: ["slicer_finalize"],
         sessionManager: session.getRootSessionManager() as SessionManager,
@@ -1744,7 +1744,7 @@ test("SessionRuntime reload preserves the canonical hidden-agent selection", asy
 
     assertEquals(await runtime.reloadSession(session.id), { ok: true });
     const rebuilt = getRootSessionRebuildOptions(session);
-    assertEquals(rebuilt?.subAgentDefinition, { id: SUBAGENTS.SLICER });
+    assertEquals(rebuilt?.subAgentDefinition, { id: agentRegistry.ids.isolated.SLICER });
     assertStrictEquals(rebuilt?.customTools?.[0], customTool);
     assertEquals(rebuilt?.toolNames?.includes("slicer_finalize"), true);
     assertEquals(session.getRootAgentName(), "slicer");

@@ -1,5 +1,5 @@
 import { isRemovedAgyProvider } from "@runwield/pi-ai/models";
-import { AGENTS, SUBAGENTS } from "../../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { readPersistedModelState } from "../../../src/shared/session/active-agent-session.ts";
 import { getModelRegistry } from "@runwield/pi-ai";
 import type { RunWieldModelRegistry } from "@runwield/pi-ai/models";
@@ -130,14 +130,14 @@ export async function resolvePersistedRootConfiguration(
     sessionManager: import("@earendil-works/pi-coding-agent").SessionManager,
     cwd: string,
 ) {
-    if (agentName !== AGENTS.SLICER) return {};
+    if (agentName !== agentRegistry.ids.primary.SLICER) return {};
     const planName = readPersistedWorkflowContext(sessionManager)?.planName || "";
     if (!planName) {
         throw new Error("Cannot resume Slicer because its Epic context is missing from the Session transcript.");
     }
     const { createSlicerFinalizeTool } = await import("../../../src/shared/workflow/workflow-slicer.ts");
     return {
-        subAgentDefinition: { id: SUBAGENTS.SLICER },
+        subAgentDefinition: { id: agentRegistry.ids.isolated.SLICER },
         customTools: [createSlicerFinalizeTool({ planName, cwd })],
     };
 }

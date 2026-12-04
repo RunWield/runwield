@@ -8,7 +8,7 @@ import { planDocumentReference } from "../../plan-store/index.ts";
 
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { captureWorktreeTree, getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { buildDiffInspectionSection, requiredReviewDiffFiles, ReviewDiffParseError } from "@runwield/workflow/review";
 import {
@@ -77,6 +77,8 @@ import {
     requestHostRepair,
     saveHostCheckpoint,
 } from "./validation-host-state.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 /** Every pass, including human takeover and repair skips, binds the current candidate. */
 async function semanticPassedCheckpoint(args: ValidationLoopArgs, context: PhaseContext) {
@@ -680,7 +682,7 @@ export async function runReviewerRound(
         try {
             const request = {
                 kind: "reviewer" as const,
-                agentName: AGENTS.REVIEWER,
+                agentName: primaryAgentIds.REVIEWER,
                 userRequest: config.prompt,
                 cwd: context.executionCwd,
                 reviewerMode: reviewMode,
@@ -1093,7 +1095,7 @@ function emitReviewerLedgerReport(
     const openLabel = openCount === 1 ? "1 issue open" : `${openCount} issues open`;
     const resolvedNote = resolvedCount > 0 ? `, ${resolvedCount} resolved this round` : "";
     args.session.emitAssistantMessage(
-        AGENTS.REVIEWER,
+        primaryAgentIds.REVIEWER,
         `Semantic review rejected — ${openLabel}${resolvedNote}:\n${renderOpenItems(ledger)}`,
         {
             messageKind: "workflow",
@@ -1212,7 +1214,7 @@ export async function dispatchReviewConversationTurn(
         const outcome = await args.session.runIsolatedAgentSession({
             kind: "feedback_engineer",
             conversationTurn: true,
-            agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+            agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
             userRequest: [
                 "## Code Review conversation turn",
                 "Reply in chat to explain, clarify, or ask back. Edit working files only when the request needs a code change.",
@@ -1288,7 +1290,7 @@ export async function dispatchReviewFeedbackRepair(
         args.session.setActiveWorkflow(workflowState);
         const sessionOutcome = await args.session.runIsolatedAgentSession({
             kind: "feedback_engineer",
-            agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+            agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
             userRequest: buildValidationRepairPrompt({
                 executionCwd: context.executionCwd,
                 repairCwd: context.executionCwd,

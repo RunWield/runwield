@@ -1,4 +1,4 @@
-import { agentRegistry, AGENTS } from "../../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { hasPausedReviewer } from "../../../src/shared/workflow/validation-session-adapter.ts";
 import {
     expandPromptTemplate,
@@ -225,10 +225,10 @@ export class RuntimeReads {
         const activeModelState = session.getActiveModelState();
         const foregroundAgent = session.getActiveAgentInfo();
         const reviewerInfo =
-            foregroundAgent?.agentName === AGENTS.REVIEWER
+            foregroundAgent?.agentName === agentRegistry.ids.primary.REVIEWER
                 ? foregroundAgent
                 : hasPausedReviewer(session)
-                  ? { displayName: "Reviewer", model: "", provider: "", agentName: AGENTS.REVIEWER }
+                  ? { displayName: "Reviewer", model: "", provider: "", agentName: agentRegistry.ids.primary.REVIEWER }
                   : null;
         const activeAgentInfo = reviewerInfo || foregroundAgent;
         const liveSessionName = sessionManager?.getSessionName?.() || "";

@@ -1,5 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
-import { AGENTS, agentRegistry } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { getSettingsManager } from "../settings.ts";
@@ -38,7 +38,8 @@ export async function listUserAgentOptions(projectRoot) {
     const defaultThinkingLevel = settings.getDefaultThinkingLevel?.() || "default";
     const root = projectRoot || "";
     const fallbackModel =
-        getConfiguredAgentModel(AGENTS.ENGINEER, root) || (defaultModel ? `${defaultProvider}/${defaultModel}` : "");
+        getConfiguredAgentModel(agentRegistry.ids.primary.ENGINEER, root) ||
+        (defaultModel ? `${defaultProvider}/${defaultModel}` : "");
     const agents = await agentRegistry.list(projectRoot);
     return agents.map((agent) => {
         const reference = getConfiguredAgentModel(agent.name, root) || fallbackModel || agent.model || "";
@@ -63,7 +64,7 @@ export async function listUserAgentOptions(projectRoot) {
 /** @param {string | undefined} projectRoot @returns {Promise<UserAgentOption>} */
 export async function getDefaultUserAgentOption(projectRoot) {
     const options = await listUserAgentOptions(projectRoot);
-    const router = options.find((agent) => agent.name === AGENTS.ROUTER);
+    const router = options.find((agent) => agent.name === agentRegistry.ids.primary.ROUTER);
     if (router) return router;
     const first = options[0];
     if (first) return first;

@@ -6,13 +6,15 @@
  * small custom marker that `/resume` can use for newer sessions.
  */
 
-import { AGENTS, agentRegistry } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 
 export const ACTIVE_AGENT_CUSTOM_TYPE = "runwield.active_agent";
 export const MANUAL_MODEL_CUSTOM_TYPE = "runwield.manual_model";
 
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { MinimalSessionManagerLike } from "@runwield/session-runtime/host";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 export type SessionEntryReader = Pick<MinimalSessionManagerLike, "getBranch" | "getEntries">;
 
@@ -158,7 +160,7 @@ export async function resolveResumeAgentName(sessionManager: SessionManager | un
         // intentionally lives outside top-level Agent discovery. The Runtime
         // reconstructs its Epic-scoped definition and tools when this marker is
         // resumed, so do not skip back to the preceding Architect marker here.
-        if (agentName.trim().toLowerCase() === AGENTS.SLICER) return AGENTS.SLICER;
+        if (agentName.trim().toLowerCase() === primaryAgentIds.SLICER) return primaryAgentIds.SLICER;
 
         try {
             const agentDefinition = await agentRegistry.get(agentName, projectRoot || undefined);
@@ -169,7 +171,7 @@ export async function resolveResumeAgentName(sessionManager: SessionManager | un
         }
     }
 
-    return AGENTS.ROUTER;
+    return primaryAgentIds.ROUTER;
 }
 
 function getSessionEntries(sessionManager: SessionEntryReader | null | undefined): unknown[] {

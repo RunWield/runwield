@@ -9,7 +9,7 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { isPlannedChangeClassification, isEpicPlan } from "@runwield/plans/format";
-import { AGENTS, SUBAGENTS, agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import {
     hasCanonicalPlanAccess,
     finalizePlanDecomposition,
@@ -25,6 +25,8 @@ import { buildSlicerRequest } from "./workflow-prompts.ts";
 import { ensureEpicBranch } from "./epic-branch.ts";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { TriageMeta } from "@runwield/workflow/state";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 const slicerFinalize = toolRegistry.get("slicer_finalize_decomposition");
 
@@ -69,7 +71,7 @@ function isActiveSlicerContextBoundary(entry) {
         "kind" in entry.details &&
         entry.details.kind === "agent_context_boundary" &&
         "agentName" in entry.details &&
-        entry.details.agentName === AGENTS.SLICER
+        entry.details.agentName === primaryAgentIds.SLICER
     );
 }
 
@@ -91,7 +93,7 @@ export function beginSlicerContextPhase({ planName, hostedSession, sessionManage
         null;
     if (!manager || typeof manager.appendCompaction !== "function") return null;
     const alreadyInSlicerPhase = manager.buildContextEntries?.().some(isActiveSlicerContextBoundary);
-    if (hostedSession.getRootAgentName() === AGENTS.SLICER && alreadyInSlicerPhase) return null;
+    if (hostedSession.getRootAgentName() === primaryAgentIds.SLICER && alreadyInSlicerPhase) return null;
     const existingMessages = manager.buildSessionContext?.().messages;
     if (!Array.isArray(existingMessages) || existingMessages.length === 0) return null;
 
@@ -103,7 +105,7 @@ export function beginSlicerContextPhase({ planName, hostedSession, sessionManage
         SLICER_CONTEXT_BOUNDARY_SUMMARY,
         "",
         tokensBefore,
-        { kind: "agent_context_boundary", agentName: AGENTS.SLICER, planName },
+        { kind: "agent_context_boundary", agentName: primaryAgentIds.SLICER, planName },
         false,
     );
     return { manager, previousLeafId };
@@ -276,7 +278,7 @@ export async function runSlicerAgent({
 }: RunSlicerAgentOptions): Promise<RunSlicerAgentResult> {
     if (!hostedSession) throw new Error("runSlicerAgent: hostedSession is required");
     const projectRoot = hostedSession.cwd;
-    const slicerDisplay = agentRegistry.isolated.displayNameFallback(SUBAGENTS.SLICER);
+    const slicerDisplay = agentRegistry.isolated.displayNameFallback(agentRegistry.ids.isolated.SLICER);
     const previousAgentName = hostedSession.getRootAgentName();
     let boundary = null;
     const review = decompositionApproval?.review;
@@ -347,11 +349,11 @@ export async function runSlicerAgent({
         }
         await runActiveAgentTurn({
             hostedSession,
-            agentName: AGENTS.SLICER,
+            agentName: primaryAgentIds.SLICER,
             userRequest: slicerRequest,
             images: reviewImages,
             sessionManager: slicerSessionManager,
-            subAgentDefinition: { id: SUBAGENTS.SLICER },
+            subAgentDefinition: { id: agentRegistry.ids.isolated.SLICER },
             customTools: slicerCustomTools,
             taskId: reviewOperationId,
         });

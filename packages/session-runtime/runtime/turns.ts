@@ -1,6 +1,6 @@
 import type { CancelSessionResult } from "../contract.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
-import { AGENTS, agentRegistry } from "../../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import {
     abortActiveSession as abortActiveSessionFn,
     steerRootSessionWithTarget,
@@ -290,7 +290,11 @@ export class RuntimeTurns {
             if (!namedInvocation.model && !namedInvocation.agentName && pending.manualModel && pending.model) {
                 namedInvocation.model = pending.provider ? `${pending.provider}/${pending.model}` : pending.model;
             }
-            if (!namedInvocation.agentName && options.agentName && options.agentName !== AGENTS.ROUTER) {
+            if (
+                !namedInvocation.agentName &&
+                options.agentName &&
+                options.agentName !== agentRegistry.ids.primary.ROUTER
+            ) {
                 namedInvocation.agentName = options.agentName;
             }
         }
@@ -327,7 +331,7 @@ export class RuntimeTurns {
                 deferredBusyStarted = true;
             }
             const activeAgentInfo = hostedSession.getActiveAgentInfo?.() || null;
-            const agentName = options.agentName || activeAgentInfo?.agentName || AGENTS.ROUTER;
+            const agentName = options.agentName || activeAgentInfo?.agentName || agentRegistry.ids.primary.ROUTER;
             if (namedInvocation.kind !== "prompt_template") {
                 hostedSession.mergePendingManagedTurnIntent?.({ agentName });
             }

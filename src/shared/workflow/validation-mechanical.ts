@@ -5,7 +5,7 @@ import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
  */
 
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import type { AgentTurnOutcome, ValidationLocalCIResult } from "./validation-ports.ts";
 import type { PhaseContext, UserActionPause, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
@@ -34,6 +34,8 @@ import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { runValidationCommand, saveValidationCommand } from "./validation-local-ci.ts";
 import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
 import { requestHostRepair, saveHostCheckpoint } from "./validation-host-state.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 const ENGINEER_FOLLOW_UP_OPTIONS: UserActionOption[] = [
     { value: "engineer_follow_up", label: "Engineer follow-up" },
@@ -336,7 +338,7 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
         if (ciAttempts >= CI_REPAIR_CYCLES) {
             const pause: UserActionPause = {
                 whatHappened: `The tests for "${args.planName}" are still failing. ${args.session.getAgentDisplayName(
-                    AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+                    primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
                     phase.context.projectRoot,
                 )} tried ${CI_REPAIR_CYCLES} times and could not get them passing.`,
                 doThis: "Pick Engineer follow-up to reopen the last repair session, Retry only after you fixed the tests outside RunWield, or Stop to come back to this later.",
@@ -423,7 +425,7 @@ function pauseForEngineerFollowUp(
         args,
         buildValidationUserMessage({
             kind: "engineer_follow_up",
-            agent: args.session.getAgentDisplayName(AGENTS.REVIEWER_FEEDBACK_ENGINEER, context.projectRoot),
+            agent: args.session.getAgentDisplayName(primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER, context.projectRoot),
         }),
         "warning",
     );
@@ -449,7 +451,7 @@ export async function dispatchCiRepair(
         args,
         buildValidationUserMessage({
             kind: "ci_repair",
-            agent: args.session.getAgentDisplayName(AGENTS.REVIEWER_FEEDBACK_ENGINEER, context.projectRoot),
+            agent: args.session.getAgentDisplayName(primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER, context.projectRoot),
         }),
         "warning",
         { outcome: "running", stage: "engineer_repair", checks: { ci: "failed" } },
@@ -463,7 +465,7 @@ export async function dispatchCiRepair(
     );
     const request = {
         kind: "validation" as const,
-        agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+        agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
         userRequest: buildValidationRepairPrompt({
             executionCwd: context.executionCwd,
             repairCwd: context.executionCwd,
