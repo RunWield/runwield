@@ -13,6 +13,7 @@ import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
+import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { setCustomSetting } from "../settings.ts";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { listEntries as listWorktreeRegistryEntries } from "@runwield/project-runtime/test-fixtures";
@@ -546,6 +547,19 @@ test("executePlan leaves real execution state resumable when Engineer omits task
     });
 });
 
+const PAIR_UNAVAILABLE_NOTICE =
+    "Pair Execution is recommended by the Plan but unavailable in this host; continuing with autonomous Plan execution.";
+
+function recordSystemStatus(session: HostedSession): string[] {
+    const messages: string[] = [];
+    session.setEventSink((event) => {
+        if (event.type === RuntimeEventTypes.SYSTEM_STATUS && "message" in event && typeof event.message === "string") {
+            messages.push(event.message);
+        }
+    });
+    return messages;
+}
+
 test("executePlan resolves Pair collaboration from the real Plan and host capability", async () => {
     await withRuntimeCommandFixture("plan-executor-pair-", async ({ projectRoot, setModelMessages }) => {
         await initializeGitProject(projectRoot);
@@ -555,6 +569,10 @@ test("executePlan resolves Pair collaboration from the real Plan and host capabi
         });
         setModelMessages([fauxAssistantMessage(fauxText("Pair execution is paused for another increment."))]);
         const fixture = createSessionFixture(projectRoot);
+        fixture.hostedSession.setInteractionAdapter({
+            requestInteraction: () => ({ outcome: "canceled", message: "Fixture supplied no answer." }),
+        });
+        const messages = recordSystemStatus(fixture.hostedSession);
 
         try {
             const result = await executePlan({
@@ -568,6 +586,37 @@ test("executePlan resolves Pair collaboration from the real Plan and host capabi
             assertEquals(result.executionContext?.executionAgent, "frontend-engineer");
             assertEquals(result.executionContext?.collaborationStyle, "pair");
             assertEquals(result.executionContext?.collaborationRecommendation, "pair");
+            assertEquals(messages.includes("=== Executing Plan: visual-feature ==="), true);
+            assertEquals(messages.includes(PAIR_UNAVAILABLE_NOTICE), false);
+        } finally {
+            fixture.hostedSession.dispose();
+        }
+    });
+});
+
+test("executePlan announces an unavailable Pair host and retains the Plan recommendation", async () => {
+    await withRuntimeCommandFixture("plan-executor-pair-unavailable-", async ({ projectRoot, setModelMessages }) => {
+        await initializeGitProject(projectRoot);
+        await saveExecutablePlan(projectRoot, "paired-feature", { collaborationRecommendation: "pair" });
+        setModelMessages([fauxAssistantMessage(fauxText("Continuing implementation."))]);
+        const fixture = createSessionFixture(projectRoot);
+        fixture.hostedSession.setInteractionAdapter(null);
+        const messages = recordSystemStatus(fixture.hostedSession);
+
+        try {
+            const result = await executePlan({
+                planName: "paired-feature",
+                triageMeta: { classification: "PLANNED_CHANGE" },
+                sessionManager: fixture.sessionManager,
+                hostedSession: fixture.hostedSession,
+            });
+
+            assertEquals(result.executionComplete, false);
+            assertEquals(result.executionContext?.executionAgent, "engineer");
+            assertEquals(result.executionContext?.collaborationStyle, "autonomous");
+            assertEquals(result.executionContext?.collaborationRecommendation, "pair");
+            assertEquals(fixture.hostedSession.getRootAgentName(), "plan-engineer");
+            assertEquals(messages.filter((message) => message === PAIR_UNAVAILABLE_NOTICE).length, 1);
         } finally {
             fixture.hostedSession.dispose();
         }

@@ -4,9 +4,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { type PlanExecutionPolicy, parsePlanFrontMatter, resolvePlanExecutionPolicy } from "@runwield/plans/format";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import { decidePostExecution, type PostExecutionOptions } from "@runwield/workflow/decisions";
-import { resolveExecutionOwner, supportsPairExecution } from "./workflow.ts";
-import { selectRuntimeCollaborationStyle } from "./execution-collaboration.ts";
+import { decidePostExecution, executionRoles, type PostExecutionOptions } from "@runwield/workflow/decisions";
 import { buildPairPausedMessage } from "./engineer-runner.ts";
 
 test("Plan metadata normalizes explicit pair execution ownership", () => {
@@ -27,7 +25,7 @@ collaborationRecommendation: pair
             source: "canonical",
         },
     });
-    assertEquals(resolveExecutionOwner(parsed.attrs), "frontend-engineer");
+    assertEquals(executionRoles.planPolicyOwner(parsed.attrs), "frontend-engineer");
 });
 
 test("legacy frontend true resolves to autonomous Frontend Engineer", () => {
@@ -45,54 +43,16 @@ frontend: true
             source: "legacy_frontend",
         },
     });
-    assertEquals(resolveExecutionOwner(parsed.attrs), "frontend-engineer");
+    assertEquals(executionRoles.planPolicyOwner(parsed.attrs), "frontend-engineer");
 });
 
 test("missing and frontend false ownership resolve to Engineer", () => {
-    assertEquals(resolveExecutionOwner({}), "engineer");
-    assertEquals(resolveExecutionOwner({ frontend: false }), "engineer");
+    assertEquals(executionRoles.planPolicyOwner({}), "engineer");
+    assertEquals(executionRoles.planPolicyOwner({ frontend: false }), "engineer");
 });
 
-test("Pair capability requires an attached conversational host, not a checkpoint form", () => {
-    const unsupported = new HostedSession({
-        id: "pair-unsupported",
-        cwd: getCwd(),
-        interactionAdapter: {
-            requestInteraction: () => ({ outcome: "selected", value: "pair" }),
-        },
-    });
-    const genericOnly = new HostedSession({
-        id: "pair-generic-only",
-        cwd: getCwd(),
-        interactionAdapter: {
-            supportsInteraction: (type) => type === "select" || type === "text",
-            requestInteraction: () => ({ outcome: "selected", value: "pair" }),
-        },
-    });
-    const throwing = new HostedSession({
-        id: "pair-throwing",
-        cwd: getCwd(),
-        interactionAdapter: {
-            supportsInteraction: () => {
-                throw new Error("capability probe failed");
-            },
-            requestInteraction: () => ({ outcome: "selected", value: "pair" }),
-        },
-    });
-    const supported = new HostedSession({
-        id: "pair-supported",
-        cwd: getCwd(),
-        interactionAdapter: {
-            supportsInteraction: (type) => type === "pair_checkpoint",
-            requestInteraction: () => ({ outcome: "selected", value: "pair" }),
-        },
-    });
-
-    assertEquals(supportsPairExecution(new HostedSession({ id: "pair-none", cwd: getCwd() })), false);
-    assertEquals(supportsPairExecution(unsupported), true);
-    assertEquals(supportsPairExecution(genericOnly), true);
-    assertEquals(supportsPairExecution(throwing), true);
-    assertEquals(supportsPairExecution(supported), true);
+test("an Epic without execution policy retains the Engineer fallback for Workflow bookkeeping", () => {
+    assertEquals(executionRoles.planPolicyOwner({ classification: "PROJECT" }), "engineer");
 });
 
 test("post-execution decisions keep Pair pauses out of validation", () => {
@@ -168,37 +128,37 @@ test("deliberate Pair resume preserves execution attempt timestamp", () => {
     assertEquals(session.getActiveExecutionWorkflow()?.pairCheckpointCount, 1);
 });
 
-test("an engineer-owned Plan can select Pair, and an incapable host falls back without owner-specific copy", () => {
-    const statusMessages: string[] = [];
-    const capable = new HostedSession({
-        id: "pair-engineer-capable",
-        cwd: getCwd(),
-        interactionAdapter: {
-            supportsInteraction: (type: string) => type === "pair_checkpoint",
-            requestInteraction: () => ({ outcome: "selected", value: "continue" }),
-        },
-    });
-    const incapable = new HostedSession({ id: "pair-engineer-incapable", cwd: getCwd() });
-    incapable.setEventSink((event) => {
-        if ("text" in event && typeof event.text === "string") statusMessages.push(event.text);
-        else if ("message" in event && typeof event.message === "string") statusMessages.push(event.message);
-    });
+test("Workflow selects Pair only for canonical Pair policy with a capable host", () => {
     const policy: PlanExecutionPolicy = {
         executionAgent: "engineer",
         collaborationRecommendation: "pair",
         source: "canonical",
     };
 
-    const selected = selectRuntimeCollaborationStyle(capable, policy);
-    const fellBack = selectRuntimeCollaborationStyle(incapable, policy);
-
-    assertEquals(selected.style, "pair");
-    assertEquals(fellBack.style, "autonomous");
-    // The stored recommendation survives the fallback; only this run is autonomous.
-    assertEquals(fellBack.recommendation, "pair");
-    assertEquals(fellBack.resolutionReason, "canonical_pair_unavailable");
-    assertEquals(statusMessages.join("\n").includes("Frontend Engineer"), false);
-    assertStringIncludes(statusMessages.join("\n"), "continuing with autonomous Plan execution");
+    assertEquals(executionRoles.collaboration(policy, true), {
+        style: "pair",
+        recommendation: "pair",
+        pairCapable: true,
+        resolutionReason: "canonical_pair_capable",
+    });
+    assertEquals(executionRoles.collaboration(policy, false), {
+        style: "autonomous",
+        recommendation: "pair",
+        pairCapable: false,
+        resolutionReason: "canonical_pair_unavailable",
+    });
+    assertEquals(executionRoles.collaboration({ ...policy, collaborationRecommendation: "autonomous" }, true), {
+        style: "autonomous",
+        recommendation: "autonomous",
+        pairCapable: true,
+        resolutionReason: "canonical_autonomous",
+    });
+    assertEquals(executionRoles.collaboration({ ...policy, source: "legacy_frontend" }, true), {
+        style: "autonomous",
+        recommendation: "pair",
+        pairCapable: true,
+        resolutionReason: "legacy_autonomous",
+    });
 });
 
 test("Pair pause copy names the runtime Agent behind each Plan owner", () => {

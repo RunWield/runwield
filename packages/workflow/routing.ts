@@ -1,3 +1,4 @@
+import { executionRoles } from "./execution-roles.ts";
 import { agentRegistry } from "@runwield/agents";
 import { toolRegistry, type RoutingIntent, type TriageOutcome, type TriageOutcomeInput } from "@runwield/tools";
 
@@ -8,7 +9,7 @@ const interactiveRoutes = {
     INQUIRY: { kind: "conversation", agentName: agents.GUIDE },
     IDEATION: { kind: "conversation", agentName: agents.IDEATOR },
     OPERATION: { kind: "operation", agentName: agents.OPERATOR },
-    QUICK_FIX: { kind: "quick_fix", agentName: agents.ENGINEER },
+    QUICK_FIX: { kind: "quick_fix", agentName: executionRoles.quickFixAgent },
     PLANNED_CHANGE: { kind: "planning", agentName: agents.PLANNER },
     PROJECT: { kind: "planning", agentName: agents.ARCHITECT },
 } as const satisfies Record<RoutingIntent, TriageRoute>;

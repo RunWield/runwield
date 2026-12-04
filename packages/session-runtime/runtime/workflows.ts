@@ -1,7 +1,7 @@
+import { executionRoles } from "@runwield/workflow/decisions";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
 import { buildPlanConversationRequest } from "../../../src/shared/workflow/plan-review-conversation.ts";
 import { agentRegistry } from "@runwield/agents";
-import { resolvePlanExecutionRuntimeAgent } from "../../../src/shared/workflow/execution-agent.ts";
 import { runActiveAgentTurn } from "../../../src/shared/session/agent-switching.ts";
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes } from "../events.ts";
@@ -1085,7 +1085,7 @@ ${outcome.feedback || ""}`,
             activeWorkflow: { ...workflow, ...handoff.activeWorkflow },
             // The handoff names the Agent that resumes the repair; `activeWorkflow`
             // above still carries the canonical `engineer` owner.
-            executionOwner: resolvePlanExecutionRuntimeAgent(workflow.executionAgent),
+            executionOwner: executionRoles.planRuntimeAgent(workflow.executionAgent),
             semanticRound: handoff.semanticRound,
             repairGeneration: handoff.repairGeneration,
             reviewLedger: handoff.reviewLedger,

@@ -1,8 +1,8 @@
+import { executionRoles } from "@runwield/workflow/decisions";
 import { resolvePersistedExecutionRootConfiguration } from "../../../src/shared/session/execution-workflow-recovery.ts";
 import { mkdirSync } from "node:fs";
 import { agentRegistry } from "@runwield/agents";
 import { recordManualModelSelection } from "../session-agent-selection.ts";
-import { resolveActiveWorkflowRuntimeAgent } from "../../../src/shared/workflow/execution-agent.ts";
 import { switchActiveAgent } from "../../../src/shared/session/agent-switching.ts";
 import {
     drainSessionCompactionMetrics,
@@ -640,7 +640,7 @@ export class RuntimeAgentSettings {
         // A focused semantic repair retains its Agent while the execution owner stays durable.
         if (hostedSession.getRootAgentName?.() === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER) return;
         const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
-        const executionAgent = resolveActiveWorkflowRuntimeAgent(workflow) || "";
+        const executionAgent = executionRoles.activeRuntimeAgent(workflow) || "";
         if (!executionAgent) return;
         const executionCwd = typeof workflow?.executionCwd === "string" ? workflow.executionCwd : "";
         await this.activateSessionAgent(hostedSession, {

@@ -1,4 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { executionRoles } from "@runwield/workflow/decisions";
 import { agentRegistry } from "@runwield/agents";
 import { emitSystemStatus } from "@runwield/session-runtime/host";
 import { runActiveAgentTurn } from "../session/agent-switching.ts";
@@ -6,8 +7,6 @@ import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
 import { buildEngineerRequest } from "./workflow-prompts.ts";
 import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { pairCheckpointMatchesWorkflow, readCurrentPairCheckpoint } from "../session/pair-checkpoint-session.ts";
-import { CollaborationStyles, PairPauseReasons } from "./execution-collaboration.ts";
-import { resolvePlanExecutionRuntimeAgent } from "./execution-agent.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -26,10 +25,9 @@ export async function runEngineerWithPlan(
 ) {
     if (!hostedSession) throw new Error("runEngineerWithPlan: hostedSession is required");
     const workflow = hostedSession.getActiveExecutionWorkflow?.();
-    const runtimeAgent = resolvePlanExecutionRuntimeAgent(executionAgent);
-    const collaborationStyle = workflow?.collaborationStyle || CollaborationStyles.AUTONOMOUS;
-    const customTools =
-        collaborationStyle === CollaborationStyles.PAIR ? [createPairCheckpointTool({ hostedSession })] : undefined;
+    const runtimeAgent = executionRoles.planRuntimeAgent(executionAgent);
+    const collaborationStyle = workflow?.collaborationStyle || "autonomous";
+    const customTools = collaborationStyle === "pair" ? [createPairCheckpointTool({ hostedSession })] : undefined;
     let messages;
     try {
         messages = await runActiveAgentTurn({
@@ -110,8 +108,8 @@ export function buildEngineerPausedMessage(reason, projectRoot, executionAgent =
  * @param {string} [projectRoot]
  */
 export function buildPairPausedMessage(pauseReason, projectRoot, executionAgent: string = primaryAgentIds.ENGINEER) {
-    const owner = agentRegistry.displayName(resolvePlanExecutionRuntimeAgent(executionAgent), projectRoot);
-    return pauseReason === PairPauseReasons.STOP
+    const owner = agentRegistry.displayName(executionRoles.planRuntimeAgent(executionAgent), projectRoot);
+    return pauseReason === "stop"
         ? `${owner} stopped Pair Execution at your checkpoint direction. The Plan remains In Progress; say "continue" to resume Pair Execution.`
         : `${owner} paused Pair Execution because the checkpoint interaction was canceled. No approval or Task Completion was recorded; say "continue" to resume.`;
 }
@@ -121,11 +119,9 @@ export async function runEngineerWithSegmentHandoff({ continuation, sessionManag
     // Continuations written by this version already carry a runtime identity, but
     // one persisted before the split says `engineer`. Resolving is idempotent and
     // keeps a resumed pre-split segment under Plan Engineer.
-    const runtimeAgent = resolvePlanExecutionRuntimeAgent(continuation.executionOwner);
-    const collaborationStyle =
-        continuation.collaboration?.style || workflow?.collaborationStyle || CollaborationStyles.AUTONOMOUS;
-    const customTools =
-        collaborationStyle === CollaborationStyles.PAIR ? [createPairCheckpointTool({ hostedSession })] : undefined;
+    const runtimeAgent = executionRoles.planRuntimeAgent(continuation.executionOwner);
+    const collaborationStyle = continuation.collaboration?.style || workflow?.collaborationStyle || "autonomous";
+    const customTools = collaborationStyle === "pair" ? [createPairCheckpointTool({ hostedSession })] : undefined;
     const userRequest = `${buildEngineerRequest(
         continuation.plan.planName,
         continuation.plan.markdown,

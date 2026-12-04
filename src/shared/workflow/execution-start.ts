@@ -65,7 +65,7 @@ import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
-import { CollaborationStyles, resolveExecutionOwner } from "./execution-collaboration.ts";
+import { executionRoles } from "@runwield/workflow/decisions";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
@@ -348,8 +348,8 @@ async function startActiveExecutionWorkflowInScope({
     hostedSession,
     cwd = hostedSession?.cwd,
     existingExecution = hostedSession?.getActiveExecutionWorkflow?.(),
-    collaborationStyle = CollaborationStyles.AUTONOMOUS,
-    collaborationRecommendation = CollaborationStyles.AUTONOMOUS,
+    collaborationStyle = "autonomous",
+    collaborationRecommendation = "autonomous",
     ports,
 }: ExecutionStartOptions): Promise<import("@runwield/workflow/state").ActiveExecutionWorkflow> {
     hostedSession?.getManagedOperationCapability?.()?.assertLive();
@@ -429,7 +429,7 @@ async function startActiveExecutionWorkflowInScope({
         }
     };
     if (!reviewOperationId) recordExecutionAssociation();
-    let executionAgent = resolveExecutionOwner(effectiveTriageMeta);
+    let executionAgent = executionRoles.planPolicyOwner(effectiveTriageMeta);
     const collaborationState = {
         collaborationStyle,
         collaborationRecommendation,
@@ -653,7 +653,7 @@ async function startActiveExecutionWorkflowInScope({
     }
     if (reusable) {
         Object.assign(effectiveTriageMeta, preflightCanonicalPlanSource.attrs, { planId: stablePlanId });
-        executionAgent = resolveExecutionOwner(effectiveTriageMeta);
+        executionAgent = executionRoles.planPolicyOwner(effectiveTriageMeta);
         hostedSession?.setWorkflowExecutionContext?.({ planName, triageMeta: effectiveTriageMeta });
         if (!reviewOperationId) recordExecutionAssociation();
     }

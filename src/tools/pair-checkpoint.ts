@@ -6,6 +6,7 @@
 import { toolRegistry, type PairCheckpointResolutionDecision } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
+import { executionRoles } from "@runwield/workflow/decisions";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import {
@@ -67,7 +68,8 @@ export function createPairCheckpointTool({ hostedSession }: PairCheckpointToolOp
         async execute(toolCallId, params): Promise<PairCheckpointResult> {
             const workflow = hostedSession.getActiveExecutionWorkflow?.();
             if (
-                (workflow?.executionAgent !== "engineer" && workflow?.executionAgent !== "frontend-engineer") ||
+                !workflow ||
+                !executionRoles.isPlanPolicyOwner(workflow.executionAgent) ||
                 workflow.executionStarted === false ||
                 workflow.collaborationStyle !== "pair"
             ) {

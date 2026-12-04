@@ -30,7 +30,6 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { hasNonGitExecutionConsent, rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
-import { resolvePlanExecutionRuntimeAgent } from "./execution-agent.ts";
 import { switchActiveAgent } from "../session/agent-switching.ts";
 import { runRootTurn } from "../session/session.ts";
 import { toolRegistry, type TriageOutcome, type TriageOutcomeInput } from "@runwield/tools";
@@ -42,6 +41,7 @@ import {
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import {
+    executionRoles,
     decidePostExecution,
     decidePostPlanning,
     shouldRunWorkflowValidation,
@@ -50,13 +50,7 @@ import {
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { buildPostTriageRequest } from "./workflow-prompts.ts";
-import {
-    executePlan,
-    extractAssistantOutput,
-    resolveExecutionOwner,
-    runPlanningAgent,
-    runSlicerAgent,
-} from "./workflow.ts";
+import { executePlan, extractAssistantOutput, runPlanningAgent, runSlicerAgent } from "./workflow.ts";
 import { runMechanicalValidation, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./validation.ts";
 import type { LocalCIPort } from "./validation-local-ci.ts";
@@ -116,7 +110,7 @@ function createQuickFixWorkflow(
     return {
         planName: "quick-fix",
         triageMeta: { ...triage, classification: "QUICK_FIX" },
-        executionAgent: "engineer",
+        executionAgent: executionRoles.quickFixAgent,
         executionStarted: true,
         executionAttemptStartedAtMs: Date.now(),
         projectRoot,
@@ -604,8 +598,9 @@ export async function dispatchPostTriage({
             });
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
-            const executionOwner = resolvePlanExecutionRuntimeAgent(
-                hostedSession.getActiveExecutionWorkflow()?.executionAgent || resolveExecutionOwner(decisionTriageMeta),
+            const executionOwner = executionRoles.planRuntimeAgent(
+                hostedSession.getActiveExecutionWorkflow()?.executionAgent ||
+                    executionRoles.planPolicyOwner(decisionTriageMeta),
             );
             await recordMetric({
                 category: "execution",
@@ -630,8 +625,9 @@ export async function dispatchPostTriage({
             return;
         }
 
-        const executionOwner = resolvePlanExecutionRuntimeAgent(
-            hostedSession.getActiveExecutionWorkflow()?.executionAgent || resolveExecutionOwner(decisionTriageMeta),
+        const executionOwner = executionRoles.planRuntimeAgent(
+            hostedSession.getActiveExecutionWorkflow()?.executionAgent ||
+                executionRoles.planPolicyOwner(decisionTriageMeta),
         );
         const executionDecision = decidePostExecution(executionResult, {
             planName,

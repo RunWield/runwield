@@ -10,6 +10,7 @@ import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { agentRegistry } from "@runwield/agents";
+import { executionRoles } from "@runwield/workflow/decisions";
 import { recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { readRequestAttemptEntries } from "../shared/session/request-dispatch.ts";
 import {
@@ -20,7 +21,6 @@ import {
 } from "../shared/session/pair-checkpoint-session.ts";
 import { emitTaskCompletedMessage } from "../shared/session/workflow-messages.ts";
 import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
-import { resolveActiveWorkflowRuntimeAgent } from "../shared/workflow/execution-agent.ts";
 
 import {
     toolRegistry,
@@ -70,7 +70,7 @@ function normalizeAgentName(agentName: string): string {
 
 function isExecutionAgent(agentName: string): boolean {
     const normalized = normalizeAgentName(agentName);
-    return normalized === "engineer" || normalized === "plan-engineer" || normalized === "frontend-engineer";
+    return normalized === executionRoles.quickFixAgent || executionRoles.isPlanRuntimeAgent(normalized);
 }
 
 function isValidationRepairAgent(agentName: string): boolean {
@@ -94,7 +94,7 @@ function isInitialPairCompletionCheckpoint(
         activeWorkflow &&
         activeWorkflow.collaborationStyle === "pair" &&
         activeWorkflow.validationContinuation !== true &&
-        (activeWorkflow.executionAgent === "engineer" || activeWorkflow.executionAgent === "frontend-engineer"),
+        executionRoles.isPlanPolicyOwner(activeWorkflow.executionAgent),
     );
 }
 
@@ -137,7 +137,7 @@ export function createTaskCompletedTool({
                 };
             }
             const completingOnBehalfOfOwner = isValidationRepairAgent(agentName);
-            const runtimeOwner = resolveActiveWorkflowRuntimeAgent(activeWorkflow);
+            const runtimeOwner = executionRoles.activeRuntimeAgent(activeWorkflow);
             if (runtimeOwner && runtimeOwner !== normalizedAgentName && !completingOnBehalfOfOwner) {
                 return {
                     content: [

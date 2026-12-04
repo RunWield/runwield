@@ -17,7 +17,6 @@ import { preparePlanValidationInput } from "../../plan-store/index.ts";
 
 import { preparePlanController } from "../../plan-store/index.ts";
 import { type OutcomeSession, recordWorkflowOutcome } from "./outcome-observations.ts";
-import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
 import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { runPlansDoctor } from "../../cmd/plans/doctor.ts";
@@ -34,7 +33,7 @@ import {
 } from "@runwield/plans/controller-state";
 import { retryValidationLater } from "./validation-recovery.ts";
 import { logValidationFailure, ValidationStateError } from "./validation-state-errors.ts";
-import { validationUserMessage } from "@runwield/workflow/decisions";
+import { executionRoles, validationUserMessage } from "@runwield/workflow/decisions";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { PLAN_STATUSES } from "@runwield/plans/lifecycle";
@@ -635,7 +634,6 @@ async function continueValidationAttempt(
                 : null;
         const durableReview = readValidationReviewState(claim.checkpoint);
         const registryEntry = await readLegacyActiveCheckoutWorktree(projectRoot, args.planName);
-        const policy = resolvePlanExecutionPolicy(claim.triageMeta);
         engineArgs.session.setActiveWorkflow({
             ...(activeWorkflow || {}),
             planName: args.planName,
@@ -646,7 +644,7 @@ async function continueValidationAttempt(
                     : {}),
                 ...(registryEntry?.publication ? { publication: registryEntry.publication } : {}),
             },
-            executionAgent: policy.ok ? policy.policy.executionAgent : "engineer",
+            executionAgent: executionRoles.recoverPolicyOwner(claim.triageMeta),
             ...(registryEntry
                 ? {
                       projectRoot,

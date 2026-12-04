@@ -261,3 +261,5 @@ export {
     shouldContinueParentEpicAfterValidation,
     shouldRunWorkflowValidation,
 } from "./validation-scope.ts";
+
+export { executionRoles, type PlanRuntimeAgent } from "./execution-roles.ts";

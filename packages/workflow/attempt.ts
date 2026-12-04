@@ -11,7 +11,7 @@ import {
 import { readLegacyActiveCheckoutWorktree, readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
-import { resolveExecutionOwner } from "../../src/shared/workflow/execution-collaboration.ts";
+import { executionRoles } from "./execution-roles.ts";
 import {
     finalizePlanImplementation,
     type ImplementationCompletionHost,
@@ -199,7 +199,7 @@ async function resumeSelectedAttempt(
             projectRoot,
             executionCwd,
             triageMeta,
-            executionAgent: resolveExecutionOwner(triageMeta),
+            executionAgent: executionRoles.planPolicyOwner(triageMeta),
             ...retained,
             ...(entry
                 ? {

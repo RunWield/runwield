@@ -1,3 +1,4 @@
+import type { PlanRuntimeAgent } from "@runwield/workflow/decisions";
 import type { PlanActionEvidence } from "./plan-actions.ts";
 import { loadPlanActionEvidence } from "./plan-actions.ts";
 
@@ -19,7 +20,7 @@ type SegmentReviewLedger = import("@runwield/plans/controller-state").ReviewLedg
  * Who resumes a handed-off segment. New markers name a runtime Plan executor;
  * `engineer` is accepted so a marker written before the split still resumes.
  */
-export type HandoffExecutionOwner = "engineer" | "plan-engineer" | "frontend-engineer";
+export type HandoffExecutionOwner = PlanRuntimeAgent | "engineer";
 
 const HANDOFF_EXECUTION_OWNERS: ReadonlySet<string> = new Set<HandoffExecutionOwner>([
     "engineer",
@@ -95,7 +96,7 @@ export type BuildExecutionContinuationArgs = {
     reviewOperationId?: string;
     preparedEvidence: PlanActionEvidence;
     activeWorkflow: import("@runwield/workflow/state").ActiveExecutionWorkflow;
-    executionOwner: "plan-engineer" | "frontend-engineer";
+    executionOwner: PlanRuntimeAgent;
     collaborationStyle: "autonomous" | "pair";
     collaborationRecommendation: "autonomous" | "pair";
 };
@@ -110,7 +111,7 @@ export type BuildSemanticRepairContinuationArgs = {
     approvedMarkdown: string;
     preparedEvidence: PlanActionEvidence;
     activeWorkflow: import("@runwield/workflow/state").ActiveExecutionWorkflow;
-    executionOwner: "plan-engineer" | "frontend-engineer";
+    executionOwner: PlanRuntimeAgent;
     semanticRound: number;
     repairGeneration: string;
     reviewLedger: JsonValue | SegmentReviewLedger;

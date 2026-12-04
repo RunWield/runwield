@@ -1,3 +1,4 @@
+import { executionRoles } from "@runwield/workflow/decisions";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { realpath as fsRealpath } from "node:fs/promises";
 import { parseProjectId } from "@runwield/projects";
@@ -14,7 +15,6 @@ import {
 } from "@runwield/session-runtime/transcript";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
-import { resolveActiveWorkflowRuntimeAgent, resolvePlanExecutionRuntimeAgent } from "../workflow/execution-agent.ts";
 import {
     formatPairCheckpointContext,
     readCurrentPairCheckpoint,
@@ -64,7 +64,7 @@ export async function restoreExecutionWorkflow(
     // Root configuration restores it; do not replace it with inferred defaults.
     if (readCurrentPairCheckpoint(session)) return;
     const owner = readPersistedActiveAgentName(manager);
-    if (owner !== "plan-engineer" && owner !== "frontend-engineer") return;
+    if (!executionRoles.isPlanRuntimeAgent(owner)) return;
     const context = readPersistedWorkflowContext(manager as SessionManager);
     const entries = manager.getBranch?.() || [];
     const association = readPlanAssociations(entries).at(-1);
@@ -135,7 +135,7 @@ export async function restoreExecutionWorkflow(
             return;
         const executionAgent = attrs.executionAgent;
         if (executionAgent !== "engineer" && executionAgent !== "frontend-engineer") return;
-        if (resolvePlanExecutionRuntimeAgent(executionAgent) !== owner) return;
+        if (executionRoles.planRuntimeAgent(executionAgent) !== owner) return;
         const collaboration = attrs.collaborationRecommendation === "pair" ? "pair" : "autonomous";
         recoveredWorkflow = {
             ...workflow,
@@ -164,7 +164,7 @@ export function resolvePersistedExecutionRootConfiguration(hostedSession: Hosted
     const agentName =
         persistedAgent === agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER
             ? persistedAgent
-            : resolveActiveWorkflowRuntimeAgent(workflow) || "";
+            : executionRoles.activeRuntimeAgent(workflow) || "";
     if (!workflow || !agentName) return null;
     const existingProjectState = hostedSession.getProjectStateContext?.() || "";
     const checkpointContext = checkpoint ? formatPairCheckpointContext(checkpoint) : "";

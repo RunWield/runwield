@@ -1,7 +1,7 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { parseProjectId } from "@runwield/projects";
-import type { PostExecutionReport } from "@runwield/workflow/decisions";
+import { executionRoles, type PostExecutionReport } from "@runwield/workflow/decisions";
 import { readFrozenPlanExecutionDocuments } from "../../plan-store/index.ts";
 import { type PlanAccess } from "../../plan-store/index.ts";
 import { capturePlanAccess, selectPlanAccess, withPlanAccess } from "../../plan-store/index.ts";
@@ -25,7 +25,6 @@ import {
 } from "./plan-review-recovery.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
-import { CollaborationStyles, selectRuntimeCollaborationStyle } from "./execution-collaboration.ts";
 import { runPlanningAgent } from "./planning-agent.ts";
 import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
 import {
@@ -36,7 +35,6 @@ import {
 } from "./plan-actions.ts";
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { runEngineerWithPlan, runEngineerWithSegmentHandoff } from "./engineer-runner.ts";
-import { resolvePlanExecutionRuntimeAgent } from "./execution-agent.ts";
 import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
 import { emitLaunchingExecutionAgent } from "./execution-preparation-progress.ts";
 import { resolveWorkflowPlanLocation, retainedApprovedExecutionStillCurrent } from "../../plan-store/index.ts";
@@ -427,12 +425,7 @@ async function executePlanInScope({
         );
         return { repairRequired: false, executionComplete: false, error: policy.error };
     }
-    if (policy.ok) {
-        effectiveMeta.executionAgent = policy.policy.executionAgent;
-        effectiveMeta.collaborationRecommendation = policy.policy.collaborationRecommendation;
-    }
-
-    if (isProjectPlan(plan.attrs)) {
+    if (!policy.ok) {
         const error = `Plan ${planName} is a PROJECT Epic container and cannot be executed directly.`;
         emitSystemStatus(hostedSession, `ERROR: ${error}`, { level: "error", header: "RunWield" });
         await recordWorkflowMetric(
@@ -446,6 +439,9 @@ async function executePlanInScope({
         );
         return { repairRequired: false, executionComplete: false, error };
     }
+
+    effectiveMeta.executionAgent = policy.policy.executionAgent;
+    effectiveMeta.collaborationRecommendation = policy.policy.collaborationRecommendation;
 
     const continuingAcceptedPreparation =
         prepareSegmentHandoff &&
@@ -468,15 +464,15 @@ async function executePlanInScope({
         return { repairRequired: false, executionComplete: false, error };
     }
 
-    const collaboration = policy.ok
-        ? selectRuntimeCollaborationStyle(hostedSession, policy.policy)
-        : {
-              style: CollaborationStyles.AUTONOMOUS,
-              recommendation: CollaborationStyles.AUTONOMOUS,
-              pairCapable: false,
-              resolutionReason: "legacy_autonomous",
-          };
-    if (policy.ok && policy.policy.executionAgent === primaryAgentIds.FRONTEND_ENGINEER) {
+    const collaboration = executionRoles.collaboration(policy.policy, Boolean(hostedSession.getInteractionAdapter?.()));
+    if (collaboration.resolutionReason === "canonical_pair_unavailable") {
+        emitSystemStatus(
+            hostedSession,
+            "Pair Execution is recommended by the Plan but unavailable in this host; continuing with autonomous Plan execution.",
+            { header: "RunWield" },
+        );
+    }
+    if (policy.policy.executionAgent === primaryAgentIds.FRONTEND_ENGINEER) {
         await recordWorkflowMetric(
             {
                 category: "execution",
@@ -614,8 +610,8 @@ export async function executeSingleEngineerPlan({
     reviewFeedback,
     reviewImages,
     approvalImageSegmentId,
-    collaborationStyle = CollaborationStyles.AUTONOMOUS,
-    collaborationRecommendation = CollaborationStyles.AUTONOMOUS,
+    collaborationStyle = "autonomous",
+    collaborationRecommendation = "autonomous",
     prepareSegmentHandoff = false,
     resumePreviousRequest = false,
 }: ExecuteSingleEngineerPlanOptions): Promise<PlanExecutionResult> {
@@ -666,10 +662,10 @@ export async function executeSingleEngineerPlan({
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const failedWorkflow = hostedSession?.getActiveExecutionWorkflow?.();
-        if (failedWorkflow?.planName === planName && failedWorkflow.collaborationStyle === CollaborationStyles.PAIR) {
+        if (failedWorkflow?.planName === planName && failedWorkflow.collaborationStyle === "pair") {
             hostedSession?.setActiveExecutionWorkflow({
                 ...failedWorkflow,
-                collaborationStyle: CollaborationStyles.AUTONOMOUS,
+                collaborationStyle: "autonomous",
             });
         }
         emitSystemStatus(hostedSession, `Execution did not start: ${message}`, {
@@ -733,13 +729,13 @@ export async function executeSingleEngineerPlan({
                 reviewOperationId: approvalEvidence?.reviewOperationId,
                 preparedEvidence: preparedEvidence.evidence,
                 activeWorkflow: executionContext,
-                executionOwner: resolvePlanExecutionRuntimeAgent(executionContext.executionAgent),
+                executionOwner: executionRoles.planRuntimeAgent(executionContext.executionAgent),
                 collaborationStyle,
                 collaborationRecommendation,
             }),
         };
     }
-    const runtimeExecutionAgent = resolvePlanExecutionRuntimeAgent(executionContext.executionAgent);
+    const runtimeExecutionAgent = executionRoles.planRuntimeAgent(executionContext.executionAgent);
     emitLaunchingExecutionAgent(
         hostedSession,
         agentRegistry.displayName(runtimeExecutionAgent, executionContext.projectRoot || hostedSession?.cwd),
@@ -872,7 +868,7 @@ export async function executePreparedPlanSegmentHandoff({
     emitLaunchingExecutionAgent(
         hostedSession,
         agentRegistry.displayName(
-            resolvePlanExecutionRuntimeAgent(continuation.executionOwner),
+            executionRoles.planRuntimeAgent(continuation.executionOwner),
             workflow.projectRoot || hostedSession.cwd,
         ),
     );

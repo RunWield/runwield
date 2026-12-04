@@ -7,12 +7,13 @@ import { parseProjectId } from "@runwield/projects";
  */
 
 import { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
-import { executePlan, resolveExecutionOwner, runSlicerAgent } from "../workflow/workflow.ts";
+import { executePlan, runSlicerAgent } from "../workflow/workflow.ts";
 import { dispatchPostTriage } from "../workflow/orchestrator.ts";
 import { systemLocalCIPort } from "../workflow/validation-local-ci.ts";
 import { createGitPort } from "../git-port.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
 import {
+    executionRoles,
     decidePostExecution,
     decidePostPlanning,
     shouldRunWorkflowValidation,
@@ -41,7 +42,6 @@ import {
 } from "@runwield/workflow/completion-outbox";
 import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { resolvePlanExecutionRuntimeAgent } from "../workflow/execution-agent.ts";
 import {
     loadPlanActionEvidence,
     readApprovedExecutionEvidence,
@@ -140,8 +140,7 @@ export type AgentHandler = (
  * @returns {boolean}
  */
 function canCompleteActiveExecutionWorkflow(agentName: string, workflow: ActiveExecutionWorkflow): boolean {
-    if (workflow.triageMeta?.classification === "QUICK_FIX") return agentName === primaryAgentIds.ENGINEER;
-    return agentName === resolvePlanExecutionRuntimeAgent(workflow.executionAgent);
+    return agentName === executionRoles.activeRuntimeAgent(workflow);
 }
 
 /**
@@ -485,8 +484,9 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             } catch (error) {
                 completeWorkflowTransition();
                 const reason = error instanceof Error ? error.message : String(error);
-                const executionOwner = resolvePlanExecutionRuntimeAgent(
-                    hostedSession.getActiveExecutionWorkflow()?.executionAgent || resolveExecutionOwner(triageMeta),
+                const executionOwner = executionRoles.planRuntimeAgent(
+                    hostedSession.getActiveExecutionWorkflow()?.executionAgent ||
+                        executionRoles.planPolicyOwner(triageMeta),
                 );
                 emitSystemStatus(
                     hostedSession,
@@ -524,8 +524,8 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             const executionCanceledBeforeStart = executionResult?.canceled && !activeWorkflowAfterExecution;
             const executionOwner = executionCanceledBeforeStart
                 ? agentName
-                : resolvePlanExecutionRuntimeAgent(
-                      activeWorkflowAfterExecution?.executionAgent || resolveExecutionOwner(triageMeta),
+                : executionRoles.planRuntimeAgent(
+                      activeWorkflowAfterExecution?.executionAgent || executionRoles.planPolicyOwner(triageMeta),
                   );
             const executionDecision = decidePostExecution(executionResult, {
                 planName,
