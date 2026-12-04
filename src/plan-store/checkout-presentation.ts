@@ -2,7 +2,6 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { plans } from "@runwield/plans";
 import { hashPlanBody } from "@runwield/plans/format";
-import { managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
 import { readProjectPlanDisplayCatalog } from "@runwield/plans/project-plan-catalog";
 import { openPlanStoreForCheckout } from "./project-plans.ts";
 import { savePlanBodyById } from "./checkout-mutations.ts";
@@ -15,7 +14,7 @@ interface CheckoutPlanBodyEdit {
 }
 
 function usesRetainedCheckout(cwd: string): boolean {
-    return managedRetainedExecutionActive() || hasRetainedCheckoutSource(cwd);
+    return hasRetainedCheckoutSource(cwd);
 }
 
 /** Browse the selected Plan source without admitting a new Project. */

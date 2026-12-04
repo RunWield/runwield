@@ -39,27 +39,17 @@ if (
         "--remote-view",
         "--remote-supervisor",
         "--remote-model-proof",
-        "--remote-project-admission",
-        "--remote-publication-proof",
-        "--remote-runtime-transfer",
+        "--remote-project-identity",
     ].includes(cliArgs[0])
 ) {
     try {
-        const {
-            runRemoteModelProofEntry,
-            runRemotePreflight,
-            runRemoteView,
-            runRemoteProjectAdmission,
-            runRemotePublicationProof,
-            runRemoteRuntimeTransfer,
-        } = await import("./shared/remote/entry.ts");
+        const { runRemoteModelProofEntry, runRemotePreflight, runRemoteView, runRemoteProjectIdentity } =
+            await import("./shared/remote/entry.ts");
         if (cliArgs.length !== (cliArgs[0] === "--remote-supervisor" ? 3 : 1)) {
             throw new Error("Unexpected remote entry arguments");
         }
         if (cliArgs[0] === "--remote-preflight") await runRemotePreflight();
-        else if (cliArgs[0] === "--remote-runtime-transfer") await runRemoteRuntimeTransfer();
-        else if (cliArgs[0] === "--remote-publication-proof") await runRemotePublicationProof();
-        else if (cliArgs[0] === "--remote-project-admission") await runRemoteProjectAdmission();
+        else if (cliArgs[0] === "--remote-project-identity") await runRemoteProjectIdentity();
         else if (cliArgs[0] === "--remote-supervisor") {
             const { runRemoteSupervisor } = await import("./shared/remote/supervisor.ts");
             await runRemoteSupervisor();
@@ -71,6 +61,17 @@ if (
         console.error("[RunWield] Remote entry failed:", error);
         exit(1);
     }
+}
+try {
+    const { configureShellPlanStore, PERSONAL_PLAN_STORE_ROOT_ENV, PERSONAL_PLAN_STORE_OWNER_ENV } =
+        await import("@runwield/resources/personal");
+    configureShellPlanStore(env[PERSONAL_PLAN_STORE_ROOT_ENV], env[PERSONAL_PLAN_STORE_OWNER_ENV]);
+} catch (error) {
+    console.error(
+        "[RunWield] Could not open personal Plan Store.",
+        error instanceof Error ? error.message : String(error),
+    );
+    exit(1);
 }
 const { cleanupAgentBrowserSessionSync, initializeAgentBrowserSession } =
     await import("./shared/agent-browser-session.ts");

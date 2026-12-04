@@ -15,21 +15,16 @@ and enter the selected workflow for review or submission. The selected workflow 
 and reopen review in its verified retained checkout. A request already admitted to that checkout requires
 the canonical owner to author prose. Core workflows read richer execution documents through
 `checkoutPlanDocuments.open(cwd)` from `@runwield/plans/checkout-plan-documents`, which preserves the selected Plan and its admitted source.
-Other hosts can open the same store with an identity admitted by Projects. The checkout adapter handles command workflow entry and managed admission.
-The runtime selects the owner and the `@runwield/plans/file-snapshots` driver stores retained workflow inputs.
-
-Managed SSH supplies an authenticated Plan store request function at bootstrap. `@runwield/plans` checks the
-Project and checkout, selects passive inspection or deliberate admission, and persists mutation identities for
-retry. The host owns credentials and revokes the connection. Open handles keep their original connection, so a
-consumer opens the Project store again after reconnect. Plans retains the original child authoring results before
-publishing the family and replays them from the completed receipt. The execution host translates the saved Plan
-paths for its callers.
+Other hosts can open the same store with an identity admitted by Projects. The checkout adapter handles command
+workflow entry and distinguishes passive inspection from deliberate admission. The runtime selects the owner and
+`@runwield/plans/file-snapshots` retains workflow inputs. Plans saves child authoring results before publishing
+the family and replays them from the completed receipt.
 
 ### Work Records
 
 Use `store.workRecords.create(input)` to persist content and receive its store-assigned ID. The Recorder uses the ID reserved by the store when preparing a record for publication.
 
-Use `store.workRecords.list()` to browse a Project and `store.workRecords.read(recordId)` to open one record. Both return documents with logical relative paths. ID lookup is case-insensitive, returns `null` for a missing record, and rejects an ambiguous ID. Listing is passive and includes all statuses. The [package contract](../../packages/plans/store.ts) is shared by local and managed owners.
+Use `store.workRecords.list()` to browse a Project and `store.workRecords.read(recordId)` to open one record. Both return documents with logical relative paths. ID lookup is case-insensitive, returns `null` for a missing record, and rejects an ambiguous ID. Listing is passive and includes all statuses.
 
 ### Plan lifecycle
 
@@ -102,8 +97,7 @@ admitted identity. [Checkout Plan access](../../docs/plans/runwield-package-arch
 Use `checkoutPlanLocations` from `@runwield/plans/checkout-plan-locations` to inspect Workflow Plan documents and
 resolve their checkout authority for actions. [Checkout Workflow Plan locations](../../docs/plans/runwield-package-architecture/checkout-plan-locations.md)
 
-Project Runtime migrations and retained Plan transfers share `recoverLegacyPlanControllers`.
-Callers supply bounded locations that they have checked for symlinks under their migration or transfer authority.
+Project Runtime migration uses `recoverLegacyPlanControllers` with bounded locations checked for symlinks.
 The operation takes controller inode locks, archives original bytes and recovers missing completion reports without
 entering the runtime again.
 
@@ -113,8 +107,9 @@ Apps enter through `index.ts`. During extraction, the host has a few named impor
 also belong to the owner: `../plan-store.ts` and `../../packages/plans/checkout-execution-documents.ts`. They are not alternate
 public interfaces. Canonical live packages, retained legacy execution documents, explicit import provenance, and Git
 delivery copies are distinct sources inside the module. A missing canonical store never enables checkout fallback.
-Managed remote entry selects the initiating laptop service before workflow consumers load. Ordinary local and
-manual-SSH entry selects the execution account. Losing the service never enables another personal store.
+The SSH launcher makes the initiating laptop’s personal Plan Store available through the mounted filesystem. Ordinary
+local and manual SSH entry uses the execution account’s store. If the mount becomes unavailable, access to that
+store stops.
 
 `@runwield/plans/format` exposes storage-free parsing, normalization and presentation helpers.
 The parser keeps its existing missing-date defaults and bounded text revision cache.
@@ -138,54 +133,9 @@ CAS, serialized/cross-Project access, fresh read contexts, and target reservatio
 listed in the required isolated runner inventory. Existing package, transition, recovery, consumer and composed browser
 qualification remains necessary: a module boundary alone cannot prove behavior.
 
-## Managed owner transport
+## SSH storage
 
-`PreparedProjectStore` executes named commands through this owner. Trusted local code registers it on one
-`startRemoteControlService` connection; HTTP cannot register a path, an owner or a serialized admission handle.
-`registerHomeProjectOwner` records a Project/repository binding in the laptop account's `project.wld.json` without a
-checkout. Its distinct identity has no checkout path. Every operation revalidates that binding; execution APIs still
-require a real execution checkout. The existing cwd registration adapter keeps ordinary local admission checks.
-
-| Wire command                                     | Owner operation                                                                         |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `read`                                           | `readPlanDocuments`                                                                     |
-| `save-document`, `save-prose`, `save-definition` | Corresponding named document/definition commands                                        |
-| `record-event`                                   | `recordPlanEvent`, restricted to review approval/feedback and reset from hold           |
-| `seal-publication`, `read-frozen`                | `checkoutPlanPublication.seal` and checked immutable publication/input reads                  |
-| `read-collaboration`                             | Owner-side capability lookup and authenticated Shared Space metadata read               |
-| `create-project-work-record`                     | Create with an owner-assigned ID and replay the same result after a lost reply          |
-| `save-record`                                    | Retained delivery source, existing Work Record generation/persistence and Plan backlink |
-| `read-record`, `search-records`                  | Canonical record lookup and confidence-filtered owner index search                      |
-| `reconcile-record-index`                         | Existing canonical record/index reconciliation                                          |
-| `reconcile`                                      | Durable operation receipt inspection/recovery                                           |
-
-Execution reservation, checkpoints, child authoring, Sequence decisions, Epic projections and artifacts, explicit
-imports, archive operations, recovery, doctor repair, and collaboration are named owner commands. Collaboration performs its authenticated external requests on the personal
-owner; capabilities remain there. A completed collaboration request leaves a durable result and receipt. The execution
-host archives its pending pointer after receiving that result, so a later pull can see newer feedback. An ambiguous
-external creation is not retried automatically; this preserves the external Plan Server's existing request semantics.
-
-Publication freezes the execution repository's Plan-copy, Work Record-copy and generation settings. Git publication
-stays on the execution host. Before lifecycle or record settlement, the laptop independently probes the registered
-remote runtime for the exact attempt, candidate and target evidence. Retained proof supports post-cleanup checks;
-a client success claim does not. Original pre-cutover attempts retain their registered checkout and controller identity
-through publication and recording without implicitly importing their repository Plan into the canonical catalog.
-
-Owner HTTP requests and replies are limited to 1 MiB; record searches return at most 20 results. The separate private
-SSH import/proof probe accepts at most 8 MiB for source inventory and prepared imports. The service has no operation
-cache. Durable ID reservations and receipts remain for the life of the owner store; this slice introduces no receipt
-pruning. Deleting or corrupting a receipt does not release its reserved ID. A pending canonical effect retains at most
-16 MiB of bounded replacement evidence until native-lock reconciliation settles it; completed receipts retain only
-identity, request digest, revision and immutable snapshot references. Later writers reconcile pending effects before
-advancing the resource. Record indexing can remain pending after canonical persistence and reconcile from that record.
-
-The client keeps the original operation ID through uncertainty. A fresh authenticated connection can inspect or retry
-that identity. Closing a connection prevents new admission; it does not assert rollback of an admitted mutation.
-Production remote startup registers the service from independently inspected remote Project and repository identity.
-Passive inspection does not register or adopt state; deliberate admission performs staged runtime adoption. Remote
-Git registries, worktrees, publication staging and effect journals stay under the remote account home. Personal
-controllers and collaboration secrets are activated on the laptop only after exact staged bytes and ownership verify.
-
-The process fixture is `src/shared/remote/project-store-process.ts`. Run its bounded save/restart/reconnect scenario
-with `./scripts/with-bun.sh scripts/run-tests.ts src/shared/remote/project-store.integration.test.ts`; it uses separate owner/client
-processes and client homes, then compares the retained outcome and canonical owner bytes.
+`wld remote` opens the same disk-backed Plan Store as the laptop process. Plans, Work Records, and their durable
+metadata live under the mounted personal root. Git operations, worktrees, execution journals, and the derived
+Work Record search index use the execution account’s runtime paths. The checkout’s verified Project and
+repository identities bind the ordinary store to the correct mounted Project.

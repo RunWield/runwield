@@ -537,7 +537,7 @@ Sources: [publication loop](../src/shared/workflow/validation-publication.ts),
 [repair dispatch/finalization](../src/shared/workflow/validation-merge-repair.ts),
 [Git worktree operations](../packages/project-runtime/worktrees.ts),
 [QA/Work Record handoffs](../src/shared/workflow/validation-helpers.ts),
-[Recorder event consumer](../src/shared/work-records/generation.ts).
+[Recorder event consumer](../packages/session-runtime/work-record-recorder.ts).
 
 ## X — Epic decomposition and next-child continuation
 
@@ -583,7 +583,7 @@ Sources: [Slicer tool and runner](../src/shared/workflow/workflow-slicer.ts),
 [continuation resolver/runner](../src/shared/workflow/epic-continuation.ts),
 [Session continuation](../packages/session-runtime/runtime/workflows.ts),
 [parent lifecycle handling](../packages/plans/lifecycle.ts),
-[auto-generation selection](../src/shared/work-records/auto-generation.ts).
+[automatic recording](../packages/workflow/work-record-recording.ts).
 
 ## O — Shared operational failure and retry branches
 

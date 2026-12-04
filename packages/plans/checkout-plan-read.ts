@@ -141,7 +141,7 @@ export class PlanFileIssueError extends Error {
 export function getPlanDocumentRoot(filePath: string) {
     const owner = currentPackageProject();
     if (owner) {
-        const root = join(owner.executionAccountHome, ".wld", "projects", owner.projectId, "plans");
+        const root = join(projects.home.personalRoot(owner), "projects", owner.projectId, "plans");
         const child = relative(root, resolve(filePath));
         if (child && !child.startsWith("../") && child !== ".." && !isAbsolute(child))
             return projects.home.storeLocation(owner);

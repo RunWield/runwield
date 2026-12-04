@@ -1,14 +1,10 @@
 import type { NonGitDeliveryEvidence } from "./controller-state.ts";
-import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "./checkout-access.ts";
-import { validatedRetainedCheckoutSource } from "./retained-checkout.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
 import { checkoutPlanPublication } from "./checkout-publication.ts";
 import { withOrderedTransitionResources } from "./checkout-locks.ts";
 import { settlePreparedRecord } from "./prepared-work-record.ts";
 import { readPublishedDeliverySources } from "./published-sources.ts";
 import {
-    assertPublishedWorkRecordRetry,
     inspectPublishedWorkRecordSource,
     preparePublishedWorkRecordSource,
     retainPublishedWorkRecordSource,
@@ -17,7 +13,7 @@ import type { ExecutionPublicationPolicy } from "./publication-copies.ts";
 import { workRecordIndex } from "./work-record-index.ts";
 import type { WorkRecordMnemotecaPort } from "./work-record-mnemoteca.ts";
 import {
-    listLocalWorkRecords,
+    listWorkRecords,
     readWorkRecordCreation,
     replaceWorkRecord,
     withLocalWorkRecordMutation,
@@ -25,17 +21,17 @@ import {
 import { documents } from "./work-records/documents.ts";
 import { approveWorkRecord } from "./work-records/lifecycle.ts";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
-import { checkoutPlanLocations } from "./checkout-plan-locations.ts";
-import { isChildFeaturePlan, isPlannedChangeClassification, isProjectPlan, type PlanFrontMatter } from "./format.ts";
+import { isChildFeaturePlan, isProjectPlan, type PlanFrontMatter } from "./format.ts";
+import { recordingAttemptKey } from "./work-records/sources.ts";
 import {
-    attachEpicChildren,
-    buildActiveWorkRecordSource,
-    isTerminalWorkRecordParent,
-    loadArchiveWorkRecordSource,
-    recordingAttemptKey,
-} from "./work-records/sources.ts";
+    loadActiveSource,
+    resolveTargetedWorkRecordSource,
+    retainedInPlaceCheckout,
+} from "./work-records/checkout-sources.ts";
 import type { WorkRecordSource } from "./work-records.ts";
 import { previewBackfill } from "./work-records/backfill.ts";
+import { recordWorkRecord } from "./work-records/recording.ts";
+import { workRecordCollections } from "./project-store-collections.ts";
 
 export type {
     WorkRecordBackfillDisposition,
@@ -45,120 +41,18 @@ export type {
     WorkRecordBackfillSource,
     WorkRecordBackfillSourceKind,
 } from "./work-records/backfill.ts";
+export type {
+    WorkRecordRecorder,
+    WorkRecordRecorderResult,
+    WorkRecordRecorderSource,
+    WorkRecordRecorderTask,
+    WorkRecordRecordingIntent,
+    WorkRecordRecordingOptions,
+    WorkRecordRecordingResult,
+    WorkRecordRecordingStage,
+    WorkRecordRecordingTarget,
+} from "./work-records/recording.ts";
 export type { WorkRecordSkipReason } from "./work-records/eligibility.ts";
-
-interface TargetedWorkRecordSource {
-    source?: WorkRecordSource;
-    skipReason?: string;
-    targetPlanName?: string;
-}
-
-async function loadActiveSource(cwd: string, name: string): Promise<WorkRecordSource | null> {
-    const { plan } = await checkoutPlanLocations.inspect(cwd, name);
-    return plan ? buildActiveWorkRecordSource(name, plan) : null;
-}
-
-async function withEpicChildren(cwd: string, source: WorkRecordSource): Promise<WorkRecordSource> {
-    if (!isProjectPlan(source.attrs)) return source;
-    const children: WorkRecordSource[] = [];
-    const plans = checkoutPlanDocuments.open(cwd);
-    for (const child of await plans.children(source.name)) {
-        const loaded = await loadActiveSource(cwd, child.name);
-        if (loaded) children.push(loaded);
-    }
-    for (const child of await plans.archives()) {
-        if (!isPlannedChangeClassification(child.attrs.classification) || child.attrs.parentPlan !== source.name) {
-            continue;
-        }
-        const loaded = await loadArchiveWorkRecordSource(plans, child);
-        if (loaded) children.push(loaded);
-    }
-    return attachEpicChildren([source, ...children])[0] || source;
-}
-
-/**
- * Resolve a targeted active Plan to the source eligible for automatic generation.
- * Child Plans resolve to their parent Epic and skip quietly until the parent is terminal.
- */
-async function resolveTargetedWorkRecordSource(
-    cwd: string,
-    planName: string,
-    pendingPublication = false,
-): Promise<TargetedWorkRecordSource> {
-    const source = await loadActiveSource(cwd, planName);
-    if (!source) return { skipReason: "plan_not_found", targetPlanName: planName };
-
-    if (isChildFeaturePlan(source)) {
-        const parentName = source.attrs.parentPlan || "";
-        const parent = parentName ? await loadActiveSource(cwd, parentName) : null;
-        if (!parent) return { skipReason: "parent_not_found", targetPlanName: parentName || planName };
-        const delivery = source.attrs.deliveryEvidence;
-        const retainedNonGit =
-            (source.attrs.executionMode === "non_git_in_place" || delivery?.mode === "non_git_in_place") &&
-            Boolean(retainedInPlaceCheckout(cwd));
-        const binding = retainedNonGit && delivery?.mode === "non_git_in_place" ? delivery.workRecordSource : undefined;
-        if (binding && binding.planId !== parent.planId)
-            return { skipReason: "parent_identity_changed", targetPlanName: parent.name };
-        const linkedRecordId = parent.attrs.workRecord?.recordId;
-        const legacyRecordId =
-            source.attrs.validationCheckpoint?.hostRecorder?.recordId ?? source.attrs.workRecord?.recordId;
-        if (
-            retainedNonGit &&
-            source.attrs.status === "verified" &&
-            !binding &&
-            (!legacyRecordId || legacyRecordId !== linkedRecordId)
-        )
-            return { skipReason: "recording_source_unproved", targetPlanName: parent.name };
-        const retainedAttempt = retainedNonGit
-            ? (source.attrs.inPlaceAttemptId ??
-              source.attrs.retainedReviewExecution?.attemptId ??
-              source.attrs.verifiedAt)
-            : undefined;
-        const recordingAttemptId = retainedAttempt ? `in-place:${source.planId}:${retainedAttempt}` : undefined;
-        const deliveryCheckpoint = source.attrs.validationCheckpoint ?? null;
-        const reservedRecordId =
-            binding?.recordId ??
-            (binding && linkedRecordId && recordingAttemptId
-                ? await readWorkRecordCreation(
-                      cwd,
-                      recordingAttemptKey({ ...parent, recordingAttemptId, deliveryCheckpoint }),
-                  )
-                : undefined);
-        if (binding && linkedRecordId && reservedRecordId !== linkedRecordId)
-            return { skipReason: "record_identity_changed", targetPlanName: parent.name };
-        const parentWithChildren = await withEpicChildren(cwd, parent);
-        if (
-            !isTerminalWorkRecordParent(parentWithChildren.attrs) &&
-            !(
-                pendingPublication &&
-                parentWithChildren.attrs.status === "reviewed" &&
-                parentWithChildren.attrs.epicCompletionMode === "done_enough"
-            )
-        ) {
-            return { skipReason: "parent_not_terminal", targetPlanName: parent.name };
-        }
-        return {
-            source: {
-                ...parentWithChildren,
-                deliveryCheckpoint,
-                ...(recordingAttemptId && { recordingAttemptId }),
-                ...(reservedRecordId && { reservedRecordId }),
-            },
-            targetPlanName: parentWithChildren.name,
-        };
-    }
-
-    return { source: await withEpicChildren(cwd, source), targetPlanName: source.name };
-}
-
-function retainedInPlaceCheckout(cwd: string) {
-    const retained = validatedRetainedCheckoutSource(cwd);
-    if (!retained) return undefined;
-    const checkout = projects.checkout.inspect(cwd, { context: retained });
-    if (checkout.kind !== "existing" || checkout.identity.checkoutId !== retained.checkoutId)
-        throw new Error("In-place delivery belongs to another retained checkout.");
-    return retained;
-}
 
 interface InPlaceWorkRecordOptions {
     expectedPlanId?: string;
@@ -295,7 +189,7 @@ async function settleInPlaceWorkRecord(
                 throw new Error("The in-place Work Record owner changed; reload the Plan before retrying.");
             return await withLocalWorkRecordMutation(cwd, async () => {
                 if (!(await retainedWorkRecordMatches(cwd, current.attrs, owner, recordId))) return undefined;
-                const matches = (await listLocalWorkRecords(cwd, { createDir: false })).filter(
+                const matches = (await listWorkRecords(cwd, { createDir: false })).filter(
                     (record) => record.attrs.recordId.toLowerCase() === recordId.toLowerCase(),
                 );
                 const record = matches[0];
@@ -330,10 +224,6 @@ async function settleOwnedInPlaceWorkRecord(
     mnemotecaPort: WorkRecordMnemotecaPort,
     claim: Parameters<typeof checkoutPlanPublication.settleInPlace>[2],
 ): Promise<void> {
-    if (managedPlanStoreActive()) {
-        await checkoutPlanPublication.settleInPlace(cwd, planName, claim);
-        return;
-    }
     await checkoutPlanPublication.withScope(cwd, planName, async () => {
         const delivery = await checkoutPlanPublication.settleInPlace(cwd, planName, claim);
         if (!delivery) throw new Error("In-place delivery requires its local owner.");
@@ -348,20 +238,38 @@ async function settleOwnedInPlaceWorkRecord(
     });
 }
 
+/** Resolve a canonical backlink on this host and keep historical checkout links usable. */
+async function resolveBacklinkPath(cwd: string, backlink: PlanFrontMatter["workRecord"]): Promise<string | undefined> {
+    if (backlink?.status !== "generated") return undefined;
+    const legacyPath = backlink.path?.startsWith("work-records/") ? undefined : backlink.path;
+    const { recordId } = backlink;
+    if (!recordId) return legacyPath;
+    return await workRecordCollections.withReadScope(
+        cwd,
+        async () => {
+            const record = await workRecordCollections.forCheckout(cwd).read(recordId);
+            return record ? workRecordCollections.displayPath(cwd, record) : legacyPath;
+        },
+        () => legacyPath,
+    );
+}
+
 /** Work Record delivery and source authority at a Plan checkout. */
 export const checkoutWorkRecords = {
+    /** Record a completed delivery through its admitted owner. */
+    record: recordWorkRecord,
     /** Review completed Plan sources and link estimates through passive owner reads. */
     previewBackfill,
     /** Read the active Plan's recording evidence without redirecting a child to its Epic. */
     readActiveSource: loadActiveSource,
+    /** Locate a record attachment at its canonical path on the current host. */
+    resolveBacklinkPath,
     /** Resolve an active recording owner and assemble its current and archived child evidence. */
     resolveSource: resolveTargetedWorkRecordSource,
     /** Inspect retained publication evidence without recreating a missing checkout document. */
     inspectPublishedSource: inspectPublishedWorkRecordSource,
     /** Prepare the saved publication source and the current owner revision for a deliberate Recorder retry. */
     preparePublishedSource: preparePublishedWorkRecordSource,
-    /** Verify a canonical retry before its authenticated owner reserves or writes a record. */
-    assertPublishedRetry: assertPublishedWorkRecordRetry,
     /** Retain the proven publication source for future recording retries. */
     retainPublishedSource: retainPublishedWorkRecordSource,
     /** Capture the original Epic identity before retained non-Git verification. */

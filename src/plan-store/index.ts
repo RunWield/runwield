@@ -6,7 +6,6 @@ export {
     operatePlanFile,
     savePlanFileBatch,
     resolvePlanFileTarget,
-    withPlanFileOperation,
     isCanonicalPlanMarkdownPath,
     type PlanFileCommand,
     type PlanFileResult,
@@ -36,7 +35,7 @@ export {
     preparePlanDependencies,
 } from "./preparation.ts";
 
-export { reservePlanExecution, readFrozenPlanExecutionDocuments, type PlanExecutionHost } from "./workflows.ts";
+export { reservePlanExecution, readFrozenPlanExecutionDocuments } from "./workflows.ts";
 
 export {
     stageValidationPassedInExecutionWorktree,
@@ -60,15 +59,6 @@ export {
 export type { TransitionResult } from "./transitions.ts";
 
 export { loadReviewPlanDocument, isCurrentPlan, planControllerRoot } from "./resources.ts";
-export {
-    readPlanRecordingContext,
-    generatePlanPreparedRecord,
-    settlePlanPreparedRecord,
-    readRecordingPublication,
-    planRecordingSourceRoot,
-    withRecordingPlan,
-} from "./recording.ts";
-
 export { readPlanResource, type PlanDocumentIdentity } from "./documents.ts";
 
 export { loadPlanDetail } from "./resources.ts";
@@ -116,10 +106,6 @@ export { recordPlanHumanReview } from "./transitions.ts";
 
 export { collectArchivedPlanUnits, type ArchivedPlanUnit } from "./archive-retention.ts";
 
-export { recordPlanWorkRecord, type PlanRecordingSource } from "./recording.ts";
-
-export { ensureArchivedPlanIdentity } from "./recording.ts";
-
 export { savePlanProse, preparePlanRepairDraft } from "./documents.ts";
 
 export {
@@ -149,17 +135,7 @@ export { loadPlanningTargetForPreparation } from "./planning-source.ts";
 
 export { renamePlan } from "./names.ts";
 
-export { PreparedProjectStore } from "./project-service.ts";
-
-export { receiveManagedRuntimeTransfer, acknowledgeManagedRuntimeRetirement } from "./runtime-adoption.ts";
-
 export { savePlanBodyById } from "./checkout-mutations.ts";
-
-export { settleRetainedExecutionCleanup } from "./managed.ts";
-
-export { generateManagedRetainedRecord as generateRetainedPlanRecord } from "./managed.ts";
-
-export { settleRetainedExecutionRecording } from "./managed.ts";
 
 export { openPlanSharing, sharePlanForReview, type SharePlanForReviewOptions } from "./collaboration/sharing.ts";
 export type { SharedPlanReviewLink } from "./collaboration/share.ts";
@@ -175,11 +151,7 @@ export {
     type UnsharedPlan,
 } from "./collaboration/unshare.ts";
 
-export { inspectRetainedFamilyMember, type RetainedFamilyMember } from "./retained-family.ts";
-
 export { ensurePlanIdentity } from "./checkout-mutations.ts";
-
-export { inspectManagedImportSource, type ManagedImportPreparationRequest } from "./import-source.ts";
 
 export {
     selectArchivedPlansForPrune,

@@ -2,13 +2,6 @@ import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { assertSharedPlanWriteAllowed } from "./collaboration-lock.ts";
 import { COLLABORATION_STATE_REMOTE_CANONICAL } from "./format.ts";
 import { planHistoryFiles } from "./history-files.ts";
-import {
-    readManagedPlanHistory,
-    readManagedPlanMilestone,
-    resolveManagedHistoryPlan,
-    restoreManagedPlanMilestone,
-} from "./managed-plan-history.ts";
-import { managedPersonalStoreActive } from "./managed-project-connection.ts";
 import type { PackageDocuments, PlanHistory } from "./history.ts";
 import { isPlanId, type PlanId } from "@runwield/plan-storage-format";
 import { packageDocumentText, PlanPackageError } from "./package-data.ts";
@@ -182,33 +175,21 @@ export function bindProjectPlanHistory(run: ProjectStoreRun) {
         list: (id) =>
             run((cwd) => {
                 const planId = requirePlanId(id);
-                return managedPersonalStoreActive()
-                    ? readManagedPlanHistory(cwd, planId)
-                    : localHistory(cwd).list(planId);
+                return localHistory(cwd).list(planId);
             }, "retained"),
         read: (id, version) =>
             run((cwd) => {
                 const planId = requirePlanId(id);
-                return managedPersonalStoreActive()
-                    ? readManagedPlanMilestone(cwd, planId, version)
-                    : localHistory(cwd).read(planId, version);
+                return localHistory(cwd).read(planId, version);
             }, "retained"),
         restore: (id, version, expectedRevision) =>
             run((cwd) => {
                 const planId = requirePlanId(id);
                 if (!expectedRevision) throw new Error("Plan mutation requires an expected revision.");
-                return managedPersonalStoreActive()
-                    ? restoreManagedPlanMilestone(cwd, planId, version, expectedRevision)
-                    : localHistory(cwd).restore(planId, version, expectedRevision);
+                return localHistory(cwd).restore(planId, version, expectedRevision);
             }, "retained"),
     };
     const resolveHistoryPlan = (reference: string): Promise<PlanId> =>
-        run(
-            (cwd) =>
-                managedPersonalStoreActive()
-                    ? resolveManagedHistoryPlan(cwd, reference)
-                    : localHistory(cwd).resolve(reference),
-            "retained",
-        );
+        run((cwd) => localHistory(cwd).resolve(reference), "retained");
     return { history, resolveHistoryPlan };
 }

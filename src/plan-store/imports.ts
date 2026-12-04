@@ -1,7 +1,5 @@
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { projects } from "@runwield/projects";
-import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
-import { importManagedPlans } from "./managed.ts";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { withPlanPackageLocks, type PlanImportIssue, type PlanImportOptions } from "@runwield/plans/package-storage";
@@ -20,11 +18,6 @@ export class PlanImportRefusedError extends Error {
 
 /** Explicit admission and source-preserving import are one store operation. */
 export async function importPlans(cwd: string, selection: string, options: PlanImportOptions = {}) {
-    if (managedPlanStoreActive())
-        return await withManagedProjectConnection(async () => {
-            await enterProjectRuntime(cwd);
-            return await importManagedPlans(cwd, resolve(cwd, selection), options);
-        });
     await enterProjectRuntime(cwd);
     const store = inspectLocalHomeStore(cwd);
     if (store.kind !== "local") throw new Error("Plan import requires the local execution-account store.");
@@ -50,25 +43,7 @@ export async function importedPlanCopyChoice(cwd: string, selection: string, ans
     const selected = await realpath(selectedPath);
     const path = relative(plansRoot, selected);
     if (isAbsolute(path) || path === ".." || path.startsWith(`..${sep}`)) return false;
-    if (managedPlanStoreActive()) {
-        const runtime = await enterProjectRuntime(cwd);
-        const { openNativeFileLock } = await import("../shared/native-file-lock.ts");
-        const { ensurePrivateDir } = await import("../shared/private-json-file.ts");
-        ensurePrivateDir(runtime.selected.transitionJournalsDir);
-        const lock = openNativeFileLock(join(runtime.selected.transitionJournalsDir, "import-copy-choice.lock"));
-        await lock.lock(true);
-        try {
-            const stored = getExactProjectCustomSetting("plans", projectRoot);
-            const settings = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
-            if ("importDeliveryCopiesAnswer" in settings && typeof settings.importDeliveryCopiesAnswer === "boolean")
-                return false;
-            if (answer === undefined) return true;
-            workflowExecutionPreferences.applyPlanImportCopyChoice(projectRoot, answer);
-            return false;
-        } finally {
-            lock.close();
-        }
-    }
+
     const owner = inspectLocalHomeStore(cwd);
     if (owner.kind !== "local") return false;
     return await withPlanPackageLocks(owner.identity, [], async () => {

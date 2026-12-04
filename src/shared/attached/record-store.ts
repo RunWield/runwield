@@ -139,7 +139,7 @@ export function locateAttachedWorkflows(projectRoot: string): AttachedWorkflowLo
     const primaryRoot = canonicalPath(projects.checkout.primaryRoot(canonicalPath(projectRoot)));
     const homeBaseDir = join(homeDir, RUNWIELD_DIR_NAME, ATTACHED_DIR_NAME);
     const bindings = projects.storage.inspect(primaryRoot);
-    const identity = projects.checkout.inspect(primaryRoot);
+    const identity = projects.checkout.inspect(primaryRoot, { context: projects.storage.launchContext() });
     const location: AttachedWorkflowLocation = {
         bindings,
         foreignStorageRoot: !bindings.length && projects.storage.isRootClaimed(primaryRoot),

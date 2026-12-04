@@ -9,13 +9,6 @@ import {
     type PlanDefinitionChanges,
     type PlanDeviationProposal,
 } from "./format.ts";
-import {
-    recordManagedDeviation,
-    saveManagedDefinition,
-    saveManagedValidationCheckpoint,
-    saveManagedEpicReview,
-} from "./managed-checkout-plan-updates.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
 import { PlanAccessMismatchError, StalePlanWriteError } from "./store-errors.ts";
 
 export interface PlanWritePrecondition {
@@ -34,14 +27,7 @@ async function saveDefinition(
     for (const field of Object.keys(changes))
         if (!PLAN_DEFINITION_FIELDS.some((allowed) => allowed === field))
             throw new Error(`Plan definition cannot change protected field: ${field}`);
-    if (managedPlanStoreActive())
-        return await saveManagedDefinition(
-            cwd,
-            name,
-            changes,
-            precondition.expectedRevision,
-            precondition.expectedPlanId,
-        );
+
     return await updatePlanFrontMatter(cwd, name, changes, {}, precondition);
 }
 
@@ -52,14 +38,6 @@ async function saveValidationCheckpoint(
     checkpoint: PlanFrontMatter["validationCheckpoint"],
     precondition: PlanWritePrecondition,
 ) {
-    if (managedPlanStoreActive())
-        return await saveManagedValidationCheckpoint(
-            cwd,
-            name,
-            checkpoint,
-            precondition.expectedRevision,
-            precondition.expectedPlanId,
-        );
     return await updatePlanFrontMatter(cwd, name, { validationCheckpoint: checkpoint }, {}, precondition);
 }
 
@@ -70,14 +48,6 @@ async function saveEpicIntegrationReview(
     review: PlanFrontMatter["epicIntegrationReview"],
     precondition: PlanWritePrecondition,
 ) {
-    if (managedPlanStoreActive())
-        return await saveManagedEpicReview(
-            cwd,
-            name,
-            review,
-            precondition.expectedRevision,
-            precondition.expectedPlanId,
-        );
     return await updatePlanFrontMatter(cwd, name, { epicIntegrationReview: review }, {}, precondition);
 }
 
@@ -94,8 +64,6 @@ async function recordDeviation(
     proposal: PlanDeviationProposal,
     { expectedRevision, expectedPlanId }: ConfirmedPlanDeviationSource,
 ) {
-    if (managedPlanStoreActive())
-        return await recordManagedDeviation(cwd, name, proposal, expectedRevision, expectedPlanId);
     return await checkoutPlanAccess.withWorkflow(cwd, name, () =>
         withPlanLock(cwd, name, async () => {
             const plan = await checkoutPlanDocuments.open(cwd).load(name);

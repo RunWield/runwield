@@ -1,13 +1,10 @@
 import type { ProjectId } from "@runwield/projects";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
-import { readManagedPublication } from "./managed-publication.ts";
 import { readPlanPackagePublicationForCheckout } from "./package-storage.ts";
 import { bindProjectPlanStore } from "./project-store-binding.ts";
 import type { ProjectPlanStoreOptions } from "./store.ts";
 import type { PackagePublicationReference, ProjectPublicationCopies } from "./publication-copies.ts";
 
 export async function readPublicationInput(root: string, reference: PackagePublicationReference) {
-    if (managedPlanStoreActive()) return await readManagedPublication(root, reference);
     return await readPlanPackagePublicationForCheckout(root, reference);
 }
 

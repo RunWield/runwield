@@ -34,7 +34,7 @@ import {
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { startRemoteControlService } from "./control.ts";
-import { writeManagedStoreSshFixture } from "./managed-store-ssh-fixture.ts";
+import { writeProjectIdentitySshFixture } from "./project-identity-test-fixture.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import {
     type RemoteSessionControlRequest,
@@ -251,10 +251,14 @@ export async function withRemoteRuntimeFixture(
             await fsChmod(join(remoteBin, "git"), 0o700);
             await fsRm(join(remoteBin, "mnemoteca"));
             const remotePath = `${remoteBin}:/usr/bin:/bin`;
-            const resources = join(remoteHome, "mounted-personal-resources");
+            const resources =
+                options.planSource === "mounted-store"
+                    ? join(local.homeDir, ".wld")
+                    : join(remoteHome, "mounted-personal-resources");
             await fsMkdir(join(resources, "agents"), { recursive: true });
             await fsMkdir(join(remoteHome, ".wld"), { recursive: true });
-            await fsCopyFile(local.settingsPath, join(resources, "settings.json"));
+            const mountedSettings = join(resources, "settings.json");
+            if (local.settingsPath !== mountedSettings) await fsCopyFile(local.settingsPath, mountedSettings);
             await fsWriteFile(
                 join(resources, "agents", "remote-runtime.md"),
                 `---\nname: Remote Runtime\ndescription: Test project conversation\ntools:\n    - read\n    - write\n    - see_image\n    - memory\n    - delegate_agent\n    - background_task\n---\nUse project tools when asked, then answer.\n`,
@@ -284,7 +288,7 @@ export async function withRemoteRuntimeFixture(
             if (options.planSource) {
                 const transportBin = join(local.homeDir, "ssh-fixture-bin");
                 await fsMkdir(transportBin);
-                await writeManagedStoreSshFixture(transportBin, remoteHome);
+                await writeProjectIdentitySshFixture(transportBin, remoteHome);
                 // The enclosing runtime fixture holds the process lock and restores PATH.
                 process.env.PATH = [transportBin, process.env.PATH].join(delimiter);
             }
@@ -316,7 +320,7 @@ export async function withRemoteRuntimeFixture(
                     memoryCollection,
                     review.origin,
                     options.planSource
-                        ? { host: "fixture-host", cwd: remoteProject, remoteHome, executable: "/verified/runtime/wld" }
+                        ? { host: "fixture-host", cwd: remoteProject, remoteHome, executable: join(remoteHome, "wld") }
                         : undefined,
                 );
             let service = startService();

@@ -21,10 +21,7 @@ import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-s
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workflow/validation-helpers.ts";
-import {
-    autoGenerateWorkRecordForCompletedPlan,
-    formatWorkRecordAutoGenerationResult,
-} from "../../shared/work-records/auto-generation.ts";
+import { openNativeWorkRecordRecording } from "../../shared/work-records/native-recording.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { defaultEpicBranchName, readLegacyEpicBranch } from "@runwield/plans/epic-branch";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
@@ -122,11 +119,7 @@ export async function handleEpicPlan({
                 const status = result?.status;
                 if (status) plan.attrs.status = status;
                 if (status === "verified") {
-                    const record = await autoGenerateWorkRecordForCompletedPlan({
-                        cwd: projectRoot,
-                        planName: plan.planName,
-                        mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-                    });
+                    const record = await openNativeWorkRecordRecording(projectRoot).automatic(plan.planName);
                     if (record.status === "failed") uiAPI.appendSystemMessage(record.message, true, "RunWield");
                 }
             });
@@ -442,29 +435,9 @@ export async function handleEpicPlan({
                 false,
                 "RunWield",
             );
-            let workRecordResult;
-            try {
-                workRecordResult = await runAction(() =>
-                    autoGenerateWorkRecordForCompletedPlan({
-                        cwd: projectRoot,
-                        planName: plan.planName,
-                        mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-                    }),
-                );
-            } catch (error) {
-                const reason = error instanceof Error ? error.message : String(error);
-                workRecordResult = {
-                    status: /** @type {const} */ "failed",
-                    planName: plan.planName,
-                    error: reason,
-                    message: formatWorkRecordAutoGenerationResult({
-                        status: "failed",
-                        planName: plan.planName,
-                        error: reason,
-                        message: "",
-                    }),
-                };
-            }
+            const workRecordResult = await runAction(() =>
+                openNativeWorkRecordRecording(projectRoot).automatic(plan.planName),
+            );
             if (workRecordResult.status !== "skipped" || workRecordResult.reason !== "parent_not_terminal") {
                 uiAPI.appendSystemMessage(workRecordResult.message, workRecordResult.status === "failed", "RunWield");
             }

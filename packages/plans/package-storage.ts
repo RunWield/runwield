@@ -1101,11 +1101,14 @@ function scan(paths: PackageLayout): Promise<PackageCatalog> {
 
 /** Read committed package headers for navigation. Selected workflows validate documents separately. */
 export async function listPlanPackageHeaders(identity: ProjectIdentity): Promise<PackageCatalog<PlanPackageHeader>> {
-    return await scanCatalog(layout(identity), inspectMetadataAt);
+    const catalog = await scanCatalog(layout(identity), inspectMetadataAt);
+    projects.home.personalRoot(identity);
+    return catalog;
 }
 export async function listPlanPackages(identity: ProjectIdentity, includeArchived = false): Promise<PackageCatalog> {
     try {
         const catalog = await scan(layout(identity));
+        projects.home.personalRoot(identity);
         if (!includeArchived)
             catalog.packages = catalog.packages.filter((p) => !p.metadata.archive || p.metadata.archive.restoredAt);
         return catalog;
@@ -1180,7 +1183,9 @@ export async function readPlanPackage(
     selector: PackageSelector,
 ): Promise<PackageInspection> {
     try {
-        return await select(layout(identity), selector);
+        const found = await select(layout(identity), selector);
+        projects.home.personalRoot(identity);
+        return found;
     } catch (error) {
         if (!(error instanceof Error)) throw error;
         return issue(error, projects.home.storeLocation(identity));
@@ -1307,8 +1312,10 @@ export async function withPlanPackageCatalogRead<T>(identity: ProjectIdentity, a
     const catalogPath = join(paths.locks, "catalog.lock");
     const read = async () => {
         projects.launch.verifyAccountHome(identity);
+        projects.home.personalRoot(identity);
         const result = await action();
         projects.launch.verifyAccountHome(identity);
+        projects.home.personalRoot(identity);
         return result;
     };
     if (packageLocks.getStore()?.internal === paths.internal) return await read();
@@ -1339,10 +1346,11 @@ export async function withPlanPackageCatalogRead<T>(identity: ProjectIdentity, a
 }
 
 async function checkedPlanPackageControllerDirectory(identity: ProjectIdentity, create = false): Promise<string> {
-    const path = join(layout(identity).internal, "controller-evidence");
-    await safe(identity.executionAccountHome, path);
+    const { home, internal } = layout(identity);
+    const path = join(internal, "controller-evidence");
+    await safe(home, path);
     if (create) await fs.mkdir(path, { recursive: true, mode: 0o700 });
-    await safe(identity.executionAccountHome, path);
+    await safe(home, path);
     return path;
 }
 
@@ -1649,8 +1657,10 @@ async function mutate<T>(
     const paths = layout(identity);
     const perform = async () => {
         projects.launch.verifyAccountHome(identity);
+        projects.home.personalRoot(identity);
         const result = await action(paths);
         projects.launch.verifyAccountHome(identity);
+        projects.home.personalRoot(identity);
         return result;
     };
     const planIds = selected === null ? [] : typeof selected === "string" ? [selected] : selected;
@@ -1683,6 +1693,7 @@ async function mutate<T>(
     const plans: NativeFileLock[] = [];
     try {
         await catalog.lock(true);
+        projects.home.personalRoot(identity);
         const intent = await readIntent(paths);
         const batch = await readBatch(paths);
         for (const id of [
@@ -1700,7 +1711,7 @@ async function mutate<T>(
         }
         await resumePackagePrune(paths);
         await recover(paths);
-        recoverOperationEffect(paths.internal, paths.plans);
+        recoverOperationEffect(identity);
         if (selected === null) {
             for (const lock of plans.reverse()) lock.close();
             plans.length = 0;
@@ -1844,6 +1855,7 @@ export async function updatePlanPackageMetadata(
         await stageReviewContinuity(paths, current.metadata, next, previousText, nextText);
         if (
             !commitOperationEffect(
+                identity,
                 path,
                 previousText,
                 nextText,
@@ -1889,7 +1901,7 @@ export async function savePlanPackageDocument(
             ),
         };
         const revision = packageWorkflowRevision(changed);
-        if (!commitOperationEffect(path, live === null ? null : decodePackageMarkdown(live), text, revision))
+        if (!commitOperationEffect(identity, path, live === null ? null : decodePackageMarkdown(live), text, revision))
             writeTextAtomically(path, nextBytes);
         if (!projects.home.isOwner(identity))
             await requestWorkspaceSearchRefresh(projects.checkout.primaryRoot(identity.checkoutRoot));
@@ -1976,6 +1988,7 @@ export async function archivePlanPackage(
         const path = join(current.path, "plan.wld.json");
         if (
             !commitOperationEffect(
+                identity,
                 path,
                 await fs.readFile(path, "utf8"),
                 `${JSON.stringify(metadata, null, 2)}\n`,
@@ -2005,6 +2018,7 @@ export async function restorePlanPackage(
         const path = join(current.path, "plan.wld.json");
         if (
             !commitOperationEffect(
+                identity,
                 path,
                 await fs.readFile(path, "utf8"),
                 `${JSON.stringify(metadata, null, 2)}\n`,

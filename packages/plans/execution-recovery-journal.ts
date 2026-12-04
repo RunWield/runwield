@@ -1,24 +1,22 @@
-import { readdir } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
+import { atomicWriteTextFile, syncDirectory } from "@runwield/resources/fs";
 import { join } from "node:path";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { isNonterminalWorktreeStatus } from "@runwield/project-runtime/registry-inspection";
 import { projects } from "@runwield/projects";
 import type { TransitionResource } from "./checkout-locks.ts";
-import type { ExecutionRecoveryRequest, RecoveryExecutionRecord } from "./execution.ts";
+import type { RecoveryExecutionRecord } from "./execution.ts";
 import { isPlanEvent } from "./lifecycle.ts";
 import {
     isTransitionJournalId,
     managedRecreatePending,
     compactError,
-    getTransitionJournalDir,
     readTransitionJournalFile,
-    removeJournal,
     type ManagedRecreateIntent,
     type TransitionJournalEffect,
     type TransitionJournalRecord,
     UnverifiedTransitionJournalError,
-    writeJournal,
 } from "./transition-journal.ts";
 
 const operationIdPattern = /^[a-f0-9-]{36}$/;
@@ -65,45 +63,9 @@ export interface ManagedRecreationPlan {
     planId: string;
 }
 
-type ManagedRecreationEffect =
-    | "recovery_recreate_prepared"
-    | "recovery_discard_path_removed"
-    | "recovery_discard_complete"
-    | "recovery_discard_retained"
-    | "recovery_discard_registry_settled"
-    | "recovery_recreate_git_worktree_created"
-    | "recovery_recreate_registry_settled";
-
-/** Fields emitted by the managed recreation executor for an observed effect. */
-export type RecoveryEffectProof = Partial<Pick<RecoveryExecutionRecord, "path" | "branch" | "baseCommit">> & {
-    worktreeId: string;
-    retained?: boolean;
-};
-
-/** A settled discard and replacement linked by the original recreation operation. */
-export interface RecordedReplacement {
-    journal: ManagedRecreateJournal;
-    retained: boolean;
-    path: string;
-    branch: string;
-}
-
-/** Removed registry fields preserved in the host's abandonment or reset journal. */
-export interface RecordedRetirement {
-    operationId: string;
-    entry: RecoveryExecutionRecord;
-}
-
 interface PriorTransition {
     id: string;
     bytes: string;
-}
-
-interface NewRecreation {
-    scope: ManagedRecreationPlan;
-    expectedRevision: string;
-    intent: ManagedRecreateIntent;
-    original: RecoveryExecutionRecord;
 }
 
 const recoverableStates = ["prepared", "applying", "verifying", "needs_recovery", "committed"];
@@ -116,14 +78,6 @@ function hostJournalLocation(cwd: string) {
         home: owner.identity.executionAccountHome,
         identity: owner.identity,
     };
-}
-
-/** Check the execution host's journal directory before a fresh managed recreation. */
-async function assertWritable(cwd: string): Promise<void> {
-    const { directory, home } = hostJournalLocation(cwd);
-    if (directory !== getTransitionJournalDir(cwd))
-        throw new Error("The host recreation journal does not belong to this execution Project.");
-    await assertManagedRuntimePath(directory, home);
 }
 
 async function readRecord(cwd: string, operationId: string) {
@@ -316,16 +270,6 @@ function normalizeRecreation(record: TransitionJournalRecord, scope: ManagedRecr
     };
 }
 
-/** Read the saved recreation for this Plan from its own host operation file. */
-async function readRecreation(
-    cwd: string,
-    scope: ManagedRecreationPlan,
-    operationId: string,
-): Promise<ManagedRecreateJournal> {
-    if (!operationIdPattern.test(operationId)) throw new Error("Execution recreation has no valid host operation ID.");
-    return normalizeRecreation(await readRecord(cwd, operationId), scope);
-}
-
 async function* discoverScopedJournals(cwd: string, claimsScope: (record: TransitionJournalRecord) => boolean) {
     const { directory, home } = hostJournalLocation(cwd);
     await assertManagedRuntimePath(directory, home);
@@ -366,10 +310,11 @@ async function findRecreation(cwd: string, scope: ManagedRecreationPlan): Promis
     return found;
 }
 
-function recreationResources(planName: string, originalId: string): TransitionResource[] {
+function recreationResources(planName: string, originalId: string, replacementId: string): TransitionResource[] {
     return [
         { kind: "plan", id: planName },
         { kind: "attempt", id: originalId },
+        { kind: "attempt", id: replacementId },
     ];
 }
 
@@ -513,45 +458,7 @@ function ownsSupersededTransition(
     return boundPlanIds.length > 0 && boundPlanIds.every((id) => id === planId);
 }
 
-/** Prepare the original and replacement identifiers before any Git effects run. */
-async function createRecreation(cwd: string, request: NewRecreation): Promise<ManagedRecreateJournal> {
-    const { scope, original, expectedRevision, intent } = request;
-    const { planName, planId } = scope;
-    await assertWritable(cwd);
-    const supersededTransitionIds: string[] = [];
-    for await (const prior of discoverScopedJournals(
-        cwd,
-        (record) =>
-            record.planName === planName ||
-            record.beforeFacts?.plan?.planId === planId ||
-            overlapsRecreation(record, planName, original.id),
-    )) {
-        if (!prior.transitionId || !ownsSupersededTransition(cwd, prior, original))
-            throw new Error("A conflicting transition cannot be superseded by this managed recreation.");
-        supersededTransitionIds.push(prior.transitionId);
-    }
-    const record = {
-        version: 1,
-        transitionId: crypto.randomUUID(),
-        operation: "recovery_recreate",
-        planName,
-        state: "prepared",
-        resources: recreationResources(planName, original.id),
-        intendedPostconditions: { managedRecreation: intent },
-        beforeFacts: {
-            plan: { planId, revision: expectedRevision },
-            worktreeRegistry: [{ id: original.id, entry: original }],
-            supersededTransitionIds,
-        },
-        completedEffects: [],
-        preparedAt: new Date().toISOString(),
-    };
-    const journal = normalizeRecreation(record, scope);
-    await writeJournal(cwd, journal.operationId, record);
-    return journal;
-}
-
-/** Reopen the prior journals and prove that this recreation has authority to supersede them. */
+/** Validate the predecessor journals the historical operation explicitly replaced. */
 async function verifySuperseded(cwd: string, journal: ManagedRecreateJournal): Promise<PriorTransition[]> {
     const checked: PriorTransition[] = [];
     for (const id of journal.supersededTransitionIds) {
@@ -570,27 +477,7 @@ async function verifySuperseded(cwd: string, journal: ManagedRecreateJournal): P
     return checked;
 }
 
-/** Write a checked effect into the host's existing operation file. */
-async function addRecreationEffect(
-    cwd: string,
-    journal: ManagedRecreateJournal,
-    effect: ManagedRecreationEffect,
-    proof: RecoveryEffectProof,
-): Promise<void> {
-    const record = await readRecord(cwd, journal.operationId);
-    const scope = { planName: journal.original.planName, planId: journal.planId };
-    normalizeRecreation(record, scope);
-    const next = {
-        ...record,
-        state: "applying",
-        completedEffects: [...record.completedEffects!, { effect, proof, completedAt: new Date().toISOString() }],
-        updatedAt: new Date().toISOString(),
-    };
-    normalizeRecreation(next, scope);
-    await writeJournal(cwd, journal.operationId, next);
-}
-
-/** Retire this journal and its corroborated predecessors after the native owner confirms settlement. */
+/** Record completion before retiring verified journals from the original checkout layout. */
 async function retireRecreation(
     cwd: string,
     journal: ManagedRecreateJournal,
@@ -599,119 +486,32 @@ async function retireRecreation(
     const record = await readRecord(cwd, journal.operationId);
     const scope = { planName: journal.original.planName, planId: journal.planId };
     const settled = normalizeRecreation(record, scope);
-    if (!settled.effects.settled) throw new Error("The host journal does not prove a settled recreation.");
+    if (JSON.stringify(settled) !== JSON.stringify(journal))
+        throw new Error("The saved worktree recreation changed before retirement.");
     const checked = await verifySuperseded(cwd, settled);
     if (checked.some(({ id, bytes }) => !previous.some((prior) => prior.id === id && prior.bytes === bytes)))
         throw new Error("A superseded transition changed while worktree recreation was running.");
+    const { directory } = hostJournalLocation(cwd);
+    const operationPath = join(directory, `${journal.operationId}.json`);
     if (!settled.committed)
-        await writeJournal(cwd, journal.operationId, {
-            ...record,
-            state: "committed",
-            committedAt: new Date().toISOString(),
-        });
+        await atomicWriteTextFile(
+            operationPath,
+            `${JSON.stringify({ ...record, state: "committed", committedAt: new Date().toISOString() }, null, 2)}\n`,
+        );
     for (const { id, bytes } of checked) {
         if (JSON.stringify(await readRecord(cwd, id)) !== bytes)
             throw new Error("A superseded transition changed before retirement.");
-        await removeJournal(cwd, id);
+        await rm(join(directory, `${id}.json`));
     }
-    await removeJournal(cwd, journal.operationId);
-}
-
-/** Check the saved operation and ordered effects linking a discarded attempt to its replacement. */
-async function readReplacement(cwd: string, request: ExecutionRecoveryRequest): Promise<RecordedReplacement> {
-    const recreate = request.recreate;
-    if (!recreate || request.purpose !== "active")
-        throw new Error("Execution recreation requires a live replacement operation.");
-    const journal = await readRecreation(cwd, request, recreate.operationId);
-    if (
-        journal.committed ||
-        journal.expectedRevision !== recreate.expectedRevision ||
-        journal.intent.originalAttemptId !== request.attemptId ||
-        journal.intent.replacementAttemptId !== recreate.replacementAttemptId
-    )
-        throw new Error("The host operation does not link the discarded and replacement attempts.");
-    const replacement = recordedReplacement(journal);
-    await verifySuperseded(cwd, journal);
-    return replacement;
-}
-
-function recordedReplacement(journal: ManagedRecreateJournal): RecordedReplacement {
-    const { discarded, settled } = journal.effects;
-    if (!discarded || !settled)
-        throw new Error("The host operation does not link the discarded and replacement attempts.");
-    return { journal, retained: discarded.retained, path: settled.path, branch: settled.branch };
-}
-
-/** Read the sole removal journal that proves the registry entry can be absent. */
-async function readRetirement(cwd: string, request: ExecutionRecoveryRequest): Promise<RecordedRetirement> {
-    let retirement: RecordedRetirement | undefined;
-    for await (const journal of discoverScopedJournals(
-        cwd,
-        (record) =>
-            (record.operation === "recovery_abandon" || record.operation === "recovery_reset") &&
-            (record.planName === request.planName ||
-                record.beforeFacts?.plan?.planId === request.planId ||
-                overlapsRecreation(record, request.planName, request.attemptId)),
-    )) {
-        if (!journal.transitionId || !journal.state || !["applying", "verifying", "committed"].includes(journal.state))
-            continue;
-        const discardEffects = journal.completedEffects?.filter(
-            (effect) =>
-                effect.effect === "recovery_discard_registry_settled" && effect.proof?.worktreeId === request.attemptId,
-        );
-        if (!discardEffects?.length) continue;
-        if (discardEffects.length !== 1 || discardEffects[0].proof?.retained !== false)
-            throw new Error("The host removal journal does not prove the recorded discard.");
-        const facts = journal.beforeFacts?.worktreeRegistry?.filter((fact) => fact.id === request.attemptId);
-        const before = facts?.length === 1 ? facts[0].entry : undefined;
-        if (
-            journal.planName !== request.planName ||
-            before?.planId !== request.planId ||
-            before.planName !== request.planName ||
-            typeof before.path !== "string" ||
-            !before.path.startsWith("/") ||
-            typeof before.branch !== "string" ||
-            !before.branch
-        )
-            throw new Error("The host removal journal does not prove the original registry entry.");
-        if (
-            (journal.beforeFacts?.plan?.planId !== undefined && journal.beforeFacts.plan.planId !== request.planId) ||
-            (journal.packageSource &&
-                (journal.packageSource.planId !== request.planId ||
-                    journal.packageSource.projectId !== request.projectId ||
-                    journal.packageSource.repositoryId !== request.repositoryId ||
-                    journal.packageSource.personalOwner.identity !== request.personalOwner))
-        )
-            throw new Error("The host removal journal names another Plan or Project.");
-        if (before.id !== undefined && before.id !== request.attemptId)
-            throw new Error("The host removal journal identifies another registry entry.");
-        if (retirement) throw new Error("Several host removal journals claim this attempt.");
-        retirement = {
-            operationId: journal.transitionId,
-            entry: {
-                id: request.attemptId,
-                planId: request.planId,
-                planName: request.planName,
-                path: before.path,
-                branch: before.branch,
-                status: "abandoned",
-            },
-        };
-    }
-    if (!retirement) throw new Error("Execution abandonment has no matching retained effect evidence.");
-    return retirement;
+    await syncDirectory(directory);
+    await rm(operationPath);
+    await syncDirectory(directory);
 }
 
 /** Internal managed recovery journal operations. */
 export const executionRecoveryJournal = {
-    assertWritable,
     recreationResources,
-    readRecreation,
     findRecreation,
-    createRecreation,
     verifySuperseded,
-    addRecreationEffect,
     retireRecreation,
-    readReplacement,
-    readRetirement,
 };

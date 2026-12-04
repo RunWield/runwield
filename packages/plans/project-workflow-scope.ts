@@ -69,12 +69,14 @@ export async function withPackageProject<T>(cwd: string, identity: ProjectIdenti
         ? (projects.home.assertStoreIdentity(identity), { kind: "existing" as const, identity })
         : projects.checkout.inspect(cwd);
     if (
-        identity.personalOwner.kind !== "execution-account" ||
+        !projects.home.canAccessPersonalFiles(identity) ||
         owner.kind !== "existing" ||
         !samePackageWorkflowOwner(owner.identity, identity)
     )
         throw new Error("Package Project does not belong to this launch owner and repository.");
-    return await withWorkRecordOwner(cwd, identity, () => sources.run({ identity }, run));
+    const result = await withWorkRecordOwner(cwd, identity, () => sources.run({ identity }, run));
+    projects.home.personalRoot(identity);
+    return result;
 }
 
 /** A registered legacy Project must not inherit another Project's Plan or Work Record authority. */
@@ -152,9 +154,11 @@ export async function preparePackageWorkflow(
             throw new PlanAccessMismatchError(changed);
         if (current.metadata.revision !== expectedRevision) throw new Error(changed);
         const admitted = { ...selection, expectedRevision, ...(planName ? { expectedName: planName } : {}) };
-        return await withWorkRecordOwner(cwd, selection.identity, () =>
+        const result = await withWorkRecordOwner(cwd, selection.identity, () =>
             sources.run({ identity: selection.identity, selection: admitted }, run),
         );
+        projects.home.personalRoot(selection.identity);
+        return result;
     };
     return { selected, runSelected };
 }

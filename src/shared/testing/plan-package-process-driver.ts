@@ -46,13 +46,6 @@ const observedRename = (from: fs.PathLike, to: fs.PathLike) => {
         JSON.parse(fs.readFileSync(from, "utf8")).phase === "committed"
     )
         exit("import-all-moved");
-    const operationId = request.sequenceDecision?.operationId ?? request.operationId;
-    if (
-        request.boundary === "sequence-receipt-failure" &&
-        String(to) === join(internal, "operations", `${operationId}.json`) &&
-        JSON.parse(fs.readFileSync(from, "utf8")).outcome.status === "completed"
-    )
-        throw Object.assign(new Error("Sequence receipt replace failed"), { code: "EIO" });
     if (
         request.boundary === "dispatched-before-review-settlement" &&
         String(to).endsWith(".json") &&
@@ -505,32 +498,6 @@ try {
                         displayed,
                         decision,
                     );
-                    break;
-                }
-                if (request.command === "sequence" && (request.operationId || request.sequenceDecision)) {
-                    const { PreparedProjectStore } = await import("../../plan-store/index.ts");
-                    const service = new PreparedProjectStore(request.identity.checkoutRoot);
-                    if (request.sequenceDecision) {
-                        result = await service.execute(request.sequenceDecision, {
-                            retainReviewAnswer: request.retainSequenceReviewAnswer,
-                        });
-                        break;
-                    }
-                    const { result: snapshot } = await service.execute({ kind: "sequence-snapshot", planId });
-                    if (!("sequenceDocuments" in snapshot)) throw new Error("Missing Sequence snapshot.");
-                    const documents = snapshot.sequenceDocuments;
-                    result = await service.execute({
-                        kind: "sequence-decision",
-                        planId,
-                        operationId: request.operationId!,
-                        expectedRevision: documents[0].revision,
-                        documents,
-                        decision: {
-                            approved: true,
-                            approvalAction: request.boundary === "sequence-committed" ? "run" : "later",
-                            documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
-                        },
-                    });
                     break;
                 }
                 const { plans } = await import("@runwield/plans");

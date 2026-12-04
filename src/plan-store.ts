@@ -27,7 +27,6 @@ import {
     prepareControllerMetadata,
     prepareStoredPlan,
     writePlanMarkdownWithRevision,
-    assertReviewedAnonymousPlanDocument,
 } from "@runwield/plans/checkout-plan-writes";
 import { inspectLocalHomeStore, readLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type { PlanResource } from "@runwield/plans/project-plan-catalog";
@@ -1089,50 +1088,6 @@ export async function deleteArchivedPlanUnit(cwd: string, archivedPlanName: stri
         if (directoryExists) await syncDirectory(dirname(directoryPath));
         return removedPaths.sort((a, b) => a.localeCompare(b));
     });
-}
-
-type ArchivedMetadataWriteCheck = { kind: "identified"; planId: string } | { kind: "anonymous"; revision: string };
-
-/** Update front matter for an archived Plan without restoring it. */
-export async function updateArchivedPlanFrontMatter(
-    cwd: string,
-    archivedPlanNameOrId: string,
-    updates: Partial<PlanFrontMatter>,
-    check?: ArchivedMetadataWriteCheck,
-): Promise<PlanFrontMatter> {
-    if (!currentPackageProject() && inspectLocalHomeStore(cwd).kind === "local")
-        return await withLocalProjectAction(cwd, () =>
-            updateArchivedPlanFrontMatter(cwd, archivedPlanNameOrId, updates, check),
-        );
-
-    const canonical = currentPackageProject();
-    if (canonical && check?.kind === "anonymous")
-        throw new Error("The reviewed anonymous Plan is no longer owned by its retained checkout.");
-    if (!canonical) await prepareWorktreeRegistry(cwd);
-    const plan =
-        check?.kind === "identified"
-            ? await loadArchivedPlan(cwd, check.planId, true)
-            : await loadArchivedPlan(cwd, archivedPlanNameOrId);
-    if (!plan) throw new Error(`Archived Plan not found: ${archivedPlanNameOrId}`);
-    if (
-        check &&
-        (plan.name !== archivedPlanNameOrId ||
-            (check.kind === "identified" ? plan.attrs.planId !== check.planId : plan.attrs.planId !== undefined))
-    )
-        throw new Error("Work Record source Plan identity changed.");
-
-    if (canonical) {
-        const target = check?.kind === "identified" ? { planId: check.planId } : plan.name;
-        const current = await loadPackageWorkflowPlan(target);
-        return await updatePackageWorkflowMetadata(target, updates, current.revision);
-    }
-    const revision = await getPlanRevisionForText(plan.markdown);
-    if (check?.kind === "anonymous") await assertReviewedAnonymousPlanDocument(plan, revision, check.revision);
-    const prepared = await prepareControllerMetadata(plan.path, parsePlanFrontMatter(plan.markdown).attrs);
-    const attrs = { ...prepared.attrs, ...updates, updatedAt: updates.updatedAt ?? new Date().toISOString() };
-    const withFm = injectFrontMatter(plan.body, attrs);
-    await writePlanMarkdownWithRevision(plan.path, withFm, revision);
-    return parsePlanFrontMatter(withFm).attrs;
 }
 
 /**

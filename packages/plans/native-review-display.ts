@@ -3,8 +3,6 @@ import { normalizePlanId, type PlanId } from "@runwield/plan-storage-format";
 import type { PlanFrontMatter } from "./document.ts";
 import { assertSharedPlanWriteAllowed } from "./collaboration-lock.ts";
 import { checkoutPlanLocations } from "./checkout-plan-locations.ts";
-import { managedReviewSourceStillMatches } from "./managed-plan-client.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
 import type {
     PlanReviewVersion,
     ProjectPlanReviewEventResult,
@@ -219,7 +217,7 @@ async function legacyIndividualReviewStillMatches(previous: IndividualReviewSour
                 individualReviewFreshness(previous) === latest.reviewDocumentRevision)
         );
     }
-    if (managedPlanStoreActive()) return await managedReviewSourceStillMatches(previous);
+
     return await checkoutPlanAccess.withWorkflow(latest.cwd, latest.planName, async () => {
         const selection = currentPackageSelection();
         if (!selection) return false;

@@ -2,38 +2,22 @@ import { bindProjectPlanArtifacts } from "./project-plan-artifacts.ts";
 import { readActiveProjectPlan, readProjectPlanDisplayCatalog } from "./active-plan-catalog.ts";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { projects, type ProjectId, type ProjectIdentity, type ProjectStoreIdentity } from "@runwield/projects";
+import { projects, type ProjectId, type ProjectStoreIdentity } from "@runwield/projects";
 import { enter } from "@runwield/project-runtime";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { remoteProjectOwner } from "@runwield/resources/personal";
 import { isPlanId, normalizePlanId } from "@runwield/plan-storage-format";
 import { assertSharedPlanWriteAllowed } from "./collaboration-lock.ts";
 import type { PlanFrontMatter, PlanFrontMatterInput } from "./document.ts";
 import {
     canonicalizeStoredPlanName,
-    hashPlanBody,
     type PlanId,
     injectFrontMatter,
     normalizeCollaborationFrontMatter,
     parsePlanFrontMatter,
     type CollaborationFrontMatter,
 } from "./format.ts";
-import {
-    operationDigest,
-    operationHash,
-    planOperationReceiptDirectory,
-    readPlanAuthoringDocument,
-    retainPlanAuthoringDocument,
-    runReceiptedPlanAuthoring,
-    type OperationOutcome,
-} from "./operation-receipts.ts";
 import { bindProjectPlanHistory } from "./local-history.ts";
 import { inspectLocalHomeStore } from "./local-plan-owner.ts";
-import { authorManagedPlan, createManagedPlanDocument, reviseManagedPlanDocument } from "./managed-plan-authoring.ts";
-import { readManagedResourceCatalog } from "./managed-plan-catalog.ts";
-import { readManagedActivePlanDocument } from "./managed-plan-client.ts";
-import { readManagedPlanBody, saveManagedPlanBody } from "./managed-plan-documents.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
 import { packageDocumentText } from "./package-data.ts";
 import {
     authoredPlanPackage,
@@ -52,17 +36,11 @@ import {
 } from "./package-storage.ts";
 import { readProjectArchivedPlan } from "./project-plan-catalog.ts";
 import { projectPlanDocuments } from "./project-plan-documents.ts";
-import { projectPlanCatalogFields, projectPlanDocumentFields, projectPlanFiles } from "./project-plan-files.ts";
-import type {
-    LegacyManagedPlanAuthoring,
-    ManagedPlanCreation,
-    ManagedPlanRevision,
-    ProjectStoreBinding,
-} from "./project-store-wire.ts";
+import { projectPlanFiles } from "./project-plan-files.ts";
 import { bindProjectPlanStoreCollections } from "./project-store-collections.ts";
 import { currentPackageProject, withPackageProject } from "./project-workflow-scope.ts";
 import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
-import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";
+import { StalePlanWriteError } from "./store-errors.ts";
 import type {
     CreateProjectPlan,
     EditProjectPlanBody,
@@ -102,17 +80,6 @@ interface CanonicalPlanWriteResult {
 
 interface CanonicalPlanAuthoringResult extends CanonicalPlanWriteResult {
     document: ProjectPlanDocument;
-}
-
-type ManagedPlanCreateRequest = ManagedPlanCreation | LegacyManagedPlanAuthoring;
-type ManagedPlanReviseRequest = ManagedPlanRevision | LegacyManagedPlanAuthoring;
-
-interface ManagedPlanAuthoringFiles {
-    /** Reserve a fresh Plan ID once or use the ID in an authenticated historical creation request. */
-    createPlan(request: ManagedPlanCreateRequest): Promise<OperationOutcome>;
-    /** Write the existing Plan at the expected revision or return its original completed outcome. */
-    revisePlan(request: ManagedPlanReviseRequest): Promise<OperationOutcome>;
-    readResult(operationId: string, planId: string, revision: string): ProjectPlanDocument | undefined;
 }
 
 /** Project authored front matter into the canonical Plan definition used by family writes. */
@@ -295,7 +262,6 @@ async function saveCanonicalPlan(
             };
             const authored = options.definition && authoredPlanPackage(identity, write);
             const document = authored && (await files.projectAuthoredDocument(authored));
-            if (document) retainPlanAuthoringDocument(document);
             if (options.pulledCollaboration) await commitPulledPlanPackage(identity, write);
             else await commitPlanPackageBatch(identity, [write]);
             if (authored && document)
@@ -309,7 +275,7 @@ async function saveCanonicalPlan(
 
 /** Prepare the local owner before writing canonical Markdown and definition fields. */
 async function prepareLocalPlanAuthoring(cwd: string): Promise<ProjectStoreIdentity | null> {
-    if (remoteProjectOwner()?.kind === "managed-remote" || hasRetainedCheckoutSource(cwd)) return null;
+    if (hasRetainedCheckoutSource(cwd)) return null;
     if (!projects.home.current()) {
         const bound = currentPackageProject();
         // Checkout evidence can outlive its home registration. Explicit authoring can restore that binding.
@@ -340,7 +306,6 @@ async function authorPackagePlan(
 
 /** Agent authoring by name keeps the owner's existing revision and return contract. */
 export async function authorCheckoutPlan(cwd: string, input: PlanAuthoringInput): Promise<void> {
-    if (managedPlanStoreActive()) return await authorManagedPlan(cwd, input);
     await authorPackagePlan(cwd, input);
 }
 
@@ -404,11 +369,7 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
     const binding = bindProjectPlanStoreCollections(projectId, options);
     const { run } = binding;
     function create(input: CreateProjectPlan): Promise<ProjectPlanDocument> {
-        return run((cwd) =>
-            managedPlanStoreActive()
-                ? createManagedPlanDocument(cwd, input)
-                : authorPackagePlan(cwd, { ...input, expectedRevision: undefined }, randomUUID()),
-        );
+        return run((cwd) => authorPackagePlan(cwd, { ...input, expectedRevision: undefined }, randomUUID()));
     }
 
     function revise(id: string, input: ReviseProjectPlan): Promise<ProjectPlanDocument> {
@@ -416,7 +377,6 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
             const planId = requireBoundPlanId(id);
             const { expectedRevision } = input;
             if (!expectedRevision) throw new Error("Plan mutation requires an expected revision.");
-            if (managedPlanStoreActive()) return await reviseManagedPlanDocument(cwd, planId, input);
             const current = await boundLocalPlanFiles().read(planId);
             if (expectedRevision !== current.revision)
                 throw new StalePlanWriteError(expectedRevision, current.revision);
@@ -424,36 +384,18 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
         });
     }
 
-    function editBody(id: string, { body, expectedRevision }: EditProjectPlanBody): Promise<ProjectPlanDocument> {
-        return run(async (cwd) => {
-            const planId = requireBoundPlanId(id);
-            if (!expectedRevision) throw new Error("Plan mutation requires an expected revision.");
-            if (!managedPlanStoreActive())
-                return (await boundLocalPlanDocuments().editBody(planId, { body, expectedRevision })).plan;
-            await readManagedActivePlanDocument(cwd, planId);
-            const current = await readManagedPlanBody(cwd, planId);
-            if (expectedRevision !== current.revision)
-                throw new StalePlanWriteError(expectedRevision, current.revision);
-            const saved = await saveManagedPlanBody(cwd, planId, body, current.bodyHash, expectedRevision);
-            if (saved.planId !== planId) throw new PlanNotFoundError(planId);
-            return { ...projectPlanDocumentFields(saved), planId };
-        });
+    function editBody(id: string, input: EditProjectPlanBody): Promise<ProjectPlanDocument> {
+        return editBodyWithHash(requireBoundPlanId(id), input);
     }
 
     function editBodyWithHash(
         planId: PlanId,
         input: EditProjectPlanBody,
-        expectedBodyHash: string,
+        expectedBodyHash?: string,
     ): Promise<ProjectPlanDocument> {
-        return run(async (cwd) => {
-            if (!managedPlanStoreActive())
-                return (await boundLocalPlanDocuments().editBody(planId, input, expectedBodyHash)).plan;
-            const current = await readManagedActivePlanDocument(cwd, planId);
-            if (input.expectedRevision !== current.revision)
-                throw new StalePlanWriteError(input.expectedRevision, current.revision);
-            const actual = await hashPlanBody(current.body);
-            if (actual !== expectedBodyHash) throw new StalePlanBodyError(expectedBodyHash, actual);
-            return await editBody(planId, input);
+        return run(async () => {
+            if (!input.expectedRevision) throw new Error("Plan mutation requires an expected revision.");
+            return (await boundLocalPlanDocuments().editBody(planId, input, expectedBodyHash)).plan;
         });
     }
 
@@ -463,18 +405,13 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
     ): Promise<ProjectPlanDocument | undefined> {
         const { name } = canonicalizeStoredPlanName(reference);
         const planId = expectedPlanId === undefined ? undefined : requireBoundPlanId(expectedPlanId);
-        return await run(async (cwd) => {
-            const managed = managedPlanStoreActive();
+        return await run(async () => {
             if (planId !== undefined) {
-                const plan = managed
-                    ? await readManagedActivePlanDocument(cwd, planId)
-                    : await boundLocalPlanFiles().read(planId);
+                const plan = await boundLocalPlanFiles().read(planId);
                 if (plan.name !== name) throw new Error("The bound Plan identity changed.");
                 return plan;
             }
-            const catalog = managed
-                ? projectPlanCatalogFields(await readManagedResourceCatalog(cwd), cwd)
-                : await boundLocalPlanFiles().list();
+            const catalog = await boundLocalPlanFiles().list();
             const entry = catalog.resources.find((plan) => plan.name === name);
             return entry?.planId ? { ...entry, planId: entry.planId } : undefined;
         }, "read");
@@ -506,96 +443,3 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
     };
     return { store, run, resolveHistoryPlan, editBodyWithHash, resolveAuthoredPlan, author };
 }
-
-function assertCheckoutRegistration(owner: ProjectIdentity, registrationPath: string): void {
-    const inspected = projects.checkout.inspect(registrationPath);
-    if (
-        inspected.kind !== "existing" ||
-        inspected.identity.projectId !== owner.projectId ||
-        inspected.identity.repositoryId !== owner.repositoryId ||
-        inspected.identity.checkoutId !== owner.checkoutId ||
-        inspected.identity.checkoutRoot !== owner.checkoutRoot ||
-        inspected.identity.personalOwner.kind !== owner.personalOwner.kind ||
-        inspected.identity.personalOwner.identity !== owner.personalOwner.identity ||
-        inspected.identity.executionAccountHome !== owner.executionAccountHome
-    )
-        throw new Error("Project store authority changed.");
-}
-
-async function prepareManagedAuthoring(owner: ProjectStoreIdentity, registrationPath: string): Promise<void> {
-    if (remoteProjectOwner()?.kind === "managed-remote" || hasRetainedCheckoutSource(registrationPath))
-        throw new Error("This launch owner does not support local package authoring.");
-    if (projects.home.isOwner(owner)) return;
-    // The host's original path can change while the writer is waiting for the catalog lock.
-    assertCheckoutRegistration(owner, registrationPath);
-    // An admitted checkout can still need its home registration restored before writing.
-    if (owner.checkoutRoot === registrationPath && projects.checkout.historicalRoots(owner)[0] === registrationPath)
-        await enter(owner);
-    else await enterProjectRuntime(registrationPath);
-    assertCheckoutRegistration(owner, registrationPath);
-}
-
-/** Retain the trusted host registration path separately from wire authoring requests. */
-function forOwner(owner: ProjectStoreIdentity, registrationPath: string): ManagedPlanAuthoringFiles {
-    const binding: ProjectStoreBinding = {
-        projectId: owner.projectId,
-        repositoryId: owner.repositoryId,
-        ownerId: operationHash(owner.personalOwner.identity),
-    };
-
-    async function withAuthoringReceipt(
-        command: ManagedPlanCreateRequest | ManagedPlanReviseRequest,
-        existingPlanId: string | undefined,
-        write: (planId: string) => Promise<void>,
-    ): Promise<OperationOutcome> {
-        // Hash the original wire command. Historical commands keep the same digest and receipt files.
-        return await withPlanPackageCatalogDiscovery(owner, () =>
-            runReceiptedPlanAuthoring(
-                planOperationReceiptDirectory(owner),
-                command.operationId,
-                operationDigest(JSON.stringify({ binding, command })),
-                existingPlanId,
-                write,
-            ),
-        );
-    }
-
-    async function writePlan(input: PlanAuthoringInput, planId: string): Promise<void> {
-        const write = canonicalPlanAuthoring(input, planId);
-        await prepareManagedAuthoring(owner, registrationPath);
-        await saveCanonicalPlan(owner, write);
-    }
-
-    return {
-        readResult(operationId, planId, revision) {
-            return readPlanAuthoringDocument(planOperationReceiptDirectory(owner), operationId, planId, revision);
-        },
-        async createPlan(request) {
-            if (request.kind === "author-plan" && request.input.expectedRevision !== undefined)
-                throw new Error("Historical creation cannot carry an expected revision.");
-            const planId = request.kind === "author-plan" ? request.planId : undefined;
-            return await withAuthoringReceipt(request, planId, (chosenPlanId) =>
-                writePlan({ ...request.input, expectedRevision: undefined }, chosenPlanId),
-            );
-        },
-        async revisePlan(request) {
-            if (request.kind === "author-plan" && request.input.expectedRevision === undefined)
-                throw new Error("Historical revision requires an expected revision.");
-            return await withAuthoringReceipt(request, request.planId, async (planId) => {
-                // Historical requests retain their saved name as well as the Plan ID.
-                if (request.kind === "author-plan") return await writePlan(request.input, planId);
-                const target = await readPlanPackage(owner, { planId });
-                if (target.kind === "missing") throw new PlanNotFoundError(planId);
-                if (target.kind !== "loaded") throw new Error(target.message);
-                if (target.metadata.archive && !target.metadata.archive.restoredAt) throw new PlanNotFoundError(planId);
-                return await writePlan(
-                    { ...request.input, planName: target.metadata.name, expectedRevision: request.expectedRevision },
-                    planId,
-                );
-            });
-        },
-    };
-}
-
-/** Canonical authoring and receipt recovery for an authenticated SSH host's admitted Project. */
-export const projectPlanAuthoring = { forOwner };

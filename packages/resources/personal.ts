@@ -1,8 +1,8 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { realpathSync as fsRealpathSync, type BigIntStats, statSync as fsStatSync } from "node:fs";
 import { lstat as fsLstat, realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
 import { platform } from "node:process";
-import { dirname, isAbsolute, join, normalize, relative } from "node:path";
+import { dirname, isAbsolute, join, normalize, relative, win32 } from "node:path";
 import { getHomeDir } from "./home.ts";
 
 export interface ProjectPersonalOwner {
@@ -28,6 +28,18 @@ interface RootIdentity {
     ino: bigint;
 }
 
+interface MountedPlanStore {
+    path: string;
+    mountId: string;
+    owner: ProjectPersonalOwner;
+    directory: RootIdentity;
+}
+
+export const PERSONAL_PLAN_STORE_ROOT_ENV = "WLD_PERSONAL_STORE_ROOT";
+export const PERSONAL_PLAN_STORE_OWNER_ENV = "WLD_PERSONAL_STORE_OWNER";
+
+let shellPlanStore: MountedPlanStore | undefined;
+
 let activeRootIdentities: ReadonlyMap<string, RootIdentity> | undefined;
 
 function rootIdentity(root: string, info: BigIntStats): RootIdentity {
@@ -39,8 +51,13 @@ function rootIdentity(root: string, info: BigIntStats): RootIdentity {
     return { dev: info.dev, ino: info.ino };
 }
 
-function assertRootIdentity(root: string, resource: string, path: string, info: BigIntStats): void {
-    const expected = activeRootIdentities?.get(root);
+function assertRootIdentity(
+    root: string,
+    resource: string,
+    path: string,
+    info: BigIntStats,
+    expected = activeRootIdentities?.get(root),
+): void {
     if (!expected) throw new PersonalResourcePathError(resource, path, `root "${root}" was not activated`);
     const current = rootIdentity(root, info);
     if (current.dev !== expected.dev || current.ino !== expected.ino) {
@@ -51,7 +68,8 @@ function assertRootIdentity(root: string, resource: string, path: string, info: 
 function assertRootIdentitiesSync(roots: string[], resource: string, path: string): void {
     for (const root of roots) {
         try {
-            assertRootIdentity(root, resource, path, fsStatSync(root, { bigint: true }));
+            if (shellPlanStore?.path === root) assertShellPlanStore(shellPlanStore);
+            else assertRootIdentity(root, resource, path, fsStatSync(root, { bigint: true }));
         } catch (error) {
             if (error instanceof PersonalResourcePathError) throw error;
             throw new PersonalResourcePathError(
@@ -66,7 +84,8 @@ function assertRootIdentitiesSync(roots: string[], resource: string, path: strin
 async function assertRootIdentities(roots: string[], resource: string, path: string): Promise<void> {
     for (const root of roots) {
         try {
-            assertRootIdentity(root, resource, path, await fsStat(root, { bigint: true }));
+            if (shellPlanStore?.path === root) assertShellPlanStore(shellPlanStore);
+            else assertRootIdentity(root, resource, path, await fsStat(root, { bigint: true }));
         } catch (error) {
             if (error instanceof PersonalResourcePathError) throw error;
             throw new PersonalResourcePathError(
@@ -91,7 +110,7 @@ export function configureRemotePersonalResources(resources: RemotePersonalResour
     ) {
         throw new Error("Remote personal resource roots must be absolute");
     }
-    if (active) throw new Error("Remote personal resources are already configured");
+    if (active || shellPlanStore) throw new Error("Remote personal resources are already configured");
     const configured = Object.freeze({
         globalRoot: normalize(resources.globalRoot),
         ...(resources.agentsRoot ? { agentsRoot: normalize(resources.agentsRoot) } : {}),
@@ -124,13 +143,87 @@ export function configureRemotePersonalResources(resources: RemotePersonalResour
     active = configured;
 }
 
+function mountedFilesystemId(path: string): string | undefined {
+    const target = path
+        .replaceAll("\\", "\\134")
+        .replaceAll(" ", "\\040")
+        .replaceAll("\t", "\\011")
+        .replaceAll("\n", "\\012");
+    return readFileSync("/proc/self/mountinfo", "utf8")
+        .split("\n")
+        .map((line) => line.split(" ", 6))
+        .findLast((fields) => fields[4] === target)?.[0];
+}
+
+function assertShellPlanStore(store: MountedPlanStore): string {
+    const resource = "Personal Plan Store";
+    if (mountedFilesystemId(store.path) !== store.mountId)
+        throw new PersonalResourcePathError(resource, store.path, "mounted filesystem changed or was detached");
+    assertRootIdentity(store.path, resource, store.path, fsStatSync(store.path, { bigint: true }), store.directory);
+    return store.path;
+}
+
+/** Select only personal Plan and Work Record files for a process in an existing SSH shell. */
+export function configureShellPlanStore(path: string | undefined, identity: string | undefined): void {
+    if (path === undefined && identity === undefined) return;
+    if (
+        platform !== "linux" ||
+        !path ||
+        !isAbsolute(path) ||
+        !identity ||
+        (!isAbsolute(identity) && !win32.isAbsolute(identity)) ||
+        path.includes("\0") ||
+        identity.includes("\0")
+    )
+        throw new Error(
+            `Set ${PERSONAL_PLAN_STORE_ROOT_ENV} to a Linux mountpoint and ${PERSONAL_PLAN_STORE_OWNER_ENV} to the owner's absolute home path.`,
+        );
+    if (active || shellPlanStore) throw new Error("Personal Plan Store is already configured.");
+    const root = fsRealpathSync(path);
+    const mountId = mountedFilesystemId(root);
+    if (!mountId) throw new PersonalResourcePathError("Personal Plan Store", root, "path is not mounted");
+    const store: MountedPlanStore = {
+        path: root,
+        mountId,
+        owner: Object.freeze({ kind: "managed-remote", identity }),
+        directory: rootIdentity(root, fsStatSync(root, { bigint: true })),
+    };
+    assertShellPlanStore(store);
+    shellPlanStore = store;
+}
+
 /** Owner context comes from verified remote activation. */
 export function remoteProjectOwner(): ProjectPersonalOwner | undefined {
+    if (shellPlanStore) {
+        assertShellPlanStore(shellPlanStore);
+        return shellPlanStore.owner;
+    }
     if (!active) return undefined;
     assertRootIdentitiesSync(mountedRoots(), "Project owner", active.globalRoot);
     if (!active.personalOwner)
         throw new Error("Managed remote Project identity requires explicit laptop owner context");
     return active.personalOwner;
+}
+
+/** Resolve the Plan Store only for the owner activated against this mount. */
+export function mountedPersonalPlanRoot(owner: ProjectPersonalOwner): string | undefined {
+    if (shellPlanStore && owner.kind === "managed-remote" && owner.identity === shellPlanStore.owner.identity)
+        return assertShellPlanStore(shellPlanStore);
+    if (!active || owner.kind !== "managed-remote" || owner.identity !== active.personalOwner?.identity)
+        return undefined;
+    assertRootIdentitiesSync([active.globalRoot], "Personal Plan Store", active.globalRoot);
+    return mountedGlobalRoot;
+}
+
+/** Use the owner's original spelling in records that historically stored absolute personal paths. */
+export function personalOwnerPath(path: string): string {
+    const owner = active?.personalOwner ?? shellPlanStore?.owner;
+    const root = mountedPersonalGlobalRoot();
+    if (!owner || !root || !within(path, root)) return path;
+    const mounted = mountedPersonalPlanRoot(owner)!;
+    const segments = relative(mounted, path).split("/");
+    const joinOwnerPath = win32.isAbsolute(owner.identity) && !owner.identity.startsWith("/") ? win32.join : join;
+    return joinOwnerPath(owner.identity, ".wld", ...segments);
 }
 
 export function personalPackageRoots(): Readonly<Record<string, string>> {
@@ -141,13 +234,18 @@ export function remotePersonalResourcesActive(): boolean {
     return active !== undefined;
 }
 
+/** A manual mount applies to Plans and Work Records. */
+export function shellPlanStoreConfigured(): boolean {
+    return shellPlanStore !== undefined;
+}
+
 export function personalGlobalRoot(): string {
     return active?.globalRoot ?? join(getHomeDir(), ".wld");
 }
 
 /** The canonical mount path observed at activation. Reading it does not access the mount. */
 export function mountedPersonalGlobalRoot(): string | undefined {
-    return mountedGlobalRoot;
+    return mountedGlobalRoot ?? shellPlanStore?.path;
 }
 
 export function personalAgentsRoot(): string | undefined {
@@ -182,7 +280,8 @@ function mountedRoots(): string[] {
 }
 
 function checkedRoots(path: string, resource: string, packageResource: boolean): string[] {
-    if (!active) return [];
+    if (!active)
+        return shellPlanStore && !packageResource && within(path, shellPlanStore.path) ? [shellPlanStore.path] : [];
     const roots = mountedRoots();
     if (packageResource && !Object.values(active.packageRoots ?? {}).some((root) => within(path, root))) {
         throw new PersonalResourcePathError(resource, path, "path is outside verified package roots");

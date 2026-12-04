@@ -69,3 +69,22 @@ export function normalizeRecorderOutput<Value>(value: Value): GeneratedWorkRecor
         ...(supersessionProposals ? { supersessionProposals } : {}),
     };
 }
+
+function parseRecorderJson(text: string) {
+    try {
+        return JSON.parse(text);
+    } catch {
+        const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]?.trim();
+        if (fenced) return JSON.parse(fenced);
+        const start = text.indexOf("{");
+        const end = text.lastIndexOf("}");
+        if (start >= 0 && end > start) return JSON.parse(text.slice(start, end + 1));
+        throw new Error("Recorder output must be structured JSON.");
+    }
+}
+
+export function parseRecorderSections(text: string): GeneratedWorkRecordSections {
+    const trimmed = text.trim();
+    if (!trimmed) throw new Error("Recorder returned no structured output.");
+    return normalizeRecorderOutput(parseRecorderJson(trimmed));
+}

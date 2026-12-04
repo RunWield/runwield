@@ -6,8 +6,8 @@ owns its worktree records. [Implementation](../../../packages/plans/checkout-pla
 
 | Operation | Contract |
 | --- | --- |
-| `inspect(cwd, planName, options?)` | Passively selects the current document. It can return an unstarted planning document, a published child snapshot, or Git evidence from a missing execution checkout. On managed SSH it inspects execution context through the pinned connection. |
-| `resolve(cwd, planName, options?)` | Selects the document for an existing action. It admits managed execution context when needed. Retained Plans that require a new planning checkout report that planning must start first. |
+| `inspect(cwd, planName, options?)` | Passively selects the current document. It can return an unstarted planning document, a published child snapshot, or Git evidence from a missing execution checkout. On SSH it inspects the execution host's checkout. |
+| `resolve(cwd, planName, options?)` | Selects the document for an existing action. It admits the execution checkout when needed. Retained Plans that require a new planning checkout report that planning must start first. |
 | `hasActiveExecutionCheckout(location)` | Matches an active worktree through the recorded worktree ID or verified document directory. A recorded attempt uses its own verified registry, including when the Plan was opened from a different linked clone. |
 | `planningPreparation(location)` | Tells the host whether to prepare planning through a session or through the admitted workflow. An absent result means no further checkout preparation is needed. |
 | `withPlanningWorkflow(cwd, planName, location, prepare)` | Admits the inspected local Plan and checks the same name, identity, and revision under workflow locks before the host prepares its checkout. |

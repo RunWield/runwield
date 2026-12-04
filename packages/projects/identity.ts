@@ -15,11 +15,13 @@ import {
     unlinkSync,
     writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, relative, sep, win32 } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
 import {
+    mountedPersonalPlanRoot,
     remotePersonalResourcesActive,
     remoteProjectOwner,
+    shellPlanStoreConfigured,
     type ProjectPersonalOwner,
 } from "@runwield/resources/personal";
 import {
@@ -198,6 +200,21 @@ function git(cwd: string, args: string[], absent = false, input?: Uint8Array): s
     if (absent && result.status === 1) return null;
     throw new Error(`Cannot read Project Git identity: ${result.stderr.trim() || result.status}`);
 }
+/** Persist clone identity without copying credentials embedded in a checkout's origin. */
+function projectRemoteIdentity(remote: string | null): string | null {
+    if (!remote?.includes("://")) return remote;
+    try {
+        const url = new URL(remote);
+        if (url.protocol !== "ssh:") url.username = "";
+        url.password = "";
+        url.search = "";
+        url.hash = "";
+        return url.href;
+    } catch {
+        return null;
+    }
+}
+
 interface GitIdentityConfig {
     projectId: ProjectId | null;
     repositoryId: string | null;
@@ -245,7 +262,7 @@ function identityConfig(cwd: string, file: string): GitIdentityConfig {
     const parsed = {
         projectId: projectId === undefined ? null : requireProjectId(projectId, "Git Project ID"),
         repositoryId: values.get("runwield.repositoryid")?.[0] ?? null,
-        remote: values.get("remote.origin.url")?.at(-1) ?? null,
+        remote: projectRemoteIdentity(values.get("remote.origin.url")?.at(-1) ?? null),
     };
     if (parsedIdentityConfigs.size >= 128) parsedIdentityConfigs.clear();
     parsedIdentityConfigs.set(key, parsed);
@@ -523,6 +540,18 @@ export function projectLaunchContext(): ProjectLaunchContext {
         personalOwner: remoteProjectOwner() ?? { kind: "execution-account", identity: executionAccountHome },
     };
 }
+
+/** A manual shell can borrow a Plan Store while keeping its local Session registry. */
+export function sessionProjectLaunchContext(): ProjectLaunchContext {
+    if (!shellPlanStoreConfigured()) return projectLaunchContext();
+    const trusted = trustedLaunchContext.getStore();
+    const executionAccountHome = trusted?.executionAccountHome ?? getHomeDir();
+    return {
+        ...trusted,
+        executionAccountHome,
+        personalOwner: { kind: "execution-account", identity: executionAccountHome },
+    };
+}
 /** Keep writes on the captured account directory if the login HOME is retargeted during an operation. */
 export function verifyExecutionAccountHome(
     context: Pick<
@@ -584,13 +613,17 @@ function contextFor(options: ProjectIdentityOptions): ProjectLaunchContext {
                 : context.personalOwner,
     };
 }
+
+function sessionContextFor(options: ProjectIdentityOptions = {}): ProjectLaunchContext {
+    return contextFor({ ...options, context: options.context ?? sessionProjectLaunchContext() });
+}
 /** Resolve and validate the account scope selected by the current launch. */
 export function resolveProjectLaunchContext(): ProjectLaunchContext {
     return contextFor({});
 }
 
 /** Normalize the configured account-home prefix without following redirects inside its storage. */
-export function executionAccountStoragePath(path: string, context = contextFor({})): string {
+export function executionAccountStoragePath(path: string, context = sessionContextFor()): string {
     const absolute = resolve(path);
     const alias = context.configuredExecutionAccountHome;
     if (alias) {
@@ -626,13 +659,53 @@ function checkIdentityDirectories(home: string, ...segments: string[]): string {
     }
     return path;
 }
+/** True only when this launch can access the owner's canonical personal files. */
+export function canAccessPersonalFiles(context: ProjectLaunchContext): boolean {
+    return (
+        context.personalOwner.kind === "execution-account" ||
+        mountedPersonalPlanRoot(context.personalOwner) !== undefined
+    );
+}
+
+export function personalFilesRoot(context: ProjectLaunchContext): string {
+    if (context.personalOwner.kind === "execution-account") return join(context.executionAccountHome, ".wld");
+    const mounted = mountedPersonalPlanRoot(context.personalOwner);
+    if (!mounted) throw new Error("Personal Plan Store is unavailable for this Project owner.");
+    return mounted;
+}
+
+function personalProjectsDirectory(context: ProjectLaunchContext): string {
+    return context.personalOwner.kind === "execution-account"
+        ? checkIdentityDirectories(context.executionAccountHome, ".wld", "projects")
+        : checkIdentityDirectories(personalFilesRoot(context), "projects");
+}
+
+function personalRecordPath(context: ProjectLaunchContext, id: ProjectId): string {
+    if (context.personalOwner.kind === "execution-account") return recordPath(context.executionAccountHome, id);
+    return join(
+        checkIdentityDirectories(personalProjectsDirectory(context), requireProjectId(id, "Project ID")),
+        "project.wld.json",
+    );
+}
+
+function recordBelongsToOwner(record: ProjectRecord, context: ProjectLaunchContext): boolean {
+    return (
+        record.personalOwner.kind === "execution-account" &&
+        record.personalOwner.identity === context.personalOwner.identity
+    );
+}
+
+function readPersonalRecord(context: ProjectLaunchContext, id: ProjectId): ProjectRecord | null {
+    return readRecord(personalRecordPath(context, id), id, context.personalOwner.kind === "managed-remote");
+}
+
 function recordPath(home: string, id: ProjectId): string {
     return join(
         checkIdentityDirectories(home, ".wld", "projects", requireProjectId(id, "Project ID")),
         "project.wld.json",
     );
 }
-function readRecord(path: string, id: ProjectId): ProjectRecord | null {
+function readRecord(path: string, id: ProjectId, mounted = false): ProjectRecord | null {
     if (!regularFile(path)) return null;
     const record: Omit<ProjectRecord, "projectId"> & { projectId: string } = JSON.parse(readFileSync(path, "utf8"));
     if (
@@ -659,12 +732,17 @@ function readRecord(path: string, id: ProjectId): ProjectRecord | null {
             if (
                 checkout.historicalRoots &&
                 (!Array.isArray(checkout.historicalRoots) ||
-                    checkout.historicalRoots.some((root) => typeof root !== "string" || !isAbsolute(root)))
+                    checkout.historicalRoots.some(
+                        (root) =>
+                            typeof root !== "string" || (!isAbsolute(root) && !(mounted && win32.isAbsolute(root))),
+                    ))
             )
                 throw new Error(`Invalid historical checkout binding: ${path}`);
         }
     }
-    for (const locator of record.storageLocators ?? []) {
+    // Session locators remain opaque through the Plan Store mount. Only the account
+    // that owns those paths validates and uses them for Session storage.
+    for (const locator of mounted ? [] : (record.storageLocators ?? [])) {
         const repository = record.repositories.find((item) => item.repositoryId === locator.repositoryId);
         if (
             !repository?.checkouts.some((item) => item.checkoutId === locator.checkoutId) ||
@@ -690,7 +768,7 @@ export function inspectProjectStorage(
     path: string,
     options: ProjectIdentityOptions = {},
 ): ProjectSessionStorageBinding[] {
-    const context = contextFor(options);
+    const context = sessionContextFor(options);
     if (context.personalOwner.kind !== "execution-account") return [];
     let e: IdentityEvidence;
     try {
@@ -809,7 +887,7 @@ export function inspectSessionStorageBindings(): ProjectSessionStorageBinding[] 
 
 /** Verify the current checkout registered for an admitted Session storage binding. */
 export function verifyCurrentStorageCheckout(binding: ProjectSessionStorageBinding): string | undefined {
-    const context = projectLaunchContext();
+    const context = sessionContextFor();
     if (context.personalOwner.kind !== "execution-account") return;
     const record = readRecord(recordPath(context.executionAccountHome, binding.projectId), binding.projectId);
     if (
@@ -830,7 +908,7 @@ export function verifyCurrentStorageCheckout(binding: ProjectSessionStorageBindi
         .find((repository) => repository.repositoryId === binding.repositoryId)
         ?.checkouts.find((checkout) => checkout.checkoutId === binding.checkoutId);
     if (!registered) return;
-    const current = inspectProjectIdentity(registered.root);
+    const current = inspectProjectIdentity(registered.root, { context });
     if (
         current.kind === "existing" &&
         current.identity.projectId === binding.projectId &&
@@ -845,8 +923,9 @@ export function verifyCurrentStorageCheckout(binding: ProjectSessionStorageBindi
 function readOwnedProjectRecords(): ProjectRecord[] {
     // Managed Sessions carry their own bindings and never scan the execution account's local registry.
     const launch = trustedLaunchContext.getStore();
-    if (launch ? launch.personalOwner.kind === "managed-remote" : remotePersonalResourcesActive()) return [];
-    const context = contextFor({});
+    const managed = launch ? launch.personalOwner.kind === "managed-remote" : remotePersonalResourcesActive();
+    if (managed && !shellPlanStoreConfigured()) return [];
+    const context = sessionContextFor();
     const directory = checkIdentityDirectories(context.executionAccountHome, ".wld", "projects");
     let names: string[];
     try {
@@ -897,7 +976,7 @@ export function inspectSessionProjectRoots(sessionProjectId: string): string[] {
 
 /** Publish that an admitted locator now has a store before any Session is created there. */
 export function establishProjectSessionStorage(root: string, sessionProjectId: string, directory: string): void {
-    const context = contextFor({});
+    const context = sessionContextFor();
     if (context.personalOwner.kind !== "execution-account") return;
     directory = executionAccountStoragePath(directory, context);
     const e = evidence(root, context);
@@ -930,7 +1009,7 @@ export function establishProjectSessionStorage(root: string, sessionProjectId: s
 
 /** A path claimed by another admitted Project cannot authorize legacy storage access. */
 export function isProjectStorageRootClaimed(root: string, options: ProjectIdentityOptions = {}): boolean {
-    const context = contextFor(options);
+    const context = sessionContextFor(options);
     try {
         realpathSync(root);
     } catch (error) {
@@ -1044,8 +1123,8 @@ function settleStorageLocators(locators: ProjectStorageLocator[], projectId: Pro
 }
 
 function candidatesFor(e: IdentityEvidence, context: ProjectLaunchContext): ProjectIdentityCandidate[] {
-    if (!e.remote || context.personalOwner.kind === "managed-remote") return [];
-    const directory = checkIdentityDirectories(context.executionAccountHome, ".wld", "projects");
+    if (!e.remote || !canAccessPersonalFiles(context)) return [];
+    const directory = personalProjectsDirectory(context);
     let names: string[];
     try {
         names = readdirSync(directory);
@@ -1055,11 +1134,11 @@ function candidatesFor(e: IdentityEvidence, context: ProjectLaunchContext): Proj
     }
     const candidates: ProjectIdentityCandidate[] = [];
     for (const id of names.filter(isProjectId).sort()) {
-        const record = readRecord(recordPath(context.executionAccountHome, id), id);
+        const record = readPersonalRecord(context, id);
         if (
-            record?.personalOwner.kind === context.personalOwner.kind &&
-            record.personalOwner.identity === context.personalOwner.identity &&
-            record.repositories.some((repo) => repo.remote === e.remote)
+            record &&
+            recordBelongsToOwner(record, context) &&
+            record.repositories.some((repo) => projectRemoteIdentity(repo.remote) === e.remote)
         )
             candidates.push({ projectId: id, displayName: record.displayName, remote: e.remote });
     }
@@ -1082,7 +1161,7 @@ function isRegisteredGitWorktree(checkout: IdentityEvidence): boolean {
 /** Verify a checkout's current repository and Project against an already admitted Session Project root. */
 export function matchesProjectCheckout(path: string, projectRoot: string, projectId: string): boolean {
     try {
-        const context = projectLaunchContext();
+        const context = sessionProjectLaunchContext();
         const project = evidence(projectRoot, context);
         const checkout = evidence(path, context);
         const selected = relative(checkout.root, checkout.cwd);
@@ -1144,8 +1223,11 @@ export function inspectProjectIdentity(path: string, options: ProjectIdentityOpt
         const context = contextFor(options);
         const e = evidence(path, context);
         if (e.projectId) {
-            if (context.personalOwner.kind === "execution-account")
-                readRecord(recordPath(context.executionAccountHome, e.projectId), e.projectId);
+            if (canAccessPersonalFiles(context)) {
+                const record = readPersonalRecord(context, e.projectId);
+                if (record && !recordBelongsToOwner(record, context))
+                    throw new Error("Project record belongs to a different personal owner");
+            }
             if (!e.repositoryId || !e.checkoutId) return { kind: "fresh" };
             return { kind: "existing", identity: identity(e, context) };
         }
@@ -1267,15 +1349,10 @@ function* projectAdmission(
             requireProjectId(e.projectId, "Project ID");
             e.repositoryId ??= randomUUID();
             e.checkoutId ??= randomUUID();
-            // Validate home evidence before committing repository authority. Managed remote context is only a binding,
-            // never permission to write a laptop-owned record through a mount or into the remote account's registry.
-            if (context.personalOwner.kind === "execution-account") {
-                const record = readRecord(recordPath(context.executionAccountHome, e.projectId), e.projectId);
-                if (
-                    record &&
-                    (record.personalOwner.kind !== context.personalOwner.kind ||
-                        record.personalOwner.identity !== context.personalOwner.identity)
-                )
+            // Validate personal evidence before committing checkout-local authority.
+            if (canAccessPersonalFiles(context)) {
+                const record = readPersonalRecord(context, e.projectId);
+                if (record && !recordBelongsToOwner(record, context))
                     throw new Error("Project record belongs to a different personal owner");
             }
             if (e.common && needsBinding) {
@@ -1316,37 +1393,42 @@ function* projectAdmission(
                 };
                 writeLocalIdentity(join(e.root, ".wld-project.json"), `${JSON.stringify(marker)}\n`);
             }
-            if (context.personalOwner.kind === "execution-account") {
-                const file = recordPath(context.executionAccountHome, e.projectId);
+            if (canAccessPersonalFiles(context)) {
+                const file = personalRecordPath(context, e.projectId);
+                const localSessions = context.personalOwner.kind === "execution-account";
                 ensurePrivateDir(dirname(file));
-                const previousRecord = readRecord(file, e.projectId);
+                const previousRecord = readPersonalRecord(context, e.projectId);
                 const previousCheckout = previousRecord?.repositories
                     .find((repo) => repo.repositoryId === e.repositoryId)
                     ?.checkouts.find((item) => item.checkoutId === e.checkoutId);
-                const previousLocators = previousRecord?.storageLocators ?? [];
+                const previousLocators = localSessions ? (previousRecord?.storageLocators ?? []) : [];
                 const ownLocators = previousLocators.filter(
                     (item) => item.repositoryId === e.repositoryId && item.checkoutId === e.checkoutId,
                 );
-                const additions = ownLocators.length
-                    ? ownLocators
-                          .filter(
-                              (item) =>
-                                  !item.sessionStoreEstablished &&
-                                  regularFile(sessionProjectPath(item.sessionDirectory)),
-                          )
-                          .map((item) => ({ ...item, sessionStoreEstablished: true }))
-                    : [storageLocator(e, context.executionAccountHome, previousCheckout?.root ?? e.root)];
-                if (previousCheckout && previousCheckout.root !== e.root && !ownLocators.length) {
+                const additions = !localSessions
+                    ? []
+                    : ownLocators.length
+                      ? ownLocators
+                            .filter(
+                                (item) =>
+                                    !item.sessionStoreEstablished &&
+                                    regularFile(sessionProjectPath(item.sessionDirectory)),
+                            )
+                            .map((item) => ({ ...item, sessionStoreEstablished: true }))
+                      : [storageLocator(e, context.executionAccountHome, previousCheckout?.root ?? e.root)];
+                if (localSessions && previousCheckout && previousCheckout.root !== e.root && !ownLocators.length) {
                     const current = storageLocator(e, context.executionAccountHome, e.root);
                     if (regularFile(sessionProjectPath(current.sessionDirectory))) additions.push(current);
                 }
                 // A new worktree does not change an existing checkout's binding. Its caller may
                 // already own that checkout's Session writer while preparing the worktree.
-                const affectedLocators = [
-                    ...additions,
-                    ...(previousCheckout && previousCheckout.root !== e.root ? ownLocators : []),
-                    ...(selected ? previousLocators : []),
-                ];
+                const affectedLocators = localSessions
+                    ? [
+                          ...additions,
+                          ...(previousCheckout && previousCheckout.root !== e.root ? ownLocators : []),
+                          ...(selected ? previousLocators : []),
+                      ]
+                    : [];
                 const settledLocks = settleStorageLocators(affectedLocators, e.projectId);
                 const recordLock = openNativeFileLock(join(dirname(file), "identity.lock"));
                 try {
@@ -1359,17 +1441,14 @@ function* projectAdmission(
                         verified.root !== e.root
                     )
                         throw new Error("Project identity changed during storage admission; retry entry");
-                    const record = readRecord(file, e.projectId) ?? {
-                        version: 1,
+                    const record = readPersonalRecord(context, e.projectId) ?? {
+                        version: 1 as const,
                         projectId: e.projectId,
                         displayName: basename(e.root),
-                        personalOwner: context.personalOwner,
+                        personalOwner: { kind: "execution-account" as const, identity: context.personalOwner.identity },
                         repositories: [],
                     };
-                    if (
-                        record.personalOwner.kind !== context.personalOwner.kind ||
-                        record.personalOwner.identity !== context.personalOwner.identity
-                    )
+                    if (!recordBelongsToOwner(record, context))
                         throw new Error("Project record belongs to a different personal owner");
                     const before = JSON.stringify(record);
                     let repository = record.repositories.find((repo) => repo.repositoryId === e.repositoryId);
@@ -1382,8 +1461,9 @@ function* projectAdmission(
                         };
                         record.repositories.push(repository);
                     }
-                    record.storageLocators ??= [];
+                    if (localSessions) record.storageLocators ??= [];
                     for (const locator of additions) {
+                        if (!record.storageLocators) throw new Error("Session storage was not admitted.");
                         const index = record.storageLocators.findIndex(
                             (item) =>
                                 item.sessionDirectory === locator.sessionDirectory &&
@@ -1544,11 +1624,15 @@ export function projectStoreLocation(identity: ProjectStoreIdentity): string {
         ? join(identity.executionAccountHome, ".wld", "projects", identity.projectId)
         : identity.checkoutRoot;
 }
-export function findHomeProjectOwner(projectId: ProjectId, repositoryId: string): HomeProjectOwner | null {
+export function findHomeProjectOwner(projectId: ProjectId, repositoryId?: string): HomeProjectOwner | null {
     const context = contextFor({});
-    const record = readRecord(recordPath(context.executionAccountHome, projectId), projectId);
-    if (!record || !record.repositories.some((entry) => entry.repositoryId === repositoryId)) return null;
-    return inspectHomeProjectOwner(projectId, repositoryId);
+    if (context.personalOwner.kind !== "execution-account") return null;
+    const record = readPersonalRecord(context, projectId);
+    if (!record || !recordBelongsToOwner(record, context)) return null;
+    const repository = repositoryId
+        ? record.repositories.find((entry) => entry.repositoryId === repositoryId)
+        : record.repositories[0];
+    return repository ? inspectHomeProjectOwner(projectId, repository.repositoryId) : null;
 }
 export function inspectHomeProjectOwner(projectId: ProjectId, repositoryId: string): HomeProjectOwner {
     requireId(repositoryId, "repository ID");

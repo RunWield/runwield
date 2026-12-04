@@ -1,5 +1,4 @@
 import { inspectLocalHomeStore } from "./local-plan-owner.ts";
-import { managedPlanStoreActive, withManagedProjectConnection } from "./managed-project-connection.ts";
 import {
     currentPackageSelection,
     currentPackageProject,
@@ -9,7 +8,6 @@ import {
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { PlanPackageError } from "./package-data.ts";
 import type { PlanPackageMetadata } from "./package-storage.ts";
-import { readManagedExecution, readManagedPlan } from "./managed-plan-client.ts";
 import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog } from "./project-workflow-access.ts";
 import { inspectPackageAttemptOwner, projectPlanFiles } from "./project-plan-files.ts";
 import { checkoutPlanAccess, retainLocalPlanAccess, type PlanAccess } from "./checkout-workflow-access.ts";
@@ -57,7 +55,7 @@ interface FindCheckoutPlanLocationOptions extends CheckoutPlanLocationOptions {
 
 /** A target-backed unfinished Plan starts or refreshes its isolated document at session start. */
 function needsSessionPlanningWorktree(attrs: LoadedPlan["attrs"]): boolean {
-    if (currentPackageProject() || managedPlanStoreActive()) return false;
+    if (currentPackageProject()) return false;
     return requiresTargetCheckout(attrs);
 }
 
@@ -95,21 +93,6 @@ async function findCheckoutPlanLocation(
     planName: string,
     options: FindCheckoutPlanLocationOptions,
 ): Promise<CheckoutPlanLocation> {
-    if (managedPlanStoreActive())
-        return await withManagedProjectConnection(async () => {
-            const plan = await readManagedPlan(cwd, planName);
-            const execution = plan?.attrs.planId
-                ? await readManagedExecution(cwd, plan.attrs.planId, options.readOnly ? "inspect" : "admit")
-                : null;
-            const archived = typeof plan?.attrs.archivedAt === "string";
-            return {
-                registryRoot: projects.checkout.primaryRoot(cwd),
-                documentRoot: cwd,
-                plan: archived ? null : plan,
-                archived,
-                resumeInterruptedPreparation: Boolean(execution),
-            };
-        });
     if (!currentPackageSelection()) {
         const store = inspectLocalHomeStore(cwd);
         if (store.kind === "empty") return { registryRoot: cwd, documentRoot: cwd, plan: null };

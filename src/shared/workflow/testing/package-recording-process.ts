@@ -1,3 +1,4 @@
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
@@ -17,13 +18,11 @@ interface Config {
     ordinary?: boolean;
 }
 const config: Config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-const port = createWorkRecordMnemotecaFixture();
-const run = port.run;
-port.run = async (...args) => {
+const index = createWorkRecordMnemotecaFixture();
+SYSTEM_WORK_RECORD_MNEMOTECA_PORT.run = async (...args) => {
     if (config.boundary === "index" && args[0][0] === "add") process.exit(86);
-    return await run(...args);
+    return await index.run(...args);
 };
-mock.module("@runwield/plans/work-record-mnemoteca", () => ({ SYSTEM_WORK_RECORD_MNEMOTECA_PORT: port }));
 const rename = fs.renameSync;
 mock.module("node:fs", () => ({
     ...fs,

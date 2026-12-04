@@ -1124,11 +1124,12 @@ the physical checkout location, RunWield can rebuild the checkout from verified 
 identifies that location. This includes paths through an alias. If a parent now redirects the saved path elsewhere,
 RunWield preserves the attempt and leaves the unrelated directory untouched.
 
-**Acceptance: Resume managed recreation with verified predecessors.** If an applying recreation names a missing
-predecessor journal, RunWield preserves the original reservation and any original checkout still present. If the
-Plan owner committed the exact recreation and its reply was lost, the next Load Plan uses the owner's saved receipt
-to retire the verified journals and proceeds with the current Plan, including any prose saved since recreation.
-After RunWield records the local commit, a retry uses the same receipt to finish retiring the remaining journals.
+**Acceptance: Resume an interrupted worktree recreation.** When a historical SSH recreation has already discarded
+the original checkout and registered the replacement, Load Plan verifies both Git effects and the named predecessor
+journals. If the Plan still has the original revision and reservation, RunWield commits the replacement in the
+mounted Plan Store. If the Plan Store already committed that operation, Load Plan uses its saved receipt and preserves
+any prose saved since recreation. The next retry uses the same receipt to retire any remaining verified journals.
+A missing predecessor, conflicting operation receipt, or changed checkout leaves the existing evidence intact.
 
 **Acceptance:** A terminal registry label without target publication proof remains recoverable. After proven settlement, deleting legacy documents does not prevent canonical loading or later work.
 
@@ -1220,13 +1221,8 @@ while the attempt is open. A settled reference becomes available only after the 
 - Given a finished Work Record and a lost seal acknowledgement, publication of a newly reviewed commit keeps that
   record and its single copy after the Plan owner verifies the new commit and original target. Missing or mismatched
   evidence leaves the retained inputs and Plan unchanged.
-- Given a managed Git Plan is ready to record or seal its first candidate, the authenticated request needs the owner's
-  recorded Git proof for that exact commit and target. Exact replays can use an existing immutable seal.
-- Given an authenticated managed execution reviews a changed candidate, the Plan owner observes the current Git
-  checkout and its validation checkpoint through the trusted launcher before sealing. It verifies the sealed Git tree
-  against the recorded reviewed diff, allowing RunWield's deterministic Git ignore update and the exclusion of
-  untracked RunWield runtime files. A late source edit, or a request naming another commit or target, leaves the Plan
-  and original seal unchanged.
+- Given a Git Plan is ready to record or seal its first candidate, the execution host verifies the exact commit and target against recorded Git evidence. An exact replay can use the existing immutable seal.
+- Given a changed candidate, the publisher checks the execution checkout and its validation checkpoint before sealing. It compares the sealed Git tree to the reviewed diff, allowing RunWield's recorded Git ignore update and the exclusion of untracked RunWield runtime files. A late source edit or a mismatched commit or target preserves the Plan and original seal. This check runs where Git lives, including when the personal store is mounted over SSH.
 
 **Requirement: Import publishes complete families and recovers the same identities.** One durable batch intent reserves
 all new IDs and retains complete import inputs before publication. Until the batch commits, ID and name lookup report
@@ -2353,9 +2349,10 @@ detector.
 **Requirement: Stable Core Project identity.** Deliberate Project entry assigns one cryptographically random UUIDv4 as the stable Project ID. Workspace registration, Plans, Sessions and default Memory collections use this ID, including before the first Plan exists.
 Linked worktrees and subdirectory entry share that ID and one repository binding; each checkout has its own binding.
 Moves and remote edits retain identity. The Git common directory's own configuration is authoritative, excluding
-included, global, command-injected, and per-worktree identity values. Ordinary and manual-SSH launches keep a versioned
-identity and verified storage-locator record in their account's `~/.wld/projects/<projectId>/project.wld.json`; Core entry needs no Workspace
-database. Workspace registration returns this same ID. Previous Workspace registration URLs may expire.
+included, global, command-injected, and per-worktree identity values. For Sessions, ordinary and manual-SSH launches
+keep a versioned identity and verified storage-locator record in the execution account's
+`~/.wld/projects/<projectId>/project.wld.json`. Core entry needs no Workspace database. Workspace registration returns
+this same ID. Previous Workspace registration URLs may expire.
 
 A non-Git Project uses `.wld-project.json`. After Git initialization, entry verifies the same identity in Git before
 removing the valid marker. Conflicting, malformed, user-owned, and symlink evidence is preserved and reported. Settings
@@ -2369,10 +2366,11 @@ admission until submitted work; a supplied startup request or continuation admit
 stays with its existing action owner. Interrupted entry retains committed Git identity and repairs missing home metadata
 on retry.
 
-**Requirement: Explicit owner context.** Ordinary `wld`, including manual SSH, uses the execution account regardless of
-SSH environment variables. Verified managed-remote activation can supply a different personal owner while retaining the
-remote execution account home. That context does not authorize registry writes through the laptop mount or a replacement
-remote personal store. Managed operations use the initiating laptop's registered owner.
+**Requirement: Explicit owner context.** Ordinary `wld`, including manual SSH, uses the execution account for Session
+storage and Session bindings. An explicit personal Plan Store mount in a manual shell selects the laptop account's
+Project catalog, Plans, and Work Records. The execution account binds its Session storage to the checkout's committed
+Project ID. Verified managed-remote activation retains the remote execution account home and uses the initiating
+laptop's registered owner.
 
 **Stable identity acceptance scenarios:**
 
@@ -2397,8 +2395,10 @@ remote personal store. Managed operations use the initiating laptop's registered
   the primary checkout's binding in the current owner's registry. Git's CRLF checkout conversion preserves that proof.
 - Given Git worktrees with the same checkout ID, passive inspection and deliberate entry report the conflict from
   either checkout and preserve their identity evidence and registered storage.
-- Given manual SSH, ownership remains the remote execution account. Given an explicit managed launch owner, ownership
-  remains that owner, never an inference from the mount path or an automatic fallback after disconnection.
+- Given a manual SSH checkout with an explicit personal Plan Store mount, interactive entry offers matching Projects
+  from the mounted catalog. Plans and Work Records use the selected Project there. Moving the checkout keeps its
+  remote account's saved Sessions available, and a replacement checkout at the old path cannot inherit them.
+- Given an explicit managed launch owner, ownership remains that owner after disconnection.
 - Given a managed remote Session with a saved binding, passive Session reads use that binding and skip the remote
   execution account's local Project registry.
 
@@ -2480,8 +2480,7 @@ The laptop independently verifies it before serving remote Memory. With no saved
 is the same project. Yes shares the local resolver’s collection; No keeps the normal remote
 collection. Several matches are listed separately. Either answer is saved before opening the TUI, and reconnect does not
 ask again. A Memory collection without a local Session project never triggers a question. Shared Memory does not merge
-Sessions. Work Record search indexes live at `~/.wld/projects/<project-id>/internal/work-records/index.sqlite3` on the
-canonical owner. [Work Record retrieval](#work-records) uses that owner's records. For managed SSH, a successful personal
+Sessions. Each host maintains a derived Work Record search index under its own Project runtime. Search must include changes to canonical records made through the mounted store by another host, including when its index was already populated. [Work Record retrieval](#work-records) For managed SSH, a successful personal
 save means the laptop has stored the change.
 
 **Remote Memory acceptance scenarios:**
@@ -2773,8 +2772,11 @@ paths. Linked clones share records while retaining distinct repository destinati
 
 - Given default copy settings, validation prepares one pending record, publishes its frozen copy, and approves only the
   canonical record after matching proof. With both copies off, the canonical record remains retrievable.
-- Given process loss after accepted sections or canonical persistence, a fresh process reuses the record identity and
-  accepted output. Later editor/archive/supersession decisions and reopened Plan state survive settlement replay.
+- Given process loss after Recorder acceptance or canonical persistence, retry reuses the reserved identity, original
+  timestamp and accepted Markdown, including during legacy backfill. Later Plan edits leave the accepted record
+  unchanged. Later Work Record editing, archive and supersession decisions survive settlement replay.
+- Given a child's sealed publication with no eligible Epic, retry still skips after the live Epic becomes terminal.
+  A bound checkout selection must match the requested Plan before the sealed delivery can redirect recording to its Epic.
 - Given interruption while copy locations or multiple declared predecessors settle, list/search and index rebuild
   exclude the pending successor until those relationships finish; recovery approves the same record without republishing.
 - Given exact imports with draft, pending or archived status, repetition preserves their bytes and creates no duplicate.
@@ -2802,10 +2804,15 @@ paths. Linked clones share records while retaining distinct repository destinati
 
 **Requirement: Retrieve current records.** `wld wr` lists, searches, reads, rebuilds the index, and backfills. Default
 retrieval returns current approved records. Pending, draft, superseded, and archived records appear in explicit
-historical or maintenance views with clear notices. Ideator, Planner, and Architect retrieve relevant current records;
-Guide and Recorder can inspect historical records with their labels. Retrieval is Project-scoped; cross-Project
+historical or maintenance views with clear notices. Records pending verification stay out of the search index.
+Ideator, Planner, and Architect retrieve relevant current records; Guide and Recorder can inspect historical
+records with their labels. Retrieval is Project-scoped; cross-Project
 knowledge is a Workspace requirement. Older records with a `Result` section read as summaries; an invalid record stops
 backfill with its filename and the required repair.
+
+**Acceptance scenario: Search through approval.** Given an older index containing a Work Record that is still
+pending verification, `wld wr search <query> --all` omits the record. After approval, the same search finds the
+approved record without a manual rebuild.
 
 **Requirement: Accept host Recorder sections through shared record rules.**
 
@@ -2858,12 +2865,20 @@ Git history.
 - Given no recorded Plan Deviations, the record has no Deviations from Plan section.
 - Given publication, the approved record body equals its pre-publication body.
 - Given user verification, the record states the attestation and cleaned note once.
+- Given a Plan marked User Verified with a saved note and no separate publication, **Retry Work Record** uses
+  that attestation to recover a failed recording. Repeating a successful retry returns the existing record ID
+  without starting the Recorder again. A published delivery still requires its matching retained proof.
+- Given a Plan deliberately closed without verification or an Epic marked done enough without publication,
+  retry uses the saved completion evidence and keeps the original record identity.
 - Given delivered code and a failed record, the completion menu offers **Retry Work Record**; a retry regenerates only
   that record, and repeating a successful retry keeps one record.
 - Given Recorder returns text without submitting its record, one corrective turn can finish it; if both turns omit it,
   the Plan keeps the failure reason and delivery is labeled with the retry command.
 - Given an Epic completed by its last child, final completion reports the Epic's recording outcome.
 - Given a planning search, current approved records appear; an explicit historical view labels confidence.
+- Given a Work Record written or edited through the mounted personal store, the next search uses the current
+  Markdown in its host-local index. The Plan links the same record by ID from either host. A pending record
+  remains outside search until verification approves it.
 - Given a suggested replacement, the earlier record stays current until the user confirms supersession.
 
 **Target: explicit external provenance.** A maintainer can record substantial externally contributed work with its
@@ -3447,30 +3462,24 @@ It is not publication or proof that every recovery path is mature.
 local browser review, connected-only work, and saved Session resume. There is no second personal setup or saved remote
 personal profile. Personal ownership follows [customization](#agent-and-skill-customization),
 [models](#models-and-providers), [Memory and project identity](#project-context-and-initialization), and
-[Session continuity](#session-continuity); project files, settings, Plans, Work Records, Git, worktrees, and Project
-Runtime State stay remote. Remote source entering prompts or review is not a synchronized laptop checkout.
+[Session continuity](#session-continuity); project files, project settings, Git, worktrees, and execution runtime stay on the execution host. Remote source entering prompts or review is not a synchronized laptop checkout.
 
-**Prepared personal-store capability:** An explicitly registered laptop owner can serve Plan documents, definition
-changes, bounded lifecycle events, immutable publication inputs, collaboration metadata and canonical Work Records
-through the authenticated connection. The owner enforces revisions, confidence/provenance and native locks. A saved
-home-only Project/repository binding needs no laptop source checkout. Registration is trusted local work, never a
-request-supplied path, mount or owner. Ordinary remote startup still uses the current placement described above;
-activation of laptop-owned Plans/records belongs to the next launch-ownership slice.
+**Requirement: Use the personal Plan Store over SSH.** An individual developer can start `wld` over SSH and use the same personal
+Plans and Work Records as on their laptop. The source checkout and Git operations stay on the execution machine.
+For example, the developer approves a Plan remotely, reconnects, and reads the same approval and history by
+Project ID and Plan ID locally. If the selected store disconnects, its next write cannot create a second store
+in the remote account. [Plan Store decision](../adr/017-remote-ssh-local-personal-authority.md#plan-store-access-from-ssh)
 
-Prepared-service acceptance scenarios:
+**Acceptance scenarios:**
 
-- Given a registered home-only Project, separate client and owner processes read and edit its canonical documents
-  without a mount or laptop source checkout; the client account remains unchanged.
-- Given an identical operation ID after reply loss, owner restart or a later local edit, the caller receives the retained
-  result. Changed payloads/preconditions under that ID conflict. Missing or contradictory evidence remains unresolved.
-- Given a revoked connection or changed Project/repository binding while a request body is arriving, no mutation is
-  admitted. Already admitted work settles under native owner locks.
-- Given a frozen publication input, reads return its retained documents. A client assertion cannot establish new Git
-  delivery. Work Records keep the [existing evidence and confidence requirements](#work-records).
+- Given one writing host, the developer can approve a Plan and save a Work Record through the mount. The laptop can look up the same record and milestone by stable ID without its own checkout.
+- Given a disconnected store, operations preserve existing records. After reconnect, a retry of the same recording uses the same Work Record ID.
+- Given an existing Linux SSH shell, an explicitly mounted personal store, and its owner, `wld wr retry` and `wld wr read` use the same records. A fresh invocation with a missing mount fails before opening a store.
+- The individual SSHFS trial supports one writing machine at a time. A simultaneous writer on another machine can acquire the same advisory lock.
 
 **Not included:** Unattended execution, source synchronization, a required laptop checkout, multi-user collaboration,
 remote ACP clients, migration of an existing local Session to another checkout, automatic installation of every project
-dependency, or hostile-server isolation. **Deferred/unsupported:** Windows laptops, the Claude CLI backend, remote `/sleep`, remote ACP, direct server CLI review (`wld review`, `wld plans ui`, `wld wr`), and hosted
+dependency, or hostile-server isolation. **Deferred/unsupported:** Windows laptops, the Claude CLI backend, remote `/sleep`, remote ACP, direct server browser review (`wld review`, `wld plans ui`), and hosted
 Workspace registration. Remote `/sleep` reports its limit without maintenance; see
 [project context](#project-context-and-initialization).
 

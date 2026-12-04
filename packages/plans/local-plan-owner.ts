@@ -1,7 +1,5 @@
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { remoteProjectOwner } from "@runwield/resources/personal";
-import { managedPersonalStoreActive, withManagedProjectConnection } from "./managed-project-connection.ts";
 import { bindProjectPlanStore, PlanAccessMismatchError } from "./project-store-binding.ts";
 import { currentPackageProject, currentPackageSelection, withPackageProject } from "./project-workflow-scope.ts";
 import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
@@ -13,13 +11,10 @@ interface LocalHomeStore {
 interface EmptyHomeStore {
     kind: "empty";
 }
-interface ManagedRemoteStore {
-    kind: "managed-remote";
-}
 interface RetainedCheckoutStore {
     kind: "retained-checkout";
 }
-type HomeStoreInspection = LocalHomeStore | EmptyHomeStore | ManagedRemoteStore | RetainedCheckoutStore;
+type HomeStoreInspection = LocalHomeStore | EmptyHomeStore | RetainedCheckoutStore;
 
 /** Inspect supported ownership without registering, migrating, repairing or importing a Project. */
 export function inspectLocalHomeStore(cwd: string): HomeStoreInspection {
@@ -29,20 +24,18 @@ export function inspectLocalHomeStore(cwd: string): HomeStoreInspection {
         return { kind: "local", identity: homeOwner };
     }
     if (hasRetainedCheckoutSource(cwd)) return { kind: "retained-checkout" };
-    if (remoteProjectOwner()?.kind === "managed-remote") return { kind: "managed-remote" };
     const inspected = projects.checkout.inspect(cwd);
     if (inspected.kind === "invalid") throw new Error(inspected.message);
     if (inspected.kind !== "existing") return { kind: "empty" };
-    if (inspected.identity.personalOwner.kind !== "execution-account") return { kind: "managed-remote" };
+    if (!projects.home.canAccessPersonalFiles(inspected.identity))
+        throw new Error("Personal Plan Store is unavailable.");
     return { kind: "local", identity: inspected.identity };
 }
 
 /** Mutation admission is shared by Project actions that have no selected Plan. */
 export async function withLocalProjectAction<T>(cwd: string, action: () => Promise<T>): Promise<T> {
     const before = inspectLocalHomeStore(cwd);
-    if (before.kind === "managed-remote" && managedPersonalStoreActive())
-        return await withManagedProjectConnection(action);
-    if (before.kind === "managed-remote" || before.kind === "retained-checkout") return await action();
+    if (before.kind === "retained-checkout") return await action();
     if (!projects.home.current()) await enterProjectRuntime(cwd);
     const admitted = inspectLocalHomeStore(cwd);
     if (admitted.kind !== "local") throw new Error("Project action requires an admitted local owner.");
@@ -73,8 +66,6 @@ export async function readLocalHomeStore<T>(
         return await read();
     }
     if (store.kind === "empty") return empty();
-    if (store.kind === "managed-remote" && managedPersonalStoreActive())
-        return await withManagedProjectConnection(read);
     if (store.kind !== "local") return await read();
     return await bindProjectPlanStore(store.identity.projectId, { admitted: store.identity })(read, "read");
 }

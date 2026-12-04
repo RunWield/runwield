@@ -1,3 +1,5 @@
+import { recorderSubmitting } from "../../work-records/test-fixtures/recording.ts";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { holdPlanFixtureLock } from "../../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../testing/retained-plan-fixture.ts";
@@ -47,18 +49,15 @@ if (!configPath) throw new Error("publication process driver requires a config p
 const config = JSON.parse(await fsReadFile(configPath, "utf8")) as DriverConfig;
 const run = async () => {
     if (config.operation === "retry-record") {
-        const { retryWorkRecordForPlan } = await import("../../work-records/auto-generation.ts");
         const { createWorkRecordMnemotecaFixture } = await import("../../work-records/test-fixtures/mnemoteca-port.ts");
         let recorderCalls = 0;
-        const result = await retryWorkRecordForPlan({
-            cwd: config.projectRoot,
-            planName: config.planName,
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            runRecorderStep: () => {
+        const result = await openWorkRecordRecording(config.projectRoot, {
+            localIndexProcess: createWorkRecordMnemotecaFixture(),
+            runRecorder: recorderSubmitting(() => {
                 recorderCalls++;
                 return Promise.resolve({ title: "Explicit retry", summary: "Recorded from verified delivery." });
-            },
-        });
+            }),
+        }).retry(config.planName);
         console.log(JSON.stringify({ ...result, recorderCalls }));
         return;
     }

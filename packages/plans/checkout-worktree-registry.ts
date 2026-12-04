@@ -6,9 +6,7 @@ import {
 
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import { readLocalHomeStore } from "./local-plan-owner.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
 import { currentPackageProject } from "./project-workflow-scope.ts";
-import { readManagedRetainedExecution } from "./managed-plan-client.ts";
 
 import { readdir as fsReaddir, readFile as fsReadFile } from "node:fs/promises";
 /** Read-only identity evidence for repairing a registry that cannot route normal reads. */
@@ -76,23 +74,6 @@ async function inspectDocumentsInProject(
     projectRoot: string,
     attempts: DiagnosticAttempt[],
 ): Promise<PlanIdentityDocument[]> {
-    if (managedPlanStoreActive()) {
-        const documents: PlanIdentityDocument[] = await checkoutPlanDocuments.open(projectRoot).list();
-        for (const attempt of attempts) {
-            if (documents.some((plan) => plan.attrs.planId === attempt.planId)) continue;
-            const retained = await readManagedRetainedExecution(
-                projectRoot,
-                attempt.planId || attempt.planName,
-                attempt.id,
-            );
-            if (!retained || retained.attempt.path !== attempt.path) continue;
-            const original = (await readDocuments(attempt.path)).find(
-                (plan) => plan.attrs.planId === retained.planId && plan.name === retained.planName,
-            );
-            if (original) documents.push({ ...original, attrs: { ...original.attrs, ...retained.controller.state } });
-        }
-        return documents;
-    }
     if (currentPackageProject()) return await checkoutPlanDocuments.open(projectRoot).list();
     const primary = await readDocuments(projectRoot);
     const primaryPaths = new Set(primary.map((plan) => plan.path));

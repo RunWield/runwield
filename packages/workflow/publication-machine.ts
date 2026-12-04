@@ -2,8 +2,6 @@ import type { ExecutionPublicationPolicy } from "@runwield/plan-storage-format";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
-import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
-import type { PackagePublicationManifest } from "@runwield/plans/store";
 /**
  * The worktree registry entry is the only mutable publication authority. Plan
  * front matter remains validation truth, and Git refs and commits prove each
@@ -23,8 +21,6 @@ import {
     retainPublicationCompletion,
     type RetainedPublicationCompletion,
     settlePlanPublicationRecording,
-    settleRetainedExecutionCleanup,
-    settleRetainedExecutionRecording,
 } from "../../src/plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -206,8 +202,6 @@ type PublicationEvidenceObservation =
 async function observePublishedEvidence(
     projectRoot: string,
     attempt: PublicationAttempt,
-    retainedManifest?: PackagePublicationManifest,
-    retainedExecution = false,
 ): Promise<PublicationEvidenceObservation> {
     const integrationCommit = attempt.integrationCommit;
     const targetBaseCommit = attempt.targetBaseCommit;
@@ -233,8 +227,6 @@ async function observePublishedEvidence(
         const ancestry = await inspectCommitAtRef(projectRoot, target, integrationCommit);
         if (ancestry.kind === "unavailable") return ancestry;
         if (ancestry.kind !== "contained") return { kind: "unproven" };
-        if (retainedExecution && !(await retainedCandidateEvidence(projectRoot, attempt, integrationCommit)))
-            return { kind: "unproven" };
         if (
             attempt.deliveryMetadataVersion &&
             !(await retainedPublicationCopiesForCheckout(projectRoot).isFinalized(
@@ -249,12 +241,7 @@ async function observePublishedEvidence(
             return { kind: "unproven" };
         if (
             attempt.packageInput &&
-            !(await publicationCopiesForCheckout(projectRoot).verifyTarget(
-                projectRoot,
-                attempt,
-                integrationCommit,
-                retainedManifest,
-            ))
+            !(await publicationCopiesForCheckout(projectRoot).verifyTarget(projectRoot, attempt, integrationCommit))
         )
             return { kind: "unproven" };
         return {
@@ -270,12 +257,7 @@ async function observePublishedEvidence(
     const head = await inspectRemoteBranch(projectRoot, remote.url, remote.branch);
     if (head.kind === "unavailable") return head;
     if (head.kind === "absent") return { kind: "unproven" };
-    if (
-        head.commit !== integrationCommit ||
-        attempt.deliveryMetadataVersion ||
-        attempt.packageInput ||
-        retainedExecution
-    ) {
+    if (head.commit !== integrationCommit || attempt.deliveryMetadataVersion || attempt.packageInput) {
         // The publication clone may already have been cleaned up. Fetch into an
         // independent bare repository, never the user's checkout or its refs.
         const inspectionRoot = await mkdtemp(join(tmpdir(), "runwield-publication-proof-"));
@@ -297,15 +279,12 @@ async function observePublishedEvidence(
             const ancestry = await inspectCommitAtRef(inspectionRoot, "FETCH_HEAD", integrationCommit);
             if (ancestry.kind === "unavailable") return ancestry;
             if (ancestry.kind !== "contained") return { kind: "unproven" };
-            if (retainedExecution && !(await retainedCandidateEvidence(inspectionRoot, attempt, integrationCommit)))
-                return { kind: "unproven" };
             if (
                 attempt.packageInput &&
                 !(await publicationCopiesForCheckout(projectRoot).verifyTarget(
                     inspectionRoot,
                     attempt,
                     integrationCommit,
-                    retainedManifest,
                 ))
             )
                 return { kind: "unproven" };
@@ -342,107 +321,9 @@ async function observePublishedEvidence(
 async function publishedEvidence(
     projectRoot: string,
     attempt: PublicationAttempt,
-    retainedManifest?: PackagePublicationManifest,
-    retainedExecution = false,
 ): Promise<PublicationPhaseEvidence | null> {
-    const result = await observePublishedEvidence(projectRoot, attempt, retainedManifest, retainedExecution);
+    const result = await observePublishedEvidence(projectRoot, attempt);
     return result.kind === "confirmed" ? result.evidence : null;
-}
-
-async function retainedCandidateEvidence(
-    gitRoot: string,
-    attempt: PublicationAttempt,
-    integrationCommit: string,
-): Promise<boolean> {
-    const candidate = attempt.artifactCommit || attempt.validatedCommit;
-    return (
-        (await gitAncestor(gitRoot, attempt.validatedCommit, candidate)) &&
-        (await gitAncestor(gitRoot, candidate, integrationCommit)) &&
-        Boolean(attempt.targetBaseCommit && (await gitAncestor(gitRoot, attempt.targetBaseCommit, integrationCommit)))
-    );
-}
-/** A legacy continuation retains its original registry identity while Git proves its published candidate. */
-export async function proveRetainedManagedPublication(
-    projectRoot: string,
-    retained: RetainedManagedExecution,
-    confirmed?: PublicationAttempt,
-    candidateOnly = false,
-    requireCleanup = false,
-): Promise<PublicationAttempt> {
-    const live = await readPublicationRegistryEntry(projectRoot, retained.attempt.id);
-    if (
-        live &&
-        (live.planId !== retained.planId ||
-            live.planName !== retained.planName ||
-            live.path !== retained.attempt.path ||
-            live.branch !== retained.attempt.branch ||
-            live.baseRef !== retained.attempt.baseRef ||
-            live.baseBranch !== retained.attempt.baseBranch ||
-            live.baseCommit !== retained.attempt.baseCommit)
-    )
-        throw new Error("Retained publication execution owner changed.");
-    const attempt =
-        live?.publication || (!live && confirmed?.verifiedAt && confirmed.publishedCommit ? confirmed : undefined);
-    if (
-        !attempt ||
-        attempt.planId !== retained.planId ||
-        attempt.attemptId !== retained.attempt.id ||
-        attempt.executionCwd !== retained.attempt.path ||
-        attempt.executionBranch !== retained.attempt.branch ||
-        attempt.packageInput
-    )
-        throw new Error("Retained publication journal is unavailable or belongs to another attempt.");
-    if (candidateOnly) {
-        if (
-            !live?.publication ||
-            (await git(projectRoot, ["cat-file", "-t", attempt.validatedCommit])).stdout !== "commit" ||
-            !(await gitAncestor(projectRoot, retained.attempt.baseCommit, attempt.validatedCommit)) ||
-            !(await gitAncestor(projectRoot, attempt.validatedCommit, `refs/heads/${retained.attempt.branch}`))
-        )
-            throw new Error("Retained publication candidate is unavailable.");
-        return attempt;
-    }
-    if (
-        requireCleanup &&
-        (attempt.phase !== "cleanup_complete" ||
-            (await fsStat(attempt.executionCwd)
-                .then(() => true)
-                .catch((error) => {
-                    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
-                    throw error;
-                })) ||
-            (await git(projectRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${attempt.executionBranch}`]))
-                .code === 0)
-    )
-        throw new Error("Retained execution cleanup is not confirmed.");
-    const proof = await publishedEvidence(projectRoot, attempt, undefined, true);
-    if (!proof?.publishedCommit || !proof.publicationMode)
-        throw new Error("Retained Git publication is not confirmed.");
-    return { ...attempt, ...proof, verifiedAt: attempt.verifiedAt || new Date().toISOString() };
-}
-
-/** The trusted execution runtime re-reads its journal and proves Git against the owner's frozen payload. */
-export async function proveManagedPublication(
-    projectRoot: string,
-    manifest: PackagePublicationManifest,
-    retained?: PublicationAttempt,
-): Promise<PublicationAttempt> {
-    const entry = await readPublicationRegistryEntry(projectRoot, manifest.attemptId);
-    const attempt =
-        entry?.publication ?? (!entry && retained?.verifiedAt && retained.publishedCommit ? retained : undefined);
-    if (
-        !attempt ||
-        (entry && entry.planId !== manifest.planId) ||
-        !attempt.packageInput ||
-        attempt.packageInput.inputId !== manifest.inputId ||
-        attempt.packageInput.projectId !== manifest.projectId ||
-        attempt.packageInput.repositoryId !== manifest.repositoryId ||
-        attempt.packageInput.personalOwner !== manifest.personalOwner
-    )
-        throw new Error("Remote publication journal does not match the retained owner input.");
-    const proof = await publishedEvidence(projectRoot, attempt, manifest);
-    if (!proof?.publishedCommit || !proof.publicationMode) throw new Error("Remote Git publication is not confirmed.");
-    return { ...attempt, ...proof, verifiedAt: attempt.verifiedAt || new Date().toISOString() };
 }
 
 export function publicationRootForAttempt(projectRoot: string, attemptId: string): string {
@@ -763,7 +644,6 @@ async function settlePublicationIndex(
             throw new Error("Published Work Record source cannot be proven on its target.");
         }
         await retainDeliveryCommit(projectRoot, projectRoot, attempt);
-        if (await settleRetainedExecutionRecording(projectRoot, attempt)) return new Map();
         return await workRecordIndex.syncPublished(
             projectRoot,
             projectRoot,
@@ -798,7 +678,6 @@ async function settlePublicationIndex(
         const head = await git(inspection, ["rev-parse", "FETCH_HEAD"]);
         if (head.code !== 0) throw new Error("Published Work Record target cannot be read.");
         await retainDeliveryCommit(projectRoot, inspection, attempt);
-        if (await settleRetainedExecutionRecording(projectRoot, attempt)) return new Map();
         return await workRecordIndex.syncPublished(
             projectRoot,
             inspection,
@@ -940,7 +819,6 @@ export async function cleanupStoredPublication(
     }
     if (attempt.phase === "cleanup_complete") {
         await observeConfirmedPublication(projectRoot, attempt, completion, planKinds.get(attempt.planId));
-        await settleRetainedExecutionCleanup(projectRoot, attempt);
         if (registered) await prunePublicationRegistryEntry(projectRoot, attempt.attemptId);
         return { complete: true, attempt, worktreeKept: false, branchKept: false, details: [], preservedFiles };
     }
@@ -987,7 +865,6 @@ export async function cleanupStoredPublication(
     attempt = await advanceStoredPublication(projectRoot, attempt, "cleanup_complete", {
         cleanedAt: new Date().toISOString(),
     });
-    await settleRetainedExecutionCleanup(projectRoot, attempt);
     await prunePublicationRegistryEntry(projectRoot, attempt.attemptId);
     return { complete: true, attempt, worktreeKept: false, branchKept: false, details: [], preservedFiles };
 }

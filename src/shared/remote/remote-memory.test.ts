@@ -1,4 +1,5 @@
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { writeProjectIdentitySshFixture } from "./project-identity-test-fixture.ts";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
 import { getHomeDir } from "../../constants.ts";
@@ -226,23 +227,8 @@ test("default remote Memory stays unavailable until the laptop independently ver
         const root = join(temporary, "checkout");
         await Promise.all([mkdir(remoteHome), mkdir(root)]);
         const bin = await installMemoryProcessFixture(temporary);
-        const ssh = join(bin, "ssh");
         const trace = join(temporary, "ssh-trace.jsonl");
-        const cli = new URL("../../cli.ts", import.meta.url).pathname;
-        await writeFile(
-            ssh,
-            `#!/usr/bin/env python3
-import json, os, subprocess, sys
-request = json.loads(sys.stdin.readline())
-with open(${JSON.stringify(trace)}, 'a') as log:
-    log.write(json.dumps({'ssh': sys.argv[1:4], **request}) + '\\n')
-remote_home = ${JSON.stringify(remoteHome)}
-env = dict(os.environ, HOME=remote_home, WLD_TEST_SANDBOX_HOME=remote_home, MNEMOTECA_DB_PATH=os.path.join(remote_home, 'mnemoteca.db'))
-result = subprocess.run([${JSON.stringify(process.execPath)}, ${JSON.stringify(cli)}, '--remote-project-admission'], input=json.dumps(request['admission']) + '\\n', text=True, env=env)
-sys.exit(result.returncode)
-`,
-        );
-        await chmod(ssh, 0o700);
+        await writeProjectIdentitySshFixture(bin, remoteHome, trace);
         const previousPath = process.env.PATH;
         process.env.PATH = `${bin}:${previousPath ?? ""}`;
         const build = { buildId: "a".repeat(64), protocol: 1 };
@@ -250,7 +236,7 @@ sys.exit(result.returncode)
             host: "fixture-host",
             cwd: root,
             remoteHome,
-            executable: "/verified/runtime/wld",
+            executable: join(remoteHome, "wld"),
         });
         const clearMemory = configureRemoteMemoryConnection({
             port: service.port,
@@ -291,8 +277,8 @@ sys.exit(result.returncode)
             for (const request of requests) {
                 assertEquals(JSON.parse(request), {
                     ssh: ["-T", "--", "fixture-host"],
-                    executable: "/verified/runtime/wld",
-                    admission: { cwd: root, ownerIdentity: getHomeDir(), admit: false },
+                    executable: join(remoteHome, "wld"),
+                    identity: { cwd: root, ownerIdentity: getHomeDir() },
                 });
             }
             const [local] = createMnemotecaTools({

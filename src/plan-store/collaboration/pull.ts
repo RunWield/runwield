@@ -4,7 +4,6 @@ import type { PlanPullIntent, PlanPullTargetOptions } from "@runwield/plans/coll
 /** Synchronize a locked Plan under its Project owner. */
 import { plans, type PlanId } from "@runwield/plans";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
-import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
 import type { PulledPlanRevision } from "@runwield/plans/sharing";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import {
@@ -33,7 +32,6 @@ import {
     updatePlanCollaborationMetadata,
 } from "../../plan-store.ts";
 
-import { admitManagedPlanCheckout, pullManagedPlan } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { prepareCollaborationPlan as preparePlanWorkflow } from "./operations.ts";
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
@@ -68,22 +66,14 @@ export async function pullPlanForRevision({
     cwd = getCwd(),
     ...intent
 }: PullPlanForRevisionOptions): Promise<OwnedPlanPullResult> {
-    if (managedPersonalStoreActive()) await admitManagedPlanCheckout(cwd);
-    else if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
+    if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
     const admitted = checkoutPlanIdentity(cwd);
     if (!admitted) throw new Error("Plan pull requires an admitted Project.");
     return await bindPlanPull(bindProjectPlanStore(admitted.projectId, { admitted }), "retained")(intent);
 }
 
 export function bindPlanPull(run: ReturnType<typeof bindProjectPlanStore>, mode: "retained" | "write" = "write") {
-    return (intent: PlanPullIntent, planId?: PlanId) =>
-        run(
-            (cwd) =>
-                managedPersonalStoreActive()
-                    ? pullManagedPlan(cwd, intent, planId)
-                    : executeOwnedPlanPull(cwd, intent, planId),
-            mode,
-        );
+    return (intent: PlanPullIntent, planId?: PlanId) => run((cwd) => executeOwnedPlanPull(cwd, intent, planId), mode);
 }
 
 interface LocalPull {

@@ -14,16 +14,12 @@ import {
     PlanFrontMatterParseError,
     PLANS_DIR_NAME,
 } from "./format.ts";
-import { readManagedPlan } from "./managed-plan-client.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
 import type { PlanDocumentDiagnostic } from "./project-plan-catalog.ts";
 import { TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
 import { listControllerDocumentWorktrees } from "./workflow-controller.ts";
 
 async function readSelectedPlan(cwd: string, name: string) {
-    return managedPlanStoreActive()
-        ? await readManagedPlan(cwd, name)
-        : await loadPlan(cwd, `${PLANS_DIR_NAME}/${name}.md`);
+    return await loadPlan(cwd, `${PLANS_DIR_NAME}/${name}.md`);
 }
 
 async function pathExists(path: string): Promise<boolean> {

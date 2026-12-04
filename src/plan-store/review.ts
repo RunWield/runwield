@@ -1,9 +1,7 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { applyIndividualReview, type IndividualReviewDecisionOptions } from "@runwield/plans/individual-review";
-import { applyManagedReview } from "@runwield/plans/managed-plan-review";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { checkoutPlanAccess, type PlanAccess } from "@runwield/plans/checkout-access";
 import { preparePlanWorkflow } from "./index.ts";
@@ -34,7 +32,6 @@ const checkoutReviewObservation = {
 export async function applySharedPlanReviewDecision(
     options: SharedPlanReviewActionOptions,
 ): Promise<SharedPlanReviewActionResult> {
-    if (managedPlanStoreActive()) return await applyManagedReview(options);
     if (!options.packageSelection && !currentPackageSelection()) {
         const selection = await checkoutPlanAccess.select(options.cwd, options.planName);
         if (selection) return await applySharedPlanReviewDecision({ ...options, packageSelection: selection });
@@ -58,21 +55,6 @@ async function applySharedPlanReviewDecisionInScope(
 
 /** Bind approval, readiness and the returned revision under the same owner locks. */
 export async function applyPlanReviewForExecution(options: SharedPlanReviewActionOptions) {
-    if (managedPlanStoreActive()) {
-        const applied = await applyManagedReview(options, "prepare_execution");
-        if (!applied.approved) return { ...applied, approvalControllerRevision: undefined };
-        await recordPlanEvent({
-            cwd: options.cwd,
-            planName: options.planName,
-            event: "readiness_passed",
-            expectedRevision: applied.revision,
-        });
-        return {
-            ...applied,
-            approvalControllerRevision: (await checkoutPlanDocuments.open(options.cwd).load(options.planName))
-                ?.controllerRevision,
-        };
-    }
     return await withOrderedTransitionResources(
         options.cwd,
         [{ kind: "catalog" }, { kind: "plan", id: options.planName }],

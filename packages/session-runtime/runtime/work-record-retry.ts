@@ -1,10 +1,11 @@
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
+import { bindNativeWorkRecordRecorder } from "../work-record-recorder.ts";
 import type { HostedSession } from "../host.ts";
 import { emitSystemStatus } from "../event-publication.ts";
 
 /** Retry a delivered Plan's Work Record within the current managed capability. */
 export async function retrySessionWorkRecord(session: HostedSession, planName: string) {
-    const { retryWorkRecordForPlan } = await import("../../../src/shared/work-records/auto-generation.ts");
-    const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
+    const { runIsolatedAgentSession } = await import("./isolated-agent.ts");
     const controller = new AbortController();
     const interactionId = `work-record-retry:${crypto.randomUUID()}`;
     const capabilitySignal = session.getManagedOperationCapability()?.signal;
@@ -14,12 +15,10 @@ export async function retrySessionWorkRecord(session: HostedSession, planName: s
     session.addActiveInteraction(interactionId, { abortController: controller });
     try {
         emitSystemStatus(session, `Retrying the Work Record for ${planName}.`);
-        return await retryWorkRecordForPlan({
-            cwd: session.cwd,
-            planName,
+        return await openWorkRecordRecording(session.cwd, {
+            runRecorder: bindNativeWorkRecordRecorder({ runIsolatedAgentSession }),
             signal: controller.signal,
-            mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-        });
+        }).retry(planName);
     } finally {
         capabilitySignal?.removeEventListener("abort", abort);
         session.removeActiveInteraction(interactionId);

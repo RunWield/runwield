@@ -1,11 +1,9 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
-import { authorManagedChildren } from "./managed.ts";
 import {
     retainChildAuthoringResult,
     type SavedChildFeaturePlan as SavedChildPlan,
@@ -41,7 +39,6 @@ export async function authorPackageChildren(
     options: PlanWriteOptions = {},
     finalize = false,
 ): Promise<SavedChildPlan[]> {
-    if (managedPlanStoreActive()) return await authorManagedChildren(cwd, parentName, children, options, finalize);
     if (!currentPackageProject())
         return await withLocalProjectAction(cwd, () =>
             authorPackageChildren(cwd, parentName, children, options, finalize),
@@ -199,9 +196,7 @@ export async function saveChildFeaturePlans(
     children: ChildFeaturePlanDescriptor[],
     options: PlanWriteOptions = {},
 ): Promise<SavedChildPlan[]> {
-    return managedPlanStoreActive()
-        ? await authorManagedChildren(cwd, parentName, children, options, false)
-        : await (await import("../plan-store.ts")).saveChildFeaturePlans(cwd, parentName, children, options);
+    return await (await import("../plan-store.ts")).saveChildFeaturePlans(cwd, parentName, children, options);
 }
 
 /** The result of writing one draft child through the supported Plan authoring operation. */

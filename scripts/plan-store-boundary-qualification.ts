@@ -6,10 +6,6 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Inspect the actual derived collection, without search bootstrap, in isolated Work Record tests.",
         modules: ["packages/plans/work-records/index-storage.ts"],
     },
-    "packages/plans/testing/retained-executions.ts": {
-        reason: "Stage and verify older managed attempts with the real owner and receipt in isolated qualification.",
-        modules: ["packages/plans/managed-retained-execution-location.ts", "packages/plans/operation-receipts.ts"],
-    },
     "src/plan-store/plan-question-approval.test.ts": {
         reason: "Check the review writer's settlement of answers in the original Plan document.",
         modules: ["src/plan-store/review.ts"],
@@ -47,16 +43,16 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         modules: ["packages/plans/collaboration-operation-receipts.ts", "packages/plans/operation-receipts.ts"],
     },
     "packages/plans/execution-recovery.test.ts": {
-        reason: "Verify scoped host recovery and replacement adoption against persisted attempt and checklist evidence.",
+        reason: "Arrange original journal and receipt bytes to qualify local recovery against real Git evidence.",
         modules: [
-            "packages/plans/execution-recovery.ts",
-            "packages/plans/managed-execution-adoption.ts",
+            "packages/plans/operation-receipts.ts",
             "packages/plans/package-storage.ts",
+            "packages/plans/transition-journal.ts",
         ],
     },
     "packages/plans/operation-receipts.test.ts": {
         reason: "Verify durable review result bytes, registration recovery, compact replay, and legacy Sequence approval.",
-        modules: ["packages/plans/operation-receipts.ts"],
+        modules: ["packages/plans/operation-receipts.ts", "packages/plans/package-storage.ts"],
     },
     "packages/plans/publication-files.test.ts": {
         reason: "Verify delivery copy materialization rejects checkout escapes and preserves files outside the checkout.",
@@ -146,15 +142,6 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     "src/plan-store/publication-policy.test.ts": {
         reason: "Arrange and inspect immutable historical seals before exercising real authenticated Plan publication.",
         modules: ["packages/plans/package-storage.ts"],
-    },
-    "src/plan-store/remote-operations.test.ts": {
-        reason: "Seed legacy owner receipts, retained publication and shared Plans, then verify replay against owner evidence.",
-        modules: [
-            "packages/plans/collaboration-lock.ts",
-            "packages/plans/operation-receipts.ts",
-            "packages/plans/package-storage.ts",
-            "src/plan-store/retention.ts",
-        ],
     },
     "src/plan-store/retained-review-receipts.test.ts": {
         reason: "Prove retained review recovery resumes committed writes and preserves outside edits.",
@@ -440,7 +427,6 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
 
 /** Test-only targets include dependent fixtures, process and Golden qualification drivers. */
 export const PLAN_TEST_SUPPORT = new Set([
-    "packages/plans/testing/retained-executions.ts",
     "packages/plans/testing/work-record-index.ts",
     "src/shared/work-records/test-fixtures/package-record-process.ts",
     "src/shared/remote/composed-replay-process.ts",

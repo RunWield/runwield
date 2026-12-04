@@ -565,7 +565,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("wr list --all")}`,
             `${bin("wr search <query>")}`,
             `${bin("wr search <query> --all")}`,
-            `${bin("wr read <recordId> [--no-open]")}`,
+            `${bin("wr read <recordId> [--project <projectId>] [--no-open]")}`,
             `${bin("wr index rebuild")}`,
             `${bin("wr prune")} [--dry-run] [--yes]`,
             `${bin("wr supersede")}`,
@@ -581,7 +581,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         notes: [
             "Default list/search behavior includes current usable Work Records only: approved, non-archived, non-superseded records.",
             "Use wr search --all or wr list --all for maintenance inspection of draft, pending, superseded, or archived records with warnings.",
-            "Use wr read <recordId> to open canonical Markdown by stable ID in a local read-only browser view, independent of file moves; --no-open prints the URL without launching a browser.",
+            "Use wr read <recordId> to open canonical Markdown by stable ID. Pass --project <projectId> to read without a checkout. --no-open prints the browser URL.",
             "Use wr index rebuild to repair or bootstrap only the derived Work Record Mnemoteca collection.",
             "Use wr supersede without an ID to list pending proposals and reasons. Pass a successor ID to choose confirm, reject, or later for each candidate.",
             "The --confirm and --reject forms are mutually exclusive and accept exactly one pending predecessor relation. Later or canceled prompts preserve the proposal.",

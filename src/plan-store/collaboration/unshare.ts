@@ -1,3 +1,4 @@
+import { personalOwnerPath } from "@runwield/resources/personal";
 import type { PlanResource } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanUnshareTargetOptions, PlanUnshareIntent } from "@runwield/plans/collaboration-unshare";
@@ -18,7 +19,6 @@ import {
     SharedSpaceUnshareConflictError,
 } from "@runwield/plans/collaboration-unshare";
 import { COLLABORATION_STATE_REMOTE_CANONICAL, normalizeCollaborationFrontMatter } from "@runwield/plans/format";
-import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
 import { operationDigest } from "@runwield/plans/operation-receipts";
 import { redactSecrets } from "@runwield/plans/plan-server";
 import { PlanUnshareAlreadyDeletedError, ProjectStorePreconditionError } from "@runwield/plans/store-errors";
@@ -39,7 +39,6 @@ import {
     resolveCompatibleSecretRecord,
 } from "../../shared/collaboration/secrets.ts";
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
-import { admitManagedPlanCheckout, unshareManagedPlan, unshareManagedPlanById } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 
 import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
@@ -134,7 +133,7 @@ function localBindingDigest(resource: PlanResource): string {
     return operationDigest(
         JSON.stringify({
             name: resource.planName,
-            path: resource.path,
+            path: personalOwnerPath(resource.path),
             planId: resource.attrs.planId,
             collaboration: normalizeCollaborationFrontMatter(resource.attrs),
         }),
@@ -445,7 +444,6 @@ export async function executeOwnedPlanUnshare(
 export function bindPlanUnshare(run: ReturnType<typeof bindProjectPlanStore>) {
     return (planId: PlanId, options: PublicUnshareOptions) =>
         run(async (cwd): Promise<UnsharePlanResult> => {
-            if (managedPersonalStoreActive()) return await unshareManagedPlanById(cwd, planId, options);
             const result = await executeOwnedPlanUnshare(cwd, { planId }, options.confirm);
             if (result.action === "cancelled") return result;
             const { deletedSecretCount: _count, localMetadataCleared: _cleared, ...removed } = result;
@@ -458,12 +456,10 @@ export async function unshareCheckoutPlan(
     { cwd = getCwd(), ...intent }: UnsharePlanOptions,
     confirm?: (message: string) => boolean | Promise<boolean>,
 ): Promise<OwnedUnshareReceipt> {
-    if (managedPersonalStoreActive()) await admitManagedPlanCheckout(cwd);
-    else if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
+    if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
     const admitted = checkoutPlanIdentity(cwd);
     if (!admitted) throw new Error("Plan unshare requires an admitted Project.");
     return await bindProjectPlanStore(admitted.projectId, { admitted })(async (ownerCwd) => {
-        if (managedPersonalStoreActive()) return await unshareManagedPlan({ ...intent, cwd: ownerCwd }, confirm);
         const result = await executeOwnedPlanUnshare(
             ownerCwd,
             intent,

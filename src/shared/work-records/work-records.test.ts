@@ -1,3 +1,7 @@
+import { ok as assert } from "node:assert/strict";
+import { recorderSubmitting, backfillRecordingFixture } from "./test-fixtures/recording.ts";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
+import { parseRecorderSections } from "@runwield/plans/work-records";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
@@ -26,7 +30,7 @@ import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../testing/assertions.ts";
 import { deleteWorkRecord, findWorkRecordById, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
-import { formatWorkRecordList, recordBackfillSource, parseRecorderSections, runWorkRecordBackfill } from "./index.ts";
+import { formatWorkRecordList } from "./index.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
@@ -308,10 +312,9 @@ test("Work Record generation writes a record and active Plan backlink", async ()
             });
             const preview = await checkoutWorkRecords.previewBackfill(cwd);
             let requestedId: string | undefined;
-            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: (prompt) => {
+            const outcome = await openWorkRecordRecording(cwd, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting((prompt) => {
                     const request: { successorRecordId: string } = JSON.parse(prompt);
                     requestedId = request.successorRecordId;
                     return Promise.resolve({
@@ -319,10 +322,10 @@ test("Work Record generation writes a record and active Plan backlink", async ()
                         summary: "Completed the standalone feature.",
                         futurePlanningNotes: "Reuse this seam.",
                     });
-                },
-            });
+                }),
+            }).backfill(preview.eligible[0]);
 
-            assertEquals(outcome.status, "generated");
+            assert(outcome.status === "generated", JSON.stringify(outcome));
             assertEquals(outcome.recordId, requestedId);
             const record = await findWorkRecordById(cwd, outcome.recordId!);
             assertEquals(record?.attrs.provenance?.sourcePlans, ["plan-standalone"]);
@@ -384,11 +387,13 @@ test("backfill reconciles the checkpointed identity when another record cites th
                     ?.recordId,
                 recordId,
             );
-            const result = await runWorkRecordBackfill(cwd, {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                runRecorderStep: () => Promise.reject(new Error("A persisted matching record needs no Recorder turn.")),
+            const result = await backfillRecordingFixture(cwd, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting(() =>
+                    Promise.reject(new Error("A persisted matching record needs no Recorder turn.")),
+                ),
             });
-            assertEquals(result.outcomes[0]?.status, "linked");
+            assert(result.outcomes[0]?.status === "linked", JSON.stringify(result.outcomes[0]));
             assertEquals(result.outcomes[0]?.recordId, recordId);
             assertEquals((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.workRecord?.recordId, recordId);
         });
@@ -419,11 +424,13 @@ test("generation discards a previewed Work Record that was deleted before record
             );
             await deleteWorkRecord(cwd, removed);
 
-            const outcome = await recordBackfillSource(cwd, source, {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                runRecorderStep: recorderResponse({ title: "New result", summary: "Completed the plan." }),
-            });
-            assertEquals(outcome.status, "generated");
+            const outcome = await openWorkRecordRecording(cwd, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting(
+                    recorderResponse({ title: "New result", summary: "Completed the plan." }),
+                ),
+            }).backfill(source);
+            assert(outcome.status === "generated", JSON.stringify(outcome));
             assertEquals(await findWorkRecordById(cwd, removed.attrs.recordId), null);
             assertEquals(
                 (await checkoutPlanDocuments.open(cwd).load(source.planName))?.attrs.workRecord?.recordId,
@@ -451,9 +458,9 @@ test("backfill retries an interrupted Recorder turn with the original store rese
             if (admitted.kind !== "existing") throw new Error("Expected an admitted Project.");
             const internal = workRecordFiles.forOwner(admitted.identity).layout.internal;
             let persistedId = "";
-            const first = await runWorkRecordBackfill(cwd, {
-                mnemotecaPort,
-                runRecorderStep: async (prompt) => {
+            const first = await backfillRecordingFixture(cwd, {
+                localIndexProcess: mnemotecaPort,
+                runRecorder: recorderSubmitting(async (prompt) => {
                     const request: { successorRecordId: string } = JSON.parse(prompt);
                     requestedIds.push(request.successorRecordId);
                     const files = await readdir(internal, { recursive: true });
@@ -466,24 +473,24 @@ test("backfill retries an interrupted Recorder turn with the original store rese
                     );
                     persistedId = receipt.recordId;
                     throw new Error("Recorder stopped before its first write.");
-                },
+                }),
             });
-            assertEquals(first.outcomes[0]?.status, "failed");
+            assert(first.outcomes[0]?.status === "failed", JSON.stringify(first.outcomes[0]));
             assertEquals(requestedIds.length, 1);
             assertEquals(await findWorkRecordById(cwd, requestedIds[0]), null);
             await restoreWorkRecordDocument(cwd, { ...INTERNAL_ATTRS, provenance: { sourcePlans: [planId] } }, BODY);
 
-            const retry = await runWorkRecordBackfill(cwd, {
-                mnemotecaPort,
-                runRecorderStep: (prompt) => {
+            const retry = await backfillRecordingFixture(cwd, {
+                localIndexProcess: mnemotecaPort,
+                runRecorder: recorderSubmitting((prompt) => {
                     const request: { successorRecordId: string } = JSON.parse(prompt);
                     requestedIds.push(request.successorRecordId);
                     return Promise.resolve({ title: "Recovered result", summary: "Completed the plan." });
-                },
+                }),
             });
             assertEquals(persistedId, requestedIds[0]);
             assertEquals(requestedIds, [requestedIds[0], requestedIds[0]]);
-            assertEquals(retry.outcomes[0]?.status, "generated");
+            assert(retry.outcomes[0]?.status === "generated", JSON.stringify(retry.outcomes[0]));
             assertEquals(retry.outcomes[0]?.recordId, requestedIds[0]);
         });
     } finally {
@@ -514,16 +521,17 @@ test("Work Record generation always includes confirmed Plan Deviations", async (
                 ],
             });
             const preview = await checkoutWorkRecords.previewBackfill(cwd);
-            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: recorderResponse({
-                    title: "Deviated Outcome",
-                    summary: "Completed with the confirmed user direction.",
-                }),
-            });
+            const outcome = await openWorkRecordRecording(cwd, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting(
+                    recorderResponse({
+                        title: "Deviated Outcome",
+                        summary: "Completed with the confirmed user direction.",
+                    }),
+                ),
+            }).backfill(preview.eligible[0]);
 
-            assertEquals(outcome.status, "generated");
+            assert(outcome.status === "generated", JSON.stringify(outcome));
             const record = await findWorkRecordById(cwd, outcome.recordId!);
             assertStringIncludes(record?.body || "", "## Deviations from Plan");
             assertStringIncludes(
@@ -580,13 +588,14 @@ test("Work Record generation includes confirmed child Plan Deviations in Epic re
             );
             if (!source) throw new Error("Expected Epic source.");
 
-            const outcome = await recordBackfillSource(cwd, source, {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: recorderResponse({ title: "Epic Outcome", summary: "Completed the Epic." }),
-            });
+            const outcome = await openWorkRecordRecording(cwd, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting(
+                    recorderResponse({ title: "Epic Outcome", summary: "Completed the Epic." }),
+                ),
+            }).backfill(source);
 
-            assertEquals(outcome.status, "generated");
+            assert(outcome.status === "generated", JSON.stringify(outcome));
             const record = await findWorkRecordById(cwd, outcome.recordId!);
             assertEquals(
                 (record?.sections["Deviations from Plan"] || "").split("Replacement requirement: Keep child nav.")
@@ -634,9 +643,9 @@ test("Work Record generation rejects missing and self Recorder proposals before 
                 });
                 const source = (await checkoutWorkRecords.previewBackfill(cwd)).eligible[0];
                 let successorId = "";
-                const outcome = await recordBackfillSource(cwd, source, {
-                    mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                    runRecorderStep: (prompt) => {
+                const outcome = await openWorkRecordRecording(cwd, {
+                    localIndexProcess: createWorkRecordMnemotecaFixture(),
+                    runRecorder: recorderSubmitting((prompt) => {
                         const request: { successorRecordId: string } = JSON.parse(prompt);
                         successorId = request.successorRecordId;
                         return Promise.resolve({
@@ -646,10 +655,10 @@ test("Work Record generation rejects missing and self Recorder proposals before 
                                 { recordId: testCase.candidateId ?? successorId, reason: "Material correction." },
                             ],
                         });
-                    },
-                });
+                    }),
+                }).backfill(source);
 
-                assertEquals(outcome.status, "failed");
+                assert(outcome.status === "failed", JSON.stringify(outcome));
                 assertStringIncludes(outcome.error || "", testCase.error);
                 assertEquals(await findWorkRecordById(cwd, successorId), null);
             });
@@ -673,13 +682,14 @@ test("Work Record generation preserves canonical state when the external index i
                 status: "verified",
             });
             const source = (await checkoutWorkRecords.previewBackfill(cwd)).eligible[0];
-            const outcome = await recordBackfillSource(cwd, source, {
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: recorderResponse({
-                    title: "Index Unavailable Outcome",
-                    summary: "The canonical Work Record still exists.",
-                }),
-                mnemotecaPort: {
+            const outcome = await openWorkRecordRecording(cwd, {
+                runRecorder: recorderSubmitting(
+                    recorderResponse({
+                        title: "Index Unavailable Outcome",
+                        summary: "The canonical Work Record still exists.",
+                    }),
+                ),
+                localIndexProcess: {
                     run: () =>
                         Promise.resolve({
                             success: false,
@@ -688,9 +698,9 @@ test("Work Record generation preserves canonical state when the external index i
                             stderr: new TextEncoder().encode("fixture index unavailable"),
                         }),
                 },
-            });
+            }).backfill(source);
 
-            assertEquals(outcome.status, "generated");
+            assert(outcome.status === "generated", JSON.stringify(outcome));
             if (!("indexWarning" in outcome)) throw new Error("Expected an index warning");
             assertStringIncludes(outcome.indexWarning || "", "fixture index unavailable");
             assertEquals((await findWorkRecordById(cwd, outcome.recordId!))?.attrs.recordId, outcome.recordId);
@@ -720,19 +730,18 @@ test("Work Record generation distills the task completion report into the summar
                 executionReport,
             });
             const preview = await checkoutWorkRecords.previewBackfill(cwd);
-            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: (prompt) => {
+            const outcome = await openWorkRecordRecording(cwd, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting((prompt) => {
                     const { source }: { source: { executionReport?: string } } = JSON.parse(prompt);
                     return Promise.resolve({
                         title: "Reported Outcome",
                         summary: `Completed with evidence: ${source.executionReport ?? ""}`,
                     });
-                },
-            });
+                }),
+            }).backfill(preview.eligible[0]);
 
-            assertEquals(outcome.status, "generated");
+            assert(outcome.status === "generated", JSON.stringify(outcome));
             const record = await findWorkRecordById(cwd, outcome.recordId!);
             assertStringIncludes(record?.summary || "", "Completed with evidence");
             assertStringIncludes(record?.summary || "", "Implemented the settings save action.");
@@ -760,13 +769,12 @@ test("Work Record generation includes deterministic Plan record requirements", a
                 status: "verified",
             });
             const preview = await checkoutWorkRecords.previewBackfill(cwd);
-            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: recorderResponse({ title: "Required Outcome", summary: "Completed." }),
-            });
+            const outcome = await openWorkRecordRecording(cwd, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting(recorderResponse({ title: "Required Outcome", summary: "Completed." })),
+            }).backfill(preview.eligible[0]);
 
-            assertEquals(outcome.status, "generated");
+            assert(outcome.status === "generated", JSON.stringify(outcome));
             const record = await findWorkRecordById(cwd, outcome.recordId!);
             assertEquals(record?.sections["Required Record Notes"], required);
             assertStringIncludes(record?.markdown || "", required);
@@ -789,13 +797,14 @@ test("Work Record generation discloses skipped verification reason fallback", as
                 createdAt: "2026-07-14T00:00:00.000Z",
                 status: "closed_without_verification",
             });
-            const result = await runWorkRecordBackfill(cwd, {
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: recorderResponse({ title: "Closed", summary: "Implemented and accepted manually." }),
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            const result = await backfillRecordingFixture(cwd, {
+                runRecorder: recorderSubmitting(
+                    recorderResponse({ title: "Closed", summary: "Implemented and accepted manually." }),
+                ),
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
             });
 
-            assertEquals(result.outcomes[0].status, "generated");
+            assert(result.outcomes[0].status === "generated", JSON.stringify(result.outcomes[0]));
             const record = await findWorkRecordById(cwd, result.outcomes[0].recordId!);
             assertStringIncludes(record?.summary || "", "RunWield Workflow Validation was skipped");
             assertStringIncludes(record?.summary || "", "Reason not specified.");
@@ -820,13 +829,14 @@ test("Work Record generation preserves User Verification attribution and note", 
                 userVerifiedAt: "2026-07-15T00:00:00.000Z",
                 userVerificationNote: "Checked in staging with Alice.",
             });
-            const result = await runWorkRecordBackfill(cwd, {
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: recorderResponse({ title: "User Verified", summary: "Implemented feature." }),
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            const result = await backfillRecordingFixture(cwd, {
+                runRecorder: recorderSubmitting(
+                    recorderResponse({ title: "User Verified", summary: "Implemented feature." }),
+                ),
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
             });
 
-            assertEquals(result.outcomes[0].status, "generated");
+            assert(result.outcomes[0].status === "generated", JSON.stringify(result.outcomes[0]));
             const record = await findWorkRecordById(cwd, result.outcomes[0].recordId!);
             assertEquals(record?.attrs.completionMode, "user_verified");
             assertStringIncludes(record?.summary || "", "The user attested verification");
@@ -859,13 +869,14 @@ test("Work Record backfill updates archived Plan backlinks", async () => {
                 status: "verified",
             });
             await archivePlan(cwd, "archived-source", { now: "2026-07-15T00:00:00.000Z" });
-            const result = await runWorkRecordBackfill(cwd, {
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: recorderResponse({ title: "Archived Source", summary: "Archived completed feature." }),
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            const result = await backfillRecordingFixture(cwd, {
+                runRecorder: recorderSubmitting(
+                    recorderResponse({ title: "Archived Source", summary: "Archived completed feature." }),
+                ),
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
             });
 
-            assertEquals(result.outcomes[0].status, "generated");
+            assert(result.outcomes[0].status === "generated", JSON.stringify(result.outcomes[0]));
             const archived = await checkoutPlanDocuments.open(cwd).archived("archived-source");
             assertEquals(archived?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
             assertEquals(archived?.attrs.archivedAt, "2026-07-15T00:00:00.000Z");
@@ -899,13 +910,14 @@ test("Work Record backfill retries failed Plan backlinks", async () => {
                 preview.eligible.map((source) => source.planName),
                 ["retry"],
             );
-            const result = await runWorkRecordBackfill(cwd, {
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: recorderResponse({ title: "Retry Outcome", summary: "Retry succeeded." }),
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            const result = await backfillRecordingFixture(cwd, {
+                runRecorder: recorderSubmitting(
+                    recorderResponse({ title: "Retry Outcome", summary: "Retry succeeded." }),
+                ),
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
             });
 
-            assertEquals(result.outcomes[0].status, "generated");
+            assert(result.outcomes[0].status === "generated", JSON.stringify(result.outcomes[0]));
             const plan = await checkoutPlanDocuments.open(cwd).load("retry");
             assertEquals(plan?.attrs.workRecord?.status, "generated");
             assertEquals(plan?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
@@ -930,13 +942,12 @@ test("Work Record generation rejects empty structured sections and records failu
                 status: "verified",
             });
             const preview = await checkoutWorkRecords.previewBackfill(cwd);
-            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: recorderResponse({ title: "", summary: "" }),
-            });
+            const outcome = await openWorkRecordRecording(cwd, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting(recorderResponse({ title: "", summary: "" })),
+            }).backfill(preview.eligible[0]);
 
-            assertEquals(outcome.status, "failed");
+            assert(outcome.status === "failed", JSON.stringify(outcome));
             const plan = await checkoutPlanDocuments.open(cwd).load("empty");
             assertEquals(plan?.attrs.status, "verified");
             assertEquals(plan?.attrs.workRecord?.status, "failed");
@@ -961,13 +972,12 @@ test("Work Record generation records failure backlink without changing terminal 
                 status: "verified",
             });
             const preview = await checkoutWorkRecords.previewBackfill(cwd);
-            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: () => Promise.reject(new Error("Recorder exploded")),
-            });
+            const outcome = await openWorkRecordRecording(cwd, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting(() => Promise.reject(new Error("Recorder exploded"))),
+            }).backfill(preview.eligible[0]);
 
-            assertEquals(outcome.status, "failed");
+            assert(outcome.status === "failed", JSON.stringify(outcome));
             const plan = await checkoutPlanDocuments.open(cwd).load("bad");
             assertEquals(plan?.attrs.status, "verified");
             assertEquals(plan?.attrs.workRecord?.status, "failed");
@@ -1041,11 +1051,13 @@ archivedAt: "2026-07-15T00:00:00.000Z"
             assertEquals(await tree(cwd), before);
             await assertRejects(() => fsStat(existingIndex), Error, "ENOENT");
 
-            const outcome = await recordBackfillSource(cwd, preview.eligible[0], {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                runRecorderStep: recorderResponse({ title: "Archived Outcome", summary: "Completed the legacy Plan." }),
-            });
-            assertEquals(outcome.status, "generated");
+            const outcome = await openWorkRecordRecording(cwd, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting(
+                    recorderResponse({ title: "Archived Outcome", summary: "Completed the legacy Plan." }),
+                ),
+            }).backfill(preview.eligible[0]);
+            assert(outcome.status === "generated", JSON.stringify(outcome));
             const recorded = await checkoutPlanDocuments.open(cwd).archived("anonymous");
             if (!recorded?.attrs.planId) throw new Error("Confirmed backfill did not assign the archive a Plan ID.");
             assertEquals(recorded.attrs.workRecord?.recordId, outcome.recordId);
@@ -1097,13 +1109,13 @@ for (const sourceKind of ["active", "archived"] as const) {
                     );
                     let recorderCalls = 0;
                     const mnemotecaPort = createWorkRecordMnemotecaFixture();
-                    const recording = recordBackfillSource(cwd, reviewed, {
-                        mnemotecaPort,
-                        runRecorderStep: () => {
+                    const recording = openWorkRecordRecording(cwd, {
+                        localIndexProcess: mnemotecaPort,
+                        runRecorder: recorderSubmitting(() => {
                             recorderCalls++;
                             return Promise.resolve({ title: "Unexpected", summary: "The Recorder ran." });
-                        },
-                    });
+                        }),
+                    }).backfill(reviewed);
                     try {
                         await Promise.race([
                             contended.promise,
@@ -1116,7 +1128,7 @@ for (const sourceKind of ["active", "archived"] as const) {
                         ]);
                         await replacing;
                         const result = await recording;
-                        assertEquals(result.status, "failed");
+                        assert(result.status === "failed", JSON.stringify(result));
                         assertStringIncludes(result.error || "", "The reviewed anonymous Plan changed");
                         assertEquals(await readFile(path, "utf8"), replacement);
                         assertEquals(recorderCalls, 0);
@@ -1149,11 +1161,11 @@ test("backfill rechecks a later Plan's completion mode after recording an earlie
             const rows = (await checkoutWorkRecords.previewBackfill(cwd)).eligible;
             const reviewed = ["first", "second"].map((name) => rows.find(({ planName }) => planName === name)!);
             const calls: string[] = [];
-            const result = await runWorkRecordBackfill(
+            const result = await backfillRecordingFixture(
                 cwd,
                 {
-                    mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                    runRecorderStep: async (prompt) => {
+                    localIndexProcess: createWorkRecordMnemotecaFixture(),
+                    runRecorder: recorderSubmitting(async (prompt) => {
                         const { source }: { source: { name: string } } = JSON.parse(prompt);
                         calls.push(source.name);
                         if (source.name === "first") {
@@ -1167,7 +1179,7 @@ test("backfill rechecks a later Plan's completion mode after recording an earlie
                             );
                         }
                         return { title: "First outcome", summary: "Completed the first Plan." };
-                    },
+                    }),
                 },
                 reviewed,
             );
@@ -1176,7 +1188,9 @@ test("backfill rechecks a later Plan's completion mode after recording an earlie
                 result.outcomes.map(({ status }) => status),
                 ["generated", "failed"],
             );
-            assertStringIncludes(result.outcomes[1].error || "", "recording eligibility changed");
+            const rejected = result.outcomes[1];
+            assert(rejected.status === "failed", rejected.message);
+            assertStringIncludes(rejected.error, "recording eligibility changed");
             const second = await checkoutPlanDocuments.open(cwd).load("second");
             assertEquals(second?.attrs.status, "closed_without_verification");
             assertEquals(second?.attrs.workRecord, undefined);
@@ -1238,16 +1252,17 @@ test("Work Record backfill ignores non-linkable existing records and generates a
             );
             const preview = await checkoutWorkRecords.previewBackfill(cwd);
             assertEquals(preview.eligible[0].disposition, { kind: "generate" });
-            const result = await runWorkRecordBackfill(cwd, {
-                now: () => new Date("2026-07-16T00:00:00.000Z"),
-                runRecorderStep: recorderResponse({
-                    title: "Approved Internal",
-                    summary: "Generated approved internal record.",
-                }),
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            const result = await backfillRecordingFixture(cwd, {
+                runRecorder: recorderSubmitting(
+                    recorderResponse({
+                        title: "Approved Internal",
+                        summary: "Generated approved internal record.",
+                    }),
+                ),
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
             });
 
-            assertEquals(result.outcomes[0].status, "generated");
+            assert(result.outcomes[0].status === "generated", JSON.stringify(result.outcomes[0]));
             const plan = await checkoutPlanDocuments.open(cwd).load("standalone");
             assertEquals(plan?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
             const generated = await findWorkRecordById(cwd, result.outcomes[0].recordId!);
@@ -1264,13 +1279,16 @@ test("Work Record backfill ignores non-linkable existing records and generates a
 test("Work Record index emptiness ignores Mnemoteca plain-list footer", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "work-record-index-project-"));
     try {
-        await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, BODY, { fileName: "2026-07-14-example.md" });
+        const record = await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, BODY, {
+            fileName: "2026-07-14-example.md",
+        });
+        const index = createWorkRecordMnemotecaFixture();
+        await workRecordIndex.sync(cwd, record, { mnemotecaPort: index });
         const result = await workRecordIndex.search(cwd, "example", {
-            mnemotecaPort: createCommandMnemotecaPort((_command, args) => {
+            mnemotecaPort: createCommandMnemotecaPort((_command, args, options) => {
                 if (args[0] === "list")
                     return Promise.resolve(ok("[42] indexed\n\nShowing 1 of 90 documents. Use --limit to see more."));
-                assertEquals(args[0], "search");
-                return Promise.resolve(ok('{"results":[]}'));
+                return args[0] === "search" ? Promise.resolve(ok('{"results":[]}')) : index.run(args, options);
             }),
         });
         assertEquals(result.bootstrapped, false);
@@ -1382,11 +1400,15 @@ test("Work Record index sync rejects duplicate locator matches with rebuild guid
 test("Work Record search rejects duplicate indexed locator candidates", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
-        await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, BODY, { fileName: "2026-07-14-example.md" });
+        const record = await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, BODY, {
+            fileName: "2026-07-14-example.md",
+        });
+        const index = createWorkRecordMnemotecaFixture();
+        await workRecordIndex.sync(cwd, record, { mnemotecaPort: index });
         await assertRejects(
             () =>
                 workRecordIndex.search(cwd, "durable", {
-                    mnemotecaPort: createCommandMnemotecaPort((_command, args) => {
+                    mnemotecaPort: createCommandMnemotecaPort((_command, args, options) => {
                         if (args[0] === "list") return Promise.resolve(ok("[1] indexed"));
                         if (args[0] === "search") {
                             return Promise.resolve(
@@ -1406,7 +1428,7 @@ test("Work Record search rejects duplicate indexed locator candidates", async ()
                                 ),
                             );
                         }
-                        return Promise.resolve(ok(""));
+                        return index.run(args, options);
                     }),
                 }),
             Error,
@@ -1441,10 +1463,12 @@ test("Work Record search hydrates indexed candidates from a single canonical sca
             BODY.replace("Example", "Third"),
             { fileName: "2026-07-16-third.md" },
         );
+        const index = createWorkRecordMnemotecaFixture();
+        for (const record of [first, second, third]) await workRecordIndex.sync(cwd, record, { mnemotecaPort: index });
 
         const result = await workRecordIndex.search(cwd, "durable", {
             mnemotecaPort: createCommandMnemotecaPort(
-                async (/** @type {string} */ _command, /** @type {string[]} */ args) => {
+                async (/** @type {string} */ _command, /** @type {string[]} */ args, options) => {
                     if (args[0] === "list") return Promise.resolve(ok("[1] indexed"));
                     if (args[0] === "search") {
                         // Once the external search begins, remove its canonical
@@ -1461,7 +1485,7 @@ test("Work Record search hydrates indexed candidates from a single canonical sca
                             ),
                         );
                     }
-                    return Promise.resolve(ok(""));
+                    return index.run(args, options);
                 },
             ),
         });
@@ -1769,12 +1793,12 @@ test("Work Record generation preserves child Ticket References when assigning ac
             if (!source) throw new Error("Expected active Epic source");
             assertEquals(source.planId, undefined);
 
-            const outcome = await recordBackfillSource(cwd, source, {
-                runRecorderStep: recorderResponse({ title: "Epic Without Plan ID", summary: "Done." }),
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            });
+            const outcome = await openWorkRecordRecording(cwd, {
+                runRecorder: recorderSubmitting(recorderResponse({ title: "Epic Without Plan ID", summary: "Done." })),
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+            }).backfill(source);
 
-            assertEquals(outcome.status, "generated");
+            assert(outcome.status === "generated", JSON.stringify(outcome));
             assertEquals((await findWorkRecordById(cwd, outcome.recordId!))?.attrs.tickets, [
                 { url: "https://example.com/tickets/EPIC-NO-ID" },
                 { url: "https://example.com/tickets/CHILD-NO-ID" },
@@ -1798,11 +1822,11 @@ test("Work Record generation snapshots standalone and Epic Ticket References det
                 (source) => source.planName === "standalone",
             );
             if (!standalone) throw new Error("Expected standalone source");
-            const standaloneOutcome = await recordBackfillSource(cwd, standalone, {
-                runRecorderStep: recorderResponse({ title: "Standalone", summary: "Done." }),
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            });
-            assertEquals(standaloneOutcome.status, "generated");
+            const standaloneOutcome = await openWorkRecordRecording(cwd, {
+                runRecorder: recorderSubmitting(recorderResponse({ title: "Standalone", summary: "Done." })),
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+            }).backfill(standalone);
+            assert(standaloneOutcome.status === "generated", JSON.stringify(standaloneOutcome));
             assertEquals((await findWorkRecordById(cwd, standaloneOutcome.recordId!))?.attrs.tickets, [
                 { url: "https://example.com/tickets/STAND-1", label: "standalone" },
             ]);
@@ -1832,11 +1856,11 @@ test("Work Record generation snapshots standalone and Epic Ticket References det
                 (source) => source.planName === "epic",
             );
             if (!epic) throw new Error("Expected Epic source");
-            const epicOutcome = await recordBackfillSource(cwd, epic, {
-                runRecorderStep: recorderResponse({ title: "Epic", summary: "Done." }),
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            });
-            assertEquals(epicOutcome.status, "generated");
+            const epicOutcome = await openWorkRecordRecording(cwd, {
+                runRecorder: recorderSubmitting(recorderResponse({ title: "Epic", summary: "Done." })),
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+            }).backfill(epic);
+            assert(epicOutcome.status === "generated", JSON.stringify(epicOutcome));
             assertEquals((await findWorkRecordById(cwd, epicOutcome.recordId!))?.attrs.tickets, [
                 { url: "https://example.com/tickets/DUP", label: "epic" },
                 { url: "https://example.com/tickets/CHILD-2" },

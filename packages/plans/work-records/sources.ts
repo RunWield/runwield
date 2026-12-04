@@ -11,7 +11,8 @@ import type { CheckoutPlanDocuments } from "../checkout-plan-documents.ts";
 import type { ArchivedPlanEntry, PlanTextLoaded } from "../project-plan-catalog.ts";
 import type { WorkRecordSource } from "../work-records.ts";
 
-type ActiveWorkRecordPlan = Pick<PlanTextLoaded, "path" | "markdown" | "attrs" | "body">;
+type ActiveWorkRecordPlan = Pick<PlanTextLoaded, "path" | "markdown" | "attrs" | "body"> &
+    Partial<Pick<PlanTextLoaded, "revision">>;
 
 export function buildActiveWorkRecordSource(name: string, loaded: ActiveWorkRecordPlan): WorkRecordSource {
     return {
@@ -20,6 +21,7 @@ export function buildActiveWorkRecordSource(name: string, loaded: ActiveWorkReco
         relativePath: `docs/plans/${name}.md`,
         path: loaded.path,
         planId: loaded.attrs.planId || "",
+        documentRevision: loaded.revision,
         attrs: loaded.attrs,
         planDeviations: readPlanDeviations(loaded.attrs.planDeviations),
         body: loaded.body,
@@ -40,6 +42,7 @@ export async function loadArchiveWorkRecordSource(
         relativePath,
         path: loaded.path,
         planId: planId || "",
+        documentRevision: loaded.revision,
         attrs: loaded.attrs,
         planDeviations: readPlanDeviations(loaded.attrs.planDeviations),
         body: loaded.body,

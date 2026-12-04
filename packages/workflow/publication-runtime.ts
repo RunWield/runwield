@@ -3,8 +3,6 @@ import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retain
 import type { ExecutionPublicationPolicy } from "@runwield/plan-storage-format";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { publishedWorkRecordFailed } from "@runwield/plans/published-sources";
-import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
-import type { PackagePublicationManifest } from "@runwield/plans/store";
 import type { PublicationCopyEvidence } from "@runwield/plans/publication-copies";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { withWorktreeRegistryLock } from "@runwield/project-runtime/publication-registry";
@@ -21,8 +19,6 @@ import {
     cleanupStoredPublication,
     failStoredPublication,
     loadPublicationAttempt,
-    proveManagedPublication,
-    proveRetainedManagedPublication,
     publicationRootForAttempt,
     readPublicationForResume,
     reconcileStoredPublication,
@@ -85,13 +81,6 @@ export interface RecordedPublicationAttempt {
     workRecordFailed(): Promise<boolean>;
 }
 
-/** Selects the evidence to check for a retained execution and any prior confirmation to use after pruning. */
-export interface RetainedPublicationProofOptions {
-    confirmed?: PublicationAttempt;
-    candidateOnly?: boolean;
-    requireCleanup?: boolean;
-}
-
 /** Manages delivery attempts and checks their Git evidence within one project. */
 export interface Publication {
     /** Look up a publication by execution attempt ID to load or start it. */
@@ -104,13 +93,6 @@ export interface Publication {
     revalidate(planName: string): Promise<string | null>;
     /** Restart validation if the reviewed candidate changed before publication. Return true when validation restarts. */
     revalidateReviewedCandidate(planName: string): Promise<boolean>;
-    /** Verify Git delivery against the managed execution's frozen publication manifest. */
-    verifyManaged(manifest: PackagePublicationManifest, retained?: PublicationAttempt): Promise<PublicationAttempt>;
-    /** Check a retained execution's candidate or published target, with optional cleanup verification. */
-    verifyRetained(
-        execution: RetainedManagedExecution,
-        options: RetainedPublicationProofOptions,
-    ): Promise<PublicationAttempt>;
 }
 
 async function readRetainedRecordingPolicy(
@@ -208,14 +190,5 @@ export function openPublication(projectRoot: string): Publication {
         },
         revalidate: (planName) => preparePublicationRevalidation(projectRoot, planName),
         revalidateReviewedCandidate: (planName) => prepareReviewedCandidateRevalidation(projectRoot, planName),
-        verifyManaged: (manifest, retained) => proveManagedPublication(projectRoot, manifest, retained),
-        verifyRetained: (execution, options) =>
-            proveRetainedManagedPublication(
-                projectRoot,
-                execution,
-                options.confirmed,
-                options.candidateOnly,
-                options.requireCleanup,
-            ),
     };
 }

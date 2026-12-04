@@ -1,3 +1,5 @@
+import { ok } from "node:assert/strict";
+import { backfillRecordingFixture, recorderSubmitting } from "./test-fixtures/recording.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
@@ -13,13 +15,67 @@ import { workflowEvents } from "@runwield/workflow/events";
 
 import { assertEquals, assertExists, assertRejects, assertThrows } from "../../testing/assertions.ts";
 import { findWorkRecordById } from "@runwield/plans/work-record-store";
-import { runWorkRecordBackfill } from "./index.ts";
+
 import {
     workRecords,
     type GeneratedWorkRecordSections,
     type WorkRecordFrontMatter,
 } from "@runwield/plans/work-records";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
+
+import { captureScriptProcess } from "../../../scripts/script-process.ts";
+import { packageFixture } from "../testing/plan-package-fixture.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
+import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
+import { readFile } from "node:fs/promises";
+
+test("process loss after a native tool acknowledgement preserves the reserved ID and first text", async () => {
+    const f = await packageFixture();
+    try {
+        const store = openProjectPlanStore(f.identity.projectId);
+        const plan = await store.create({
+            planName: "accepted",
+            contextMarkdown: "# Accepted",
+            definition: { classification: "PLANNED_CHANGE" },
+        });
+        await recordPlanEvent({
+            cwd: f.root,
+            planName: "accepted",
+            currentStatus: "draft",
+            event: "manual_user_verified",
+            details: { userVerificationNote: "Verified locally." },
+        });
+        const observation = join(f.root, "reserved-id");
+        const crashed = await captureScriptProcess(process.execPath, {
+            cwd: f.root,
+            args: [
+                new URL("./test-fixtures/accepted-native-recording-process.ts", import.meta.url).pathname,
+                f.root,
+                observation,
+            ],
+        });
+        assertEquals(crashed.code, 71, new TextDecoder().decode(crashed.stderr));
+        const id = await readFile(observation, "utf8");
+        let turns = 0;
+        const recovered = await openWorkRecordRecording(f.root, {
+            localIndexProcess: createWorkRecordMnemotecaFixture(),
+            runRecorder() {
+                turns++;
+                throw new Error("The acknowledged tool must not be rerun.");
+            },
+        }).retry("accepted");
+        assertEquals(turns, 0);
+        ok(recovered.status === "generated" || recovered.status === "linked", recovered.message);
+        assertEquals(recovered.recordId, id);
+        assertEquals((await store.read(plan.planId)).attrs.workRecord?.recordId, id);
+        const record = await store.workRecords.read(id);
+        ok(record?.markdown.includes("Exact content acknowledged before exit."));
+        assertEquals((await store.workRecords.list()).length, 1);
+    } finally {
+        await f.cleanup();
+    }
+});
 
 const acceptedSections: GeneratedWorkRecordSections = {
     title: "Search cache",
@@ -49,7 +105,7 @@ function submitRecorderSections(options: IsolatedAgentSessionOptions, args: Gene
 for (const field of ["deviationsFromPlan", "deferredWork"] as const) {
     test(`Native Recorder tool rejects obsolete ${field} arguments and accepts corrected sections`, async () => {
         const result = await runNativeWorkRecordRecorder(
-            { cwd: tmpdir(), prompt: "Record the outcome." },
+            { cwd: tmpdir(), prompt: "Record the outcome.", acceptSections: (sections) => Promise.resolve(sections) },
             {
                 async runIsolatedAgentSession(options) {
                     const { tool } = recorderTool(options);
@@ -86,7 +142,7 @@ for (const succeeds of [true, false]) {
         const closing = Promise.withResolvers<void>();
         const allowClose = Promise.withResolvers<void>();
         const recording = runNativeWorkRecordRecorder(
-            { cwd: tmpdir(), prompt: "Record the outcome." },
+            { cwd: tmpdir(), prompt: "Record the outcome.", acceptSections: (sections) => Promise.resolve(sections) },
             {
                 async runIsolatedAgentSession(options) {
                     await options.hostedSession.setMcpIntegration({
@@ -144,8 +200,8 @@ for (const recorded of [false, true]) {
                           ]
                         : [],
                 });
-                const result = await runWorkRecordBackfill(cwd, {
-                    runRecorderStep: () =>
+                const result = await backfillRecordingFixture(cwd, {
+                    runRecorder: recorderSubmitting(() =>
                         Promise.resolve({
                             title: "Search cache",
                             summary: "Search uses a local cache.",
@@ -153,9 +209,10 @@ for (const recorded of [false, true]) {
                             deferredWork: "Retry later.",
                             outOfScope: "This work does not include a remote cache.",
                         }),
-                    mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                    ),
+                    localIndexProcess: createWorkRecordMnemotecaFixture(),
                 });
-                assertEquals(result.outcomes[0].status, "generated");
+                ok(result.outcomes[0].status === "generated", JSON.stringify(result.outcomes[0]));
                 assertExists(result.outcomes[0].recordId);
                 const record = await findWorkRecordById(cwd, result.outcomes[0].recordId);
                 assertExists(record);
@@ -235,15 +292,16 @@ for (const { mode, label } of completionLabels) {
                     const note = mode === "user_verified" ? " User verification note: Checked in staging." : "";
                     const reason =
                         mode === "closed_without_verification" ? " Closure reason: User accepted the scope." : "";
-                    const result = await runWorkRecordBackfill(cwd, {
-                        runRecorderStep: () =>
+                    const result = await backfillRecordingFixture(cwd, {
+                        runRecorder: recorderSubmitting(() =>
                             Promise.resolve({
                                 title: "Search cache",
                                 summary: `${modelLabel ? label + note + reason + " " : ""}Search uses a local cache.`,
                             }),
-                        mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                        ),
+                        localIndexProcess: createWorkRecordMnemotecaFixture(),
                     });
-                    assertEquals(result.outcomes[0].status, "generated");
+                    ok(result.outcomes[0].status === "generated", JSON.stringify(result.outcomes[0]));
                     assertExists(result.outcomes[0].recordId);
                     const record = await findWorkRecordById(cwd, result.outcomes[0].recordId);
                     assertExists(record);

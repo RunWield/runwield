@@ -78,47 +78,6 @@ test("only named checkout write adapters can import their assigned write operati
     }
 });
 
-test("managed wire messages can only import named data types from private Plan storage", () => {
-    const messages = "packages/plans/project-store/messages.ts";
-    const source = 'import type { OperationOutcome } from "../operation-receipts.ts";';
-    equal(inspectPlanStoreImports(messages, source).length, 0);
-    equal(inspectPlanStoreImports("packages/plans/project-store/client.ts", source).length, 1);
-    for (const invalid of [
-        'import { OperationOutcome } from "../operation-receipts.ts";',
-        'import type { OperationOutcome, runReceiptedOperation } from "../operation-receipts.ts";',
-        'type Receipt = typeof import("../operation-receipts.ts").runReceiptedOperation;',
-        'await import("../operation-receipts.ts");',
-    ]) {
-        equal(inspectPlanStoreImports(messages, invalid).length, 1, invalid);
-    }
-});
-
-test("CLI and UI cannot import managed SSH wire types", () => {
-    const entry = "@runwield/plans/project-store-wire";
-    equal(
-        inspectPlanStoreImports(
-            "src/cmd/plans/index.ts",
-            'import type { ProjectStoreReply } from "../../../packages/plans/project-store/messages.ts";',
-        ).length,
-        1,
-    );
-    equal(
-        inspectPlanStoreImports("src/cmd/plans/index.ts", `import type { ProjectStoreReply } from "${entry}";`).length,
-        1,
-    );
-    equal(
-        inspectPlanStoreImports("src/ui/tui/example.ts", `type Reply = import("${entry}").ProjectStoreReply;`).length,
-        1,
-    );
-    equal(
-        inspectPlanStoreImports(
-            "src/shared/remote/project-store-service.ts",
-            `import type { ProjectStoreReply } from "${entry}";`,
-        ).length,
-        0,
-    );
-});
-
 test("applications import Plan catalog types through the package entry", () => {
     const app = "src/tools/example.ts";
     const entry = 'import type { ArchivedPlanDocument } from "@runwield/plans/project-plan-catalog";';
@@ -126,70 +85,17 @@ test("applications import Plan catalog types through the package entry", () => {
     const internal = 'import type { ArchivedPlanDocument } from "./project-plan-catalog.ts";';
     equal(inspectPlanStoreImports(app, entry).length, 0);
     equal(inspectPlanStoreImports(app, source).length, 1);
-    equal(inspectPlanStoreImports("packages/plans/managed-plan-catalog.ts", internal).length, 0);
-});
-
-test("managed catalog reads and history restores stay behind their store adapters", () => {
-    const catalog = 'import { readManagedResourceCatalog } from "@runwield/plans/managed-plan-catalog";';
-    const restore = 'import { restoreManagedPlanMilestone } from "@runwield/plans/managed-plan-history";';
-    equal(inspectPlanStoreImports("packages/plans/checkout-plan-documents.ts", catalog).length, 0);
-    equal(inspectPlanStoreImports("src/cmd/plan/list.ts", catalog).length, 1);
-    equal(inspectPlanStoreImports("packages/plans/local-history.ts", restore).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", restore).length, 1);
-    equal(inspectPlanStoreImports("src/cmd/plan/restore.ts", restore).length, 1);
-});
-
-test("managed Plan authoring and retry helpers are available only to named adapters", () => {
-    const authoring = "@runwield/plans/managed-plan-authoring";
-    const client = "@runwield/plans/managed-plan-client";
-    const adapter = "src/plan-store/project-plans.ts";
-    const create = `import { createManagedPlanDocument } from "${authoring}";`;
-    equal(
-        inspectPlanStoreImports(
-            "packages/plans/project-plan-authoring.ts",
-            'import { createManagedPlanDocument } from "./managed-plan-authoring.ts";',
-        ).length,
-        0,
-    );
-    equal(inspectPlanStoreImports(adapter, create).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/access.ts", create).length, 1);
-    equal(
-        inspectPlanStoreImports(
-            adapter,
-            'import { createManagedPlanDocument } from "../../packages/plans/managed-plan-authoring.ts";',
-        ).length,
-        1,
-    );
-    equal(
-        inspectPlanStoreImports("src/plan-store/index.ts", `export { createManagedPlanDocument } from "${authoring}";`)
-            .length,
-        1,
-    );
-    const retry = `import { executeManagedMutation as execute } from "${client}";`;
-    equal(inspectPlanStoreImports("packages/plans/managed-work-records.ts", retry).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/managed.ts", retry).length, 1);
-    equal(inspectPlanStoreImports(adapter, retry).length, 1);
-    equal(inspectPlanStoreImports("src/tools/example.ts", `await import("${client}");`).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-documents.ts", internal).length, 0);
 });
 
 test("project Work Record and publication operations are restricted to their named adapters", async () => {
     const store = "src/plan-store/project-plans.ts";
-    const recording = "packages/plans/work-record-store.ts";
-    const publishedSource = "packages/plans/published-sources.ts";
     const reads = "src/cmd/wr/index.ts";
-    const search = "packages/plans/work-records/search.ts";
-    const managed = "@runwield/plans/managed-work-records";
     const collections = "@runwield/plans/project-store-collections";
-    const copies = "@runwield/plans/managed-publication";
-    for (const [adapter, entry, member] of [
-        [reads, collections, "workRecordCollections"],
-        [recording, managed, "listManagedWorkRecords"],
-        [search, managed, "searchManagedWorkRecords"],
-        [publishedSource, copies, "readManagedDeliveredPublication"],
-    ]) {
+    for (const [adapter, entry, member] of [[reads, collections, "workRecordCollections"]]) {
         const named = `import { ${member} as operation } from "${entry}";`;
         const relative = adapter.startsWith("packages/plans/")
-            ? entry.replace("@runwield/plans/", search === adapter ? "../" : "./") + ".ts"
+            ? entry.replace("@runwield/plans/", "./") + ".ts"
             : entry.replace("@runwield/", adapter === reads ? "../../../packages/" : "../../packages/") + ".ts";
         equal(inspectPlanStoreImports(adapter, named).length, 0, named);
         equal(
@@ -218,19 +124,6 @@ test("project Work Record and publication operations are restricted to their nam
     equal(inspectPlanStoreImports(store, collectionBinder).length, 1);
     equal(inspectPlanStoreImports(reads, collectionBinder).length, 1);
     equal(inspectPlanStoreImports(store, `import { workRecordCollections } from "${collections}";`).length, 1);
-    const create = `import { createManagedProjectWorkRecord } from "${managed}";`;
-    equal(inspectPlanStoreImports("packages/plans/project-store-collections.ts", create).length, 0);
-    equal(inspectPlanStoreImports(recording, create).length, 1);
-    equal(inspectPlanStoreImports(store, create).length, 1);
-    equal(inspectPlanStoreImports(store, `import { readManagedPublication } from "${copies}";`).length, 1);
-    const managedRead = `import { readManagedPublication } from "./managed-publication.ts";`;
-    equal(inspectPlanStoreImports("packages/plans/publication-input.ts", managedRead).length, 0);
-    equal(inspectPlanStoreImports("packages/plans/publication-copies.ts", managedRead).length, 1);
-    equal(
-        inspectPlanStoreImports("src/plan-store/publication.ts", `import { readManagedPublication } from "${copies}";`)
-            .length,
-        1,
-    );
     equal(
         inspectPlanStoreImports(
             "src/tools/example.ts",
@@ -313,7 +206,6 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
         "transition-journal",
         "lifecycle-metadata",
         "individual-review",
-        "managed-plan-review",
         "sequence-review",
         "operation-receipts",
         "collaboration-operation-receipts",
@@ -353,30 +245,12 @@ test("the application facade keeps child receipts private and exposes the child 
 test("only the designated Plan document adapters can import the canonical document driver", () => {
     const entry = "@runwield/plans/project-plan-documents";
     const driver = `import { projectPlanDocuments as documents } from "${entry}";`;
-    for (const file of ["agent-files.ts", "documents.ts", "registered-documents.ts", "project-service.ts"])
+    for (const file of ["agent-files.ts", "documents.ts", "registered-documents.ts"])
         equal(inspectPlanStoreImports(`src/plan-store/${file}`, driver).length, 0, file);
     equal(inspectPlanStoreImports("src/plan-store/managed.ts", driver).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", `await import("${entry}");`).length, 1);
-    const documentEdit = `import type { PreparedPlanDocumentEdit as Edit } from "${entry}";`;
-    equal(inspectPlanStoreImports("src/plan-store/managed.ts", documentEdit).length, 1);
-    equal(inspectPlanStoreImports("packages/plans/managed-plan-documents.ts", documentEdit).length, 0);
-    equal(inspectPlanStoreImports("packages/plans/managed-plan-documents.ts", driver).length, 1);
     equal(inspectPlanStoreImports("packages/plans/project-plan-authoring.ts", driver).length, 0);
     equal(inspectPlanStoreImports("src/plan-store/index.ts", driver.replace("import", "export")).length, 1);
-});
-
-test("managed Plan document operations are restricted to named adapters", () => {
-    const entry = "@runwield/plans/managed-plan-documents";
-    const read = `import { readManagedDocument } from "${entry}";`;
-    const save = `import { saveManagedPlanBody } from "${entry}";`;
-    equal(inspectPlanStoreImports("src/plan-store/documents.ts", read).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/resources.ts", read).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/resources.ts", save).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/checkout-mutations.ts", save).length, 0);
-    equal(inspectPlanStoreImports("packages/plans/project-plan-authoring.ts", save).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", save).length, 1);
-    equal(inspectPlanStoreImports("src/ui/workspace/example.ts", read).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/index.ts", save.replace("import", "export")).length, 1);
 });
 
 test("the package composes bound artifacts and legacy workflow callers use the named adapter", async () => {
@@ -403,7 +277,7 @@ test("Plan authoring adapters import only their named operations", async () => {
     const binder = `import { bindProjectPlanStoreOperations as bind } from "${entry}";`;
     const hostFile = "src/plan-store/project-service.ts";
     const storeFile = "src/plan-store/project-plans.ts";
-    equal(inspectPlanStoreImports(hostFile, driver).length, 0);
+    equal(inspectPlanStoreImports(hostFile, driver).length, 1);
     equal(inspectPlanStoreImports(hostFile, binder).length, 1);
     equal(inspectPlanStoreImports(storeFile, binder).length, 0);
     equal(
@@ -419,8 +293,7 @@ test("Plan authoring adapters import only their named operations", async () => {
     equal(inspectPlanStoreImports("src/plan-store.ts", unbound).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/project-service.ts", `await import("${entry}");`).length, 1);
     equal(inspectPlanStoreImports("packages/plans/index.ts", 'export * from "./project-plan-authoring.ts";').length, 1);
-    const { projectPlanAuthoring: ssh, ...exports } = await import("@runwield/plans/project-plan-authoring");
-    deepEqual(Object.keys(ssh), ["forOwner"]);
+    const exports = await import("@runwield/plans/project-plan-authoring");
     deepEqual(Object.keys(exports).sort(), [
         "authorCheckoutPlan",
         "authoredPackageDefinition",
@@ -449,21 +322,22 @@ test("checkout Work Record delivery exposes only its grouped entry point", () =>
     );
 });
 
-test("Work Record preview types are public and writer adapters stay with the Recorder host", () => {
-    const preview = "@runwield/plans/checkout-work-records";
-    const host = "@runwield/plans/work-record-recording-host";
+test("Work Record recording contracts are public and the source writer stays inside Plans", () => {
     const consumer = "apps/workspace/src/records.ts";
-    const writer = "src/shared/work-records/generation.ts";
     equal(
         inspectPlanStoreImports(
             consumer,
-            `import { checkoutWorkRecords, type WorkRecordBackfillPreview } from "${preview}";`,
+            'import { checkoutWorkRecords, type WorkRecordRecordingIntent, type WorkRecordBackfillPreview } from "@runwield/plans/checkout-work-records";',
         ).length,
         0,
     );
-    equal(inspectPlanStoreImports(consumer, `import { workRecordRecordingHost } from "${host}";`).length, 1);
-    equal(inspectPlanStoreImports(writer, `import { workRecordRecordingHost } from "${host}";`).length, 0);
-    equal(inspectPlanStoreImports(writer, `export { workRecordRecordingHost } from "${host}";`).length, 1);
+    equal(
+        inspectPlanStoreImports(
+            consumer,
+            'import { generateWorkRecordForSource } from "../../../packages/plans/work-records/generation.ts";',
+        ).length,
+        1,
+    );
     equal(
         inspectPlanStoreImports(
             "packages/workflow/host-turn.ts",
@@ -599,9 +473,6 @@ test("only the Plan store can bind a Project's Plan owner", async () => {
     equal(inspectPlanStoreImports(workflow, source).length, 1);
     const binding = await import("@runwield/plans/project-store-binding");
     equal("projectPlanStoreBinding" in binding, false);
-    const rawManagedBinding =
-        'import { captureManagedCheckoutBinding } from "../../packages/plans/managed-project-binding.ts";';
-    equal(inspectPlanStoreImports("src/tools/example.ts", rawManagedBinding).length, 1);
 });
 
 test("only named Plan adapters can prepare or clear a package workflow scope", () => {
@@ -649,7 +520,7 @@ test("Work Record authority and filesystem drivers are limited to named imports 
     equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", requireOwner).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/project-service.ts", requireOwner).length, 1);
     const driver = `import { workRecordFiles } from "${entry}";`;
-    equal(inspectPlanStoreImports("src/plan-store/project-service.ts", driver).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/project-service.ts", driver).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", driver).length, 1);
     const consumer = "src/tools/example.ts";
     for (const name of [
@@ -683,149 +554,11 @@ test("Work Record authority and filesystem drivers are limited to named imports 
     equal(inspectPlanStoreImports(consumer, mocked).length, 1);
 });
 
-test("only the managed SSH bootstrap can configure the Plan store connection", () => {
-    const paths = [
-        'await import("@runwield/plans/managed-store-host");',
-        'export * from "../../packages/plans/managed-store-host.ts";',
-        'import("@runwield/plans/managed-project-connection");',
-        'import("@runwield/plans/managed-operation");',
-        'import("../shared/remote/managed-project-owner.ts");',
-    ];
-    for (const source of paths) {
-        equal(inspectPlanStoreImports("src/tools/example.ts", source).length, 1, source);
-        equal(inspectPlanStoreImports("src/cmd/example.ts", source).length, 1, source);
-    }
-    const setup = 'import { configureManagedPlanStore } from "@runwield/plans/managed-store-host";';
-    equal(inspectPlanStoreImports("src/shared/remote/managed-project-owner.ts", setup).length, 0);
-    equal(inspectPlanStoreImports("src/shared/remote/managed-project-owner.ts", paths[0]).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/managed.ts", paths[0]).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/managed.ts", paths[2]).length, 0);
-});
-
-test("only the authenticated Project service can supply recovery evidence for a managed Plan", () => {
-    const host = "@runwield/plans/managed-store-host";
-    const service = "src/plan-store/project-service.ts";
-    const recover = `import { withManagedExecutionRecovery } from "${host}";`;
-    const adopt = `import { adoptManagedExecutionReplacement } from "${host}";`;
-    equal(inspectPlanStoreImports(service, recover).length, 0);
-    equal(inspectPlanStoreImports(service, adopt).length, 0);
-    equal(
-        inspectPlanStoreImports(
-            service,
-            `import { withManagedExecutionRecovery, adoptManagedExecutionReplacement } from "${host}";`,
-        ).length,
-        0,
-    );
-    for (const file of [
-        "src/shared/remote/managed-project-owner.ts",
-        "src/plan-store/managed.ts",
-        "src/tools/example.ts",
-        "packages/plans/index.ts",
-    ]) {
-        equal(inspectPlanStoreImports(file, recover).length, 1, file);
-        equal(inspectPlanStoreImports(file, adopt).length, 1, file);
-    }
-    for (const source of [
-        `import { configureManagedPlanStore as recover } from "${host}";`,
-        `import { withManagedExecutionRecovery, configureManagedPlanStore } from "${host}";`,
-        `import * as managed from "${host}";`,
-        `const managed = await import("${host}");`,
-        `export { withManagedExecutionRecovery } from "${host}";`,
-        'import { withManagedExecutionRecovery } from "../../packages/plans/execution-recovery.ts";',
-        'import { adoptManagedExecutionReplacement } from "../../packages/plans/managed-execution-adoption.ts";',
-    ]) {
-        equal(inspectPlanStoreImports(service, source).length, 1, source);
-    }
-});
-
-test("the managed Plan driver cannot access connection configuration", async () => {
-    const driver = await import("@runwield/plans/managed-project-connection");
-    equal("configureManagedPlanStore" in driver, false);
-    const privateState = 'import * as connection from "../../packages/plans/managed-project-connection-state.ts";';
-    for (const source of [
-        privateState,
-        'import { configureManagedPlanStore } from "../../packages/plans/managed-project-connection-state.ts";',
-        'await import("@runwield/plans/managed-project-connection-state");',
-        'import * as host from "@runwield/plans/managed-store-host";',
-    ]) {
-        equal(inspectPlanStoreImports("src/plan-store/managed.ts", source).length, 1, source);
-    }
-    const state = 'export { configureManagedPlanStore } from "./managed-project-connection-state.ts";';
-    equal(inspectPlanStoreImports("packages/plans/managed-store-host.ts", state).length, 0);
-    equal(inspectPlanStoreImports("packages/plans/managed-operation.ts", state).length, 1);
-    equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", state).length, 1);
-    const mixedState =
-        'import { managedPersonalStoreActive, configureManagedPlanStore } from "./managed-project-connection-state.ts";';
-    equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", mixedState).length, 1);
-    const stateNamespace = 'export * from "./managed-project-connection-state.ts";';
-    equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", stateNamespace).length, 1);
-    equal(inspectPlanStoreImports("packages/plans/managed-store-host.ts", stateNamespace).length, 1);
-    const driverReads = 'export { managedExecutionRoot } from "./managed-project-connection-state.ts";';
-    equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", driverReads).length, 0);
-    const active = 'import { managedPersonalStoreActive } from "./managed-project-connection-state.ts";';
-    equal(inspectPlanStoreImports("packages/plans/managed-project-connection.ts", active).length, 0);
-    equal(inspectPlanStoreImports("packages/plans/managed-operation.ts", active).length, 1);
-});
-
-test("Plan adapters read managed routing directly from the Plans connection", () => {
-    const entry = "@runwield/plans/managed-project-connection";
-    const active = `import { managedPlanStoreActive } from "${entry}";`;
-    const personal = `import { managedPersonalStoreActive } from "${entry}";`;
-    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", active).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/recording.ts", personal).length, 0);
-    equal(inspectPlanStoreImports("src/tools/example.ts", active).length, 1);
-    equal(inspectPlanStoreImports("src/tools/example.ts", personal).length, 1);
-});
-
-test("only the managed Plan adapter can enter a managed selection", () => {
-    const entry = "@runwield/plans/managed-plan-scope";
-    const enter = `import { withManagedPlanSelection } from "${entry}";`;
-    const observe = `import { currentManagedPlanSelection } from "${entry}";`;
-    equal(inspectPlanStoreImports("src/plan-store/managed.ts", enter).length, 0);
-    equal(inspectPlanStoreImports("packages/plans/checkout-workflow-access.ts", observe).length, 0);
-    for (const source of [enter, `const scope = await import("${entry}");`, `export * from "${entry}";`])
-        equal(inspectPlanStoreImports("packages/plans/checkout-workflow-access.ts", source).length, 1, source);
-    for (const file of ["packages/plans/index.ts", "src/plan-store/index.ts", "src/tools/example.ts"])
-        equal(
-            inspectPlanStoreImports(file, observe).some((issue) =>
-                issue.message.startsWith("Managed Plan selection is private"),
-            ),
-            true,
-            file,
-        );
-});
-
-test("Project store binding can detect retained execution without accessing its record", async () => {
-    const connection = await import("@runwield/plans/managed-project-connection");
-    equal(connection.managedRetainedExecutionActive(), false);
-    equal("currentManagedRetainedExecution" in connection, false);
-    equal("withManagedRetainedExecution" in connection, false);
+test("historical attempt data belongs to the Plans reader", () => {
     const entry = "@runwield/plans/managed-retained-execution";
-    const run = `import { withManagedRetainedExecution } from "${entry}";`;
-    equal(inspectPlanStoreImports("packages/plans/managed-plan-scope.ts", run).length, 0);
-    const publication = "packages/workflow/publication-machine.ts";
-    for (const recordType of [
-        `import type { RetainedManagedExecution } from "${entry}";`,
-        `import { type RetainedManagedExecution } from "${entry}";`,
-        `import { type RetainedManagedExecution as Record } from "${entry}";`,
-    ])
-        equal(inspectPlanStoreImports(publication, recordType).length, 0, recordType);
-    for (const value of [
-        `import { RetainedManagedExecution } from "${entry}";`,
-        `import { type RetainedManagedExecution, currentManagedRetainedExecution } from "${entry}";`,
-        `import { type RetainedManagedExecution as Shape, RetainedManagedExecution as Value } from "${entry}";`,
-    ])
-        equal(inspectPlanStoreImports(publication, value).length, 1, value);
-    for (const file of [
-        "packages/plans/index.ts",
-        "packages/plans/managed-project-connection.ts",
-        "packages/plans/project-store-binding.ts",
-        "src/plan-store/retained-managed-execution.ts",
-        publication,
-    ]) {
-        equal(inspectPlanStoreImports(file, run).length, 1, file);
-        equal(inspectPlanStoreImports(file, `const retained = await import("${entry}");`).length, 1, file);
-    }
+    const caller = "packages/plans/managed-retained-execution-files.ts";
+    equal(inspectPlanStoreImports(caller, `import type { RetainedManagedExecution } from "${entry}";`).length, 0);
+    equal(inspectPlanStoreImports(caller, `import { withManagedRetainedExecution } from "${entry}";`).length, 1);
 });
 
 test("only Plan owners and exact qualifications can select the retained checkout", () => {
@@ -1120,19 +853,8 @@ test("checked checkout Plan updates expose only the named operation group", asyn
         grouped.replace("import", "export"),
         grouped.replace(entry, "../../../packages/plans/checkout-plan-updates.ts"),
         `import { updatePlanFrontMatter } from "${entry}";`,
-        `import { recordManagedHumanReview } from "@runwield/plans/managed-checkout-plan-updates";`,
     ])
         equal(inspectPlanStoreImports(consumer, source).length, 1, source);
-    const managedReview = 'import { recordManagedHumanReview } from "@runwield/plans/managed-checkout-plan-updates";';
-    equal(inspectPlanStoreImports("src/plan-store/transitions.ts", managedReview).length, 0);
-    equal(
-        inspectPlanStoreImports(
-            "src/plan-store/transitions.ts",
-            managedReview.replace("recordManagedHumanReview", "saveManagedEpicReview"),
-        ).length,
-        1,
-    );
-
     const { checkoutPlanUpdates } = await import("@runwield/plans/checkout-plan-updates");
     deepEqual(Object.keys(checkoutPlanUpdates), [
         "saveDefinition",
@@ -1177,7 +899,6 @@ test("checkout Plan publication has one owner entry point", async () => {
         grouped.replace("import", "export"),
         grouped.replace(entry, "../../../packages/plans/checkout-publication.ts"),
         `import { sealPackagePublication } from "${entry}";`,
-        'import { sealManagedPublication } from "@runwield/plans/managed-publication";',
     ])
         equal(inspectPlanStoreImports(consumer, source).length, 1, source);
     const { checkoutPlanPublication } = await import("@runwield/plans/checkout-publication");
@@ -1189,7 +910,6 @@ test("checkout Plan publication has one owner entry point", async () => {
         "prepareGeneratedArtifacts",
         "restartValidation",
         "observeReviewedCandidate",
-        "stageReviewedCandidate",
         "freezePolicy",
         "seal",
         "sealWithPolicy",

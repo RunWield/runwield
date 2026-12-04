@@ -2,13 +2,8 @@ import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-documen
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { PlanReviewPresentation } from "@runwield/plans/lifecycle";
-import { currentManagedPlanSelection } from "@runwield/plans/managed-plan-scope";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
-import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
-import { readManagedPlan } from "@runwield/plans/managed-plan-client";
-import { readManagedDocument } from "@runwield/plans/managed-plan-documents";
-import { readManagedReviewPresentation } from "./managed.ts";
 import { hashPlanBody, normalizePlanId } from "@runwield/plans/format";
 import { isSharedPlanLocked } from "@runwield/plans/collaboration-lock";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
@@ -18,7 +13,7 @@ import type { PlanId } from "@runwield/plans";
 import { selectedPackage, loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { realpath as fsRealpath } from "node:fs/promises";
 import { assertContainedProjectPath } from "@runwield/plans/checkout-plan-read";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import { loadTargetPlan } from "@runwield/plans/project-plan-catalog";
 import { inspectProjectRuntimeReadAccess, ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
 import {
@@ -32,14 +27,6 @@ interface PlanResourceReference {
 }
 /** @param {string} root @param {string} path @param {string} planName */
 export async function assertAuthorizedPlanPath(root: string, path: string, planName: string) {
-    if (managedPlanStoreActive()) {
-        const plan = await readManagedPlan(root, planName);
-        if (!plan?.attrs.planId) throw new Error("Managed Plan identity is unavailable.");
-        const documents = await readManagedDocument(plan.attrs.planId, "context.md", root);
-        if (!documents.documents.some((document) => join(dirname(plan.path), document.name) === path))
-            throw new Error("Plan path is not an admitted managed document.");
-        return path;
-    }
     if (currentPackageProject()) {
         const selected = await selectedPackage(planName);
         if (!selected.documents.some((document) => join(selected.path, document.name) === path))
@@ -74,11 +61,6 @@ export async function assertAuthorizedPlanPath(root: string, path: string, planN
  * @param {{ path: string, planName: string }} resource
  */
 export async function assertReadablePlanResource(root: string, resource: PlanResourceReference) {
-    if (managedPlanStoreActive()) {
-        const plan = await readManagedPlan(root, resource.planId || resource.planName);
-        if (!plan || plan.attrs.planId !== resource.planId) throw new Error("Managed resource identity changed.");
-        return await assertAuthorizedPlanPath(root, resource.path, resource.planName);
-    }
     const selection = currentPackageProject();
     if (selection) {
         if ((await fsRealpath(root)) !== (await fsRealpath(projects.home.storeLocation(selection))))
@@ -102,8 +84,8 @@ export async function assertReadablePlanResource(root: string, resource: PlanRes
 
 /** Present a coherent selected review document without exposing package metadata or bytes. */
 export async function readPlanReviewPresentation(planId?: string): Promise<PlanReviewPresentation | undefined> {
-    planId ||= currentPackageSelection()?.planId || currentManagedPlanSelection()?.planId;
-    if (managedPlanStoreActive() && planId) return await readManagedReviewPresentation(planId);
+    planId ||= currentPackageSelection()?.planId;
+
     if (!currentPackageProject() || !planId) return undefined;
     const plan = await loadPackageWorkflowPlan({ planId });
     const selected = await selectedPackage({ planId });
@@ -122,8 +104,6 @@ export async function readPlanReviewPresentation(planId?: string): Promise<PlanR
 
 /** Resolve the review document from admitted authority, including legacy file-backed review. */
 export async function loadReviewPlanDocument(path: string) {
-    if (managedPlanStoreActive())
-        return await readManagedPlan(managedExecutionRoot(), currentManagedPlanSelection()?.planId || path);
     const selection = currentPackageSelection();
     if (selection) return await loadPackageWorkflowPlan({ planId: selection.planId });
 
@@ -132,7 +112,7 @@ export async function loadReviewPlanDocument(path: string) {
 
 /** Identity comparison does not disclose the admitted storage record. */
 export function isCurrentPlan(planId: string | undefined): boolean {
-    return Boolean(planId && (currentPackageSelection()?.planId || currentManagedPlanSelection()?.planId) === planId);
+    return Boolean(planId && currentPackageSelection()?.planId === planId);
 }
 
 /** Resolve where a controller write survives execution checkout cleanup. */
@@ -200,15 +180,8 @@ export async function readLocalPlanEditor(
 
 /** Read document and edit capability together, without requiring a surface to select a storage kind. */
 export async function loadPlanDetail(cwd: string, planId: string, reviewOnly = false) {
-    const { readPlanDocuments } = await import("./documents.ts");
     const { isProjectPlan } = await import("@runwield/plans/format");
-    if (managedPlanStoreActive()) {
-        const resource = reviewOnly
-            ? await checkoutPlanDocuments.open(cwd).evidenceById(planId)
-            : await checkoutPlanDocuments.open(cwd).bodyById(planId);
-        const document = await readPlanDocuments(planId);
-        return { resource, document, bodyEditing: document.writable };
-    }
+
     return await readLocalHomeStore(
         cwd,
         async () => {

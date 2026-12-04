@@ -37,10 +37,7 @@ import {
 } from "@runwield/plans/lifecycle";
 import { isSharedPlanLocked, SHARED_PLAN_LOCK_REPAIR, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/project-runtime/retained-worktree-git";
-import {
-    autoGenerateWorkRecordForCompletedPlan,
-    formatWorkRecordAutoGenerationResult,
-} from "../../../shared/work-records/auto-generation.ts";
+import { openNativeWorkRecordRecording } from "../../../shared/work-records/native-recording.ts";
 import { executePlanAction } from "../../../plan-store/index.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { PLAN_LIFECYCLE_ACTIONS } from "../constants.ts";
@@ -929,27 +926,9 @@ export async function applyWorkspaceLifecycleAction(
     if (result.kind !== "success") throw new Error(result.message);
     let message = result.message;
     if (action === PLAN_LIFECYCLE_ACTIONS.CLOSE_WITHOUT_VERIFICATION || action === PLAN_LIFECYCLE_ACTIONS.USER_VERIFY) {
-        let workRecordResult;
-        try {
-            workRecordResult = await autoGenerateWorkRecordForCompletedPlan({
-                cwd,
-                planName: result.evidence.planName,
-                mnemotecaPort: options.mnemotecaPort,
-            });
-        } catch (error) {
-            const reason = error instanceof Error ? error.message : String(error);
-            workRecordResult = {
-                status: "failed" as const,
-                planName: result.evidence.planName,
-                error: reason,
-                message: formatWorkRecordAutoGenerationResult({
-                    status: "failed",
-                    planName: result.evidence.planName,
-                    error: reason,
-                    message: "",
-                }),
-            };
-        }
+        const workRecordResult = await openNativeWorkRecordRecording(cwd, options.mnemotecaPort).automatic(
+            result.evidence.planName,
+        );
         message = `${message} ${workRecordResult.message}`;
     }
     return {

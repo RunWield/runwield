@@ -1,3 +1,4 @@
+import { projects } from "@runwield/projects";
 import { readFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -35,7 +36,7 @@ export interface RetainedSequenceMember {
 type ReviewCheckoutOwner = NonNullable<ReturnType<typeof checkoutPlanIdentity>>;
 
 export function retainedPlanReviewReceiptDirectory(cwd: string, owner: ReviewCheckoutOwner): string {
-    return owner.personalOwner.kind === "execution-account"
+    return projects.home.canAccessPersonalFiles(owner)
         ? planOperationReceiptDirectory(owner)
         : join(resolveProjectRuntimeLayout(cwd).selected.transitionJournalsDir, "plan-review-operations");
 }

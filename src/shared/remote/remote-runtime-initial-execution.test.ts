@@ -1,10 +1,12 @@
-import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
+import { projects } from "@runwield/projects";
+import { openProjectPlanStore } from "@runwield/plans/store";
+import { read as readPlanPackage, readReservedContext } from "../testing/plan-package-fixture.ts";
 import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
 import { readFile, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import {
     assertRemoteStorageAbsent,
@@ -22,14 +24,13 @@ import {
     prepareDeliveryProject,
 } from "./remote-runtime-workflows-fixture.ts";
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
-import { ProjectStoreClient, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 
-for (const planSource of ["managed-owner", "retained-checkout"] as const) {
+for (const planSource of ["mounted-store", "retained-checkout"] as const) {
     for (const agentName of ["planner", "router"]) {
         test(`Approve and Run from a remote ${agentName} turn starts execution for the ${planSource} Plan`, async () => {
             await withRemoteRuntimeFixture(
                 async (f) => {
-                    const canonical = planSource === "managed-owner";
+                    const canonical = planSource === "mounted-store";
                     if (canonical) await prepareDeliveryProject(f);
                     else await prepareDelivery(f);
                     const model = scriptInitialExecution(f, agentName, canonical ? deliveryContextMarkdown : undefined);
@@ -41,7 +42,12 @@ for (const planSource of ["managed-owner", "retained-checkout"] as const) {
                             agentName,
                             text: "Plan the remote sentinel delivery.",
                         });
-                        await approveAndRun(f, await client.read());
+                        const ready = await client.read();
+                        if (canonical && agentName === "planner") {
+                            await approveRefreshedPlan(f, ready);
+                        } else {
+                            await approveAndRun(f, ready);
+                        }
                         const completed = await client.read();
                         assertEquals(completed.ok, true, completed.error);
                         assert(completed.savedId);
@@ -54,7 +60,9 @@ for (const planSource of ["managed-owner", "retained-checkout"] as const) {
                             segments[1].segmentId,
                         );
                         assertEquals(model.engineerRequests(), 1);
-                        if (canonical) await assertCanonicalExecution(f, completed);
+                        if (canonical && agentName === "planner")
+                            assertStringIncludes(model.engineerInput(), changedPlanBody.trim());
+                        if (canonical) await assertCanonicalExecution(f, completed, agentName === "planner");
                     } catch (error) {
                         await client.terminate();
                         throw error;
@@ -69,29 +77,35 @@ for (const planSource of ["managed-owner", "retained-checkout"] as const) {
     }
 }
 
-async function assertCanonicalExecution(f: RuntimeFixture, completed: RuntimeClientReport) {
-    const endpoint = `http://127.0.0.1:${f.connection.port}`;
-    const response = await fetch(`${endpoint}/project-store/inspect`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${f.connection.credential}` },
+function laptopStore(f: RuntimeFixture) {
+    const inspected = projects.checkout.inspect(f.remoteProject, {
+        context: {
+            executionAccountHome: f.remoteHome,
+            personalOwner: { kind: "managed-remote", identity: f.homeDir },
+        },
     });
-    assertEquals(response.status, 200);
-    const binding: ProjectStoreBinding = await response.json();
-    assert(binding?.projectId, "Planning must admit a canonical Project owner");
-    const owner = new ProjectStoreClient(authenticatedProjectStoreRequest(endpoint, f.connection.credential), binding);
-    const resolved = (await owner.execute({ kind: "resolve-plan", reference: "remote-delivery" })).result;
-    assert("plan" in resolved && resolved.plan?.attrs.planId);
-    const plan = resolved.plan;
-    const planId = plan.attrs.planId;
-    assert(planId);
-    assert(plan.path.startsWith(join(f.homeDir, ".wld", "projects", binding.projectId, "plans") + "/"));
-    assertEquals(await readFile(plan.path, "utf8"), deliveryContextMarkdown);
+    assert(inspected.kind === "existing", "Planning must admit a canonical Project owner");
+    const { projectId, repositoryId } = inspected.identity;
+    const owner = projects.home.find(projectId, repositoryId);
+    assert(owner, "The laptop must see the Project record written through the mount");
+    return { store: openProjectPlanStore(projectId, { admitted: owner }), owner };
+}
+
+const changedPlanBody = "\nA laptop editor clarified the requirements.\n";
+
+async function assertCanonicalExecution(f: RuntimeFixture, completed: RuntimeClientReport, edited: boolean) {
+    const { store, owner } = laptopStore(f);
+    const catalog = await store.list();
+    const plan = catalog.resources.find(({ name }) => name === "remote-delivery");
+    assert(plan?.planId);
+    assertEquals(plan.body.trim(), (deliveryContextMarkdown + (edited ? changedPlanBody : "")).trim());
     await rejects(stat(join(f.remoteProject, "docs/plans/remote-delivery.md")), { code: "ENOENT" });
-    const reserved = (await owner.execute({ kind: "read-execution", planId })).result;
-    assert("execution" in reserved && reserved.execution, "Owner must retain the execution reservation");
+    const retained = await readPlanPackage(owner, plan.planId);
     assert(completed.activeWorkflow?.packageSelection);
-    assertEquals(completed.activeWorkflow.packageAttemptId, reserved.execution.attemptId);
-    assertEquals(completed.activeWorkflow.packageInput, reserved.execution.input);
+    assertEquals(completed.activeWorkflow.packageAttemptId, retained.metadata.workflow?.attempt?.attemptId);
+    const frozen = await readReservedContext(owner, plan.planId);
+    assertEquals(completed.activeWorkflow.packageInput, frozen.input);
+    assertEquals(frozen.context.trim(), (deliveryContextMarkdown + (edited ? changedPlanBody : "")).trim());
 }
 
 interface AcceptedPlanEntry {
@@ -123,6 +137,7 @@ function containsAcceptedExecution(contents: string) {
 /** Only the external model is scripted; Plan review, writes and ownership are real. */
 function scriptInitialExecution(f: RuntimeFixture, agentName = "planner", contextMarkdown?: string) {
     let executionProviderRequests = 0;
+    let engineerInput = "";
     f.setModelResponseFactories([
         ...(agentName === "router"
             ? [
@@ -155,36 +170,66 @@ function scriptInitialExecution(f: RuntimeFixture, agentName = "planner", contex
                     collaborationRecommendation: "autonomous",
                 }),
             ),
-        () => {
+        (context) => {
+            engineerInput = JSON.stringify(context.messages.findLast(({ role }) => role === "user"));
             // The accepted plan_written stops planning; the next provider turn belongs to execution.
             executionProviderRequests++;
             return fauxAssistantMessage(fauxText("Execution stopped at the model boundary."));
         },
     ]);
-    return { engineerRequests: () => executionProviderRequests };
+    return { engineerRequests: () => executionProviderRequests, engineerInput: () => engineerInput };
 }
 
-async function approveAndRun(f: RuntimeFixture, ready: RuntimeClientReport) {
-    assertEquals(ready.kind, "review-ready", JSON.stringify(ready));
-    assert(ready.reviewUrl);
-    const page = new URL(ready.reviewUrl);
+async function submitApproval(
+    f: RuntimeFixture,
+    page: URL,
+    revision: Awaited<ReturnType<typeof readReviewPagePayload>>,
+) {
     const token = page.searchParams.get("token");
     assert(token);
-    const { documentRevision, reviewRevision } = await readReviewPagePayload(page, f.review.socketPath);
-    const response = await fetch(new URL("/api/review/decision", page.origin), {
+    return await fetch(new URL("/api/review/decision", page.origin), {
         unix: f.review.socketPath,
         method: "POST",
         headers: { "content-type": "application/json", "x-runwield-review-token": token },
         body: JSON.stringify({
-            documentRevision,
-            reviewRevision,
+            documentRevision: revision.documentRevision,
+            reviewRevision: revision.reviewRevision,
             approved: true,
             approvalAction: "run",
             executionAgent: "engineer",
             collaborationRecommendation: "autonomous",
         }),
     });
+}
+
+function reviewPage(ready: RuntimeClientReport) {
+    assertEquals(ready.kind, "review-ready", JSON.stringify(ready));
+    assert(ready.reviewUrl);
+    return new URL(ready.reviewUrl);
+}
+
+async function approveAndRun(f: RuntimeFixture, ready: RuntimeClientReport) {
+    const page = reviewPage(ready);
+    const response = await submitApproval(f, page, await readReviewPagePayload(page, f.review.socketPath));
     assertEquals(response.status, 200, await response.text());
+}
+
+async function approveRefreshedPlan(f: RuntimeFixture, ready: RuntimeClientReport) {
+    const page = reviewPage(ready);
+    const old = await readReviewPagePayload(page, f.review.socketPath);
+    const { store } = laptopStore(f);
+    const plan = (await store.list()).resources.find(({ name }) => name === "remote-delivery");
+    assert(plan?.planId);
+    const { planId } = plan;
+    await store.editBody(planId, { body: plan.body + changedPlanBody, expectedRevision: plan.revision });
+    const rejected = await submitApproval(f, page, old);
+    assertEquals(rejected.status, 409, await rejected.text());
+    assertEquals((await store.read(planId)).attrs.status, "draft");
+    const current = await readReviewPagePayload(page, f.review.socketPath);
+    assert(current.documentRevision !== old.documentRevision);
+    assertStringIncludes(current.plan, changedPlanBody.trim());
+    const accepted = await submitApproval(f, page, current);
+    assertEquals(accepted.status, 200, await accepted.text());
 }
 
 async function startPlanning(client: RuntimeProcess) {

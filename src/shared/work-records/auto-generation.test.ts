@@ -1,3 +1,7 @@
+import { ok } from "node:assert/strict";
+import { recorderSubmitting } from "./test-fixtures/recording.ts";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
+import { openNativeWorkRecordRecording } from "./native-recording.ts";
 import { createValidationProgress } from "@runwield/workflow/state";
 import { runWorkRecordsCommand } from "../../cmd/wr/index.ts";
 import { runHostValidation } from "../workflow/testing/run-host-validation.ts";
@@ -36,7 +40,6 @@ import {
     restoreWorkRecordDocument,
 } from "@runwield/plans/work-record-store";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
-import { autoGenerateWorkRecordForCompletedPlan, retryWorkRecordForPlan } from "./auto-generation.ts";
 
 // These cases exercise recording a retained checkout completion, before package delivery receipts existed.
 const withRuntimeCommandFixture: typeof withBaseRuntimeCommandFixture = (prefix, run) =>
@@ -117,13 +120,11 @@ test("automatic Work Record generation writes a canonical record and Plan backli
             ),
         ]);
 
-        const result = await autoGenerateWorkRecordForCompletedPlan({
-            cwd: projectRoot,
-            planName: "standalone",
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+        const result = await openNativeWorkRecordRecording(projectRoot, createWorkRecordMnemotecaFixture()).automatic(
+            "standalone",
+        );
 
-        assertEquals(result.status, "generated");
+        ok(result.status === "generated", JSON.stringify(result));
         const records = await listWorkRecords(projectRoot);
         assertEquals(records.length, 1);
         assertEquals(records[0].attrs.provenance?.sourcePlans, ["plan-standalone"]);
@@ -184,12 +185,11 @@ test("automatic Work Record generation reads acceptance from the registered work
                     }),
                 ),
             ]);
-            const result = await autoGenerateWorkRecordForCompletedPlan({
-                cwd: projectRoot,
-                planName: "accepted",
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            });
-            assertEquals(result.status, "generated", result.message);
+            const result = await openNativeWorkRecordRecording(
+                projectRoot,
+                createWorkRecordMnemotecaFixture(),
+            ).automatic("accepted");
+            ok(result.status === "generated", result.message);
             const records = await listWorkRecords(path);
             assertEquals(records.length, 1);
             assertEquals(records[0].attrs.completionMode, "user_verified");
@@ -219,13 +219,11 @@ test("automatic child completion generates only the terminal parent Epic record"
             ),
         ]);
 
-        const result = await autoGenerateWorkRecordForCompletedPlan({
-            cwd: projectRoot,
-            planName: "epic/01-child",
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+        const result = await openNativeWorkRecordRecording(projectRoot, createWorkRecordMnemotecaFixture()).automatic(
+            "epic/01-child",
+        );
 
-        assertEquals(result.status, "generated");
+        ok(result.status === "generated", JSON.stringify(result));
         assertEquals(result.targetPlanName, "epic");
         const records = await listWorkRecords(projectRoot);
         assertEquals(records.length, 1);
@@ -246,13 +244,11 @@ test("automatic child completion waits for its real parent Epic to become termin
         process.chdir(projectRoot);
         await saveEpicWithChild(projectRoot, false);
 
-        const result = await autoGenerateWorkRecordForCompletedPlan({
-            cwd: projectRoot,
-            planName: "epic/01-child",
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+        const result = await openNativeWorkRecordRecording(projectRoot, createWorkRecordMnemotecaFixture()).automatic(
+            "epic/01-child",
+        );
 
-        assertEquals(result.status, "skipped");
+        ok(result.status === "skipped", JSON.stringify(result));
         assertEquals(result.reason, "parent_not_terminal");
         assertEquals(await listWorkRecords(projectRoot, { createDir: false }), []);
         assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.workRecord, undefined);
@@ -265,11 +261,9 @@ test("automatic generation honors the project Work Record setting", async () => 
         await saveStandalonePlan(projectRoot);
         await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: false }, "project");
 
-        const result = await autoGenerateWorkRecordForCompletedPlan({
-            cwd: projectRoot,
-            planName: "standalone",
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+        const result = await openNativeWorkRecordRecording(projectRoot, createWorkRecordMnemotecaFixture()).automatic(
+            "standalone",
+        );
 
         assertEquals(result.status, "disabled");
         assertEquals(await listWorkRecords(projectRoot, { createDir: false }), []);
@@ -296,13 +290,11 @@ test("automatic generation persists normalized pending supersession proposals", 
             ),
         ]);
 
-        const result = await autoGenerateWorkRecordForCompletedPlan({
-            cwd: projectRoot,
-            planName: "standalone",
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+        const result = await openNativeWorkRecordRecording(projectRoot, createWorkRecordMnemotecaFixture()).automatic(
+            "standalone",
+        );
 
-        assertEquals(result.status, "generated");
+        ok(result.status === "generated", JSON.stringify(result));
         assertEquals(result.supersessionProposals, [{ recordId: predecessorId, reason: "More complete evidence." }]);
         assertStringIncludes(result.message, `${predecessorId} (More complete evidence.)`);
         assertStringIncludes(result.message, `Run wld wr supersede ${result.recordId}.`);
@@ -339,15 +331,13 @@ test("automatic generation settles Plan declarations and keeps only undeclared p
             ),
         ]);
 
-        const result = await autoGenerateWorkRecordForCompletedPlan({
-            cwd: projectRoot,
-            planName: "standalone",
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+        const result = await openNativeWorkRecordRecording(projectRoot, createWorkRecordMnemotecaFixture()).automatic(
+            "standalone",
+        );
+        ok(result.status === "generated", result.message);
         const records = await listWorkRecords(projectRoot);
         const successor = records.find((record) => record.attrs.recordId === result.recordId);
 
-        assertEquals(result.status, "generated");
         assertEquals(successor?.attrs.supersedes, [declaredId]);
         assertEquals(
             records.find((record) => record.attrs.recordId === declaredId)?.attrs.supersededBy,
@@ -374,13 +364,11 @@ test("automatic generation preserves terminal Plan state when Recorder fails", a
         };
         setModelResponseFactories([respond, respond]);
 
-        const result = await autoGenerateWorkRecordForCompletedPlan({
-            cwd: projectRoot,
-            planName: "standalone",
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
+        const result = await openNativeWorkRecordRecording(projectRoot, createWorkRecordMnemotecaFixture()).automatic(
+            "standalone",
+        );
 
-        assertEquals(result.status, "failed");
+        ok(result.status === "failed", JSON.stringify(result));
         assertStringIncludes(result.message, "wld wr retry");
         assertStringIncludes(result.message, "wld wr backfill command regenerates");
         assertEquals(await listWorkRecords(projectRoot), []);
@@ -416,12 +404,10 @@ test("Recorder corrects a text-only response once using the original source cont
                 );
             },
         ]);
-        const result = await autoGenerateWorkRecordForCompletedPlan({
-            cwd: projectRoot,
-            planName: "standalone",
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
-        assertEquals(result.status, "generated");
+        const result = await openNativeWorkRecordRecording(projectRoot, createWorkRecordMnemotecaFixture()).automatic(
+            "standalone",
+        );
+        ok(result.status === "generated", JSON.stringify(result));
         assertEquals(calls, 2);
         assertEquals((await listWorkRecords(projectRoot)).length, 1);
         assertEquals(
@@ -450,12 +436,11 @@ test("Recorder continues after a rejected completion tool and persists only the 
                 },
             ]);
 
-            const result = await autoGenerateWorkRecordForCompletedPlan({
-                cwd: projectRoot,
-                planName: "standalone",
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            });
-            assertEquals(result.status, "generated");
+            const result = await openNativeWorkRecordRecording(
+                projectRoot,
+                createWorkRecordMnemotecaFixture(),
+            ).automatic("standalone");
+            ok(result.status === "generated", JSON.stringify(result));
             const records = await listWorkRecords(projectRoot);
             assertEquals(
                 records.map((record) => [record.title, record.summary]),
@@ -476,12 +461,11 @@ for (const stopReason of ["error", "aborted"] as const) {
                 return { ...fauxAssistantMessage(fauxText("")), stopReason, errorMessage: "Fixture provider stopped." };
             };
             setModelResponseFactories([respond, respond]);
-            const result = await autoGenerateWorkRecordForCompletedPlan({
-                cwd: projectRoot,
-                planName: "standalone",
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            });
-            assertEquals(result.status, "failed");
+            const result = await openNativeWorkRecordRecording(
+                projectRoot,
+                createWorkRecordMnemotecaFixture(),
+            ).automatic("standalone");
+            ok(result.status === "failed", JSON.stringify(result));
             assertEquals(calls, 1);
             assertEquals(await listWorkRecords(projectRoot), []);
             assertEquals((await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.status, "verified");
@@ -685,16 +669,14 @@ test("retained in-place child recovery does not approve a same-name replacement 
                 expectedAttemptId: "original-child-attempt",
             });
         assertEquals(await settle(), undefined);
-        const refused = await retryWorkRecordForPlan({
-            cwd: projectRoot,
-            planName: "epic/01-child",
-            mnemotecaPort: index,
-            runRecorderStep() {
+        const refused = await openWorkRecordRecording(projectRoot, {
+            localIndexProcess: index,
+            runRecorder: recorderSubmitting(() => {
                 throw new Error("A replacement Epic cannot reuse the original child's Recorder.");
-            },
-        });
-        assertEquals(refused.status, "skipped");
-        assertEquals(refused.reason, "parent_identity_changed");
+            }),
+        }).retry("epic/01-child");
+        ok(refused.status === "failed", JSON.stringify(refused));
+        assertStringIncludes(refused.error, "parent Plan identity changed");
         await seedInPlaceState(projectRoot, "epic/01-child", {
             deliveryEvidence: { version: 1, mode: "non_git_in_place" },
         });
@@ -749,18 +731,22 @@ for (const fails of [false, true]) {
                         (await checkoutPlanDocuments.open(fixture.root).load("epic"))?.attrs.workRecord?.status,
                         "failed",
                     );
-                    const retried = await retryWorkRecordForPlan({
-                        cwd: fixture.root,
-                        planName: "p",
-                        mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                        runRecorderStep: () =>
+                    const retried = await openWorkRecordRecording(fixture.root, {
+                        localIndexProcess: createWorkRecordMnemotecaFixture(),
+                        runRecorder: recorderSubmitting(() =>
                             Promise.resolve({
                                 title: "Recovered Epic",
                                 summary: "Recorded the original Epic after verification.",
                             }),
-                    });
-                    assertEquals(retried.status, "generated", retried.message);
+                        ),
+                    }).retry("p");
+                    ok(retried.status === "generated", retried.message);
                     assertEquals(retried.recordId, reservedId);
+                    assertEquals(
+                        (await listWorkRecords(fixture.root)).map(({ attrs }) => attrs.recordId),
+                        [retried.recordId],
+                        retried.message,
+                    );
                     const reopened = await fixture.turn();
                     assertEquals(reopened.kind, "verified");
                     if (reopened.kind === "verified") assertEquals(reopened.workRecord?.recordId, reservedId);
@@ -880,19 +866,19 @@ for (const scenario of ["original", "replacement Epic", "different record"]) {
                 }
                 if (scenario !== "original") {
                     let recorderCalls = 0;
-                    const retried = await retryWorkRecordForPlan({
-                        cwd: root,
-                        planName,
-                        mnemotecaPort: index,
-                        runRecorderStep() {
+                    const retried = await openWorkRecordRecording(root, {
+                        localIndexProcess: index,
+                        runRecorder: recorderSubmitting(() => {
                             recorderCalls++;
                             return Promise.resolve({ title: "Unexpected Recorder", summary: "Wrong owner." });
-                        },
-                    });
-                    assertEquals(retried.status, "skipped");
-                    assertEquals(
-                        retried.reason,
-                        scenario === "replacement Epic" ? "parent_identity_changed" : "record_identity_changed",
+                        }),
+                    }).retry(planName);
+                    ok(retried.status === "failed", retried.message);
+                    assertStringIncludes(
+                        retried.error,
+                        scenario === "replacement Epic"
+                            ? "parent Plan identity changed"
+                            : "Work Record identity changed",
                     );
                     assertEquals(retried.recordId, undefined);
                     assertEquals(recorderCalls, 0);

@@ -54,6 +54,8 @@ import {
     type ProjectRuntimeReadInspection,
 } from "./layout-contract.ts";
 
+export { projectCollaborationDirectory } from "./home.ts";
+
 export {
     ProjectRuntimeEntryRefusedError,
     type PrimaryProjectRuntimeLayout,

@@ -14,17 +14,25 @@ import type {
     ProjectPlanLifecycleResult,
     ProjectPlanReviewEventResult,
 } from "./lifecycle.ts";
-import type { ProjectStoreBinding } from "./project-store-wire.ts";
+import type { ProjectId } from "@runwield/projects";
 import type { SharedPlanReviewEvidence } from "./live-review.ts";
-import { localPackageLayout } from "./package-files.ts";
+import { localPackageLayout, normalizePackageName } from "./package-files.ts";
+import { packageResources } from "./package-data.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, lstatSync } from "node:fs";
-import { dirname, join, relative, isAbsolute } from "node:path";
+import { dirname, join, relative, isAbsolute, sep, posix, win32 } from "node:path";
 import { writeJsonAtomically, writeTextAtomically, syncParentDirectory } from "@runwield/resources/fs";
 import { canonicalJson } from "@runwield/resources/canonical-json";
 
 export class OperationRequestConflictError extends Error {}
+
+/** Identifies the personal Project and repository recorded in existing operation receipts. */
+export interface ProjectStoreBinding {
+    projectId: ProjectId;
+    repositoryId: string;
+    ownerId: string;
+}
 
 export interface OperationOutcome {
     operationId: string;
@@ -49,9 +57,7 @@ interface Receipt {
     reviewResultDigest?: string;
     outcome: OperationOutcome;
 }
-interface Effect {
-    version: 1;
-    identityPath?: string;
+interface OperationEffect {
     targetPlanId?: string;
     receipt: Receipt;
     path: string;
@@ -59,6 +65,20 @@ interface Effect {
     after: string;
     afterHash: string;
 }
+
+interface AbsoluteOperationEffect extends OperationEffect {
+    version: 1;
+    identityPath?: string;
+}
+
+interface RelativeOperationEffect extends OperationEffect {
+    version: 2;
+    projectId: ProjectId;
+    ownerId: string;
+}
+
+type Effect = AbsoluteOperationEffect | RelativeOperationEffect;
+
 interface OperationScope {
     directory: string;
     receipt: Receipt;
@@ -79,12 +99,14 @@ export function planOperationReceiptDirectory(owner: ProjectStoreIdentity): stri
 
 const receiptPath = (directory: string, id: string) => join(directory, "operations", `${id}.json`);
 const effectPath = (directory: string) => join(directory, "operation-effect.json");
+const maxReceiptBytes = 8192;
 
 function assertSafePath(root: string, path: string): void {
     const rel = relative(root, path);
-    if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw new Error("Operation evidence leaves its owner.");
+    if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+        throw new Error("Operation evidence leaves its owner.");
     for (let current = path; current !== root; current = dirname(current)) {
-        if (existsSync(current) && lstatSync(current).isSymbolicLink())
+        if (lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink())
             throw new Error("Operation evidence uses a symlink.");
     }
 }
@@ -93,84 +115,174 @@ function readReceipt(directory: string, id: string): Receipt | null {
     const path = receiptPath(directory, id);
     assertSafePath(directory, path);
     if (!existsSync(path)) return null;
-    if (!lstatSync(path).isFile() || lstatSync(path).size > 8192) throw new Error("Invalid operation receipt size.");
+    if (!lstatSync(path).isFile() || lstatSync(path).size > maxReceiptBytes)
+        throw new Error("Invalid operation receipt size.");
     const receipt: Receipt = JSON.parse(readFileSync(path, "utf8"));
-    if (
-        receipt.version !== 1 ||
-        receipt.operationId !== id ||
-        typeof receipt.planId !== "string" ||
-        receipt.outcome.operationId !== id ||
-        !/^[a-f0-9]{64}$/.test(receipt.digest) ||
-        !["unstarted", "completed", "pending"].includes(receipt.outcome.status) ||
-        (receipt.registrationPending !== undefined &&
-            (receipt.registrationPending !== true || receipt.outcome.status !== "unstarted")) ||
-        (receipt.authoringDocumentDigest !== undefined &&
-            (receipt.outcome.status !== "completed" ||
-                receipt.outcome.planId !== receipt.planId ||
-                !/^[a-f0-9]{64}$/.test(receipt.authoringDocumentDigest))) ||
-        (receipt.reviewAnswerDigest !== undefined && !/^[a-f0-9]{64}$/.test(receipt.reviewAnswerDigest)) ||
-        (receipt.reviewResultDigest !== undefined &&
-            (!receipt.reviewAnswerDigest || !/^[a-f0-9]{64}$/.test(receipt.reviewResultDigest))) ||
-        (receipt.lifecycleDocumentDigest !== undefined && !/^[a-f0-9]{64}$/.test(receipt.lifecycleDocumentDigest)) ||
-        (receipt.outcome.status === "completed" && !/^[a-f0-9]{64}$/.test(receipt.outcome.revision || "")) ||
-        (receipt.outcome.qaStatus !== undefined &&
-            !["recorded", "already_present"].includes(receipt.outcome.qaStatus)) ||
-        (receipt.outcome.snapshotId !== undefined &&
-            (!/^[a-f0-9-]{36}$/.test(receipt.outcome.snapshotId) ||
-                !/^[a-f0-9]{64}$/.test(receipt.outcome.snapshotDigest || "") ||
-                !receipt.outcome.attemptId))
-    )
-        throw new Error("Operation receipt is contradictory.");
+    if (!validReceipt(receipt, id)) throw new Error("Operation receipt is contradictory.");
     return receipt;
 }
 
+function isDigest(value: string | undefined): boolean {
+    return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+function validReceipt(receipt: Receipt | null, id: string): boolean {
+    if (
+        receipt?.version !== 1 ||
+        receipt.operationId !== id ||
+        typeof receipt.planId !== "string" ||
+        receipt.outcome?.operationId !== id ||
+        !isDigest(receipt.digest)
+    )
+        return false;
+    const { outcome } = receipt;
+    const hasSnapshot =
+        outcome.snapshotId !== undefined || outcome.snapshotDigest !== undefined || outcome.attemptId !== undefined;
+    return (
+        ["unstarted", "completed", "pending"].includes(outcome.status) &&
+        (receipt.registrationPending === undefined ||
+            (receipt.registrationPending === true && outcome.status === "unstarted")) &&
+        (receipt.authoringDocumentDigest === undefined ||
+            (outcome.status === "completed" &&
+                outcome.planId === receipt.planId &&
+                isDigest(receipt.authoringDocumentDigest))) &&
+        (receipt.reviewAnswerDigest === undefined || isDigest(receipt.reviewAnswerDigest)) &&
+        (receipt.reviewResultDigest === undefined ||
+            (isDigest(receipt.reviewAnswerDigest) && isDigest(receipt.reviewResultDigest))) &&
+        (receipt.lifecycleDocumentDigest === undefined || isDigest(receipt.lifecycleDocumentDigest)) &&
+        ((outcome.status !== "completed" && outcome.revision === undefined) || isDigest(outcome.revision)) &&
+        (outcome.planId === undefined || typeof outcome.planId === "string") &&
+        (outcome.recordId === undefined || typeof outcome.recordId === "string") &&
+        (outcome.qaStatus === undefined || ["recorded", "already_present"].includes(outcome.qaStatus)) &&
+        (!hasSnapshot ||
+            (typeof outcome.snapshotId === "string" &&
+                /^[a-f0-9-]{36}$/.test(outcome.snapshotId) &&
+                isDigest(outcome.snapshotDigest) &&
+                typeof outcome.attemptId === "string" &&
+                outcome.attemptId.length > 0))
+    );
+}
+
+function planResourceAddress(plans: string, address: string) {
+    const segments = address.split("/");
+    const resource = segments.pop();
+    const name = normalizePackageName(segments.join("/"));
+    if (!resource || (resource !== "plan.wld.json" && !packageResources.some((name) => name === resource)))
+        throw new Error("Operation effect does not name a Plan package resource.");
+    const path = join(plans, name, resource);
+    const metadata = join(plans, name, "plan.wld.json");
+    assertSafePath(plans, path);
+    assertSafePath(plans, metadata);
+    return { name, path, metadata };
+}
+
+function projectRelativeAddress(absolute: string, root: string): string | undefined {
+    const paths = posix.isAbsolute(root) ? posix : win32;
+    if (!paths.isAbsolute(absolute) || paths.normalize(absolute) !== absolute) return undefined;
+    const address = paths.relative(root, absolute);
+    if (!address || address === ".." || address.startsWith(`..${paths.sep}`) || paths.isAbsolute(address))
+        return undefined;
+    return address.split(paths.sep).join("/");
+}
+
+function legacyResourceAddress(owner: ProjectStoreIdentity, plans: string, absolute: string): string {
+    const home = owner.personalOwner.identity;
+    const paths = posix.isAbsolute(home) ? posix : win32;
+    const originalPlans = paths.join(home, ".wld", "projects", owner.projectId, "plans");
+    const address = projectRelativeAddress(absolute, plans) ?? projectRelativeAddress(absolute, originalPlans);
+    if (!address) throw new Error("Operation effect leaves its personal Project.");
+    return address;
+}
+
+function readEffectResource(path: string): string | null {
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info) return null;
+    if (!info.isFile()) throw new Error("Operation effect does not name a regular file.");
+    return readFileSync(path, "utf8");
+}
+
+function assertEffectPlan(text: string | null, planId: string, name: string): void {
+    const metadata: { planId: string; name: string } | null = text === null ? null : JSON.parse(text);
+    if (metadata?.planId !== planId || metadata.name !== name)
+        throw new Error("Operation effect belongs to a different Plan.");
+}
+
 /** Resolve retained effect evidence before admitting another package writer. Never invoke its command again. */
-export function recoverOperationEffect(directory: string, plans: string): void {
-    const path = effectPath(directory);
-    assertSafePath(directory, path);
+export function recoverOperationEffect(owner: ProjectStoreIdentity): void {
+    const { home, root, internal, plans } = localPackageLayout(owner);
+    assertSafePath(home, root);
+    assertSafePath(root, internal);
+    const path = effectPath(internal);
+    assertSafePath(internal, path);
     if (!existsSync(path)) return;
     if (!lstatSync(path).isFile() || lstatSync(path).size > 16 * 1024 * 1024)
         throw new Error("Invalid operation effect size.");
     const effect: Effect = JSON.parse(readFileSync(path, "utf8"));
-    if (effect.version !== 1 || operationHash(effect.after) !== effect.afterHash)
+    if ((effect.version !== 1 && effect.version !== 2) || operationHash(effect.after) !== effect.afterHash)
         throw new Error("Operation effect evidence is corrupt.");
-    assertSafePath(plans, effect.path);
-    const retained = readReceipt(directory, effect.receipt.operationId);
-    if (!retained || retained.registrationPending || retained.digest !== effect.receipt.digest)
-        throw new Error("Operation identity evidence is unavailable.");
-    const metadataPath = effect.identityPath || join(dirname(effect.path), "plan.wld.json");
-    assertSafePath(plans, metadataPath);
-    const metadata: { planId: string } = JSON.parse(
-        metadataPath === effect.path ? effect.after : readFileSync(metadataPath, "utf8"),
+    if (
+        effect.version === 2 &&
+        (effect.projectId !== owner.projectId || effect.ownerId !== operationHash(owner.personalOwner.identity))
+    )
+        throw new Error("Operation effect belongs to another personal Project.");
+    const candidate = effect.receipt;
+    if (typeof candidate?.operationId !== "string") throw new Error("Operation effect receipt is contradictory.");
+    const retained = readRegisteredOperationReceipt(
+        internal,
+        candidate.operationId,
+        candidate.planId,
+        candidate.digest,
     );
-    if (metadata.planId !== (effect.targetPlanId || retained.planId) || effect.receipt.planId !== retained.planId)
-        throw new Error("Operation effect belongs to a different Plan.");
-    let observed: string | null;
-    try {
-        observed = operationHash(readFileSync(effect.path, "utf8"));
-    } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-        observed = null;
-    }
-    if (observed !== effect.beforeHash && observed !== effect.afterHash)
+    if (!retained || candidate.planId !== retained.planId || candidate.digest !== retained.digest)
+        throw new Error("Operation identity evidence is unavailable.");
+    const candidateJson = `${JSON.stringify(candidate, null, 2)}\n`;
+    if (
+        !validReceipt(candidate, retained.operationId) ||
+        !["completed", "pending"].includes(candidate.outcome.status) ||
+        !isDigest(candidate.outcome.revision) ||
+        Buffer.byteLength(candidateJson) > maxReceiptBytes
+    )
+        throw new Error("Operation effect receipt is contradictory.");
+    const completed = retained.outcome.status === "completed";
+    if (completed && canonicalJson(JSON.stringify(retained)) !== canonicalJson(candidateJson))
+        throw new Error("Operation effect conflicts with the completed receipt.");
+
+    assertSafePath(root, plans);
+    const address = effect.version === 1 ? legacyResourceAddress(owner, plans, effect.path) : effect.path;
+    const resource = planResourceAddress(plans, address);
+    if (
+        effect.version === 1 &&
+        effect.identityPath !== undefined &&
+        planResourceAddress(plans, legacyResourceAddress(owner, plans, effect.identityPath)).path !== resource.metadata
+    )
+        throw new Error("Operation effect metadata belongs to a different Plan location.");
+    const targetPlanId = effect.targetPlanId ?? retained.planId;
+    const current = readEffectResource(resource.path);
+    const observed = current === null ? null : operationHash(current);
+    if (observed !== effect.afterHash && (completed || observed !== effect.beforeHash))
         throw new Error("Operation effect conflicts with the owner document; recovery remains pending.");
+    const writesMetadata = resource.path === resource.metadata;
+    assertEffectPlan(writesMetadata ? current : readEffectResource(resource.metadata), targetPlanId, resource.name);
+    if (writesMetadata) assertEffectPlan(effect.after, targetPlanId, resource.name);
     // Older effects retain the original document hash. Verify that evidence before recovering them.
-    if (effect.receipt.lifecycleDocumentDigest) verifyLegacyLifecycleDocument(directory, effect.receipt);
-    if (observed === effect.beforeHash) writeTextAtomically(effect.path, effect.after);
-    writeJsonAtomically(receiptPath(directory, retained.operationId), effect.receipt);
+    if (candidate.lifecycleDocumentDigest) verifyLegacyLifecycleDocument(internal, candidate);
+    if (!completed) {
+        if (observed !== effect.afterHash) writeTextAtomically(resource.path, effect.after);
+        writeTextAtomically(receiptPath(internal, retained.operationId), candidateJson);
+    }
     unlinkSync(path);
     syncParentDirectory(path);
 }
 
 /** A named command's final canonical commit retains its exact result before replacing the resource. */
 export function commitOperationEffect(
+    owner: ProjectStoreIdentity,
     path: string,
     before: string | null,
     after: string,
     revision: string,
     snapshot?: { inputId: string; digest: string; attemptId: string },
     recordId?: string,
-    identityPath = join(dirname(path), "plan.wld.json"),
 ): boolean {
     const scope = operations.getStore();
     if (!scope) return false;
@@ -182,8 +294,17 @@ export function commitOperationEffect(
         (receipt.outcome.status !== "unstarted" && !(scope.settlementRequired && receipt.outcome.status === "pending"))
     )
         throw new Error("Operation cannot commit another effect.");
-    const identity: { planId: string } = JSON.parse(identityPath === path ? after : readFileSync(identityPath, "utf8"));
-    if (!identity.planId) throw new Error("Operation effect has no Plan identity.");
+    const { home, root, internal, plans } = localPackageLayout(owner);
+    if (scope.directory !== internal) throw new Error("Operation scope belongs to another personal Project.");
+    assertSafePath(home, root);
+    assertSafePath(root, plans);
+    const address = projectRelativeAddress(path, plans);
+    if (!address) throw new Error("Operation effect leaves its personal Project.");
+    const resource = planResourceAddress(plans, address);
+    const identity: { planId: string; name: string } = JSON.parse(
+        resource.metadata === resource.path ? after : readFileSync(resource.metadata, "utf8"),
+    );
+    if (!identity.planId || identity.name !== resource.name) throw new Error("Operation effect has no Plan identity.");
     if (scope.lifecycleCommitRequired && identity.planId !== receipt.planId)
         throw new Error("Lifecycle effect belongs to a different Plan.");
     const completed: Receipt = {
@@ -199,12 +320,13 @@ export function commitOperationEffect(
                 : {}),
         },
     };
-    const effect: Effect = {
-        version: 1,
-        identityPath,
+    const effect: RelativeOperationEffect = {
+        version: 2,
+        projectId: owner.projectId,
+        ownerId: operationHash(owner.personalOwner.identity),
         targetPlanId: identity.planId,
         receipt: completed,
-        path,
+        path: address,
         beforeHash: before === null ? null : operationHash(before),
         after,
         afterHash: operationHash(after),
@@ -212,7 +334,7 @@ export function commitOperationEffect(
     if (new TextEncoder().encode(JSON.stringify(effect)).length > 16 * 1024 * 1024)
         throw new Error("Operation evidence exceeds its bound.");
     writeJsonAtomically(effectPath(scope.directory), effect);
-    writeTextAtomically(path, after);
+    writeTextAtomically(resource.path, after);
     writeJsonAtomically(receiptPath(scope.directory, receipt.operationId), completed);
     unlinkSync(effectPath(scope.directory));
     syncParentDirectory(effectPath(scope.directory));

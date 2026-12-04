@@ -63,6 +63,10 @@ export function createWorkRecordMnemotecaFixture(): WorkRecordMnemotecaFixture {
                 documents = documents.filter((document) => document.id !== Number(args[1]));
                 return Promise.resolve(result());
             }
+            if (command === "tags") {
+                const tags = [...new Set(documents.flatMap((document) => document.tags))];
+                return Promise.resolve(result(tags.map((tag) => `- ${tag}`).join("\n")));
+            }
             if (command === "list") {
                 const locator = optionValues(args, "--tag")[0];
                 const matches = locator ? documents.filter((document) => document.tags.includes(locator)) : documents;

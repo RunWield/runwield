@@ -3,7 +3,7 @@ import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
-import { equal, ok } from "node:assert/strict";
+import { deepEqual, equal, ok } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { packageFixture } from "../testing/plan-package-fixture.ts";
@@ -92,6 +92,66 @@ test("accepted linked clones share record identity while unrelated Projects stay
     } finally {
         await fs.rm(clone, { recursive: true, force: true });
         await unrelated.cleanup();
+        await f.cleanup();
+    }
+});
+
+test("direct index sync skips pending Work Records before calling Mnemoteca", async () => {
+    const f = await packageFixture();
+    try {
+        const index = createWorkRecordMnemotecaFixture();
+        const record = await restoreWorkRecordDocument(
+            f.root,
+            { ...recordAttrs(), status: "pending_verification" },
+            recordBody,
+        );
+        deepEqual(await workRecordIndex.sync(f.root, record, { mnemotecaPort: index }), {
+            action: "skipped",
+            recordId: record.attrs.recordId,
+        });
+        deepEqual(index.commands(), []);
+        deepEqual(index.snapshot(), []);
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("bootstrap and populated index refresh hide pending verification until approval, even with all statuses", async () => {
+    const f = await packageFixture();
+    try {
+        const index = createWorkRecordMnemotecaFixture();
+        const options = { mnemotecaPort: index, accessMode: "all" } as const;
+        const approved = await restoreWorkRecordDocument(f.root, recordAttrs(), recordBody);
+        await workRecordIndex.sync(f.root, approved, options);
+        const pending = await restoreWorkRecordDocument(
+            f.root,
+            { ...recordAttrs(), status: "pending_verification" },
+            "# Pending result\n\n## Summary\n\nAwaited validation.\n",
+        );
+        const hidden = await workRecordIndex.search(f.root, "Awaited validation", options);
+        equal(hidden.bootstrapped, false);
+        equal(hidden.records.length, 0);
+        equal(index.snapshot().length, 1);
+        const freshIndex = createWorkRecordMnemotecaFixture();
+        const bootstrapped = await workRecordIndex.search(f.root, "Awaited validation", {
+            ...options,
+            mnemotecaPort: freshIndex,
+        });
+        equal(bootstrapped.bootstrapped, true);
+        equal(bootstrapped.records.length, 0);
+        equal(freshIndex.snapshot().length, 1);
+        equal((await workRecordIndex.read(f.root, pending.attrs.recordId)).status, "pending_verification");
+
+        await replaceWorkRecord(
+            f.root,
+            pending,
+            workRecords.documents.format({ ...pending.attrs, status: "approved" }, pending.body),
+        );
+        const visible = await workRecordIndex.search(f.root, "Awaited validation", options);
+        equal(visible.bootstrapped, false);
+        equal(visible.records[0]?.recordId, pending.attrs.recordId);
+        equal(index.snapshot().length, 2);
+    } finally {
         await f.cleanup();
     }
 });

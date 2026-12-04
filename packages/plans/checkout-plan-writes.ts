@@ -43,12 +43,12 @@ import {
 } from "./format.ts";
 import { settleRetainedReviewExecutionWrite } from "./individual-review.ts";
 import { loadPackageWorkflowPlan, packageWorkflowLocks, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
-import { inspectLocalHomeStore, readLocalHomeStore } from "./local-plan-owner.ts";
+import { inspectLocalHomeStore, readLocalHomeStore, withLocalProjectAction } from "./local-plan-owner.ts";
 import { projectPlanDocuments } from "./project-plan-documents.ts";
 import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
 import { StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";
 import type { PlanBodyResource } from "./checkout-plan-documents.ts";
-import { findPlanById } from "./project-plan-catalog.ts";
+import { findPlanById, readLocalArchivedPlan } from "./project-plan-catalog.ts";
 import { prepareControllerView, readControllerRecord, writeControllerState } from "./workflow-controller.ts";
 
 export interface CheckoutPlanMetadataWriteOptions extends CollaborationWriteOptions {
@@ -567,4 +567,60 @@ export async function saveRetainedCheckoutBodyById(
             return { ...selected, ...(await writeRetainedCheckoutBody(selected.path, name, input)) };
         });
     });
+}
+
+type ArchivedMetadataWriteCheck =
+    { kind: "identified"; planId: string; revision?: string } | { kind: "anonymous"; revision: string };
+
+/** Update front matter for an archived Plan without restoring it. */
+export async function updateArchivedPlanFrontMatter(
+    cwd: string,
+    archivedPlanNameOrId: string,
+    updates: Partial<PlanFrontMatter>,
+    check?: ArchivedMetadataWriteCheck,
+): Promise<PlanFrontMatter> {
+    if (!currentPackageProject() && inspectLocalHomeStore(cwd).kind === "local")
+        return await withLocalProjectAction(cwd, () =>
+            updateArchivedPlanFrontMatter(cwd, archivedPlanNameOrId, updates, check),
+        );
+
+    const canonical = currentPackageProject();
+    if (canonical && check?.kind === "anonymous")
+        throw new Error("The reviewed anonymous Plan is no longer owned by its retained checkout.");
+    if (!canonical) await prepareWorktreeRegistry(cwd);
+    const plan =
+        check?.kind === "identified"
+            ? await readLocalArchivedPlan(cwd, check.planId, true)
+            : await readLocalArchivedPlan(cwd, archivedPlanNameOrId);
+    if (!plan) throw new Error(`Archived Plan not found: ${archivedPlanNameOrId}`);
+    if (
+        check &&
+        (plan.name !== archivedPlanNameOrId ||
+            (check.kind === "identified" ? plan.attrs.planId !== check.planId : plan.attrs.planId !== undefined))
+    )
+        throw new Error("Work Record source Plan identity changed.");
+
+    if (canonical) {
+        const planId = plan.attrs.planId;
+        if (!planId) throw new Error("Archived Plan has no durable identity.");
+        const target = { planId };
+        return await packageWorkflowLocks([target], async () => {
+            const current = await readLocalArchivedPlan(cwd, planId, true);
+            if (!current || current.name !== plan.name) throw new Error("Work Record source Plan identity changed.");
+            if (check?.revision !== undefined && current.revision !== check.revision)
+                throw new StalePlanWriteError(check.revision, current.revision);
+            return await updatePackageWorkflowMetadata(target, updates, current.revision);
+        });
+    }
+    const revision = await getPlanRevisionForText(plan.markdown);
+    if (check?.kind === "anonymous") await assertReviewedAnonymousPlanDocument(plan, revision, check.revision);
+    if (check?.kind === "identified" && check.revision !== undefined && check.revision !== revision)
+        throw new StalePlanWriteError(check.revision, revision);
+    const prepared = await prepareControllerMetadata(plan.path, parsePlanFrontMatter(plan.markdown).attrs);
+    const changes = { ...updates, updatedAt: updates.updatedAt ?? new Date().toISOString() };
+    const withFm = check
+        ? mergeFrontMatterText(plan.markdown, changes)
+        : injectFrontMatter(plan.body, { ...prepared.attrs, ...changes });
+    await writePlanMarkdownWithRevision(plan.path, withFm, revision);
+    return parsePlanFrontMatter(withFm).attrs;
 }

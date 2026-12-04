@@ -1,3 +1,5 @@
+import { recorderSubmitting } from "../work-records/test-fixtures/recording.ts";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { workRecords } from "@runwield/plans/work-records";
 import { test } from "node:test";
@@ -100,15 +102,15 @@ test("interrupted declared supersession preserves a later explicit relationship 
                     predecessor.body + "\nLater editor note.\n",
                 ),
             );
-            const { retryWorkRecordForPlan } = await import("../work-records/auto-generation.ts");
+
             const { createWorkRecordMnemotecaFixture } =
                 await import("../work-records/test-fixtures/mnemoteca-port.ts");
-            const result = await retryWorkRecordForPlan({
-                cwd: f.root,
-                planName: "one",
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                runRecorderStep: () => Promise.reject(new Error("Settlement must reuse accepted output")),
-            });
+            const result = await openWorkRecordRecording(f.root, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting(() =>
+                    Promise.reject(new Error("Settlement must reuse accepted output")),
+                ),
+            }).retry("one");
             equal(result.status, "linked", JSON.stringify(result));
             const preserved = await findWorkRecordById(f.root, predecessorId);
             equal(preserved?.attrs.supersededBy, later.attrs.recordId);

@@ -1,23 +1,9 @@
 import { dirname, resolve } from "node:path";
 import { executionWorktreePathExists } from "@runwield/project-runtime/retained-worktrees";
 import { projects, type ProjectId } from "@runwield/projects";
+import { isPlanId } from "@runwield/plan-storage-format";
 import { loadPlanStrict } from "./checkout-plan-read.ts";
 import { inspectLocalHomeStore, readLocalHomeStore } from "./local-plan-owner.ts";
-import { currentManagedPlanSelection, type ManagedPlanSelection } from "./managed-plan-scope.ts";
-import {
-    managedExecutionRoot,
-    managedPersonalStoreActive,
-    managedPlanStoreActive,
-    managedRetainedExecutionActive,
-    withManagedProjectConnection,
-} from "./managed-project-connection.ts";
-import { selectManagedPlan, withManagedPlan } from "./managed-plan-review.ts";
-import {
-    managedPlanClient,
-    readManagedActivePlanById,
-    readManagedExecution,
-    readManagedRetainedExecution,
-} from "./managed-plan-client.ts";
 import {
     listPlanPackages,
     packageWorkflowRevision,
@@ -25,7 +11,7 @@ import {
     readPlanPackage,
 } from "./package-storage.ts";
 import { projectPlanFiles } from "./project-plan-files.ts";
-import { sameProjectStoreBinding } from "./project-store-wire.ts";
+import { operationHash } from "./operation-receipts.ts";
 import { checkoutPlanIdentity, PlanAccessMismatchError } from "./project-store-binding.ts";
 import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog, withPackageWorkflow } from "./project-workflow-access.ts";
 import {
@@ -59,16 +45,13 @@ function decodePlanAccess(access: PlanAccess): PackageWorkflowSelection {
 }
 
 function capturePlanAccess(): PlanAccess | undefined {
-    const managed = currentManagedPlanSelection();
-    if ((managedPlanStoreActive() || managedRetainedExecutionActive()) && managed)
-        return retainManagedPlanAccess(managed);
     const selection = currentPackageSelection();
     return selection ? retainLocalPlanAccess(selection) : undefined;
 }
 
 /** Whether the admitted source uses canonical package publication rather than retained checkout documents. */
 function hasCanonicalPlanAccess(): boolean {
-    return !managedRetainedExecutionActive() && Boolean(capturePlanAccess());
+    return Boolean(capturePlanAccess());
 }
 
 async function selectPlanAccess(
@@ -83,10 +66,6 @@ async function selectPlanAccess(
         if (owner.projectId !== expectedProjectId)
             throw new PlanAccessMismatchError("The selected Plan belongs to another Project.");
     }
-    if (managedPlanStoreActive())
-        return retainManagedPlanAccess(
-            await selectManagedPlan(cwd, expectedPlanId || reference, Boolean(expectedPlanId)),
-        );
     return await selectLocalPlanAccess(cwd, expectedPlanId || reference, Boolean(expectedPlanId));
 }
 
@@ -97,7 +76,7 @@ async function selectLocalPlanWorkflow(
     byId = false,
 ): Promise<PackageWorkflowSelection | undefined> {
     const store = inspectLocalHomeStore(cwd);
-    if (store.kind === "managed-remote" || store.kind === "retained-checkout") return undefined;
+    if (store.kind === "retained-checkout") return undefined;
     if (store.kind === "empty") throw new Error("No saved Plans. Use wld plans import <file-or-folder> first.");
     let owner = store.identity;
     if (!projects.home.isOwner(owner)) {
@@ -113,7 +92,7 @@ async function selectLocalPlanWorkflow(
     return await readSettledWorkflowCatalog(owner, () => lookupLocalPlanWorkflow(owner, reference, byId));
 }
 
-/** Select a local binding for a host that has already decided how to route managed access. */
+/** Select a Plan by its canonical identity. */
 export async function selectLocalPlanAccess(
     cwd: string,
     reference: string,
@@ -129,13 +108,8 @@ async function withPlanAccess<T>(
     run: () => Promise<T>,
     planName?: string,
 ): Promise<T> {
-    const managed = decodeManagedPlanAccess(access);
-    if (managed) {
-        if (planName && managed.planName !== planName)
-            throw new PlanAccessMismatchError("Managed Plan admission names another Plan.");
-        return await withManagedPlan(cwd, managed, run);
-    }
-    return await withPackageWorkflow(cwd, decodePlanAccess(access), run, planName);
+    const selection = await resolveSavedPlanAccess(cwd, access, planName);
+    return await withPackageWorkflow(cwd, selection, run, planName);
 }
 
 async function resumePlanAttempt<T>(
@@ -146,75 +120,79 @@ async function resumePlanAttempt<T>(
     planName?: string,
 ): Promise<T> {
     if (!attemptId) throw new PlanAccessMismatchError("Saved execution continuation has no recorded attempt ID.");
-    const managed = decodeManagedPlanAccess(access);
-    if (managed) {
-        return await withManagedProjectConnection(async () => {
-            await assertSavedManagedOwner(cwd, managed);
-            if (managed.retainedAttemptId) {
-                const retained = await readManagedRetainedExecution(cwd, managed.planId, managed.retainedAttemptId);
-                if (
-                    managed.retainedAttemptId !== attemptId ||
-                    !retained ||
-                    retained.cleanupComplete ||
-                    retained.abandonmentComplete
-                )
-                    throw new PlanAccessMismatchError("Retained execution attempt changed.");
-                const current = await selectManagedPlan(cwd, managed.planId);
-                if (current.retainedAttemptId !== attemptId)
-                    throw new PlanAccessMismatchError("Retained execution attempt changed.");
-                if (planName && current.planName !== planName)
-                    throw new PlanAccessMismatchError("Retained continuation names another Plan.");
-                return await withManagedPlan(cwd, current, run);
-            }
-            const current = await selectManagedPlan(cwd, managed.planId, true);
-            const execution = await readManagedExecution(cwd, managed.planId);
-            if (!execution || execution.attemptId !== attemptId)
-                throw new PlanAccessMismatchError("Managed execution attempt changed.");
-            if (planName && current.planName !== planName)
-                throw new PlanAccessMismatchError("Managed continuation names another Plan.");
-            return await withManagedPlan(cwd, current, run);
-        });
-    }
-    if (managedPersonalStoreActive()) {
-        return await withManagedProjectConnection(async () => {
-            const historical = decodePlanAccess(access);
-            const inspected = projects.checkout.inspect(cwd);
-            if (inspected.kind === "invalid") throw inspected.cause ?? new Error(inspected.message);
-            if (inspected.kind !== "existing") throw new Error("Original execution checkout is unavailable.");
-            const selected = await selectManagedPlan(cwd, historical.planId);
-            const retained = await readManagedRetainedExecution(cwd, historical.planId, attemptId);
-            if (
-                !retained ||
-                retained.cleanupComplete ||
-                retained.abandonmentComplete ||
-                historical.identity.projectId !== inspected.identity.projectId ||
-                historical.identity.repositoryId !== inspected.identity.repositoryId ||
-                historical.identity.executionAccountHome !== inspected.identity.executionAccountHome ||
-                !("checkoutId" in historical.identity) ||
-                historical.identity.checkoutId !== retained.checkoutId ||
-                !(
-                    historical.identity.personalOwner.identity === inspected.identity.personalOwner.identity ||
-                    (historical.identity.personalOwner.kind === "execution-account" &&
-                        historical.identity.personalOwner.identity === inspected.identity.executionAccountHome)
-                )
-            )
-                throw new PlanAccessMismatchError(
-                    "Saved execution continuation does not match its adopted original owner.",
-                );
-            if (planName && planName !== retained.planName)
-                throw new PlanAccessMismatchError("Saved execution continuation names another Plan.");
-            return await withManagedPlan(cwd, selected, run);
-        });
-    }
-    return await withRecordedPlanAttempt(cwd, decodePlanAccess(access), attemptId, run, planName);
+    const selection = await resolveSavedPlanAccess(cwd, access, planName, attemptId);
+    const historical = historicalPlanAccess(access);
+    if (historical?.retainedAttemptId) return await withPackageWorkflow(cwd, selection, run, planName);
+    return await withRecordedPlanAttempt(cwd, selection, attemptId, run, planName);
 }
 
-function retainManagedPlanAccess(selection: ManagedPlanSelection): PlanAccess {
-    return Object.assign(structuredClone(selection), { [planAccess]: true as const });
+interface HistoricalRemotePlanAccess {
+    kind: "managed-plan";
+    binding: { projectId: string; repositoryId: string; ownerId: string };
+    planId: string;
+    planName: string;
+    revision: string;
+    retainedAttemptId?: string;
 }
-function decodeManagedPlanAccess(access: PlanAccess): ManagedPlanSelection | undefined {
-    const selection = access as PlanAccess & Partial<ManagedPlanSelection>;
-    return selection.kind === "managed-plan" ? (access as PlanAccess & ManagedPlanSelection) : undefined;
+
+function historicalPlanAccess(access: PlanAccess): HistoricalRemotePlanAccess | undefined {
+    const saved = access as PlanAccess & Partial<HistoricalRemotePlanAccess>;
+    return saved.kind === "managed-plan" ? (access as PlanAccess & HistoricalRemotePlanAccess) : undefined;
+}
+
+/** Convert an older SSH Session's saved selector using current checkout and on-disk evidence. */
+async function resolveSavedPlanAccess(
+    cwd: string,
+    access: PlanAccess,
+    planName?: string,
+    attemptId?: string,
+): Promise<PackageWorkflowSelection> {
+    const historical = historicalPlanAccess(access);
+    if (!historical) return decodePlanAccess(access);
+    const selection = await selectLocalPlanWorkflow(cwd, historical.planId, true);
+    const owner = selection?.identity;
+    const mismatch = "Saved Plan continuation does not match this Project, repository, or owner.";
+    if (
+        !selection ||
+        !owner ||
+        projects.home.isOwner(owner) ||
+        owner.personalOwner.kind !== "managed-remote" ||
+        owner.projectId !== historical.binding?.projectId ||
+        owner.repositoryId !== historical.binding?.repositoryId ||
+        operationHash(owner.personalOwner.identity) !== historical.binding?.ownerId ||
+        (planName !== undefined && planName !== historical.planName)
+    )
+        throw new PlanAccessMismatchError(mismatch);
+    const loaded = await readPlanPackage(owner, { planId: selection.planId });
+    if (loaded.kind !== "loaded") throw new Error(loaded.message);
+    if (
+        loaded.metadata.name !== historical.planName ||
+        (loaded.metadata.archive && !loaded.metadata.archive.restoredAt)
+    )
+        throw new PlanAccessMismatchError("Saved Plan continuation names a different Plan.");
+    if (historical.retainedAttemptId) {
+        const reference = loaded.metadata.references.legacyImport;
+        if (!reference || attemptId !== historical.retainedAttemptId || loaded.metadata.workflow?.legacySettlement)
+            throw new PlanAccessMismatchError("Saved Plan continuation has no matching retained execution.");
+        const planId = selection.planId;
+        if (!isPlanId(planId)) throw new PlanAccessMismatchError("Saved Plan identity is invalid.");
+        const evidence = await readPlanImportEvidence(owner, reference, planId);
+        const retained = evidence.attempts.filter((entry) => !["validated", "abandoned"].includes(entry.status));
+        if (
+            evidence.repositoryId !== owner.repositoryId ||
+            retained.length !== 1 ||
+            retained[0].id !== attemptId ||
+            retained[0].planName !== historical.planName
+        )
+            throw new PlanAccessMismatchError("Saved Plan continuation has no matching retained execution.");
+    } else if (attemptId) {
+        const current = loaded.metadata.workflow?.attempt;
+        if (current?.attemptId !== attemptId || current.repositoryRoot !== owner.checkoutRoot)
+            throw new PlanAccessMismatchError("Saved Plan continuation does not match this execution checkout.");
+    } else if (packageWorkflowRevision(loaded) !== historical.revision) {
+        throw new PlanAccessMismatchError("Saved Plan revision changed; reload the current Plan.");
+    }
+    return { ...selection, expectedRevision: loaded.metadata.revision };
 }
 
 /** Re-enter a recorded execution only after its current Plan identity and attempt are checked together. */
@@ -244,14 +222,6 @@ function requiresPlanWorkflow(cwd: string): boolean {
 }
 
 async function withLocalPlanWorkflow<T>(cwd: string, name: string, run: () => Promise<T>, planId?: string): Promise<T> {
-    if (managedPlanStoreActive()) {
-        return await withManagedProjectConnection(async () => {
-            const selection = await selectManagedPlan(cwd, planId ?? name, planId !== undefined);
-            if (planId !== undefined && selection.planName !== name)
-                throw new PlanAccessMismatchError("Plan selection does not match the requested Plan name.");
-            return await withManagedPlan(cwd, selection, run);
-        });
-    }
     const selection = await selectLocalPlanWorkflow(cwd, planId ?? name, planId !== undefined);
     if (planId !== undefined && !selection) throw new Error("Plan workflow requires its canonical owner.");
     const current = currentPackageSelection();
@@ -299,7 +269,7 @@ function capturePlanReadContext({ preserveSelection = true } = {}) {
         if (!admitted) {
             const owner = projects.checkout.inspect(cwd);
             if (owner.kind === "invalid") throw new Error(owner.message);
-            if (owner.kind === "existing" && owner.identity.personalOwner.kind === "execution-account")
+            if (owner.kind === "existing" && projects.home.canAccessPersonalFiles(owner.identity))
                 return await withPackageProject(cwd, owner.identity, run);
             return await withoutPackageProject(run);
         }
@@ -326,7 +296,6 @@ function capturePlanReadContext({ preserveSelection = true } = {}) {
 
 /** Read the reservation without entering the workflow, creating locks, or recovering attempts. */
 async function readPlanExecutionAttemptId(cwd: string, planId: string): Promise<string | undefined> {
-    if (managedPlanStoreActive()) return (await readManagedExecution(cwd, planId, "inspect"))?.attemptId;
     const store = inspectLocalHomeStore(cwd);
     if (store.kind !== "local") return undefined;
     const plan = await readPlanPackage(store.identity, { planId });
@@ -342,14 +311,6 @@ export interface PlanExecutionContext {
 
 /** Capture a reserved attempt as one coherent continuation value. */
 async function capturePlanExecutionContext(planName: string): Promise<PlanExecutionContext | undefined> {
-    if (managedPlanStoreActive()) {
-        const { selection, execution } = await captureManagedExecution(planName);
-        return {
-            packageSelection: retainManagedPlanAccess(selection),
-            packageAttemptId: execution.attemptId,
-            packageInput: execution.input,
-        };
-    }
     const selection = currentPackageSelection();
     if (!selection) return undefined;
     return await packageWorkflowLocks([planName], async () => {
@@ -364,41 +325,9 @@ async function capturePlanExecutionContext(planName: string): Promise<PlanExecut
     });
 }
 
-async function captureManagedExecution(planName: string) {
-    return await withManagedProjectConnection(async () => {
-        const selected = currentManagedPlanSelection();
-        if (!selected || selected.planName !== planName) throw new Error("Managed execution requires Plan admission.");
-        const execution = await readManagedExecution(managedExecutionRoot(), selected.planId);
-        if (!execution) throw new Error("Managed execution attempt has not been reserved.");
-        return { selection: await selectManagedPlan(managedExecutionRoot(), selected.planId), execution };
-    });
-}
-
-async function assertSavedManagedOwner(cwd: string, selection: ManagedPlanSelection): Promise<void> {
-    const owner = await managedPlanClient(cwd);
-    if (!owner) throw new Error("Managed Plan owner is unavailable.");
-    if (!sameProjectStoreBinding(selection.binding, owner.binding))
-        throw new PlanAccessMismatchError("Saved managed execution continuation belongs to a different owner.");
-}
-
 /** Read an admitted document without refreshing its revision or entering execution. */
 async function readAdmittedDocument(cwd: string, access: PlanAccess, planName: string): Promise<string> {
-    const managed = decodeManagedPlanAccess(access);
-    if (managed) {
-        return await withManagedProjectConnection(async () => {
-            await assertSavedManagedOwner(cwd, managed);
-            const current = await readManagedActivePlanById(cwd, managed.planId);
-            if (
-                managed.retainedAttemptId ||
-                managed.planName !== planName ||
-                current?.planName !== planName ||
-                current.revision !== managed.revision
-            )
-                throw new Error("Managed Plan admission changed; reload the current Plan.");
-            return current.markdown;
-        });
-    }
-    const selection = decodePlanAccess(access);
+    const selection = await resolveSavedPlanAccess(cwd, access, planName);
     const { selected } = await preparePackageWorkflow(cwd, selection, planName);
     const current = await projectPlanFiles
         .forOwner(selection.identity)
@@ -446,15 +375,6 @@ export interface PlanDocumentTarget {
 
 /** Discover the selected document directory before the host asks to enter it. */
 async function discoverDocumentRoot(projectRoot: string, planArg: string): Promise<PlanDocumentTarget | undefined> {
-    if (managedPlanStoreActive()) {
-        const retained = await readManagedRetainedExecution(projectRoot, planArg);
-        if (retained && !retained.cleanupComplete)
-            return {
-                path: retained.attempt.path,
-                missingExecutionCheckout: !(await executionWorktreePathExists(retained.attempt.path)),
-            };
-        return { path: projectRoot };
-    }
     const store = inspectLocalHomeStore(projectRoot);
     if (store.kind === "local") {
         const catalog = await listPlanPackages(store.identity, true);

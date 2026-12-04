@@ -4,8 +4,6 @@ import { deepEqual, equal, notEqual, ok, rejects } from "node:assert/strict";
 import { plans } from "@runwield/plans";
 import { projects, type HomeProjectOwner } from "@runwield/projects";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
-import { LaptopProjectStoreService } from "../remote/project-store-service.ts";
-import { ProjectStoreClient } from "@runwield/plans/project-store-wire";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -480,7 +478,7 @@ test("home Plan workflow requires settlement of the exact imported Plan and atte
     }
 });
 
-test("the local laptop owner and its managed endpoint enforce the original execution archive guard", async () => {
+test("the laptop Plan Store enforces the original execution archive guard", async () => {
     const fixture = await retainedFixture();
     try {
         const { projectId, repositoryId } = fixture.identity;
@@ -492,24 +490,11 @@ test("the local laptop owner and its managed endpoint enforce the original execu
             lifecycle.archive(fixture.planId, { expectedRevision: current.revision, force: true }),
             /original execution is settled/,
         );
-        const service = new LaptopProjectStoreService(owner);
-        const client = new ProjectStoreClient(
-            ({ body }) =>
-                service.handle(new Request("http://localhost/project-store", { method: "POST", body }), () => true),
-            service.binding,
-        );
-        const command = {
-            kind: "archive-plan" as const,
-            operationId: crypto.randomUUID(),
-            planId: fixture.planId,
-            expectedRevision: current.revision,
-            reason: "",
-            force: true,
-            now: "",
-        };
-        await rejects(client.execute(command), /refused \(409\)/);
         await rejects(
-            client.execute({ ...command, planId: "missing-plan", operationId: crypto.randomUUID() }),
+            lifecycle.archive(plans.identity.parse("missing-plan")!, {
+                expectedRevision: current.revision,
+                force: true,
+            }),
             PlanNotFoundError,
         );
         deepEqual(await store.read(fixture.planId), current);
@@ -519,10 +504,12 @@ test("the local laptop owner and its managed endpoint enforce the original execu
         const attempt = await findById(fixture.root, "original-attempt");
         ok(attempt);
         await writeManagedAbandonment(owner, fixture.identity.checkoutId, attempt);
-        const archived = await client.execute(command);
-        ok("revision" in archived.result && archived.result.revision);
-        equal((await store.readArchived(fixture.planId)).revision, archived.result.revision);
-        const restored = await lifecycle.restore(fixture.planId, archived.result.revision);
+        const archived = await lifecycle.archive(fixture.planId, {
+            expectedRevision: current.revision,
+            force: true,
+        });
+        equal((await store.readArchived(fixture.planId)).revision, archived.revision);
+        const restored = await lifecycle.restore(fixture.planId, archived.revision);
         const directArchive = await lifecycle.archive(fixture.planId, {
             expectedRevision: restored.revision,
             force: true,

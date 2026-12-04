@@ -23,7 +23,11 @@ const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
 const checkoutWorkRecords = "packages/plans/checkout-work-records.ts";
 const workRecordBackfill = "packages/plans/work-records/backfill.ts";
 const workRecordEligibility = "packages/plans/work-records/eligibility.ts";
-const workRecordRecordingHost = "packages/plans/work-record-recording-host.ts";
+const recording = "packages/plans/work-records/recording.ts";
+const recordingAuthority = "packages/plans/work-records/recording-authority.ts";
+const recordingBacklink = "packages/plans/work-records/recording-backlink.ts";
+const recordGeneration = "packages/plans/work-records/generation.ts";
+const packageRecording = "packages/plans/work-records/package-recording.ts";
 const checkoutWorkRecordExports = [
     "checkoutWorkRecords",
     "WorkRecordBackfillDisposition",
@@ -33,6 +37,15 @@ const checkoutWorkRecordExports = [
     "WorkRecordBackfillSource",
     "WorkRecordBackfillSourceKind",
     "WorkRecordSkipReason",
+    "WorkRecordRecorder",
+    "WorkRecordRecorderResult",
+    "WorkRecordRecorderSource",
+    "WorkRecordRecorderTask",
+    "WorkRecordRecordingIntent",
+    "WorkRecordRecordingOptions",
+    "WorkRecordRecordingResult",
+    "WorkRecordRecordingStage",
+    "WorkRecordRecordingTarget",
 ];
 const checkoutWorktreeRegistry = "packages/plans/checkout-worktree-registry.ts";
 const workRecordStore = "packages/plans/work-record-store.ts";
@@ -46,7 +59,6 @@ const workRecordSearch = "packages/plans/work-records/search.ts";
 const projectPlanCatalog = "packages/plans/project-plan-catalog.ts";
 const publishedSources = "packages/plans/published-sources.ts";
 const publishedRecordingSource = "packages/plans/published-recording-source.ts";
-const recordingAdapter = "src/plan-store/recording.ts";
 const workflowObservations = "packages/plans/workflow-observations.ts";
 const reviewDisplay = "packages/plans/native-review-display.ts";
 const reviewSnapshots = "packages/plans/review-snapshots.ts";
@@ -65,7 +77,6 @@ const workflowEpicArtifacts = "packages/plans/workflow-epic-artifacts.ts";
 const epicBranch = "packages/plans/epic-branch.ts";
 const managedRetainedFiles = "packages/plans/managed-retained-execution-files.ts";
 const managedRetainedLocation = "packages/plans/managed-retained-execution-location.ts";
-const managedRetainedTestFixture = "packages/plans/testing/retained-executions.ts";
 const checkoutAccessSurface = "packages/plans/checkout-access.ts";
 const checkoutPlanLocations = "packages/plans/checkout-plan-locations.ts";
 const checkoutWorkflowReference = "packages/plans/checkout-workflow-reference.ts";
@@ -143,7 +154,6 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     [checkoutPublication]: ["workRecordFiles"],
     "src/cmd/plans/prune.test.ts": ["workRecordOwnerLayout"],
     "src/cmd/wr/index.ts": ["workRecordOwnerLayout", "WorkRecordReadError"],
-    "src/plan-store/project-service.ts": ["workRecordFiles"],
     "src/plan-store/project-work-records.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
     [projectStoreCollections]: [
         "ownedWorkRecordFiles",
@@ -152,12 +162,9 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
         "workRecordOwnerLayout",
     ],
     "src/plan-store/prune-effects.ts": ["workRecordOwnerLayout"],
-    "src/plan-store/remote-operations.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
-    "src/plan-store/retained-recording.ts": ["withWorkRecordMutation"],
     "src/plan-store/retention.ts": ["withWorkRecordMutation"],
-    "src/shared/remote/managed-store-non-git.test.ts": ["withWorkRecordOwner"],
     "src/shared/publication-lifecycle.test.ts": ["withWorkRecordOwner"],
-    "src/shared/work-records/generation.ts": ["currentWorkRecordOwner", "workRecordFiles"],
+    [recordGeneration]: ["currentWorkRecordOwner", "requireOwnedWorkRecordFiles", "workRecordFiles"],
     "src/shared/work-records/import.ts": [
         "currentWorkRecordOwner",
         "requireOwnedWorkRecordFiles",
@@ -172,7 +179,7 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
         "withWorkRecordMutation",
         "workRecordFiles",
     ],
-    "src/shared/work-records/package-recording.ts": ["requireOwnedWorkRecordFiles"],
+    [packageRecording]: ["requireOwnedWorkRecordFiles", "withWorkRecordMutation"],
     "src/shared/work-records/package-store.test.ts": [
         "withWorkRecordMutation",
         "withWorkRecordOwner",
@@ -199,32 +206,15 @@ const projectPlanAuthoring = "packages/plans/project-plan-authoring.ts";
 const checkoutPlanReadAccess = "packages/plans/project-plan-read-access.ts";
 const transitionRecovery = "packages/plans/transition-recovery.ts";
 const localPlanOwner = "packages/plans/local-plan-owner.ts";
-const managedPlanAuthoring = "packages/plans/managed-plan-authoring.ts";
-const managedPlanClient = "packages/plans/managed-plan-client.ts";
-const managedPlanCatalog = "packages/plans/managed-plan-catalog.ts";
-const managedPlanDocuments = "packages/plans/managed-plan-documents.ts";
-const managedPlanHistory = "packages/plans/managed-plan-history.ts";
-const managedPublication = "packages/plans/managed-publication.ts";
-const managedWorkRecords = "packages/plans/managed-work-records.ts";
-const managedCheckoutPlanUpdates = "packages/plans/managed-checkout-plan-updates.ts";
-const managedPlanAdapter = "src/plan-store/managed.ts";
 const projectPlansAdapter = "src/plan-store/project-plans.ts";
 const checkoutDocumentFiles = "packages/plans/checkout-plan-document-files.ts";
 const checkoutDocumentCatalog = "packages/plans/checkout-plan-documents.ts";
 const checkoutPlanUpdates = "packages/plans/checkout-plan-updates.ts";
 const checkoutMutations = "src/plan-store/checkout-mutations.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
-    [workRecordRecordingHost]: {
-        "src/shared/work-records/generation.ts": ["workRecordRecordingHost"],
-        "src/shared/work-records/auto-generation.ts": ["workRecordRecordingHost"],
-    },
     [workRecordBackfill]: {
         [checkoutWorkRecords]: ["previewBackfill"],
-        [workRecordRecordingHost]: [
-            "assertReviewedBackfillEligibility",
-            "withLegacyBackfillSource",
-            "ReviewedBackfillSelection",
-        ],
+        [recording]: ["assertReviewedBackfillEligibility", "withLegacyBackfillSource", "WorkRecordBackfillEligible"],
     },
     [workRecordEligibility]: {
         [workRecordBackfill]: [
@@ -233,7 +223,8 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "recordsBySourcePlanId",
             "WorkRecordSkipReason",
         ],
-        [workRecordRecordingHost]: [
+        [recording]: ["evaluateWorkRecordSource", "WorkRecordSkipReason"],
+        [recordGeneration]: [
             "DEFAULT_CLOSURE_REASON",
             "evaluateWorkRecordSource",
             "findLinkableExistingRecord",
@@ -253,9 +244,9 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "packages/workflow/checkout.ts": ["resolveCheckoutWorkflowReference", "CheckoutWorkflowReference"],
     },
     [checkoutPlanWrites]: {
+        [recordingBacklink]: ["updateArchivedPlanFrontMatter", "updatePlanFrontMatter"],
         [checkoutPlanIdentity]: ["prepareStoredPlan", "writePlanMarkdownWithRevision"],
         "src/plan-store.ts": [
-            "assertReviewedAnonymousPlanDocument",
             "inspectWritableCheckoutPlan",
             "saveRestoredPlan",
             "saveRetainedCheckoutPlan",
@@ -266,7 +257,14 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "writePlanMarkdownWithRevision",
         ],
         [publishedRecordingSource]: ["saveRestoredPlan"],
-        "src/plan-store.test.ts": ["saveRestoredPlan", "updatePlanFrontMatter", "writePlanMarkdownWithRevisionLocked"],
+        "src/plan-store.test.ts": [
+            "saveRestoredPlan",
+            "updatePlanFrontMatter",
+            "updateArchivedPlanFrontMatter",
+            "writePlanMarkdownWithRevisionLocked",
+        ],
+        "src/plan-store-archive-preparation.test.ts": ["updateArchivedPlanFrontMatter"],
+        "src/shared/local-home-store.integration.test.ts": ["updateArchivedPlanFrontMatter"],
         "src/plan-store-locks.test.ts": ["saveRestoredPlan"],
         "src/shared/workflow/controller-registry.integration.test.ts": ["saveRestoredPlan"],
         "src/shared/workflow/state-transition.test.ts": ["saveRestoredPlan"],
@@ -330,7 +328,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     },
     [projectPlanCatalog]: {
         [checkoutPlanIdentity]: ["assertNoDuplicatePlanIds", "groupExistingPlanIds", "listPlans", "PlanResource"],
-        [checkoutPlanWrites]: ["findPlanById"],
+        [checkoutPlanWrites]: ["findPlanById", "readLocalArchivedPlan"],
         [projectPlansAdapter]: ["readActiveProjectPlan"],
         "src/plan-store/checkout-presentation.ts": ["readProjectPlanDisplayCatalog"],
         "src/plan-store/planning-source.ts": [
@@ -387,7 +385,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/archiving.ts": ["readLocalArchivedPlan"],
         "src/plan-store/archive-retention.ts": ["listLocalArchivedPlans"],
         "src/plan-store/transitions.ts": ["readLocalArchivedPlan"],
-        "src/plan-store/recording.ts": ["readLocalArchivedPlan"],
+        [recordingBacklink]: ["readLocalArchivedPlan"],
     },
     [projectPlanArtifacts]: {
         [projectPlanAuthoring]: ["bindProjectPlanArtifacts"],
@@ -413,7 +411,6 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [projectPlanArtifacts]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog", "withPackageWorkflow"],
         [checkoutWorkflowAccess]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog", "withPackageWorkflow"],
         "src/plan-store/operations.test.ts": ["withPackageWorkflow"],
-        "src/plan-store/recording.ts": ["withPackageWorkflow"],
         "src/plan-store/testing/review-contention.ts": ["withPackageWorkflow"],
         "src/shared/attached/document-host-fixture.ts": ["withPackageWorkflow"],
         "src/shared/testing/plan-package-process-driver.ts": ["withPackageWorkflow"],
@@ -455,199 +452,20 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/import-source.ts": ["WorkflowPlanDocumentUnavailable"],
         "src/shared/workflow/planning-worktree-inspection.test.ts": ["readMissingExecutionPlan"],
     },
-    [managedRetainedTestFixture]: {
-        "src/shared/remote/managed-store-activation-fixture.ts": ["stageAbandonedRetainedAttempt"],
-    },
     [managedRetainedFiles]: {
-        [managedRetainedTestFixture]: [
-            "activateManagedRuntimeContinuations",
-            "readRetainedManagedAttempt",
-            "settleRetainedManagedAbandonment",
-        ],
         [projectWorkflowAccess]: ["readRetainedManagedAttempt"],
-        "src/plan-store/project-service.ts": ["readRetainedManagedExecution"],
         "src/plan-store/archiving.ts": ["readRetainedManagedExecution"],
-        "src/plan-store/retained-family.ts": ["readRetainedManagedExecution", "parseRetainedManagedController"],
-        "src/plan-store/retained-managed-execution.ts": [
-            "checkpointRetainedManagedExecution",
-            "settleRetainedManagedCleanup",
-            "settleRetainedManagedAbandonment",
-        ],
-        "src/plan-store/retained-recording.ts": [
-            "readRetainedManagedAttempt",
-            "readRetainedManagedExecution",
-            "readRetainedRecordingFiles",
-            "saveRetainedRecordingIdentity",
-            "saveRetainedRecordingLink",
-            "RetainedRecordingIdentity",
-        ],
-        "src/plan-store/runtime-adoption.ts": [
-            "validateManagedRuntimeContinuations",
-            "activateManagedRuntimeContinuations",
-        ],
         "src/plan-store/retention.ts": ["readRetainedManagedExecution"],
         [workflowObservations]: ["readRetainedManagedExecutionBatch"],
-        "src/shared/remote/managed-store-adoption.test.ts": ["readRetainedManagedExecution"],
-    },
-    [managedPlanAuthoring]: {
-        [projectPlanAuthoring]: ["authorManagedPlan", "createManagedPlanDocument", "reviseManagedPlanDocument"],
-    },
-    [managedCheckoutPlanUpdates]: {
-        [checkoutPlanUpdates]: [
-            "recordManagedDeviation",
-            "saveManagedDefinition",
-            "saveManagedValidationCheckpoint",
-            "saveManagedEpicReview",
-        ],
-        "src/plan-store/transitions.ts": ["recordManagedHumanReview"],
-    },
-    [managedPlanClient]: {
-        [executionRecoveryEvidence]: [
-            "managedPlanClient",
-            "mutateManagedPlan",
-            "readManagedExecution",
-            "readManagedPlan",
-        ],
-        [managedCheckoutPlanUpdates]: [
-            "mutateManagedExecutionCheckpoint",
-            "mutateManagedPlan",
-            "readManagedActivePlanById",
-            "readManagedPlan",
-        ],
-        [checkoutPlanLocations]: ["readManagedExecution", "readManagedPlan"],
-        [checkoutPlanReadAccess]: ["readManagedPlan"],
-        [checkoutWorkflowAccess]: [
-            "managedPlanClient",
-            "readManagedActivePlanById",
-            "readManagedExecution",
-            "readManagedRetainedExecution",
-        ],
-        [checkoutWorktreeRegistry]: ["readManagedRetainedExecution"],
-        "src/plan-store/doctor.ts": ["readManagedRetainedExecution"],
-        "packages/plans/managed-plan-review.ts": [
-            "managedLocator",
-            "managedPlanClient",
-            "mutateManagedPlan",
-            "readManagedActivePlanById",
-            "readManagedPlan",
-            "readManagedRetainedExecution",
-        ],
-        "packages/plans/workflow-controller.ts": [
-            "readManagedRelatedController",
-            "readManagedRetainedExecution",
-            "writeManagedRelatedController",
-            "writeManagedRetainedController",
-        ],
-        "packages/plans/lifecycle-metadata.ts": ["readManagedPlan"],
-        [managedPlanAuthoring]: [
-            "collectStorePages",
-            "executeManagedMutation",
-            "managedPlanClient",
-            "mutateManagedPlan",
-            "readManagedActivePlanDocument",
-            "readManagedPlan",
-        ],
-        [managedPlanCatalog]: ["managedLocator", "managedPlanClient", "readManagedPlanResource"],
-        [managedPlanDocuments]: [
-            "managedPlanClient",
-            "mutateManagedPlan",
-            "readManagedPlan",
-            "readManagedPlanResource",
-        ],
-        [managedPlanHistory]: ["managedPlanClient", "mutateManagedPlan", "readPagedStoreText"],
-        [managedWorkRecords]: ["executeManagedMutation", "managedLocator", "managedPlanClient"],
-        [managedPublication]: [
-            "mutateManagedExecutionCheckpoint",
-            "managedLocator",
-            "managedPlanClient",
-            "mutateManagedPlan",
-            "readManagedExecution",
-            "readManagedPlan",
-        ],
-        [managedPlanAdapter]: [
-            "readManagedRetainedExecution",
-            "writeManagedRetainedController",
-            "managedLocator",
-            "managedPlanClient",
-            "managedPlanClientAccess",
-            "mutateManagedPlan",
-            "readManagedActivePlanById",
-            "readManagedExecution",
-            "readManagedPlan",
-            "readManagedRetentionPreviewText",
-        ],
-        [activePlanCatalog]: ["readManagedActivePlanDocument"],
-        [targetPlanRead]: ["readManagedPlan"],
-        [projectPlanAuthoring]: ["readManagedActivePlanDocument"],
-        [checkoutDocumentCatalog]: ["readManagedPlan", "readManagedPlanResource"],
-        [projectStoreCollections]: ["managedDocumentRoot"],
-        "src/plan-store/agent-files.ts": ["managedDocumentRoot", "readManagedPlan"],
-        [projectPlanArtifacts]: ["mutateManagedPlan", "readManagedActivePlanById"],
-        [workflowEpicArtifacts]: ["readManagedPlan"],
-        "src/plan-store/continuation.ts": ["readManagedPlan", "readManagedPlanResource"],
-        "src/plan-store/events.ts": [
-            "mutateManagedExecutionCheckpoint",
-            "mutateManagedPlan",
-            "readManagedActivePlanById",
-            "readManagedExecution",
-            "readManagedPlan",
-        ],
-        "src/plan-store/execution-recovery.ts": ["readManagedPlan"],
-        "src/plan-store/managed-execution-recreate.ts": ["readManagedExecution"],
-        [checkoutPublication]: ["managedPlanClientAccess", "readManagedExecution", "readManagedPlan"],
-        [publishedRecordingSource]: ["readManagedPlan"],
-        "src/plan-store/resolution.ts": ["readManagedRetainedExecution", "readManagedPlan"],
-        "src/plan-store/resources.ts": ["readManagedPlan"],
-        [reviewSnapshots]: ["captureManagedReviewInput", "readManagedPlan"],
-        [reviewDisplay]: ["managedReviewSourceStillMatches"],
-        [sequenceReviewDisplay]: ["managedReviewSourceStillMatches"],
-        [workflowObservations]: [
-            "managedPlanClient",
-            "readManagedActivePlanDocument",
-            "readManagedExecution",
-            "readManagedRetainedExecution",
-        ],
-    },
-    [managedPlanCatalog]: {
-        [workflowObservations]: ["listManagedPlans"],
-        "packages/plans/managed-plan-review.ts": ["listManagedPlans"],
-        [managedPlanAdapter]: ["listManagedPlans", "readManagedArchive"],
-        [projectPlanAuthoring]: ["readManagedResourceCatalog"],
-        [projectPlanCatalog]: ["readManagedArchive"],
-        [activePlanCatalog]: ["readManagedResourceCatalog"],
-        [checkoutDocumentCatalog]: [
-            "listManagedPlans",
-            "readManagedResourceCatalog",
-            "listManagedArchives",
-            "readManagedArchive",
-        ],
-        "src/plan-store/archiving.ts": ["readManagedArchive"],
-    },
-    [managedPlanDocuments]: {
-        [projectPlanAuthoring]: ["readManagedPlanBody", "saveManagedPlanBody"],
-        [checkoutDocumentCatalog]: ["readManagedPlanBody"],
-        [checkoutMutations]: ["saveManagedPlanBody"],
-        "src/plan-store/agent-files.ts": ["readManagedDocument", "saveManagedDocument", "saveManagedDocumentBatch"],
-        [projectPlanArtifacts]: ["readManagedDocument"],
-        "src/plan-store/documents.ts": ["readManagedDocument", "saveManagedDocument", "saveManagedProse"],
-        "src/plan-store/resources.ts": ["readManagedDocument"],
-        "src/plan-store/session-artifacts.ts": ["readManagedDocument"],
-    },
-    [managedWorkRecords]: {
-        [projectStoreCollections]: ["createManagedProjectWorkRecord", "listManagedWorkRecords"],
-        [managedPlanAdapter]: ["listManagedWorkRecords"],
-        [workRecordSearch]: ["searchManagedWorkRecords"],
-        [workRecordStore]: ["listManagedWorkRecords"],
     },
     [projectStoreCollections]: {
+        [checkoutWorkRecords]: ["workRecordCollections"],
         [projectPlanAuthoring]: ["bindProjectPlanStoreCollections"],
         [workRecordIndexStorage]: ["workRecordCollections"],
         [workRecordSearch]: ["workRecordCollections"],
         "packages/workflow/publication-revalidation.ts": ["workRecordCollections"],
         "src/cmd/wr/index.ts": ["workRecordCollections"],
         "src/plan-store/project-work-records.test.ts": ["workRecordCollections"],
-        "src/shared/remote/composed-store-process.ts": ["workRecordCollections"],
-        "src/shared/remote/managed-store-client.ts": ["workRecordCollections"],
         [workRecordSupersession]: ["workRecordCollections"],
         "src/ui/tui/tutorial-guidance.ts": ["workRecordCollections"],
         "src/ui/workspace/package-surface-qa.ts": ["workRecordCollections"],
@@ -655,6 +473,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/ui/workspace/server/workspace-search.ts": ["workRecordCollections"],
     },
     [publishedRecordingSource]: {
+        [recording]: ["preparePublishedWorkRecordSource"],
         [checkoutWorkRecords]: [
             "assertPublishedWorkRecordRetry",
             "inspectPublishedWorkRecordSource",
@@ -662,75 +481,12 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "retainPublishedWorkRecordSource",
         ],
     },
-    [managedPublication]: {
-        [checkoutWorkRecords]: ["settleManagedPublication"],
-        [checkoutPublication]: [
-            "assertManagedPublicationOwner",
-            "freezeManagedPublicationPolicy",
-            "readManagedPublicationReference",
-            "restartManagedPublicationValidation",
-            "sealManagedPublication",
-            "settleManagedInPlace",
-            "settleManagedPublication",
-        ],
-        [publicationInput]: ["readManagedPublication"],
-        [publishedSources]: ["readManagedDeliveredPublication", "readManagedDeliverySources"],
-        [publishedRecordingSource]: [
-            "readManagedDeliverySources",
-            "readManagedRecordingContext",
-            "settleManagedPublication",
-        ],
-        [managedPlanAdapter]: ["readManagedRecordingContext"],
-        [recordingAdapter]: ["readManagedRecordingContext", "settleManagedPublication"],
-        "src/plan-store/publication.ts": ["settleManagedPublication"],
-    },
-    [managedPlanHistory]: {
-        "packages/plans/local-history.ts": [
-            "resolveManagedHistoryPlan",
-            "readManagedPlanHistory",
-            "readManagedPlanMilestone",
-            "restoreManagedPlanMilestone",
-        ],
-    },
-};
-const managedPlanScope = "packages/plans/managed-plan-scope.ts";
-const managedPlanScopeImports: Readonly<Record<string, readonly string[]>> = {
-    [checkoutPublication]: ["currentManagedPlanSelection"],
-    "packages/plans/managed-plan-review.ts": [
-        "currentManagedPlanSelection",
-        "withManagedPlanSelection",
-        "ManagedPlanSelection",
-    ],
-    [managedPlanClient]: ["currentManagedPlanSelection"],
-    "src/plan-store/managed.ts": ["currentManagedPlanSelection", "withManagedPlanSelection", "ManagedPlanSelection"],
-    [checkoutWorkflowAccess]: ["currentManagedPlanSelection", "ManagedPlanSelection"],
-    [workRecordRecordingHost]: ["currentManagedPlanSelection"],
-    "src/plan-store/resources.ts": ["currentManagedPlanSelection"],
-    [reviewSnapshots]: ["currentManagedPlanSelection"],
 };
 const managedRetainedExecution = "packages/plans/managed-retained-execution.ts";
 const managedRetainedExecutionImports: Readonly<Record<string, readonly string[]>> = {
-    [managedRetainedFiles]: ["RetainedCleanupRequest", "RetainedControllerCheckpoint", "RetainedManagedExecution"],
-    [managedPlanClient]: ["currentManagedRetainedExecution", "RetainedManagedExecution"],
-    "packages/plans/managed-project-connection.ts": ["managedRetainedExecutionActive"],
-    [workRecordRecordingHost]: ["managedRetainedExecutionActive"],
-    [managedPlanScope]: ["withManagedRetainedExecution", "RetainedManagedExecution"],
-    "src/plan-store/managed.ts": ["currentManagedRetainedExecution", "RetainedManagedExecution"],
-    "packages/plans/workflow-controller.ts": ["currentManagedRetainedExecution"],
-    "src/plan-store/transitions.ts": ["currentManagedRetainedExecution"],
-    [checkoutPlanReadAccess]: ["currentManagedRetainedExecution"],
-    [workflowObservations]: ["currentManagedRetainedExecution", "RetainedManagedExecution"],
+    [managedRetainedFiles]: ["RetainedManagedExecution"],
+    [workflowObservations]: ["RetainedManagedExecution"],
 };
-const managedRetainedExecutionTypeConsumers = new Set([
-    "packages/workflow/publication-machine.ts",
-    "packages/workflow/publication-runtime.ts",
-    "src/plan-store/project-service.ts",
-    managedRetainedFiles,
-    "src/plan-store/retained-managed-execution.ts",
-    "src/plan-store/retained-recording.ts",
-    "src/shared/remote/entry.ts",
-    "src/shared/remote/project-store-launch.ts",
-]);
 const collaborationLock = "packages/plans/collaboration-lock.ts";
 const projectPlanDocuments = "packages/plans/project-plan-documents.ts";
 const packageStorage = "packages/plans/package-storage.ts";
@@ -740,6 +496,12 @@ const receiptDrivers = new Set([
 ]);
 const publicStoreErrors = new Set(["PlanNotFoundError", "StalePlanBodyError", "StalePlanWriteError"]);
 const privateMembers = new Set([
+    "packages/plans/work-records/checkout-sources.ts",
+    recording,
+    recordingAuthority,
+    recordingBacklink,
+    recordGeneration,
+    packageRecording,
     checkoutWorkRecords,
     checkoutWorktreeRegistry,
     workRecordStore,
@@ -771,7 +533,6 @@ const privateMembers = new Set([
     "packages/plans/lifecycle-metadata.ts",
     "packages/plans/transition-journal.ts",
     "packages/plans/workflow-controller.ts",
-    "packages/plans/managed-plan-review.ts",
     projectStoreSurface,
     "packages/plans/catalog-lifecycle.ts",
     "packages/plans/live-review.ts",
@@ -801,20 +562,12 @@ const privateMembers = new Set([
     workRecordIndex,
     workRecordIndexStorage,
     workRecordSearch,
-    "packages/plans/managed-project-binding.ts",
-    "packages/plans/managed-project-connection.ts",
-    "packages/plans/managed-project-connection-state.ts",
-    managedPlanScope,
     managedRetainedExecution,
-    "packages/plans/managed-operation.ts",
     ...Object.keys(storeOperationImports),
-    "packages/plans/managed-store-host.ts",
-    "packages/plans/managed-execution-adoption.ts",
     "packages/plans/project-plan-files.ts",
     localPlanOwner,
     projectPlanAuthoring,
     projectPlanDocuments,
-    "packages/plans/execution-recovery.ts",
     "packages/plans/execution-recovery-journal.ts",
     executionRecoveryEvidence,
     "packages/plans/retained-checkout.ts",
@@ -824,75 +577,23 @@ const privateMembers = new Set([
     checkoutExecutionDocuments,
     checkoutImplementation,
 ]);
-const managedConnectionDriver = "packages/plans/managed-project-connection.ts";
-const managedConnectionState = "packages/plans/managed-project-connection-state.ts";
-const managedStoreHost = "packages/plans/managed-store-host.ts";
-const managedExecutionAdoption = "packages/plans/managed-execution-adoption.ts";
-const executionRecovery = "packages/plans/execution-recovery.ts";
-const projectPlanFiles = "packages/plans/project-plan-files.ts";
-const projectStoreService = "src/plan-store/project-service.ts";
 type NamedTypeImports = Readonly<Record<string, readonly string[]>>;
 const ownerTypeImports: Readonly<Record<string, NamedTypeImports>> = {
     "packages/plans/project-plan-catalog.ts": {
         "packages/plans/checkout-controller.ts": ["PendingControllerRepair"],
     },
-    "packages/plans/project-store/messages.ts": {
-        "packages/plans/collaboration-operation-receipts.ts": [
-            "CollaborationIntent",
-            "CollaborationOperationResult",
-            "LegacyUnshareRecovery",
-        ],
-        [managedRetainedExecution]: [
-            "RetainedCleanupRequest",
-            "RetainedControllerCheckpoint",
-            "RetainedFamilyCheckpoint",
-            "RetainedFamilyRequest",
-            "RetainedManagedExecution",
-            "RetainedRecordingContext",
-        ],
-        "packages/plans/live-review.ts": ["SequenceReviewDocument"],
-        "packages/plans/operation-receipts.ts": [
-            "AcceptedReviewAnswer",
-            "OperationOutcome",
-            "SavedChildFeaturePlan",
-            "SequenceReviewResult",
-            "SharedPlanReviewActionResult",
-        ],
-        [packageStorage]: ["PlanImportCommitted", "PlanImportOptions"],
-        [projectPlanDocuments]: ["PlanDocumentView", "PreparedPlanDocumentEdit"],
-    },
-    "src/plan-store/retained-family.ts": {
-        [managedRetainedExecution]: ["RetainedFamilyCheckpoint", "RetainedFamilyIdentity", "RetainedFamilyRequest"],
-    },
-    "src/plan-store/retained-managed-execution.ts": {
-        [managedRetainedExecution]: ["RetainedCleanupRequest", "RetainedControllerCheckpoint"],
-    },
-    "src/plan-store/retained-recording.ts": {
-        [managedRetainedExecution]: ["RetainedRecordingContext"],
-    },
-    "src/shared/remote/entry.ts": {
-        [managedRetainedExecution]: ["RetainedFamilyIdentity", "RetainedManagedExecution"],
-    },
-    "src/shared/remote/project-store-launch.ts": {
-        [managedRetainedExecution]: ["RetainedFamilyIdentity", "RetainedManagedExecution"],
-    },
 };
 const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
-    [projectStoreService]: ["projectPlanAuthoring", "authorCheckoutPlan"],
     [checkoutPlanWrites]: ["saveLocalPlan"],
     [projectPlansAdapter]: ["bindProjectPlanStoreOperations"],
     [projectStoreSurface]: ["bindProjectPlanStoreOperations"],
     "src/plan-store.ts": ["saveLocalPlan", "saveLocalPulledPlan"],
     "src/plan-store/children.ts": ["authoredPackageDefinition"],
-    "src/shared/remote/composed-store-process.ts": ["authorCheckoutPlan"],
-    "src/shared/remote/managed-store-client.ts": ["authorCheckoutPlan"],
     "src/cmd/load-plan/reopen-plan-review-live.test.ts": ["authorCheckoutPlan"],
     "src/cmd/plans/archive.test.ts": ["authorCheckoutPlan"],
     "src/cmd/plans/index.test.ts": ["authorCheckoutPlan"],
     "src/plan-store/operations.test.ts": ["authorCheckoutPlan"],
-    "src/plan-store/remote-operations.test.ts": ["authorCheckoutPlan"],
     "src/shared/local-home-store.integration.test.ts": ["authorCheckoutPlan"],
-    "src/shared/remote/project-store.integration.test.ts": ["authorCheckoutPlan"],
     "src/shared/workflow/composed-store-recording.test.ts": ["authorCheckoutPlan"],
     "src/shared/workflow/package-authoring.integration.test.ts": ["authorCheckoutPlan"],
     "src/tools/__tests__/multi-file-edit.test.ts": ["authorCheckoutPlan"],
@@ -902,7 +603,7 @@ const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
 };
 const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     [checkoutPublication]: ["readLocalHomeStore"],
-    [checkoutPlanWrites]: ["inspectLocalHomeStore", "readLocalHomeStore"],
+    [checkoutPlanWrites]: ["inspectLocalHomeStore", "readLocalHomeStore", "withLocalProjectAction"],
     "packages/plans/transition-journal.ts": ["inspectLocalHomeStore"],
     [projectPlanAuthoring]: ["inspectLocalHomeStore"],
     [projectPlansAdapter]: ["withLocalProjectAction"],
@@ -920,9 +621,8 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/doctor.ts": ["withLocalProjectAction", "readLocalHomeStore"],
     "src/plan-store/imports.ts": ["inspectLocalHomeStore"],
     "src/plan-store/preparation.ts": ["inspectLocalHomeStore"],
-    [projectStoreService]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     [checkoutDocumentCatalog]: ["inspectLocalHomeStore", "readLocalHomeStore"],
-    "src/plan-store/recording.ts": ["withLocalProjectAction"],
+    [recordingBacklink]: ["withLocalProjectAction"],
     "src/plan-store/transitions.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
     "src/plan-store/workflows.ts": ["inspectLocalHomeStore"],
     "src/plan-store.ts": ["inspectLocalHomeStore", "withLocalProjectAction", "readLocalHomeStore"],
@@ -942,7 +642,6 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/archive-retention.ts": ["readLocalHomeStore"],
     [checkoutWorktreeRegistry]: ["readLocalHomeStore"],
     "src/plan-store/documents.ts": ["readLocalHomeStore"],
-    "src/plan-store/remote-operations.test.ts": ["readLocalHomeStore"],
     "src/plan-store/resources.ts": ["readLocalHomeStore"],
     "src/plan-store/retention.ts": ["readLocalHomeStore"],
     "src/plan-store/session-artifacts.ts": ["readLocalHomeStore"],
@@ -954,13 +653,11 @@ const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
     [checkoutPlanWrites]: ["projectPlanDocuments"],
     "packages/plans/individual-review.ts": ["projectPlanDocuments"],
     "packages/plans/sequence-review.ts": ["projectPlanDocuments"],
-    [projectStoreService]: ["projectPlanDocuments", "PlanDocumentView", "PreparedPlanDocumentEdit"],
     "src/plan-store.ts": ["projectPlanDocuments"],
     "src/plan-store/agent-files.ts": ["projectPlanDocuments", "PreparedPlanDocumentEdit"],
     "src/plan-store/documents.ts": ["projectPlanDocuments", "PlanDocumentView"],
     [projectPlanAuthoring]: ["projectPlanDocuments"],
     "src/plan-store/registered-documents.ts": ["projectPlanDocuments"],
-    [managedPlanDocuments]: ["PlanDocumentView", "PreparedPlanDocumentEdit"],
 };
 const collaborationBypassCallers = new Set([
     "src/cmd/plans/collaboration-commands.integration.test.ts",
@@ -971,7 +668,6 @@ const collaborationBypassCallers = new Set([
     "src/plan-store/collaboration/push.ts",
     "src/plan-store/collaboration/share.ts",
     "src/plan-store/collaboration/unshare.ts",
-    "src/plan-store/remote-operations.test.ts",
     "src/shared/workflow/epic-branch-planning.integration.test.ts",
     "src/shared/workflow/plan-document-authority.integration.test.ts",
 ]);
@@ -979,17 +675,6 @@ const collaborationLockUiImports: Readonly<Record<string, readonly string[]>> = 
     "src/ui/review/plan-review.ts": ["assertSharedPlanWriteAllowed"],
     "src/ui/workspace/server/plan-adapter.ts": ["isSharedPlanLocked", "SHARED_PLAN_LOCK_REPAIR", "SharedPlanLockError"],
 };
-const remoteBootstrap = "src/shared/remote/managed-project-owner.ts";
-const managedReviewRecoveryFixture = "src/ui/workspace/testing/managed-review-recovery-process.ts";
-const remoteBootstrapCallers = new Set([
-    managedReviewRecoveryFixture,
-    "src/shared/remote/entry.ts",
-    "src/shared/remote/composed-store-process.ts",
-    "src/shared/remote/managed-store-client.ts",
-    "src/shared/remote/managed-store-non-git-client.ts",
-    "src/shared/remote/managed-store-reconnect-client.ts",
-    "src/shared/remote/remote-runtime-test-client.ts",
-]);
 const plansSurface = "packages/plans/index.ts";
 const pureSurface = "packages/plans/format.ts";
 const publicSurface = "src/plan-store/index.ts";
@@ -1006,7 +691,6 @@ const lifecycleDrivers = new Set([
     "packages/plans/live-review.ts",
     "src/plan-store.ts",
     checkoutMutations,
-    "src/plan-store/managed.ts",
     "src/plan-store/events.ts",
     "src/plan-store/archiving.ts",
     "src/plan-store/project-lifecycle.ts",
@@ -1146,7 +830,6 @@ const retainedReviewTestImports: Record<string, string[]> = {
         "restorePlanReviewVersion",
         "serializePlanReviewVersion",
     ],
-    [managedReviewRecoveryFixture]: ["serializePlanReviewVersion"],
 };
 const retainedReviewRestoreFixtures = new Set([
     "src/shared/testing/plan-package-process-driver.ts",
@@ -1197,7 +880,6 @@ function isRetainedPlanReviewImport(file: string, specifier: ts.Node): boolean {
         );
     if (file === "src/plan-store/project-lifecycle.ts" || file === "src/plan-store/approval-readiness.ts")
         allowed.push("InternalProjectPlanReviewEventResult");
-    if (file === projectStoreService) allowed.push("prepareSequenceReview", "snapshotSequenceReview");
     if (retainedReviewRestoreFixtures.has(file)) allowed.push("restorePlanReviewVersion");
     if (isTestCaller(file)) allowed.push("getPlanReviewOperationReference");
     allowed.push(...(retainedReviewTestImports[file] ?? []));
@@ -1225,8 +907,7 @@ function isLiveReviewTransportImport(file: string, target: string, specifier: ts
             "planReviewSubmissionMatchesInteraction",
         ]);
     const isWorkspaceReceipt = file === "src/ui/workspace/server/session-continuation.ts";
-    const isWorkspaceReceiptFixture =
-        file === managedReviewRecoveryFixture || file === "src/ui/workspace/workspace-plan-review.integration.test.ts";
+    const isWorkspaceReceiptFixture = file === "src/ui/workspace/workspace-plan-review.integration.test.ts";
     if (file !== liveSessionConnection && !isWorkspaceReceipt && !isWorkspaceReceiptFixture) return false;
     const statement = specifier.parent;
     if (!ts.isImportDeclaration(statement) || statement.importClause?.name) return false;
@@ -1341,87 +1022,6 @@ function importsMovedCheckoutDocumentMember(specifier: ts.Node): boolean {
         bindings &&
         (ts.isNamedImports(bindings) || ts.isNamedExports(bindings)) &&
         bindings.elements.some((member) => movedCheckoutDocumentMembers.has((member.propertyName ?? member.name).text)),
-    );
-}
-
-function isManagedStateFacadeAccess(file: string, specifier: ts.Node): boolean {
-    if (file === managedConnectionDriver && isAllowedNamedImport(specifier, ["managedPersonalStoreActive"]))
-        return true;
-    const statement = specifier.parent;
-    if (!ts.isExportDeclaration(statement) || !statement.exportClause || !ts.isNamedExports(statement.exportClause))
-        return false;
-    const names = statement.exportClause.elements.map((entry) => (entry.propertyName ?? entry.name).text);
-    if (file === managedConnectionDriver) return !names.includes("configureManagedPlanStore");
-    return file === managedStoreHost && names.length === 1 && names[0] === "configureManagedPlanStore";
-}
-
-function isManagedHostImport(file: string, specifier: ts.Node): boolean {
-    const allowed =
-        file === remoteBootstrap
-            ? ["configureManagedPlanStore"]
-            : file === projectStoreService
-              ? ["withManagedExecutionRecovery", "adoptManagedExecutionReplacement"]
-              : undefined;
-    if (!allowed) return false;
-    const statement = specifier.parent;
-    if (ts.isImportDeclaration(statement) && !statement.importClause?.name) {
-        const bindings = statement.importClause?.namedBindings;
-        return (
-            !!bindings &&
-            ts.isNamedImports(bindings) &&
-            bindings.elements.length > 0 &&
-            bindings.elements.every((member) => allowed.includes((member.propertyName ?? member.name).text))
-        );
-    }
-    if (
-        file !== remoteBootstrap ||
-        !ts.isCallExpression(statement) ||
-        statement.expression.kind !== ts.SyntaxKind.ImportKeyword ||
-        !ts.isAwaitExpression(statement.parent)
-    )
-        return false;
-    const assignment = statement.parent.parent;
-    if (!ts.isVariableDeclaration(assignment) || !ts.isObjectBindingPattern(assignment.name)) return false;
-    const [binding] = assignment.name.elements;
-    return (
-        assignment.name.elements.length === 1 &&
-        !binding.dotDotDotToken &&
-        (binding.propertyName ?? binding.name).getText() === "configureManagedPlanStore"
-    );
-}
-
-function isManagedExecutionAdoptionImport(file: string, specifier: ts.Node): boolean {
-    if (PLAN_STORE_QUALIFICATIONS[file]?.modules.includes(managedExecutionAdoption)) return true;
-    const statement = specifier.parent;
-    if (
-        file !== managedStoreHost ||
-        !ts.isExportDeclaration(statement) ||
-        !statement.exportClause ||
-        !ts.isNamedExports(statement.exportClause)
-    )
-        return false;
-    const names = statement.exportClause.elements.map((entry) => (entry.propertyName ?? entry.name).text);
-    return names.length === 1 && names[0] === "adoptManagedExecutionReplacement";
-}
-
-function isExecutionRecoveryImport(file: string, specifier: ts.Node): boolean {
-    if (PLAN_STORE_QUALIFICATIONS[file]?.modules.includes(executionRecovery)) return true;
-    const statement = specifier.parent;
-    if (ts.isExportDeclaration(statement) && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
-        const names = statement.exportClause.elements.map((entry) => (entry.propertyName ?? entry.name).text);
-        return (
-            names.length === 1 &&
-            ((file === managedStoreHost && names[0] === "withManagedExecutionRecovery") ||
-                (file === projectPlanFiles && names[0] === "currentExecutionRecoveryObservation"))
-        );
-    }
-    if (file !== projectPlanFiles || !ts.isImportDeclaration(statement) || statement.importClause?.name) return false;
-    const bindings = statement.importClause?.namedBindings;
-    return (
-        !!bindings &&
-        ts.isNamedImports(bindings) &&
-        bindings.elements.length === 1 &&
-        (bindings.elements[0].propertyName ?? bindings.elements[0].name).text === "currentExecutionRecoveryObservation"
     );
 }
 
@@ -1630,17 +1230,6 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         }
         const ownerTypes = ownerTypeImports[file]?.[target];
         const allowedOwnerType = ownerTypes !== undefined && isAllowedNamedTypeImport(node, ownerTypes);
-        if (
-            (target === "packages/plans/project-store-wire.ts" || target.startsWith("packages/plans/project-store/")) &&
-            (file.startsWith("src/cmd/") || file.startsWith("src/ui/")) &&
-            !isTestCaller(file)
-        ) {
-            violations.push({
-                file,
-                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
-                message: "CLI and UI code must use Plan operations and domain types through their owners.",
-            });
-        }
         if (file.startsWith("packages/plans/") && target.startsWith("src/") && !isTestCaller(file))
             violations.push({
                 file,
@@ -1801,7 +1390,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         }
         if (
             file === checkoutWorkRecords &&
-            (target === workRecordBackfill || target === workRecordEligibility) &&
+            (target === workRecordBackfill || target === workRecordEligibility || target === recording) &&
             ts.isExportDeclaration(node.parent) &&
             node.parent.isTypeOnly &&
             node.parent.exportClause &&
@@ -1845,43 +1434,15 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             )
                 return;
         }
-        if (target === managedPlanScope) {
-            if (!isAllowedNamedImport(node, managedPlanScopeImports[file]))
-                violations.push({
-                    file,
-                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
-                    message: "Managed Plan selection is private to the named Plan adapters.",
-                });
-            return;
-        }
         if (target === managedRetainedExecution) {
             const allowed =
-                allowedOwnerType ||
-                isAllowedNamedImport(node, managedRetainedExecutionImports[file]) ||
-                (managedRetainedExecutionTypeConsumers.has(file) &&
-                    isAllowedNamedTypeImport(node, ["RetainedManagedExecution"]));
+                allowedOwnerType || isAllowedNamedTypeImport(node, managedRetainedExecutionImports[file] ?? []);
             if (!allowed)
                 violations.push({
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Managed retained execution records are private to their Plan and publication owners.",
                 });
-            return;
-        }
-        if (target === managedExecutionAdoption && !isManagedExecutionAdoptionImport(file, node)) {
-            violations.push({
-                file,
-                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
-                message: "Managed execution replacement is available only through its private host.",
-            });
-            return;
-        }
-        if (target === executionRecovery && !isExecutionRecoveryImport(file, node)) {
-            violations.push({
-                file,
-                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
-                message: "Execution recovery evidence is available only through its private host and reader.",
-            });
             return;
         }
         if (target === localPlanOwner) {
@@ -1935,7 +1496,9 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             if (
                 (specifier !== "@runwield/plans/publication-recovery" &&
                     file !== checkoutWorkflowAccess &&
-                    file !== checkoutPublication) ||
+                    file !== checkoutPublication &&
+                    file !== recording &&
+                    file !== recordingAuthority) ||
                 (!ownerMember(file) && !isTestCaller(file) && file !== "src/cmd/load-plan/plan-recovery-flow.ts") ||
                 !isAllowedNamedImport(node, ["planPublicationRecovery"])
             )
@@ -1964,20 +1527,6 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 });
             return;
         }
-        if (
-            ((target === managedConnectionState ||
-                /^@runwield\/plans\/managed-project-connection-state(?:\.[tj]s)?$/.test(specifier)) &&
-                !isManagedStateFacadeAccess(file, node)) ||
-            (target === managedStoreHost && !isManagedHostImport(file, node)) ||
-            (target === remoteBootstrap && !remoteBootstrapCallers.has(file))
-        ) {
-            violations.push({
-                file,
-                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
-                message: "Only the managed SSH bootstrap configures the Plan store connection.",
-            });
-            return;
-        }
         if (isTestCaller(target) && !isTestCaller(file))
             violations.push({
                 file,
@@ -1994,7 +1543,6 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             target !== publishedSources &&
             target !== pureSurface &&
             target !== transitionRecovery &&
-            !(target === managedStoreHost && isManagedHostImport(file, node)) &&
             ownerMember(target) &&
             !(target === projectStoreBinding && isAllowedNamedImport(node, projectBindingImports[file])) &&
             !isWorkflowSnapshotImport(file, target, node) &&

@@ -4,8 +4,6 @@ import type { PackageWorkflowInput } from "./store.ts";
 import { planHistoryFiles } from "./history-files.ts";
 import { packageDocumentText, type PackageInputReference } from "./file-snapshots.ts";
 import { retainPlanReviewOperationResult, type SharedPlanReviewActionResult } from "./operation-receipts.ts";
-import { managedExecutionRoot, managedPlanStoreActive } from "./managed-project-connection.ts";
-import { readManagedPlan } from "./managed-plan-client.ts";
 import { projectPlanFiles, type PackagePlanTarget } from "./project-plan-files.ts";
 import {
     currentPackageProject,
@@ -25,14 +23,6 @@ import { journalPackageMetadataWrite } from "./transition-journal.ts";
 export { packageWorkflowLocks, selectedPackage };
 
 export async function loadPackageWorkflowPlan(planName: PackagePlanTarget): Promise<PlanTextLoaded> {
-    if (managedPlanStoreActive()) {
-        const plan = await readManagedPlan(
-            managedExecutionRoot(),
-            typeof planName === "string" ? planName : planName.planId,
-        );
-        if (!plan) throw new Error("Managed Plan is unavailable.");
-        return { ...plan, kind: "loaded", hasFrontMatter: plan.hasFrontMatter ?? false };
-    }
     return await projectPlanFiles.forOwner(currentPackageProject()!).readWorkflow(planName, currentPackageSelection());
 }
 

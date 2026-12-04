@@ -16,10 +16,7 @@ import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-s
 import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workflow/validation-helpers.ts";
-import {
-    autoGenerateWorkRecordForCompletedPlan,
-    formatWorkRecordAutoGenerationResult,
-} from "../../shared/work-records/auto-generation.ts";
+import { openNativeWorkRecordRecording } from "../../shared/work-records/native-recording.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/project-runtime/retained-worktree-git";
 import { formatCommitHeadsUp } from "./plan-presentation.ts";
@@ -255,31 +252,13 @@ export async function markPlanUserVerified({
     if (refreshed) Object.assign(plan, refreshed);
     await completeUserVerification({ projectRoot, plan, uiAPI, session });
     projectRoot = primaryRoot;
-    let workRecordMessage = "";
-    let workRecordResult: Awaited<ReturnType<typeof autoGenerateWorkRecordForCompletedPlan>> | undefined;
-    try {
-        workRecordResult = await autoGenerateWorkRecordForCompletedPlan({
-            cwd: projectRoot,
-            planName: plan.planName,
-            mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-        });
-        workRecordMessage = ` ${workRecordResult.message}`;
-    } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        workRecordMessage = ` ${formatWorkRecordAutoGenerationResult({
-            status: "failed",
-            planName: plan.planName,
-            error: reason,
-            message: "",
-        })}`;
-    }
+    const workRecordResult = await openNativeWorkRecordRecording(projectRoot).automatic(plan.planName);
     uiAPI.appendSystemMessage(
-        `Plan marked User Verified. RunWield Workflow Validation was not claimed.${workRecordMessage}`,
+        `Plan marked User Verified. RunWield Workflow Validation was not claimed. ${workRecordResult.message}`,
         false,
         "RunWield",
     );
     if (
-        workRecordResult &&
         (workRecordResult.status === "generated" || workRecordResult.status === "linked") &&
         workRecordResult.recordId &&
         workRecordResult.supersessionProposals?.length

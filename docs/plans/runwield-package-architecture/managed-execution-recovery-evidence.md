@@ -1,5 +1,7 @@
 # Managed execution recovery evidence
 
+This document records the former SSH protocol and its persisted evidence. New operations inspect the local execution checkout and use the mounted Plan Store. See the [current SSH decision](../../adr/017-remote-ssh-local-personal-authority.md#plan-store-access-from-ssh).
+
 Native hosts use [the Plans recovery evidence entry](../../../packages/plans/execution-recovery-evidence.ts) to
 observe the pinned execution Project. Plans owns this entry because it verifies the saved Plan operation and its
 attempts. Project Runtime owns checkout observation. The observation does not advance a Workflow or mutate the canonical Plan. The SSH host authenticates requests

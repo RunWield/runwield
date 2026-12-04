@@ -1,5 +1,5 @@
 import { workRecordIndex } from "@runwield/plans/work-record-index";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rename, mkdir, rm, stat } from "node:fs/promises";
 import process from "node:process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -82,15 +82,15 @@ test("retained remote Work Record rebuild, search, and sync use only the project
                 }
             });
             const retainedCallCount = calls.length;
-            await rejects(workRecordIndex.rebuild(root, { mnemotecaPort: port }), /Managed Plan owner is unavailable/i);
-            await rejects(
-                workRecordIndex.search(root, "knowledge", { mnemotecaPort: port }),
-                /Managed Plan owner is unavailable/i,
-            );
+            await rename(mount, mount + ".detached");
+            await mkdir(mount);
+            await rejects(workRecordIndex.rebuild(root, { mnemotecaPort: port }), /changed identity/i);
+            await rejects(workRecordIndex.search(root, "knowledge", { mnemotecaPort: port }), /changed identity/i);
             assertEquals(calls.length, retainedCallCount);
         } finally {
             process.env["PATH"] = path;
             await rm(root, { recursive: true });
             await rm(mount, { recursive: true });
+            await rm(mount + ".detached", { recursive: true, force: true });
         }
     }));

@@ -1,24 +1,56 @@
 # Work Record generation and explicit retry
 
-The [passive backfill preview](#backfill-preview) is implemented. The recording and host operations are proposed for the
-[Recorder extraction](../runwield-package-architecture.md#recorder-generation-and-explicit-retry).
+Apps use Workflow for automatic recording, explicit retry, and confirmed backfill. Plans owns the recording attempt
+and its storage. Session Runtime supplies the native Recorder turn. [Extraction overview](../runwield-package-architecture.md#recorder-generation-and-explicit-retry)
 [Published delivery sources](published-delivery-sources.md) describes the existing proof and settlement operations.
 The [Core Work Record requirements](../../prd/runwield-core-prd.md#work-records) and
 [delivery recovery requirements](../../prd/runwield-core-prd.md#execution-validation-and-recovery) govern both.
 
+## Target for a remote shell
+
+SSH into the execution host, mount the personal Plan Store there, and run ordinary `wld` against that same
+store. Plans uses its usual lifecycle, Markdown driver, and Work Record paths. The checkout and Recorder run on the
+execution host. Both hosts see the same canonical Plans, Work Records, and stable IDs. Select the mounted root when
+opening the store and keep that binding for the operation. If the mount becomes unavailable, surface a recoverable
+store error and resume against the same store after it returns. A disconnected mount point cannot become writable
+fallback storage.
+
+The launcher selects the mounted filesystem root for the existing store. Ordinary recording runs on the execution host.
+
+### Mounted-store qualification
+
+1. Mount the existing personal Plan Store on the remote host. From an SSH shell, use ordinary `wld` to complete a
+   delivery that records work. Capture the reserved Work Record ID from the Plan's backlink or recording result.
+2. Run `wld wr retry <plan-name>` remotely and `wld wr read <record-id> --no-open` locally. Verify the same canonical
+   Markdown and Plan backlink, with one record for that ID.
+3. Interrupt the mount during recording. Verify that the operation reports a recoverable error, creates no fallback
+   files, and can be retried against the same store after remounting without duplicating a durably reserved record.
+4. Before allowing both hosts to write, verify that the actual mount and its options enforce the existing Plan and
+   Work Record write locks across hosts. Verify atomic writes and recovery across an interruption on that mount.
+   The earlier stock SSHFS test failed cross-machine exclusion and allowed writes into the underlying directory
+   after unmount. [SSH mount prototype evidence](../remote-ssh-development.md#prototype-evidence-and-limits)
+
+On December 4, 2026, a Linux ARM64 guest mounted a disposable directory on the Mac through stock SSHFS 3.7.3
+and OpenSSH SFTP. The guest synced a temporary file and renamed it over an existing file. The Mac immediately read
+the replacement bytes. An exclusive `flock` blocked another process on the same machine, but the other machine
+acquired the same file's lock in both directions. Start the personal trial with one writer at a time. In a separate run, the guest approved a Plan and wrote a Work Record. A second run approved a Plan, marked it User Verified, ran automatic recording, and retried the recording through the normal Workflow interface. A deterministic Recorder submitted content once. A fresh Mac process with no checkout found one Work Record with the same ID and read the approval and closure milestones. After unmount, the guest rejected reads and writes against its open store. A fresh mount reopened the original Plan and the Mac read its next revision.
+
+A fresh Linux `wld wr retry` then found the saved backlink. Linux and macOS each opened the same record through `wld wr read`. On macOS, `--project <project-id>` selected the store from an empty directory. In a separate run, the mount was detached **after the Recorder received its reserved ID**. The underlying directory stayed empty and read-only. A new process at a different mount path used that same ID on retry, and the Mac read exactly one record with the accepted text.
+
 ## Plans
 
-Extend the existing [checkout recording surface](../../../packages/plans/checkout-work-records.ts). Generation takes a
+The [checkout recording surface](../../../packages/plans/checkout-work-records.ts) takes a
 checkout because it can need an execution attempt, a historical Git tree or an admitted retained checkout. The
 [Project Plan Store](../../../packages/plans/store.ts) stays the collection surface for `workRecords.create`,
 `workRecords.list` and `workRecords.read`. Those operations bind a `ProjectId` to the personal owner.
-`checkoutWorkRecords.record` resolves that authority through the existing checkout admission. An already selected local
-or managed workflow keeps its binding. An unselected checkout enters canonical workflow scope through
-`checkoutPlanAccess.withWorkflow` when required, using the selected Plan ID and checked revision. Existing explicit
+`checkoutWorkRecords.record` resolves that authority through the existing checkout admission. A selected workflow
+keeps its owner binding, including the mounted store in the target remote-shell path. An unselected checkout enters
+canonical workflow scope through `checkoutPlanAccess.withWorkflow` when required, using the selected Plan ID and
+checked revision. Existing explicit
 retained and legacy routes retain their admitted authority. Project discovery or a cwd alone grants no canonical
 write authority.
 
-The `@runwield/plans/checkout-work-records` surface provides `previewBackfill`. The Recorder extraction adds `record`.
+The `@runwield/plans/checkout-work-records` entry point exposes both operations.
 
 ```ts
 checkoutWorkRecords.record(
@@ -64,6 +96,7 @@ type WorkRecordRecorderTask = {
     readonly recordId: string;
     readonly declaredSupersedes: readonly string[];
     readonly source: WorkRecordRecorderSource;
+    acceptSections(sections: GeneratedWorkRecordSections): Promise<GeneratedWorkRecordSections>;
     validateSections(sections: GeneratedWorkRecordSections): Promise<GeneratedWorkRecordSections>;
 };
 
@@ -118,15 +151,16 @@ type WorkRecordRecordingResult = WorkRecordRecordingTarget &
 | `automatic.effectiveAutomatic`                  | The Workflow-supplied effective automatic preference when the attempt has no frozen policy. An existing attempt's frozen setting wins. Existing independent Plan and Work Record copy choices travel with the attempt.                                                                                                                                                                                                                                                                                                         |
 | `retry`                                         | Reconcile the selected delivery and start a new Recorder turn only if the record still needs sections. Admitted package delivery requires matching retained input and proof. A historical checked checkout can restore a missing source. Legacy and retained in-place deliveries use their existing owner checks and saved evidence. Explicit retry bypasses automatic settings.                                                                                                                                               |
 | `backfill.reviewed`                             | The eligible row approved for recording. Plans verifies the current source, owner, and eligibility, then selects targeted retry or legacy recording. An anonymous source receives an ID only while the reviewed revision still matches under the identity write lock.                                                                                                                                                                                                                                                          |
-| `runRecorder`, `signal`                         | External Agent-turn callback and operation cancellation, bound by the native or connected host. The callback runs only when persisted evidence still needs sections. Plans uses the index for the admitted owner, including the authenticated personal owner in a managed launch.                                                                                                                                                                                                                                              |
+| `runRecorder`, `signal`                         | External Agent-turn callback and operation cancellation, bound by the native or connected host. The callback runs only when persisted evidence still needs sections. Plans uses the index for the admitted owner.                                                                                                                                                                                                                                              |
 | `task.cwd`, `prompt`, `recordId`                | Execution location for the Agent, JSON task text built from the authoritative Plan family and the successor ID reserved by Plans. The task text preserves the source body, execution report, Plan Deviations and child evidence supplied today. Recorder and host cannot choose a successor ID.                                                                                                                                                                                                                                |
 | `task.declaredSupersedes`, `source`             | Canonical IDs declared by the Plan and a typed view for the connected host's evidence request. `source` identifies the recording owner. Paths are Plan and child evidence references in the current host's namespace. Scope and completion mode set the record's provenance and verification confidence. The optional reason, user note and timestamp are taken from the saved completion evidence.                                                                                                                            |
+| `task.acceptSections` | The native completion tool asks Plans to save the first accepted sections and exact Markdown before acknowledging the submission. A restart can finish recording without a second turn. |
 | `task.validateSections`                         | Used by the connected host to normalize and check the identity of proposed predecessors before it acknowledges or checkpoints a submission. Invalid shapes or references throw a validation error. This scoped check performs no writes. Plans repeats authoritative validation at acceptance under its existing owner controls.                                                                                                                                                                                               |
 | `submitted.sections`                            | Existing Tools payload. Required `title` and `summary` describe the delivered outcome. Optional `outOfScope` and `futurePlanningNotes` carry durable facts and lessons. Optional `supersessionProposals` name existing predecessor IDs with reasons for user review. Plans constructs front matter, provenance, tickets, recorded deviations, confidence notes and Markdown.                                                                                                                                                   |
 | `failed.error` from Recorder                    | Safe, concise diagnostic for a provider error, cancellation or exhausted correction. Workflow passes existing connected wait and rejected-resume signals through the call. They leave the reserved attempt resumable and do not write a failure backlink.                                                                                                                                                                                                                                                                      |
 | `planName`, `targetPlanName`, `recordingPlanId` | Requested delivery name, canonical recording Plan name and its ID. The last two are present when resolved, including when a child resolved to an Epic.                                                                                                                                                                                                                                                                                                                                                                         |
 | `disabled`, `skipped`                           | Policy declined automatic recording, or evidence had no eligible recording source. A skip reason distinguishes a missing source, a nonterminal parent, a child that cannot own a record, an unsupported type, an incomplete source or an existing backlink. The last may carry the prior ID.                                                                                                                                                                                                                                   |
-| `generated`, `linked`                           | The call created canonical Markdown or reused the previously written record and reconciled its backlink or settlement. `path` is the existing display locator, including a mounted managed locator. `pending_verification` means the candidate is prepared for publication. `settled` means the owner completed the relevant write or replay. Existing archive, supersession and editor decisions govern retrieval. Optional proposals are still awaiting the user. `indexWarning` reports independent derived-index recovery. |
+| `generated`, `linked`                           | The call created canonical Markdown or reused the previously written record and reconciled its backlink or settlement. `path` is the existing display locator for the bound store. `pending_verification` means the candidate is prepared for publication. `settled` means the owner completed the relevant write or replay. Existing archive, supersession and editor decisions govern retrieval. Optional proposals are still awaiting the user. `indexWarning` reports independent derived-index recovery. |
 | `failed`                                        | A concise, recoverable diagnostic. It may include the Plans-reserved ID if reservation already happened. Missing proof, conflicting source, invalid output and write errors use this result. A concurrent replacement is fenced before writing failure metadata.                                                                                                                                                                                                                                                               |
 
 `record` keeps source admission, reservation, reuse, accepted sections, Markdown persistence, backlink and failure
@@ -202,20 +236,16 @@ replacement, or a change in eligibility produces a per-item failure. The recorde
 backlink and reservation before deciding to reconcile or generate. A preview row confers no write authority and an
 estimated link is never a requested record ID.
 
-The existing Recorder writer uses a private Plans adapter for checked active and legacy selection. An admitted retry
-checks the reviewed Plan ID against its literal name before recording. Legacy selection reopens the same catalog and
-rechecks eligibility before a confirmed write can assign an anonymous Plan ID. The adapter is restricted to the two
-existing Recorder host modules. Remove it after `checkoutWorkRecords.record` takes over generation and both modules
-use the scoped Workflow recording operations. The proposed `backfill(reviewed)` method carries the approved row
-into Plans, which verifies the selected name, identity or anonymous revision, catalog, and applicable retained attempt.
+Workflow passes the approved row to Plans. Plans checks its literal name, identity or anonymous revision, catalog,
+and applicable retained attempt. A confirmed legacy write can assign the first ID after that check.
 
 ## Workflow and Recorder hosts
 
-The proposed Workflow surface is `@runwield/workflow/work-record-recording`. At host composition,
+The Workflow surface is `@runwield/workflow/work-record-recording`. At host composition,
 `openWorkRecordRecording` binds the checkout, external Recorder executor and optional operation signal. The resulting
 scope is used by normal callers. Workflow selects the invocation and effective automatic preference, supplies the
 named stage to Plans and formats the Plans result. The existing validation and publication workflow still owns its
-checkpoints and phase transitions. [Current root orchestration](../../../src/shared/work-records/auto-generation.ts)
+checkpoints and phase transitions. [Workflow recording](../../../packages/workflow/work-record-recording.ts)
 
 ```ts
 type WorkRecordResult = WorkRecordRecordingResult & { message: string };
@@ -243,7 +273,7 @@ confirmation and presentation stay at the command edge.
 The host's optional `localIndexProcess` binds the existing external `WorkRecordMnemotecaPort` at local owner
 composition. Local CLI and validation composition can pass the existing process override once. Plans uses
 `SYSTEM_WORK_RECORD_MNEMOTECA_PORT` by default and still resolves the database and collection from the admitted owner.
-The proposed host-only function in `@runwield/plans/work-record-mnemoteca` has this signature.
+The host-only function in `@runwield/plans/work-record-mnemoteca` has this signature.
 
 ```ts
 function withLocalWorkRecordIndexProcess<Result>(
@@ -252,9 +282,8 @@ function withLocalWorkRecordIndexProcess<Result>(
 ): Promise<Result>;
 ```
 
-Workflow applies the binding around the scoped local recording call. Preview needs no index process. The managed
-SSH service uses its own personal-owner process and database. The override is absent from recording method inputs and
-the managed wire. [Existing index process port](../../../packages/plans/work-record-mnemoteca.ts)
+Workflow binds the recording call to the execution host's index process and database. Preview reads the canonical record without opening the index.
+[Existing index process port](../../../packages/plans/work-record-mnemoteca.ts)
 
 The normal callers consume `message` directly, including recoverable failures from source admission, execution and
 persistence. The detailed result formatter is private. Publication completion also reports failures already saved
@@ -276,11 +305,13 @@ function runNativeWorkRecordRecorder(
     request: NativeWorkRecordRecorderRequest,
     isolatedSessions: IsolatedAgentSessionPort,
 ): Promise<GeneratedWorkRecordSections>;
+
+function bindNativeWorkRecordRecorder(isolatedSessions: IsolatedAgentSessionPort): WorkRecordRecorder;
 ```
 
 `IsolatedAgentSessionPort` comes from `@runwield/session-runtime/agent-workflow-step`. Its
 `runIsolatedAgentSession(options: IsolatedAgentSessionOptions): Promise<AgentMessage[]>` method runs the existing
-isolated-Agent turn. The native adapter forwards the checkout, Recorder prompt and cancellation signal from Workflow,
+isolated-Agent turn. The TUI and headless hosts bind this executor once with `bindNativeWorkRecordRecorder`. The native adapter forwards the checkout, Recorder prompt and cancellation signal from Workflow,
 and converts terminal errors to `WorkRecordRecorderResult`. The native Session Runtime and headless application
 composition bind this adapter with the real isolated-Agent executor. UI and CLI calls use the bound recording methods.
 The Tool and event remain
@@ -310,7 +341,7 @@ receipt of submitted sections. Neither Recorder transport requires a raw host tr
 | [Plan hold](../../../src/cmd/load-plan/plan-hold.ts), [Epic flow](../../../src/cmd/load-plan/plan-epic-flow.ts), [Workspace Plan completion](../../../src/ui/workspace/server/plan-adapter.ts) | Keep their current completion triggers, timing and progress. Use the native recording scope's `automatic(planName)` method. QA and interactive supersession remain with the host.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | [ACP commands](../../../src/cmd/acp/commands.ts) and [ACP server](../../../packages/acp/server.ts)                                                                                             | Shared native slash, validation and completion paths reach the same Workflow functions. ACP adds no Work Record RPC. Connect travels through the existing external host request/resume path.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | [Publication validation](../../../src/shared/workflow/validation-publication.ts) and [native handoffs](../../../src/shared/workflow/validation-helpers.ts)                                     | Use `automatic(planName, "prepare_publication")` at the existing sealed-input and retained in-place preparation handoffs. Call the existing publication and settlement operations with proof. Prepared copy bytes stay frozen. An already prepared or settled record can replay with no turn.                                                                                                                                                                                                                                                                                                                                           |
-| [Managed client](../../../src/plan-store/managed.ts) and [SSH owner service](../../../src/plan-store/project-service.ts)                                                                       | Keep existing request formats, operation IDs and mounted locators. The existing package sequence uses `read-recording-context`, `verify-recording-delivery`, `reserve-recording`, `prepare-record`, the existing `save-record` path and `settle-publication`. The retained sequence uses `read-retained-recording`, `prepare-retained-record` with null sections to reserve and with accepted sections to prepare, then `settle-retained-record`. The authenticated personal owner applies the same Plans persistence and index logic. The execution host supplies independent Git or in-place proof and runs its Recorder when needed. |
+| SSH launch | Ordinary recording and retry use the personal Plan Store mounted at startup. The execution checkout supplies its usual delivery evidence. |
 
 ## Recovery and qualification
 
@@ -329,9 +360,7 @@ receipt of submitted sections. Neither Recorder transport requires a raw host tr
   [in-place settlement](../../../packages/plans/checkout-work-records.ts) can reconcile a saved outcome and never starts
   a turn. The retry operation can fill a missing or failed result without re-entering validation, merging or republishing.
 - Qualify the public entry points with the existing Session cancellation, Workspace continuation, automatic generation,
-  package delivery/recovery/supersession, publication index recovery, host handoff and managed process suites.
-  Include the [Git](../../../src/shared/remote/managed-store-client.ts),
-  [non-Git](../../../src/shared/remote/managed-store-non-git-client.ts) and
-  [composed owner](../../../src/shared/remote/composed-store-process.ts) paths. Check package and Plan Store boundaries
+  package delivery/recovery/supersession, publication index recovery and host handoff suites. Exercise the mounted path from a separate execution account and read the same saved record on the laptop.
+  Check package and Plan Store boundaries
   after removing the old root orchestration. Plans must build without Workflow, Workflow without Session Runtime, and
   Session Runtime without the root Work Record generator.

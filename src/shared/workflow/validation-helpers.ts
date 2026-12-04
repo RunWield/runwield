@@ -35,10 +35,7 @@ import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/s
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 
-import {
-    autoGenerateWorkRecordForCompletedPlan,
-    formatWorkRecordAutoGenerationResult,
-} from "../work-records/auto-generation.ts";
+import { openNativeWorkRecordRecording } from "../work-records/native-recording.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import {
     confirmWorkRecordSupersessionProposal,
@@ -290,24 +287,11 @@ export async function runFeaturePostVerificationHandoffs({
         buildValidationUserMessage({ kind: "work_record_start" }),
         "info",
     );
-    const workRecordPromise = autoGenerateWorkRecordForCompletedPlan({
-        cwd: projectRoot,
-        planName,
+    const workRecordPromise = openNativeWorkRecordRecording(
+        projectRoot,
         mnemotecaPort,
-        pendingPublication,
-    }).catch(async (error) => {
-        await logValidationFailure(error instanceof Error ? error : new Error(String(error)), "work_record");
-        return {
-            status: "failed" as const,
-            planName,
-            reason: undefined,
-            message: formatWorkRecordAutoGenerationResult({
-                status: "failed",
-                planName,
-                message: "",
-            }),
-        };
-    });
+        hostedSession.getManagedOperationCapability?.()?.signal,
+    ).automatic(planName, pendingPublication ? "prepare_publication" : "completion");
     const [, workRecordResult] = await Promise.all([manualQaPromise, workRecordPromise]);
     sessionValidationFeedback.emitStatus(
         hostedSession,
@@ -316,7 +300,7 @@ export async function runFeaturePostVerificationHandoffs({
             : buildValidationUserMessage({
                   kind: "work_record_result",
                   status: workRecordResult.status,
-                  reason: workRecordResult.reason,
+                  reason: workRecordResult.status === "skipped" ? workRecordResult.reason : undefined,
               }),
         workRecordResult.status === "failed"
             ? "warning"

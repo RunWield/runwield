@@ -1,3 +1,6 @@
+import { ok } from "node:assert/strict";
+import { recorderSubmitting } from "./test-fixtures/recording.ts";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
@@ -16,8 +19,8 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
-import { join } from "node:path";
+import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
+import { basename, join } from "node:path";
 import { findWorkRecordById, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import {
     acquireRecoveryLock,
@@ -28,7 +31,7 @@ import {
     rejectWorkRecordSupersession,
     WorkRecordSupersessionRollbackError,
 } from "@runwield/plans/work-record-supersession";
-import { recordBackfillSource } from "./index.ts";
+
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 
@@ -480,8 +483,8 @@ test("a replay that fails supersession preserves the successor published by anot
             });
             const source = (await checkoutWorkRecords.previewBackfill(cwd)).eligible[0];
             let peerId = "";
-            const outcome = await recordBackfillSource(cwd, source, {
-                runRecorderStep: async (prompt) => {
+            const outcome = await openWorkRecordRecording(cwd, {
+                runRecorder: recorderSubmitting(async (prompt) => {
                     const request: { successorRecordId: string } = JSON.parse(prompt);
                     peerId = request.successorRecordId;
                     await restoreWorkRecordDocument(
@@ -496,10 +499,10 @@ test("a replay that fails supersession preserves the successor published by anot
                     );
                     await fsRm(predecessor.path);
                     return { title: "Retry", summary: "Retry result." };
-                },
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            });
-            assertEquals(outcome.status, "failed");
+                }),
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+            }).backfill(source);
+            ok(outcome.status === "failed", JSON.stringify(outcome));
             assertEquals((await findWorkRecordById(cwd, peerId))?.title, "Published by peer");
         });
     } finally {
@@ -534,20 +537,21 @@ test("generation preserves its successor when supersession rollback is incomplet
                     return originalRename(oldpath, newpath);
                 };
                 let successorId = "";
-                const outcome = await recordBackfillSource(cwd, source, {
-                    now: () => new Date("2026-08-03T00:00:00.000Z"),
-                    runRecorderStep: (prompt) => {
+                const outcome = await openWorkRecordRecording(cwd, {
+                    runRecorder: recorderSubmitting((prompt) => {
                         const request: { successorRecordId: string } = JSON.parse(prompt);
                         successorId = request.successorRecordId;
                         return Promise.resolve({ title: "Successor", summary: "Replacement complete." });
-                    },
-                    mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                });
+                    }),
+                    localIndexProcess: createWorkRecordMnemotecaFixture(),
+                }).backfill(source);
 
-                assertEquals(outcome.status, "failed");
+                ok(outcome.status === "failed", JSON.stringify(outcome));
                 assertStringIncludes(outcome.error || "", "rollback was incomplete");
-                assertStringIncludes(outcome.error || "", "work-records/2026-08-03-successor.md");
-                assertEquals((await findWorkRecordById(cwd, successorId))?.attrs.recordId, successorId);
+                const retained = await findWorkRecordById(cwd, successorId);
+                assertExists(retained);
+                assertEquals(retained.attrs.recordId, successorId);
+                assertStringIncludes(outcome.error, `work-records/${basename(retained.path)}`);
             });
         } finally {
             fs.rename = originalRename;

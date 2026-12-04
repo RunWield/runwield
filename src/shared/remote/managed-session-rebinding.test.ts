@@ -1,18 +1,20 @@
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
-import { rename, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { rename, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { getHomeDir } from "../../constants.ts";
-import { git } from "../git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { listManifests } from "@runwield/session-runtime/persistence/testing";
 import { listProjectsFromDisk } from "@runwield/session-runtime/persistence/host";
-import { composedRemoteFixture } from "./composed-store-fixture.ts";
+import { writeProjectIdentitySshFixture } from "./project-identity-test-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import type { ResolvedRemoteTarget } from "./target.ts";
 import { listSavedRemoteSessions } from "./laptop-session-control.ts";
+
+const repository = defineCommittedGitFixture({ "README.md": "Remote Session rebinding\n" });
 
 for (const retainIdentity of [true, false])
     test(
@@ -21,10 +23,17 @@ for (const retainIdentity of [true, false])
             : "a remote rename cannot inherit a Session after its Project identity is replaced",
         async () => {
             await withProcessGlobalTestLock(async () => {
-                const fixture = await composedRemoteFixture();
-                const baseDir = join(getHomeDir(), "managed-session-rebinding", crypto.randomUUID());
+                const originalRoot = await realpath(await repository.checkout());
+                const fixtureRoot = join(getHomeDir(), "managed-session-rebinding", crypto.randomUUID());
+                const baseDir = join(fixtureRoot, "sessions");
+                const bin = join(fixtureRoot, "bin");
+                const remoteHome = join(fixtureRoot, "remote-home");
+                await Promise.all([mkdir(bin, { recursive: true }), mkdir(remoteHome, { recursive: true })]);
+                await writeProjectIdentitySshFixture(bin, remoteHome);
+                const previousPath = process.env.PATH;
+                process.env.PATH = [bin, previousPath].join(delimiter);
                 const services: ReturnType<typeof startRemoteControlService>[] = [];
-                let root = fixture.root;
+                let root = originalRoot;
                 const host = {
                     hostname: "fixture-host",
                     user: "developer",
@@ -35,7 +44,7 @@ for (const retainIdentity of [true, false])
                     const target: ResolvedRemoteTarget = {
                         host,
                         cwd: root,
-                        home: fixture.remoteHome,
+                        home: remoteHome,
                         os: "Linux",
                         arch: "x86_64",
                         gitRoot: root,
@@ -53,8 +62,8 @@ for (const retainIdentity of [true, false])
                         {
                             host: "fixture-host",
                             cwd: root,
-                            remoteHome: fixture.remoteHome,
-                            executable: "/verified/runtime/wld",
+                            remoteHome: remoteHome,
+                            executable: join(remoteHome, "wld"),
                         },
                     );
                     services.push(service);
@@ -81,17 +90,18 @@ for (const retainIdentity of [true, false])
                             equal(response.status, 200);
                             return await response.json();
                         },
-                        async inspectPlanOwner() {
-                            const response = await fetch(`${endpoint}/project-store/inspect`, {
-                                method: "POST",
-                                headers,
-                            });
-                            equal(response.status, 200);
-                            return await response.json();
-                        },
                     };
                 }
                 try {
+                    const admit = () =>
+                        projects.checkout.admit(root, {
+                            context: {
+                                executionAccountHome: remoteHome,
+                                personalOwner: { kind: "managed-remote", identity: getHomeDir() },
+                            },
+                        });
+                    const admitted = await admit();
+                    ok(admitted.kind === "existing");
                     const first = await connect();
                     const sessionId = crypto.randomUUID();
                     const operation = await first.client.create(sessionId);
@@ -112,16 +122,6 @@ for (const retainIdentity of [true, false])
                             },
                         }) + "\n",
                     );
-                    // Creating a Session admits checkout identity without creating a laptop Plan package.
-                    const admit = () =>
-                        projects.checkout.admit(root, {
-                            context: {
-                                executionAccountHome: fixture.remoteHome,
-                                personalOwner: { kind: "managed-remote", identity: getHomeDir() },
-                            },
-                        });
-                    const admitted = await admit();
-                    ok(admitted.kind === "existing");
                     const project = listProjectsFromDisk(baseDir)[0];
                     equal(project.projectId, admitted.identity.projectId);
                     equal(
@@ -129,10 +129,9 @@ for (const retainIdentity of [true, false])
                         admitted.identity.projectId,
                     );
                     await first.client.checkpoint(operation);
-                    equal(await first.inspectPlanOwner(), null);
+                    equal(projects.home.find(admitted.identity.projectId, admitted.identity.repositoryId), null);
                     equal((await first.client.list())[0].id, sessionId);
                     await first.service.close();
-                    const originalRoot = root;
                     root = `${root}-renamed`;
                     await rename(originalRoot, root);
                     if (!retainIdentity) {
@@ -205,8 +204,11 @@ for (const retainIdentity of [true, false])
                     equal(listSavedRemoteSessions(baseDir).length, 1);
                 } finally {
                     for (const service of services) await service.close();
-                    if (root !== fixture.root) await rename(root, fixture.root);
-                    await fixture.cleanup();
+                    process.env.PATH = previousPath;
+                    await Promise.all([
+                        rm(root, { recursive: true, force: true }),
+                        rm(fixtureRoot, { recursive: true }),
+                    ]);
                 }
             });
         },

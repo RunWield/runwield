@@ -3,7 +3,6 @@ import {
     RegisteredPlanDocumentUnavailableError,
     type PlanDocumentLocation,
 } from "./store-errors.ts";
-import { currentManagedRetainedExecution } from "./managed-retained-execution.ts";
 import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
 import { projectPlanFiles } from "./project-plan-files.ts";
 import {
@@ -16,13 +15,6 @@ import {
     readControllerRecordAtPath,
     type WorkflowIdentity,
 } from "./checkout-controller.ts";
-import { managedPersonalStoreActive, managedRetainedExecutionActive } from "./managed-project-connection.ts";
-import {
-    readManagedRetainedExecution,
-    writeManagedRetainedController,
-    readManagedRelatedController,
-    writeManagedRelatedController,
-} from "./managed-plan-client.ts";
 import { packageWorkflowLocks, selectedPackage, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
 import { openNativeFileLock, recoverWindowsRename } from "@runwield/resources/fs";
 import { platform } from "node:process";
@@ -128,16 +120,6 @@ async function enteredControllerRecordPath(cwd: string, identity: WorkflowIdenti
 }
 
 export async function readControllerRecord(cwd: string, identity: WorkflowIdentity): Promise<ControllerRecord | null> {
-    const retained = currentManagedRetainedExecution();
-    if (retained) {
-        if (retained.planName !== identity.planName || (identity.planId && identity.planId !== retained.planId)) {
-            const other = await readManagedRetainedExecution(cwd, identity.planId || identity.planName);
-            if (other && other.planName === identity.planName) return other.controller;
-            return await readManagedRelatedController(cwd, identity);
-        }
-        return (await readManagedRetainedExecution(cwd, retained.planId, retained.attempt.id))?.controller ?? null;
-    }
-
     if (currentPackageSelection()) {
         const plan = (await selectedPackage(identity.planName))!;
         if (identity.planId && identity.planId !== plan.metadata.planId)
@@ -238,11 +220,6 @@ export async function writeControllerState(
     updates: WorkflowControllerState,
     options: ControllerWriteOptions = {},
 ): Promise<ControllerRecord> {
-    const retained = currentManagedRetainedExecution();
-    if (retained)
-        return retained.planName === identity.planName && (!identity.planId || identity.planId === retained.planId)
-            ? await writeManagedRetainedController(cwd, identity, updates, options)
-            : await writeManagedRelatedController(cwd, identity, updates, options);
     if (currentPackageSelection()) {
         return await packageWorkflowLocks([identity.planName], async () => {
             const before = await readControllerRecord(cwd, identity);
@@ -384,9 +361,7 @@ export async function listControllerDocumentWorktrees(cwd: string) {
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
         for (const entry of retired) {
             if (selected.has(entry.planName)) continue;
-            const controller = managedPersonalStoreActive()
-                ? (await readManagedRetainedExecution(cwd, entry.planId || entry.planName, entry.id))?.controller
-                : await readControllerRecord(cwd, { planName: entry.planName, planId: entry.planId });
+            const controller = await readControllerRecord(cwd, { planName: entry.planName, planId: entry.planId });
             if (controller?.state.documentWorktreeId !== entry.id) continue;
             if (await isRolledBackAnonymousCreation(projectRoot(cwd), entry)) continue;
             live.push(entry);
@@ -418,9 +393,7 @@ export async function inspectControllerView(
               : candidates.at(-1)
                 ? { kind: "retired" as const, entry: candidates.at(-1)! }
                 : { kind: "absent" as const };
-    const record = managedRetainedExecutionActive()
-        ? await readControllerRecord(cwd, identity)
-        : await readControllerRecordAtPath(layout.primary.controllerPlansDir, identity);
+    const record = await readControllerRecordAtPath(layout.primary.controllerPlansDir, identity);
     return projectCheckoutControllerView(lookup, record, legacy, cwd);
 }
 

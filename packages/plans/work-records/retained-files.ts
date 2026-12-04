@@ -23,7 +23,7 @@ export interface WorkRecordLocations {
     locations: WorkRecordLocation[];
 }
 
-interface PreparedRecordCopy {
+export interface PreparedRecordCopy {
     kind: "plan" | "work-record";
     path: string;
     text: string;
@@ -35,6 +35,7 @@ export interface RecordingPreparation {
     recordId: string;
     createdAt: string;
     sections?: GeneratedWorkRecordSections;
+    acceptedRecord?: PreparedRecordCopy;
     record?: PreparedRecordCopy;
     settled?: boolean;
 }
@@ -56,7 +57,7 @@ async function readOptionalFile(path: string) {
 }
 
 export function retainedFiles(identity: ProjectStoreIdentity, internal: string) {
-    const home = identity.executionAccountHome;
+    const home = projects.home.personalRoot(identity);
     const lockPath = join(internal, "records.lock");
     const preparations = join(internal, "preparations");
     const recordingCreations = join(internal, "recording-creations");
@@ -151,6 +152,8 @@ export function retainedFiles(identity: ProjectStoreIdentity, internal: string) 
             state.version !== 1 ||
             state.attemptId !== attemptId ||
             typeof state.recordId !== "string" ||
+            typeof state.createdAt !== "string" ||
+            !Number.isFinite(Date.parse(state.createdAt)) ||
             !/^[a-f0-9-]{36}$/i.test(state.recordId) ||
             (state.settled !== undefined && typeof state.settled !== "boolean")
         )
@@ -164,6 +167,23 @@ export function retainedFiles(identity: ProjectStoreIdentity, internal: string) 
             if (!prior || prior.recordId !== state.recordId || prior.createdAt !== state.createdAt)
                 throw new Error("Recording preparation identity changed.");
             writeJsonAtomically(await preparationPath(state.attemptId), state);
+        });
+    }
+
+    async function acceptSections(
+        attemptId: string,
+        directory: string,
+        recordId: string,
+        sections: GeneratedWorkRecordSections,
+        acceptedRecord: PreparedRecordCopy,
+    ): Promise<RecordingPreparation> {
+        return await mutate(async () => {
+            const current = await readPreparation(attemptId, directory);
+            if (!current || current.recordId !== recordId) throw new Error("Recording preparation identity changed.");
+            if (current.acceptedRecord) return current;
+            const accepted = { ...current, sections: current.sections ?? sections, acceptedRecord };
+            writeJsonAtomically(await preparationPath(attemptId, directory), accepted);
+            return accepted;
         });
     }
 
@@ -217,6 +237,18 @@ export function retainedFiles(identity: ProjectStoreIdentity, internal: string) 
         reserveRecordingCreation: (attemptId: string, checkpointedRecordId?: string) =>
             reservePreparationIn(recordingCreations, attemptId, checkpointedRecordId),
         writePreparation,
+        acceptPreparedSections: (
+            attemptId: string,
+            recordId: string,
+            sections: GeneratedWorkRecordSections,
+            record: PreparedRecordCopy,
+        ) => acceptSections(attemptId, preparations, recordId, sections, record),
+        acceptRecordingSections: (
+            attemptId: string,
+            recordId: string,
+            sections: GeneratedWorkRecordSections,
+            record: PreparedRecordCopy,
+        ) => acceptSections(attemptId, recordingCreations, recordId, sections, record),
         listPreparationAttempts,
     };
 }

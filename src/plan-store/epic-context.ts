@@ -1,8 +1,6 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { projects } from "@runwield/projects";
-import { projectManagedEpic } from "./managed.ts";
 /**
  * @module shared/workflow/epic-review-context
  * What a child's Semantic Review needs from its Epic, and where its notes go.
@@ -80,7 +78,7 @@ function markdownSection(markdown: string, heading: string): string {
 async function epicChildren(primaryRoot: string, epicPlanName: string, epic: PlanFrontMatter) {
     const branch = String(epic.targetBranch || "").trim();
     const family =
-        !managedPlanStoreActive() && branch && (await isGitRepository(primaryRoot))
+        branch && (await isGitRepository(primaryRoot))
             ? await prepareTargetBranchPlansByParent(primaryRoot, branch, epicPlanName).catch(() => null)
             : null;
     return (family || (await checkoutPlanDocuments.open(primaryRoot).children(epicPlanName)))
@@ -196,8 +194,7 @@ export async function syncEpicChildPlanDeviations(checkoutRoot: string, childPla
     const epic = await checkoutPlanDocuments.open(checkoutRoot).load(epicPlanName);
     if (!epic) throw new Error(`Parent Plan ${epicPlanName} is unavailable for the child deviation projection.`);
     if (!isEpicPlan(epic.attrs)) return null;
-    if (managedPlanStoreActive())
-        return await projectManagedEpic(checkoutRoot, epicPlanName, childPlanName, "deviations");
+
     const next = withChildBlock(
         epic.markdown,
         DEVIATIONS_SECTION,
@@ -237,8 +234,7 @@ export async function recordIntegrationNotes(
     if (!notes || notes.length === 0) return null;
     const epic = await checkoutPlanDocuments.open(checkoutRoot).load(epicPlanName);
     if (!epic) return null;
-    if (managedPlanStoreActive())
-        return await projectManagedEpic(checkoutRoot, epicPlanName, childPlanName, "notes", notes);
+
     const next = withIntegrationNotes(epic.markdown, childPlanName, notes);
     if (next === epic.markdown) return null;
     try {

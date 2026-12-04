@@ -1,3 +1,4 @@
+import { projects } from "@runwield/projects";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /** Separate remote process: all Session, tool and save behavior is production code. */
@@ -14,7 +15,6 @@ import { startInteractiveSession } from "../../ui/tui/chat-session.ts";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { configureRemotePersonalResources, type RemotePersonalResources } from "./personal-resources.ts";
-import { activateRemoteProjectOwner } from "./managed-project-owner.ts";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
 import { configureRemoteMemoryConnection } from "./memory-bridge.ts";
 import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
@@ -61,7 +61,7 @@ export interface RuntimeReviewConfiguration {
 }
 export interface RuntimeClientInput {
     review?: RuntimeReviewConfiguration;
-    planSource?: "managed-owner" | "retained-checkout";
+    planSource?: "mounted-store" | "retained-checkout";
     connection: RemoteSessionControlConnection;
     resources: string;
     laptopHome: string;
@@ -191,9 +191,7 @@ const resources: RemotePersonalResources = {
     globalRoot: input.resources,
     personalOwner: { kind: "managed-remote", identity: input.laptopHome },
 };
-let clearPlanStore: (() => void) | undefined;
-if (input.planSource === "managed-owner") clearPlanStore = await activateRemoteProjectOwner({ ...input, resources });
-else configureRemotePersonalResources(resources);
+configureRemotePersonalResources(resources);
 configureRemoteSettingsConnection(input.connection);
 const clearMcp = configureRemoteMcpConnection(input.connection);
 const clearMemory = configureRemoteMemoryConnection({ ...input.connection, collection: input.memoryCollection });
@@ -211,6 +209,10 @@ const runtime = new SessionRuntime({
     ownerProcessKind: "test",
     ownerInstanceId: crypto.randomUUID(),
 });
+if (input.planSource) {
+    const checkout = await projects.checkout.admit(input.cwd);
+    if (checkout.kind !== "existing") throw new Error("Remote fixture checkout admission failed.");
+}
 let { sessionId } = await runtime.createSession({ cwd: input.cwd, agentName: "remote-runtime" });
 let workflowSystemStatuses: WorkflowSystemStatus[] = [];
 let workflowTurnEndResults: string[] = [];
@@ -958,7 +960,6 @@ try {
     await runtime.closeAllSessionsWhenIdle();
     clearGuideRunner();
     clearReviewHost();
-    clearPlanStore?.();
     await clearMcp();
     clearModels();
     clearMemory();

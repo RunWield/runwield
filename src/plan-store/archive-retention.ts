@@ -1,7 +1,6 @@
 import { listLocalArchivedPlans as listArchivedPlans } from "@runwield/plans/project-plan-catalog";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
 import { opendir as fsOpendir, stat as fsStat } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -19,7 +18,6 @@ export type ArchivedPlanUnit = {
 
 /** Resolves archived units in the current personal or explicitly retained checkout owner. */
 export async function collectArchivedPlanUnits(cwd: string): Promise<ArchivedPlanUnit[]> {
-    if (managedPersonalStoreActive()) return (await (await import("./retention.ts")).previewPlanRetention(cwd)).units;
     return await readLocalHomeStore(
         cwd,
         async () =>

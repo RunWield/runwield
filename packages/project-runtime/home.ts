@@ -1,4 +1,9 @@
-import { projects, type ProjectIdentity, type ProjectLaunchContext } from "@runwield/projects";
+import {
+    projects,
+    type ProjectIdentity,
+    type ProjectLaunchContext,
+    type ProjectStoreIdentity,
+} from "@runwield/projects";
 import { recoverLegacyPlanControllers } from "./controller-recovery.ts";
 /** Home-owned ordinary runtime. A durable inventory separates copying, publication, and retirement. */
 import {
@@ -17,7 +22,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { basename, dirname, join, relative, isAbsolute, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { realpathSync, type Stats } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, type Stats } from "node:fs";
 import { openNativeFileLock, type NativeFileLock } from "@runwield/resources/fs";
 import { ensurePrivateDir, syncParentDirectory } from "@runwield/resources/fs";
 import { isRunWieldOwnedRuntimePath, LEGACY_PROJECT_RUNTIME_HAZARD_PATHS } from "./owned-paths.ts";
@@ -86,6 +91,34 @@ function ownerKey(identity: ProjectIdentity): string {
         .update(`${identity.personalOwner.kind}\0${identity.personalOwner.identity}`)
         .digest("hex");
 }
+/** Use one personal Project directory for both credentials and unfinished shares. */
+export function projectCollaborationDirectory(project: ProjectStoreIdentity): string {
+    projects.home.assertStoreIdentity(project);
+    const root = projects.home.personalRoot(project);
+    const projectRoot = join(root, "projects", project.projectId);
+    const internal = join(projectRoot, "internal");
+    // Ordinary checkout storage uses the personal account's key. Older checkout-free
+    // owners stored the same credentials directly under internal.
+    const ownerKey = createHash("sha256").update(`execution-account\0${project.personalOwner.identity}`).digest("hex");
+    const ordinary = join(internal, ownerKey);
+    function containsAuthority(directory: string): boolean {
+        const credentials = lstatSync(join(directory, "collaboration-secrets.json"), { throwIfNoEntry: false });
+        const attempts = join(directory, "plan-share-attempts");
+        const journal = lstatSync(attempts, { throwIfNoEntry: false });
+        if ((credentials && !credentials.isFile()) || (journal && !journal.isDirectory()))
+            throw new Error("Project collaboration storage contains an unexpected file type.");
+        return Boolean(credentials || (journal && readdirSync(attempts).some((entry) => entry.endsWith(".json"))));
+    }
+    for (const directory of [root, join(root, "projects"), projectRoot, internal, ordinary]) {
+        const entry = lstatSync(directory, { throwIfNoEntry: false });
+        if (entry && !entry.isDirectory()) throw new Error("Project collaboration storage must use real directories.");
+    }
+    const historical = containsAuthority(internal);
+    const current = containsAuthority(ordinary);
+    if (historical && current) throw new Error("Project collaboration storage contains conflicting authorities.");
+    return historical ? internal : ordinary;
+}
+
 function projectHome(identity: ProjectIdentity): string {
     return join(identity.executionAccountHome, ".wld", "projects", identity.projectId);
 }

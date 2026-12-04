@@ -108,7 +108,7 @@ for (const family of [undefined, "child", "epic"] as const) {
                 equal(result.code, 0, new TextDecoder().decode(result.stderr));
                 return JSON.parse(
                     new TextDecoder().decode(result.stdout),
-                ) as import("./auto-generation.ts").WorkRecordAutoGenerationResult;
+                ) as import("@runwield/workflow/work-record-recording").WorkRecordResult;
             };
             const failed = await record("fail");
             equal(failed.status, "failed");

@@ -10,7 +10,7 @@ import {
     resolveProjectRuntimeLayout,
 } from "@runwield/project-runtime/layout";
 import type { ReviewAnswerReference } from "./lifecycle.ts";
-import type { ProjectStoreBinding } from "./project-store-wire.ts";
+import type { ProjectStoreBinding } from "./operation-receipts.ts";
 import { plans } from "./index.ts";
 import { SharedPlanLockError } from "./collaboration-lock.ts";
 import { getRecordedPlanWriteRevision } from "./checkout-markdown.ts";

@@ -1,18 +1,24 @@
 import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
 import { normalizeRecorderOutput, type GeneratedWorkRecordSections } from "@runwield/plans/work-records";
+import type { WorkRecordRecorder, WorkRecordRecorderTask } from "@runwield/plans/checkout-work-records";
 import { toolRegistry } from "@runwield/tools";
 import { workflowEvents } from "@runwield/workflow/events";
 import { runAgentUntilWorkflowEvent, type IsolatedAgentSessionPort } from "./agent-workflow-step.ts";
 import { HostedSession } from "./hosted-session.ts";
 
+class NativeRecorderSubmissionError extends Error {}
+
 const workRecordCompleted = toolRegistry.get("work_record_completed");
 
-function createWorkRecordCompletedTool(hostedSession: HostedSession) {
+function createWorkRecordCompletedTool(
+    hostedSession: HostedSession,
+    acceptSections: WorkRecordRecorderTask["acceptSections"],
+) {
     return defineTool({
         ...workRecordCompleted.definition,
 
-        execute(toolCallId, sections) {
+        async execute(toolCallId, sections) {
             const problem = workRecordCompleted.validateSections(sections);
             if (problem) {
                 return Promise.resolve({
@@ -21,12 +27,13 @@ function createWorkRecordCompletedTool(hostedSession: HostedSession) {
                     terminate: false,
                 });
             }
-            workflowEvents(hostedSession).publish({ toolCallId, kind: "work_record_completed", payload: sections });
-            return Promise.resolve({
+            const accepted = await acceptSections(sections);
+            workflowEvents(hostedSession).publish({ toolCallId, kind: "work_record_completed", payload: accepted });
+            return {
                 content: [{ type: "text", text: "Work Record sections accepted." }],
-                details: { accepted: true, ...sections },
+                details: { accepted: true, ...accepted },
                 terminate: true,
-            });
+            };
         },
     });
 }
@@ -36,17 +43,19 @@ export interface NativeWorkRecordRecorderRequest {
     cwd: string;
     prompt: string;
     signal?: AbortSignal;
+    acceptSections: WorkRecordRecorderTask["acceptSections"];
 }
 
 /** Run the Recorder in an isolated Session and return the sections accepted by its completion tool. */
 export async function runNativeWorkRecordRecorder(
-    { cwd, prompt, signal }: NativeWorkRecordRecorderRequest,
+    { cwd, prompt, signal, acceptSections }: NativeWorkRecordRecorderRequest,
     isolatedSessions: IsolatedAgentSessionPort,
 ): Promise<GeneratedWorkRecordSections> {
     const hostedSession = new HostedSession({ id: crypto.randomUUID(), cwd });
     try {
         const sessionManager = SessionManager.inMemory(cwd);
         for (let attempt = 1; attempt <= 2; attempt++) {
+            signal?.throwIfAborted();
             const { event, messages } = await runAgentUntilWorkflowEvent(
                 isolatedSessions,
                 {
@@ -60,7 +69,7 @@ export async function runNativeWorkRecordRecorder(
                             : "No work_record_completed submission was accepted. Use the source already provided to call " +
                               "work_record_completed now. Correct any rejected arguments; do not return JSON as text.",
                     sessionManager,
-                    customTools: [createWorkRecordCompletedTool(hostedSession)],
+                    customTools: [createWorkRecordCompletedTool(hostedSession, acceptSections)],
                     includeEditFallback: false,
                 },
                 "work_record_completed",
@@ -78,11 +87,34 @@ export async function runNativeWorkRecordRecorder(
                     ? `turn ended with ${stopped}`
                     : "turn ended without an accepted work_record_completed call";
             if (attempt === 2 || stopped === "error" || stopped === "aborted") {
-                throw new Error(`Recorder submission failed after ${attempt} attempt(s): ${diagnostic}`);
+                throw new NativeRecorderSubmissionError(
+                    `Recorder submission failed after ${attempt} attempt(s): ${diagnostic}`,
+                );
             }
         }
-        throw new Error("Recorder submission attempts exhausted.");
+        throw new NativeRecorderSubmissionError("Recorder submission attempts exhausted.");
     } finally {
         await hostedSession.dispose();
     }
+}
+
+/** Bind the native Agent executor and keep provider failures out of the recording diagnostic. */
+export function bindNativeWorkRecordRecorder(isolatedSessions: IsolatedAgentSessionPort): WorkRecordRecorder {
+    return async ({ cwd, prompt, acceptSections }, signal) => {
+        try {
+            return {
+                kind: "submitted",
+                sections: await runNativeWorkRecordRecorder({ cwd, prompt, signal, acceptSections }, isolatedSessions),
+            };
+        } catch (error) {
+            return {
+                kind: "failed",
+                error: signal?.aborted
+                    ? "Recorder turn canceled."
+                    : error instanceof NativeRecorderSubmissionError
+                      ? error.message
+                      : "Recorder turn failed.",
+            };
+        }
+    };
 }

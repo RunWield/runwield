@@ -36,11 +36,12 @@ export function normalizePackageName(name: string): string {
 }
 
 export function localPackageLayout(identity: ProjectStoreIdentity) {
-    if (identity.personalOwner.kind !== "execution-account")
-        throw new PlanPackageError("unavailable", "Managed-remote packages require their personal-store transport.");
+    if (!projects.home.canAccessPersonalFiles(identity))
+        throw new PlanPackageError("unavailable", "Personal Plan Store is unavailable.");
     projects.home.assertStoreIdentity(identity);
-    const home = identity.executionAccountHome;
-    const root = join(home, ".wld", "projects", identity.projectId);
+    const personal = projects.home.personalRoot(identity);
+    const home = identity.personalOwner.kind === "execution-account" ? identity.executionAccountHome : personal;
+    const root = join(personal, "projects", identity.projectId);
     const internal = join(root, "internal", "plan-packages");
     return { home, root, internal, plans: join(root, "plans"), stages: join(internal, "staging") };
 }

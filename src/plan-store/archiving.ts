@@ -2,23 +2,15 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
 import { readLocalArchivedPlan as loadArchivedPlan } from "@runwield/plans/project-plan-catalog";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { isCanonicalPlanStatus } from "@runwield/plans/store-format";
-import { isChildFeaturePlan, compareChildPlansByOrder, planArtifactReference } from "@runwield/plans/format";
-import { plans, type PlanId } from "@runwield/plans";
+import { isChildFeaturePlan, compareChildPlansByOrder } from "@runwield/plans/format";
+import type { PlanId } from "@runwield/plans";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { packageWorkflowRevision, readPlanImportEvidence, withPlanPackageLocks } from "@runwield/plans/package-storage";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
-import { readManagedArchive } from "@runwield/plans/managed-plan-catalog";
-import {
-    archiveManagedPlan,
-    archiveManagedProjectPlan,
-    restoreManagedPlan,
-    restoreManagedProjectPlan,
-} from "./managed.ts";
 import { rmdir } from "node:fs/promises";
 import { relative } from "node:path";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
@@ -79,7 +71,6 @@ export async function archiveProjectCatalogPlan(
 
 /** Journal, source resolution, revision preconditions and moves are one owner operation. */
 export async function archiveSavedPlan(cwd: string, name: string, options: ArchivePlanOptions = {}) {
-    if (managedPlanStoreActive()) return await archiveManagedPlan(cwd, name, options);
     return await withLocalProjectAction(cwd, async () => {
         return committedArchive<Awaited<ReturnType<typeof archivePlan>>>(
             await runArchiveTransition({
@@ -102,15 +93,7 @@ export async function archiveObservedPlan(
     options: ObservedArchiveOptions = {},
 ) {
     if (!plan.revision) throw new Error("Archive requires an observed Plan revision.");
-    if (managedPlanStoreActive() && plans.identity.isValid(plan.planId)) {
-        const lifecycle = await archiveManagedProjectPlan(
-            cwd,
-            plan.planId,
-            { ...options, expectedRevision: plan.revision },
-            options.now,
-        );
-        return { name: plan.planName, relativePath: planArtifactReference(lifecycle.planId), artifacts: [] };
-    }
+
     return await archiveSavedPlan(cwd, plan.planName, {
         ...options,
         expectedRevision: plan.revision,
@@ -124,10 +107,7 @@ export async function restoreObservedPlan(
     source: Pick<ObservedCheckoutPlan, "planName" | "planId" | "revision">,
 ) {
     if (!source.revision) throw new Error("Restore requires an observed Plan revision.");
-    if (managedPlanStoreActive() && plans.identity.isValid(source.planId)) {
-        const lifecycle = await restoreManagedProjectPlan(cwd, source.planId, source.revision);
-        return { name: source.planName, relativePath: planArtifactReference(lifecycle.planId) };
-    }
+
     return await restoreSavedPlan(cwd, source.planName, {
         expectedRevision: source.revision,
         byId: false,
@@ -143,7 +123,7 @@ interface RestoreSavedPlanOptions {
 
 export async function restoreSavedPlan(cwd: string, reference: string, options: RestoreSavedPlanOptions = {}) {
     const { expectedRevision, byId = expectedRevision !== undefined, expectedPlanId } = options;
-    if (managedPlanStoreActive()) return await restoreManagedPlan(cwd, reference, expectedRevision, byId);
+
     return await withLocalProjectAction(cwd, async () => {
         const canonicalId = currentPackageProject() ? expectedPlanId : undefined;
         const selected = canonicalId ?? reference;
@@ -169,9 +149,7 @@ export async function restoreSavedPlan(cwd: string, reference: string, options: 
 }
 
 export async function archivedPlanProjectRoot(cwd: string, reference: string): Promise<string> {
-    const source = managedPlanStoreActive()
-        ? await readManagedArchive(cwd, reference)
-        : await loadArchivedPlan(cwd, reference);
+    const source = await loadArchivedPlan(cwd, reference);
     return source ? getPlanDocumentRoot(source.path) : cwd;
 }
 
@@ -184,12 +162,11 @@ export async function archiveEpicPlanFamily(
     return await withLocalProjectAction(cwd, async () => {
         const epic = await checkoutPlanDocuments.open(cwd).load(observedEpic.planName);
         if (!epic) throw new Error(`Epic not found: ${observedEpic.planName}`);
-        const legacyDirectory =
-            currentPackageProject() || managedPlanStoreActive()
-                ? null
-                : epic.path.endsWith(".md")
-                  ? epic.path.slice(0, -3)
-                  : `${epic.path}.children`;
+        const legacyDirectory = currentPackageProject()
+            ? null
+            : epic.path.endsWith(".md")
+              ? epic.path.slice(0, -3)
+              : `${epic.path}.children`;
         const now = new Date().toISOString();
         const archived: Awaited<ReturnType<typeof archiveObservedPlan>>[] = [];
         for (const child of children) archived.push(await archiveObservedPlan(cwd, child, { now, force: true }));
@@ -219,8 +196,7 @@ export async function archivePlansByStatus(
         throw new Error(`Unknown Plan status for bulk archive: ${status}`);
     }
 
-    if (!managedPlanStoreActive())
-        await (await import("@runwield/plans/checkout-worktree-registry")).prepareWorktreeRegistry(cwd);
+    await (await import("@runwield/plans/checkout-worktree-registry")).prepareWorktreeRegistry(cwd);
     const { preparePlanWorkflow } = await import("./preparation.ts");
     for (const plan of await checkoutPlanDocuments.open(cwd).list()) await preparePlanWorkflow(cwd, plan.name);
     const plans = await checkoutPlanDocuments.open(cwd).list();
@@ -248,9 +224,7 @@ export async function archivePlansByStatus(
 
     for (const parentPlan of matchingParentPlans) {
         try {
-            const result = await (managedPlanStoreActive()
-                ? archiveManagedPlan(cwd, parentPlan.name, { ...options, now })
-                : archivePlan(cwd, parentPlan.name, { ...options, now }));
+            const result = await archivePlan(cwd, parentPlan.name, { ...options, now });
             archived.push({ name: result.name, relativePath: result.relativePath });
         } catch (error) {
             failed.push({
@@ -263,9 +237,7 @@ export async function archivePlansByStatus(
 
         for (const childPlan of childrenByParent.get(parentPlan.name) || []) {
             try {
-                const result = await (managedPlanStoreActive()
-                    ? archiveManagedPlan(cwd, childPlan.name, { ...options, force: true, now })
-                    : archivePlan(cwd, childPlan.name, { ...options, force: true, now }));
+                const result = await archivePlan(cwd, childPlan.name, { ...options, force: true, now });
                 archived.push({ name: result.name, relativePath: result.relativePath });
             } catch (error) {
                 failed.push({

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
-import { createPlanPackage, readPlanPackage } from "@runwield/plans/package-storage";
+import { createPlanPackage, readPlanPackage, readPlanPackageInput } from "@runwield/plans/package-storage";
 import type { CreatePlanPackage, PackageInspection, LoadedPlanPackage } from "@runwield/plans/package-storage";
 import type { SerializedPlanReviewVersion } from "@runwield/plans/live-review";
 import type {
@@ -13,7 +13,6 @@ import type {
     SequenceReviewDecision,
     SharedPlanReviewDecision,
 } from "@runwield/plans/lifecycle";
-import type { ProjectStoreCommand } from "@runwield/plans/project-store-wire";
 
 const fixture = defineCommittedGitFixture({ "README.md": "package fixture\n" });
 export const documents = { "context.md": "# A Plan\n\nProse — 世界\n", "validation.md": "# Verify\n\nRun checks.\n" };
@@ -32,6 +31,17 @@ export async function create(identity: ProjectIdentity, input: Partial<CreatePla
 }
 export async function read(identity: ProjectStoreIdentity, planId = "plan-one") {
     return requirePackage(await readPlanPackage(identity, { planId }));
+}
+/** Read the frozen execution document accepted for this fixture Plan. */
+export async function readReservedContext(identity: ProjectStoreIdentity, planId: string) {
+    const plan = await read(identity, planId);
+    const reservation = plan.metadata.workflow?.attempt;
+    const ref = reservation?.input.inputs.find((input) => input.planId === planId);
+    ok(reservation && ref, "The Plan has no reserved execution input.");
+    const captured = await readPlanPackageInput(identity, ref);
+    const context = captured.documents.find((document) => document.name === "context.md");
+    ok(context);
+    return { input: reservation.input, context: new TextDecoder().decode(context.bytes) };
 }
 export async function tree(root: string): Promise<Record<string, string>> {
     const result: Record<string, string> = {};
@@ -89,8 +99,6 @@ export interface DriverRequest {
         | "evidence";
     executionContextPath?: string;
     operationId?: string;
-    sequenceDecision?: Extract<ProjectStoreCommand, { kind: "sequence-decision" }>;
-    retainSequenceReviewAnswer?: boolean;
     acceptedIndividualReview?: {
         version: SerializedPlanReviewVersion;
         decision: SharedPlanReviewDecision;

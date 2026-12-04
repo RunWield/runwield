@@ -3052,25 +3052,27 @@ export class WorkspaceSessionContinuationService {
             let error;
             try {
                 const status = String(options.triageMeta?.status || "");
-                const result =
-                    options.action === "retry_work_record"
-                        ? await this.runtime.retryWorkRecord(adopted.sessionId, options.planName)
-                        : review
-                          ? await this.runtime.reviewSavedPlan(adopted.sessionId, planId)
-                          : status === "ready_for_decomposition"
-                            ? await this.runtime.runSlicerAgent(adopted.sessionId, {
-                                  planName: options.planName,
-                                  triageMeta: options.triageMeta,
-                              })
-                            : ["in_progress", "failed"].includes(status)
-                              ? await this.resumePlanExecution(adopted.sessionId, options)
-                              : await this.runtime.runValidation(adopted.sessionId, {
-                                    planName: options.planName,
-                                    planContent: options.planContent || "",
-                                    triageMeta: options.triageMeta,
-                                    trigger: options.action === "recover" ? "repair" : "session_resume",
-                                    expectedGeneration: options.expectedGeneration,
-                                });
+                if (options.action === "retry_work_record") {
+                    const result = await this.runtime.retryWorkRecord(adopted.sessionId, options.planName);
+                    if (result.status === "failed") throw new Error(result.message);
+                    return;
+                }
+                const result = review
+                    ? await this.runtime.reviewSavedPlan(adopted.sessionId, planId)
+                    : status === "ready_for_decomposition"
+                      ? await this.runtime.runSlicerAgent(adopted.sessionId, {
+                            planName: options.planName,
+                            triageMeta: options.triageMeta,
+                        })
+                      : ["in_progress", "failed"].includes(status)
+                        ? await this.resumePlanExecution(adopted.sessionId, options)
+                        : await this.runtime.runValidation(adopted.sessionId, {
+                              planName: options.planName,
+                              planContent: options.planContent || "",
+                              triageMeta: options.triageMeta,
+                              trigger: options.action === "recover" ? "repair" : "session_resume",
+                              expectedGeneration: options.expectedGeneration,
+                          });
                 if (result?.error) throw new Error(result.error);
                 if (result && "kind" in result && result.kind === "failed") {
                     throw new Error(result.reason || "Plan continuation failed. Open the Session for details.");
