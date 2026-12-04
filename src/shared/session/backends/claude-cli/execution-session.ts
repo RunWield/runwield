@@ -6,7 +6,7 @@ import type { RunWieldModel } from "@runwield/pi-ai/models";
 import { emitHostedSessionRuntimeEvent, type HostedSession } from "@runwield/session-runtime/host";
 import { normalizeRuntimeUsage } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import type { ImageAttachment } from "@runwield/session-runtime/events";
+import type { TurnImage } from "@runwield/pi-ai/turn";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import {
     prepareClaudeCliCommand,
@@ -162,7 +162,7 @@ export class ClaudeCliExecutionSession {
         this.emitQueueUpdate();
     }
 
-    steer(text: string, images?: ImageAttachment[]): Promise<void> {
+    steer(text: string, images?: TurnImage[]): Promise<void> {
         if (images && images.length > 0) {
             throw new Error("Claude CLI execution backend does not support image attachments in live steering");
         }
@@ -184,7 +184,7 @@ export class ClaudeCliExecutionSession {
         return true;
     }
 
-    async followUp(text: string, images?: ImageAttachment[]): Promise<void> {
+    async followUp(text: string, images?: TurnImage[]): Promise<void> {
         await this.steer(text, images);
     }
 

@@ -1,13 +1,9 @@
+import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
 import { agentRegistry } from "@runwield/agents";
 import { getCwd } from "../../constants.ts";
 import { createGitPort } from "../git-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import {
-    abortActiveSession,
-    getConfiguredAgentTemperature,
-    resolveExecutionThinkingLevel,
-    resolveModel,
-} from "../session/session.ts";
+import { getConfiguredAgentTemperature, resolveExecutionThinkingLevel, resolveModel } from "../session/session.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { createLedger } from "@runwield/workflow/state";
@@ -131,7 +127,7 @@ export async function runStandaloneReviewerRound(
     let cancellation: Promise<void> | undefined;
     const timer = setTimeout(() => {
         timedOut = true;
-        abortActiveSession(hosted);
+        agentTurnControl.abortActive(hosted);
         hosted.cancelActiveInteractions();
         // Disposal also closes the build-to-registration race: a late child cannot start a turn.
         cancellation = hosted.dispose();

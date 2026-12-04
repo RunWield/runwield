@@ -1,3 +1,4 @@
+import type { AgentTurnTarget } from "../agent-turn-control.ts";
 import { isRemovedAgyProvider } from "@runwield/pi-ai/models";
 import { agentRegistry } from "@runwield/agents";
 import { readPersistedModelState } from "../session-agent-selection.ts";
@@ -61,21 +62,14 @@ export function isRuntimeRootSessionManager(
     );
 }
 
-export interface RuntimeAgentSession {
+export interface RuntimeAgentSession extends AgentTurnTarget {
     model: import("@earendil-works/pi-coding-agent").AgentSession["model"];
     settingsManager?: import("@earendil-works/pi-coding-agent").AgentSession["settingsManager"];
     getContextUsage?: import("@earendil-works/pi-coding-agent").AgentSession["getContextUsage"];
     subscribe(listener: (event: { type: string; steering?: readonly string[] }) => void): () => void;
     agent?: import("@earendil-works/pi-coding-agent").AgentSession["agent"];
     modelRegistry?: RunWieldModelRegistry;
-    isStreaming?: boolean;
     isCompacting?: boolean;
-    getSteeringMessages?(): readonly string[];
-    clearQueue?(): void | { steering?: readonly string[]; followUp?: readonly string[] };
-    removeSteeringMessage?(index: number): Promise<boolean>;
-    followUp?(
-        text: string,
-    ): void | Promise<void> | ReturnType<import("@earendil-works/pi-coding-agent").AgentSession["followUp"]>;
     setAutoCompactionEnabled?(enabled: boolean): void;
     cycleThinkingLevel?(): import("../host.ts").ThinkingLevel | undefined;
     setThinkingLevel?(level: import("../host.ts").ThinkingLevel): void;

@@ -1,3 +1,4 @@
+import { getCwd } from "../../constants.ts";
 import { parseRemoteSessionAttachmentReadAcknowledgement } from "@runwield/session-runtime/remote";
 import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
@@ -226,7 +227,7 @@ export function preflightImageAttachments(
 
 export async function resolveVisionFallbackModel(
     modelRegistry: RunWieldModelRegistry,
-    projectRoot: string,
+    projectRoot: string = getCwd(),
     network?: ModelDiscoveryNetworkPort,
 ): Promise<VisionFallbackModel | undefined> {
     const configured = getResolvedVisionFallbackModelSetting(projectRoot);

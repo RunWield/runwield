@@ -1,3 +1,4 @@
+import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
 import { writeRuntimeExecutableFixture } from "../../testing/runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
 import process from "node:process";
@@ -22,13 +23,7 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 import { HostedSession } from "@runwield/session-runtime/host";
 import { getRunWieldSessionDir, openPersistedRootSession } from "@runwield/session-runtime/persistence/host";
 import { __resetSettingsForTests } from "../settings.ts";
-import {
-    abortActiveSession,
-    ensureRootAgentSession,
-    runIsolatedAgentSession,
-    runRootTurn,
-    steerActiveSessionWithTarget,
-} from "./session.ts";
+import { ensureRootAgentSession, runIsolatedAgentSession, runRootTurn } from "./session.ts";
 import { ClaudeCliBackendError } from "./backends/claude-cli/failure.ts";
 import { CLAUDE_CLI_MCP_PROVENANCE } from "./backends/claude-cli/mcp-bridge.ts";
 import { readLatestTaskCompletedOutcome } from "../workflow/workflow-results.ts";
@@ -646,7 +641,9 @@ test("Claude CLI plan_written rejects once when live user steering is pending", 
         });
         await waitForLogText(logPath, "draft plan");
 
-        const steered = await steerActiveSessionWithTarget(hostedSession, "include the timeout case", []);
+        const steered = await agentTurnControl.steer(hostedSession.getActiveSteeringTargetSession(), {
+            text: "include the timeout case",
+        });
         assertEquals(steered !== null, true);
         const messages = await run;
 
@@ -730,7 +727,7 @@ test("^Claude CLI root turn abort reaches the subprocess and preserves workflow$
             dispatchKind: "quick_fix",
         });
         await waitForLogText(logPath, "slow");
-        assertEquals(abortActiveSession(hostedSession), true);
+        assertEquals(agentTurnControl.abortActive(hostedSession), true);
         const error = await assertRejects(() => run, ClaudeCliBackendError);
         assertEquals(error.kind, "canceled");
         assertEquals(hostedSession.getActiveExecutionWorkflow()?.planName, "quick-fix");

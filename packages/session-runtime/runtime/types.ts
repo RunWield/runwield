@@ -1,4 +1,5 @@
-import type { AgentSession, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { RuntimeAgentSession } from "./support.ts";
+import type { SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { McpServerDefinition } from "../../../src/shared/mcp/config.ts";
 import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
 import type { MinimalSessionManagerLike } from "../host.ts";
@@ -25,7 +26,7 @@ export type OwnerProcessKind = NonNullable<SessionRuntimeOptions["ownerProcessKi
 export interface RuntimeSteeringResult {
     taskId: string;
     text: string;
-    target: AgentSession;
+    target: RuntimeAgentSession;
     queueIndex: number | null;
     queueLength: number;
     unsubscribe: () => void;

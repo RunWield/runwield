@@ -111,3 +111,12 @@ Order favors restoring today's broken retrieval, honoring user control, and prot
 context and polish. Quick wins can ship independently; the order is a priority recommendation, not a dependency chain.
 Code fixes need focused regression coverage. Expand a Quick Fix into a Plan if investigation reveals broader behavior
 changes.
+
+
+## Session Runtime steering follow-up
+
+- [ ] Preserve pending user and native input when recalling steering or removing a background result. Reproduce
+  ref-marked image loss, native input queued inside or alongside an extension hook, and missing queue notifications
+  with real Pi. Use the backend's available queue evidence and preserve input when ownership is uncertain.
+  [Core Session continuity](docs/prd/runwield-core-prd.md#background-tasks) ·
+  [Current turn-control contract](docs/plans/runwield-package-architecture/session-turn-control.md)

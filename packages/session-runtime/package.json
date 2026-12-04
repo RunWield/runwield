@@ -8,6 +8,7 @@
         "./errors": "./turn-in-progress.ts",
         "./events": "./events.ts",
         "./host": "./host.ts",
+        "./host/turn-control": "./agent-turn-control.ts",
         "./interactions": "./interactions.ts",
         "./persistence": "./persistence.ts",
         "./persistence/host": "./persistence/host.ts",

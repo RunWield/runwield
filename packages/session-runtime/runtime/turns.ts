@@ -1,10 +1,8 @@
+import { restoreSteering } from "./images.ts";
 import type { CancelSessionResult } from "../contract.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
 import { agentRegistry } from "@runwield/agents";
-import {
-    abortActiveSession as abortActiveSessionFn,
-    steerRootSessionWithTarget,
-} from "../../../src/shared/session/session.ts";
+import { agentTurnControl } from "../agent-turn-control.ts";
 import { formatBackgroundTaskCompletion } from "../background-tasks.ts";
 import { resolveNamedInvocation } from "../../../src/shared/session/named-invocation.ts";
 import { withNamedInvocationDisplayMessage } from "../named-invocation-record.ts";
@@ -106,10 +104,7 @@ export class RuntimeTurns {
     private resultDrains = new Map<string, Promise<void>>();
     private resultAcquisitions = new Set<string>();
     private steeringResults = new Map<string, RuntimeSteeringResult>();
-    private steeringInFlight = new Map<
-        string,
-        Promise<import("@earendil-works/pi-coding-agent").AgentSession | null>
-    >();
+    private steeringInFlight = new Map<string, Promise<RuntimeSteeringResult["target"] | null>>();
     private steeringCleanup = new Map<string, Promise<void>>();
 
     clearBackgroundSteering(session: import("../host.ts").HostedSession): Promise<void> {
@@ -190,9 +185,11 @@ export class RuntimeTurns {
                 const root = getRuntimeRootAgentSession(session);
                 if (root?.isStreaming && !this.steeringResults.has(sessionId)) {
                     const text = formatBackgroundTaskCompletion(result);
-                    const delivery = steerRootSessionWithTarget(session, text, undefined, (steeringTarget) => {
+                    const delivery = (async () => {
+                        const steeringTarget = root;
                         const manager = session.getRootSessionManager();
                         manager?.appendCustomEntry?.("runwield.background_task_steering", { taskId: id, text });
+                        if (!steeringTarget.getSteeringMessages) return null;
                         const initialLength = steeringTarget.getSteeringMessages().length;
                         const unsubscribe = steeringTarget.subscribe((event) => {
                             if (event.type !== "queue_update") return;
@@ -214,7 +211,8 @@ export class RuntimeTurns {
                             queueLength: initialLength,
                             unsubscribe,
                         });
-                    }).catch(() => null);
+                        return await restoreSteering(steeringTarget, text);
+                    })().catch(() => null);
                     this.steeringInFlight.set(sessionId, delivery);
                     const target = await delivery;
                     if (this.steeringInFlight.get(sessionId) === delivery) this.steeringInFlight.delete(sessionId);
@@ -731,7 +729,7 @@ export class RuntimeTurns {
                 const transitionId = session.getAgentTransitionId?.();
                 if (transitionId) session.completeAgentTransition(transitionId);
                 if (!onlyReviewInteraction) {
-                    agentCanceled = abortActiveSessionFn(session);
+                    agentCanceled = agentTurnControl.abortActive(session);
                     if (agentCanceled || turnActive) session.suppressNextAgentStoppedAttention();
                 }
                 aborted = operationCanceled || agentCanceled || hasBackgroundWork;
@@ -773,7 +771,7 @@ export class RuntimeTurns {
             const transitionId = session.getAgentTransitionId?.();
             if (transitionId) session.completeAgentTransition(transitionId);
             if (!onlyReviewInteraction) {
-                agentCanceled = abortActiveSessionFn(session);
+                agentCanceled = agentTurnControl.abortActive(session);
                 if (agentCanceled || turnActive) session.suppressNextAgentStoppedAttention();
             }
             aborted = operationCanceled || agentCanceled || hasBackgroundWork;
