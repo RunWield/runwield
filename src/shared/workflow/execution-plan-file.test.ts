@@ -14,12 +14,51 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import {
-    ensureExecutionPlanFile,
-    loadCanonicalExecutionPlanSource,
-    prepareExecutionPlanFile,
-} from "../../plan-store/index.ts";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import { injectFrontMatter, parsePlanFrontMatter, planDocumentMarkdown } from "@runwield/plans/format";
+import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
+
+test("restoring from Git requires the selected Plan identity before writing checkout bytes", async () => {
+    const plan = injectFrontMatter("# Saved execution Plan\n", { planId: "original-plan", status: "in_progress" });
+    const fixture = defineCommittedGitFixture({ "docs/plans/demo.md": plan });
+    const executionCwd = await fixture.checkout();
+    const path = join(executionCwd, "docs/plans/demo.md");
+    try {
+        const baselineTree = await git(executionCwd, ["rev-parse", "HEAD^{tree}"]);
+        await fsRm(path);
+        const request = { executionCwd, planName: "demo", baselineTree };
+        const refused = await checkoutExecutionDocuments.restore({ ...request, expectedPlanId: "unrelated-plan" });
+        assertEquals(refused.kind, "restore_failed");
+        assertEquals(await fsStat(path).catch((error) => error.code), "ENOENT");
+        const restored = await checkoutExecutionDocuments.restore({ ...request, expectedPlanId: "original-plan" });
+        assertEquals(restored.kind, "restored");
+        assertEquals(await fsReadFile(path, "utf8"), planDocumentMarkdown(plan));
+    } finally {
+        await fsRm(executionCwd, { recursive: true, force: true });
+    }
+});
+
+test("restoring a legacy ready Plan without a registry binding preserves the absent document", async () => {
+    const fixture = defineCommittedGitFixture({
+        "docs/plans/demo.md": injectFrontMatter("# Unbound ready Plan", { status: "ready_for_work" }),
+    });
+    const executionCwd = await fixture.checkout();
+    const path = join(executionCwd, "docs/plans/demo.md");
+    try {
+        const baselineTree = await git(executionCwd, ["rev-parse", "HEAD^{tree}"]);
+        await fsRm(path);
+        const refused = await checkoutExecutionDocuments.restore({
+            executionCwd,
+            planName: "demo",
+            baselineTree,
+            expectedPlanId: "unverified-plan",
+        });
+        assertEquals(refused.kind, "restore_failed");
+        assertEquals(await fsStat(path).catch((error) => error.code), "ENOENT");
+    } finally {
+        await fsRm(executionCwd, { recursive: true, force: true });
+    }
+});
 
 async function makeTempProject() {
     const root = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
@@ -37,7 +76,11 @@ test("prepareExecutionPlanFile restores absent top-level and nested execution Pl
     });
 
     await fsRm(join(executionRoot, "docs", "plans"), { recursive: true });
-    const result = await prepareExecutionPlanFile({ projectRoot, executionCwd: executionRoot, planName: "epic/child" });
+    const result = await checkoutExecutionDocuments.prepare({
+        projectRoot,
+        executionCwd: executionRoot,
+        planName: "epic/child",
+    });
 
     assertEquals(result.kind, "restored");
     assertEquals(result.relativePath, "docs/plans/epic/child.md");
@@ -57,7 +100,11 @@ test("prepareExecutionPlanFile fills a missing Plan ID from the primary Plan", a
     const legacy = injectFrontMatter("# Legacy", {});
     await fsWriteFile(join(executionRoot, "docs", "plans", "demo.md"), legacy);
 
-    const result = await prepareExecutionPlanFile({ projectRoot, executionCwd: executionRoot, planName: "demo" });
+    const result = await checkoutExecutionDocuments.prepare({
+        projectRoot,
+        executionCwd: executionRoot,
+        planName: "demo",
+    });
 
     assertEquals(result.kind, "reconciled");
     const healed = parsePlanFrontMatter(await fsReadFile(join(executionRoot, "docs", "plans", "demo.md"), "utf8"));
@@ -103,7 +150,11 @@ test("prepareExecutionPlanFile reconciles stale execution metadata without repla
         }) + "\n";
     await fsWriteFile(join(executionRoot, "docs", "plans", "demo.md"), executionMarkdown);
 
-    const result = await prepareExecutionPlanFile({ projectRoot, executionCwd: executionRoot, planName: "demo" });
+    const result = await checkoutExecutionDocuments.prepare({
+        projectRoot,
+        executionCwd: executionRoot,
+        planName: "demo",
+    });
 
     assertEquals(result.kind, "reconciled");
     const reconciledMarkdown = await fsReadFile(join(executionRoot, "docs", "plans", "demo.md"), "utf8");
@@ -137,7 +188,11 @@ test("prepareExecutionPlanFile heals a diverged Plan ID toward canonical and blo
     const diverged = injectFrontMatter("# Worktree body\n\nUser-owned prose survives.", { planId: "plan-2" });
     await fsWriteFile(join(executionRoot, "docs", "plans", "demo.md"), diverged);
 
-    const healed = await prepareExecutionPlanFile({ projectRoot, executionCwd: executionRoot, planName: "demo" });
+    const healed = await checkoutExecutionDocuments.prepare({
+        projectRoot,
+        executionCwd: executionRoot,
+        planName: "demo",
+    });
     assertEquals(healed.kind, "reconciled");
     assertEquals(healed.healedPlanId, { from: "plan-2", to: "plan-1" });
     const afterHeal = parsePlanFrontMatter(await fsReadFile(join(executionRoot, "docs", "plans", "demo.md"), "utf8"));
@@ -154,18 +209,22 @@ test("prepareExecutionPlanFile heals a diverged Plan ID toward canonical and blo
     await fsRm(join(executionRoot, "docs", "plans", "demo.md"));
     await rmdir(join(executionRoot, "docs", "plans"));
     await fsSymlink(linkedRoot, join(executionRoot, "docs", "plans"));
-    const symlink = await prepareExecutionPlanFile({ projectRoot, executionCwd: executionRoot, planName: "demo" });
+    const symlink = await checkoutExecutionDocuments.prepare({
+        projectRoot,
+        executionCwd: executionRoot,
+        planName: "demo",
+    });
     assertEquals(symlink.kind, "symlink");
 });
 
 test("loadCanonicalExecutionPlanSource classifies absent and malformed canonical source", async () => {
     const projectRoot = await makeTempProject();
-    const absent = await loadCanonicalExecutionPlanSource(projectRoot, "missing");
+    const absent = await checkoutExecutionDocuments.inspect(projectRoot, "missing");
     assertEquals(absent.kind, "absent");
     assertStringIncludes(absent.relativePath, "docs/plans/missing.md");
 
     await fsWriteFile(join(projectRoot, "docs", "plans", "bad.md"), "---\n: bad\n---\n# Bad");
-    const malformed = await loadCanonicalExecutionPlanSource(projectRoot, "bad");
+    const malformed = await checkoutExecutionDocuments.inspect(projectRoot, "bad");
     assertEquals(malformed.kind, "malformed");
 });
 
@@ -175,11 +234,15 @@ test("prepareExecutionPlanFile classifies canonical symlink and non-regular sour
     const outside = join(await fsMkdtemp(join(tmpdir(), "plan-outside-")), "outside.md");
     await fsWriteFile(outside, "");
     await fsSymlink(outside, join(projectRoot, "docs", "plans", "linked.md"));
-    const linked = await prepareExecutionPlanFile({ projectRoot, executionCwd: executionRoot, planName: "linked" });
+    const linked = await checkoutExecutionDocuments.prepare({
+        projectRoot,
+        executionCwd: executionRoot,
+        planName: "linked",
+    });
     assertEquals(linked.kind, "symlink");
 
     await fsMkdir(join(projectRoot, "docs", "plans", "directory.md"));
-    const directory = await prepareExecutionPlanFile({
+    const directory = await checkoutExecutionDocuments.prepare({
         projectRoot,
         executionCwd: executionRoot,
         planName: "directory",
@@ -197,14 +260,14 @@ test("loadCanonicalExecutionPlanSource rejects symlinked and non-directory canon
 
     await rmdir(join(projectRoot, "docs", "plans"));
     await fsSymlink(join(outsidePlans, "docs", "plans"), join(projectRoot, "docs", "plans"));
-    const symlinkedParent = await loadCanonicalExecutionPlanSource(projectRoot, "demo");
+    const symlinkedParent = await checkoutExecutionDocuments.inspect(projectRoot, "demo");
     assertEquals(symlinkedParent.kind, "symlink");
     assertEquals(symlinkedParent.relativePath, "docs/plans/demo.md");
 
     await fsRm(join(projectRoot, "docs", "plans"));
     await fsMkdir(join(projectRoot, "docs", "plans"), { recursive: true });
     await fsWriteFile(join(projectRoot, "docs", "plans", "epic"), "not a directory");
-    const nonDirectoryParent = await loadCanonicalExecutionPlanSource(projectRoot, "epic/child");
+    const nonDirectoryParent = await checkoutExecutionDocuments.inspect(projectRoot, "epic/child");
     assertEquals(nonDirectoryParent.kind, "non_regular");
     assertEquals(nonDirectoryParent.relativePath, "docs/plans/epic/child.md");
 });
@@ -219,7 +282,11 @@ test("prepareExecutionPlanFile preserves a symlink and blocks", async () => {
     await fsWriteFile(outside, sentinel);
     await fsSymlink(outside, join(executionRoot, "docs", "plans", "demo.md"));
 
-    const result = await prepareExecutionPlanFile({ projectRoot, executionCwd: executionRoot, planName: "demo" });
+    const result = await checkoutExecutionDocuments.prepare({
+        projectRoot,
+        executionCwd: executionRoot,
+        planName: "demo",
+    });
 
     assertEquals(result.kind, "symlink");
     assertEquals((await fsLstat(join(executionRoot, "docs", "plans", "demo.md"))).isSymbolicLink(), true);
@@ -234,7 +301,11 @@ test("prepareExecutionPlanFile preserves a non-file path and blocks", async () =
     await fsRm(join(executionRoot, "docs", "plans", "demo.md")).catch(() => {});
     await fsMkdir(join(executionRoot, "docs", "plans", "demo.md"));
 
-    const result = await prepareExecutionPlanFile({ projectRoot, executionCwd: executionRoot, planName: "demo" });
+    const result = await checkoutExecutionDocuments.prepare({
+        projectRoot,
+        executionCwd: executionRoot,
+        planName: "demo",
+    });
 
     assertEquals(result.kind, "non_regular");
     assertEquals((await fsStat(join(executionRoot, "docs", "plans", "demo.md"))).isDirectory(), true);
@@ -248,7 +319,11 @@ test("prepareExecutionPlanFile preserves malformed bytes and blocks", async () =
     await fsWriteFile(join(projectRoot, "docs", "plans", "demo.md"), canonical);
     await fsWriteFile(join(executionRoot, "docs", "plans", "demo.md"), malformed);
 
-    const result = await prepareExecutionPlanFile({ projectRoot, executionCwd: executionRoot, planName: "demo" });
+    const result = await checkoutExecutionDocuments.prepare({
+        projectRoot,
+        executionCwd: executionRoot,
+        planName: "demo",
+    });
 
     assertEquals(result.kind, "malformed");
     assertEquals(await fsReadFile(join(executionRoot, "docs", "plans", "demo.md"), "utf8"), malformed);
@@ -261,7 +336,11 @@ test("prepareExecutionPlanFile reports restore failure when plans parent cannot 
     await fsMkdir(join(executionRoot, "docs"), { recursive: true });
     await fsWriteFile(join(executionRoot, "docs", "plans"), "not a directory");
 
-    const result = await prepareExecutionPlanFile({ projectRoot, executionCwd: executionRoot, planName: "demo" });
+    const result = await checkoutExecutionDocuments.prepare({
+        projectRoot,
+        executionCwd: executionRoot,
+        planName: "demo",
+    });
 
     assertEquals(result.kind, "non_regular");
     assertEquals(await fsReadFile(join(executionRoot, "docs", "plans"), "utf8"), "not a directory");
@@ -272,13 +351,21 @@ test("ensureExecutionPlanFile handles real concurrent publication without overwr
     const executionRoot = await makeTempProject();
     const canonicalMarkdown = injectFrontMatter("# Canonical", { planId: "plan-1" });
     await fsWriteFile(join(projectRoot, "docs", "plans", "demo.md"), canonicalMarkdown);
-    const source = await loadCanonicalExecutionPlanSource(projectRoot, "demo");
+    const source = await checkoutExecutionDocuments.inspect(projectRoot, "demo");
     if (source.kind !== "loaded") throw new Error("source did not load");
     await fsRm(join(executionRoot, "docs", "plans", "demo.md")).catch(() => {});
 
     const results = await Promise.all([
-        ensureExecutionPlanFile({ executionCwd: executionRoot, planName: "demo", canonicalSource: source }),
-        ensureExecutionPlanFile({ executionCwd: executionRoot, planName: "demo", canonicalSource: source }),
+        checkoutExecutionDocuments.materialize({
+            executionCwd: executionRoot,
+            planName: "demo",
+            canonicalSource: source,
+        }),
+        checkoutExecutionDocuments.materialize({
+            executionCwd: executionRoot,
+            planName: "demo",
+            canonicalSource: source,
+        }),
     ]);
 
     assertEquals(
@@ -300,12 +387,12 @@ test("ensureExecutionPlanFile keeps a concurrent body while fixing owned metadat
     const executionRoot = await makeTempProject();
     const canonicalMarkdown = injectFrontMatter("# Canonical", { planId: "plan-1", status: "implemented" });
     await fsWriteFile(join(projectRoot, "docs", "plans", "demo.md"), canonicalMarkdown);
-    const source = await loadCanonicalExecutionPlanSource(projectRoot, "demo");
+    const source = await checkoutExecutionDocuments.inspect(projectRoot, "demo");
     if (source.kind !== "loaded") throw new Error("source did not load");
     const concurrent = injectFrontMatter("# Concurrent", { planId: "plan-1", status: "approved" });
     await fsWriteFile(join(executionRoot, "docs", "plans", "demo.md"), concurrent);
 
-    const result = await ensureExecutionPlanFile({
+    const result = await checkoutExecutionDocuments.materialize({
         executionCwd: executionRoot,
         planName: "demo",
         canonicalSource: source,
@@ -341,10 +428,10 @@ test("ensureExecutionPlanFile materializes the complete latest Plan before execu
     });
     await fsWriteFile(join(projectRoot, "docs", "plans", "demo.md"), canonicalMarkdown);
     await fsWriteFile(join(executionRoot, "docs", "plans", "demo.md"), oldMarkdown);
-    const source = await loadCanonicalExecutionPlanSource(projectRoot, "demo");
+    const source = await checkoutExecutionDocuments.inspect(projectRoot, "demo");
     if (source.kind !== "loaded") throw new Error("source did not load");
 
-    const result = await ensureExecutionPlanFile({
+    const result = await checkoutExecutionDocuments.materialize({
         executionCwd: executionRoot,
         planName: "demo",
         canonicalSource: source,

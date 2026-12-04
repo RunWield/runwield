@@ -80,6 +80,8 @@
         "./transition-recovery": "./transition-recovery.ts",
         "./project-plan-read-access": "./project-plan-read-access.ts",
         "./checkout-execution": "./checkout-execution.ts",
+        "./checkout-execution-documents": "./checkout-execution-documents.ts",
+        "./checkout-implementation": "./checkout-implementation.ts",
         "./checkout-locks": "./checkout-locks.ts",
         "./checkout-rollback": "./checkout-rollback.ts",
         "./checkout-plan-updates": "./checkout-plan-updates.ts",

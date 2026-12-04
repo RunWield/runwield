@@ -259,27 +259,3 @@ export async function preparePlanValidationInput(cwd: string, planName: string):
             await assertPackageWorkflowInput(planName, binding.input);
     });
 }
-
-/** Implementation completion keeps retained input validation and lock ordering with its persistence owner. */
-export async function withPlanImplementationCompletion<T>(
-    cwd: string,
-    planName: string,
-    attemptId: string | undefined,
-    input: PackageWorkflowInput | undefined,
-    complete: () => Promise<T>,
-): Promise<T> {
-    const { withOrderedTransitionResources } = await import("@runwield/plans/checkout-locks");
-    return await withPackageExecutionJournal(() =>
-        withOrderedTransitionResources(
-            cwd,
-            [{ kind: "plan", id: planName }, ...(attemptId ? [{ kind: "attempt" as const, id: attemptId }] : [])],
-            async () => {
-                if (currentPackageSelection()) {
-                    if (!input) throw new Error("Implementation retained input is missing.");
-                    await assertPackageWorkflowInput(planName, input);
-                }
-                return await complete();
-            },
-        ),
-    );
-}

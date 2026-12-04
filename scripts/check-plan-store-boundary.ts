@@ -12,6 +12,8 @@ const compilerOptions = ts.parseJsonConfigFileContent(configuration.config, ts.s
 const projectStoreSurface = "packages/plans/store.ts";
 const publicationCopiesSurface = "packages/plans/publication-copies.ts";
 const checkoutPublication = "packages/plans/checkout-publication.ts";
+const checkoutExecutionDocuments = "packages/plans/checkout-execution-documents.ts";
+const checkoutImplementation = "packages/plans/checkout-implementation.ts";
 const publicationRecovery = "packages/plans/publication-recovery.ts";
 const publicationInput = "packages/plans/publication-input.ts";
 const projectStoreBinding = "packages/plans/project-store-binding.ts";
@@ -206,7 +208,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/transitions.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
         [checkoutPublication]: ["updatePlanFrontMatter"],
         "src/shared/testing/plan-state-fixture.ts": ["updatePlanFrontMatter"],
-        "src/shared/workflow/execution-plan-file.ts": ["writePlanMarkdownWithRevision"],
+        [checkoutExecutionDocuments]: ["writePlanMarkdownWithRevision"],
     },
     [checkoutMarkdown]: {
         [checkoutPlanWrites]: [
@@ -715,8 +717,8 @@ const privateMembers = new Set([
     "packages/plans/retained-execution.ts",
     "packages/plans/checkout-controller.ts",
     "packages/plans/execution-git-snapshot.ts",
-    // Existing retained-copy implementation. Its operations are public only through the owner interface.
-    "src/shared/workflow/execution-plan-file.ts",
+    checkoutExecutionDocuments,
+    checkoutImplementation,
 ]);
 const managedConnectionDriver = "packages/plans/managed-project-connection.ts";
 const managedConnectionState = "packages/plans/managed-project-connection-state.ts";
@@ -1550,6 +1552,23 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Import checkout Plan publication directly from the Plans entry point.",
+                });
+            return;
+        }
+        if (target === checkoutExecutionDocuments || target === checkoutImplementation) {
+            const documents = target === checkoutExecutionDocuments;
+            const entry = documents ? "checkout-execution-documents" : "checkout-implementation";
+            const members = documents
+                ? ["checkoutExecutionDocuments"]
+                : ["checkoutImplementation", "CheckoutImplementationSource"];
+            if (
+                !file.startsWith("packages/plans/") &&
+                (specifier !== `@runwield/plans/${entry}` || !isAllowedNamedImport(node, members))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import checkout implementation operations directly from the Plans entry point.",
                 });
             return;
         }

@@ -11,7 +11,7 @@ import { withPlanCatalogLock } from "@runwield/plans/checkout-locks";
 
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
-import { ensureExecutionPlanFile } from "./index.ts";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import {
     assertControllerDocumentAvailable,
     inspectControllerDocumentWorktrees,
@@ -136,7 +136,7 @@ export async function installPlanningDocument(options: PlanningDocumentCopy) {
               attrs: { ...targetPlan.attrs, planId },
               markdown: mergeFrontMatterText(targetPlan.markdown, { planId }),
           };
-    return await ensureExecutionPlanFile({
+    return await checkoutExecutionDocuments.materialize({
         executionCwd,
         planName,
         canonicalSource: loadedCanonicalSource(planName, canonical),

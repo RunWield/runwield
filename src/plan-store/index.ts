@@ -31,12 +31,6 @@ export {
 } from "./epic-context.ts";
 export { prepareWorktreeRegistry } from "./worktree-identities.ts";
 export { inspectPlanIdentityDocuments } from "./diagnostics.ts";
-export {
-    loadCanonicalExecutionPlanSource,
-    ensureExecutionPlanFile,
-    prepareExecutionPlanFile,
-    restoreExecutionPlanFromBaseline,
-} from "../shared/workflow/execution-plan-file.ts";
 
 export {
     preparePlanController,
@@ -117,8 +111,6 @@ export {
     archiveEpicPlanFamily,
     type ArchivePlanOptions,
 } from "./archiving.ts";
-
-export { withPlanImplementationCompletion } from "./workflows.ts";
 
 export {
     finalizePlanDecomposition,
