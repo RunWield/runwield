@@ -11,6 +11,7 @@ const configuration = ts.readConfigFile(resolve(root, "tsconfig.bun.json"), ts.s
 const compilerOptions = ts.parseJsonConfigFileContent(configuration.config, ts.sys, root).options;
 const projectStoreSurface = "packages/plans/store.ts";
 const publicationCopiesSurface = "packages/plans/publication-copies.ts";
+const checkoutPublication = "packages/plans/checkout-publication.ts";
 const publicationRecovery = "packages/plans/publication-recovery.ts";
 const publicationInput = "packages/plans/publication-input.ts";
 const projectStoreBinding = "packages/plans/project-store-binding.ts";
@@ -103,6 +104,7 @@ const workRecordFileTypes = [
 ];
 const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     [projectWorkflowScope]: ["withWorkRecordOwner", "withoutWorkRecordOwner"],
+    [checkoutPublication]: ["workRecordFiles"],
     "src/cmd/plans/prune.test.ts": ["workRecordOwnerLayout"],
     "src/cmd/wr/index.ts": ["workRecordOwnerLayout", "WorkRecordReadError"],
     "src/plan-store/project-service.ts": ["workRecordFiles"],
@@ -197,7 +199,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/resolution.ts": ["updatePlanFrontMatter"],
         "src/plan-store/sibling-scopes.ts": ["updatePlanFrontMatter"],
         "src/plan-store/transitions.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
-        "src/plan-store/validation.ts": ["updatePlanFrontMatter"],
+        [checkoutPublication]: ["updatePlanFrontMatter"],
         "src/shared/testing/plan-state-fixture.ts": ["updatePlanFrontMatter"],
         "src/shared/workflow/execution-plan-file.ts": ["writePlanMarkdownWithRevision"],
     },
@@ -312,6 +314,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/tools/qa-checklist-generated.ts": ["workflowEpicArtifacts"],
     },
     [projectWorkflowAccess]: {
+        [checkoutPublication]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog"],
         [checkoutPlanLocations]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog"],
         [projectPlanArtifacts]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog", "withPackageWorkflow"],
         [checkoutWorkflowAccess]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog", "withPackageWorkflow"],
@@ -452,7 +455,14 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
         [managedPlanHistory]: ["managedPlanClient", "mutateManagedPlan", "readPagedStoreText"],
         [managedWorkRecords]: ["executeManagedMutation", "managedLocator", "managedPlanClient"],
-        [managedPublication]: ["managedLocator", "managedPlanClient", "mutateManagedPlan", "readManagedPlan"],
+        [managedPublication]: [
+            "mutateManagedExecutionCheckpoint",
+            "managedLocator",
+            "managedPlanClient",
+            "mutateManagedPlan",
+            "readManagedExecution",
+            "readManagedPlan",
+        ],
         [managedPlanAdapter]: [
             "readManagedRetainedExecution",
             "writeManagedRetainedController",
@@ -483,7 +493,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
         "src/plan-store/execution-recovery.ts": ["readManagedPlan"],
         "src/plan-store/managed-execution-recreate.ts": ["readManagedExecution"],
-        "src/plan-store/publication.ts": ["readManagedExecution"],
+        [checkoutPublication]: ["managedPlanClientAccess", "readManagedExecution", "readManagedPlan"],
         [publishedRecordingSource]: ["readManagedPlan"],
         "src/plan-store/resolution.ts": ["readManagedRetainedExecution", "readManagedPlan"],
         "src/plan-store/resources.ts": ["readManagedPlan"],
@@ -557,6 +567,15 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
     },
     [managedPublication]: {
+        [checkoutPublication]: [
+            "assertManagedPublicationOwner",
+            "freezeManagedPublicationPolicy",
+            "readManagedPublicationReference",
+            "restartManagedPublicationValidation",
+            "sealManagedPublication",
+            "settleManagedInPlace",
+            "settleManagedPublication",
+        ],
         [publicationInput]: ["readManagedPublication"],
         [publishedSources]: ["readManagedDeliveredPublication", "readManagedDeliverySources"],
         [publishedRecordingSource]: [
@@ -579,6 +598,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
 };
 const managedPlanScope = "packages/plans/managed-plan-scope.ts";
 const managedPlanScopeImports: Readonly<Record<string, readonly string[]>> = {
+    [checkoutPublication]: ["currentManagedPlanSelection"],
     "packages/plans/managed-plan-review.ts": [
         "currentManagedPlanSelection",
         "withManagedPlanSelection",
@@ -653,6 +673,7 @@ const privateMembers = new Set([
     "packages/plans/review-input.ts",
     "packages/plans/artifact-files.ts",
     publicationCopiesSurface,
+    checkoutPublication,
     publicationInput,
     "packages/plans/publication-files.ts",
     publicationRecovery,
@@ -767,6 +788,7 @@ const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     "src/ui/workspace/workspace-passive-reads.test.ts": ["authorCheckoutPlan"],
 };
 const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
+    [checkoutPublication]: ["readLocalHomeStore"],
     [checkoutPlanWrites]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     "packages/plans/transition-journal.ts": ["inspectLocalHomeStore"],
     [projectPlanAuthoring]: ["inspectLocalHomeStore"],
@@ -1503,6 +1525,19 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 });
             return;
         }
+        if (target === checkoutPublication) {
+            if (
+                !file.startsWith("packages/plans/") &&
+                (specifier !== "@runwield/plans/checkout-publication" ||
+                    !isAllowedNamedImport(node, ["checkoutPlanPublication"]))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import checkout Plan publication directly from the Plans entry point.",
+                });
+            return;
+        }
         if (target === checkoutPlanUpdates) {
             if (
                 !file.startsWith("packages/plans/") &&
@@ -1638,7 +1673,9 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         }
         if (target === publicationRecovery) {
             if (
-                (specifier !== "@runwield/plans/publication-recovery" && file !== checkoutWorkflowAccess) ||
+                (specifier !== "@runwield/plans/publication-recovery" &&
+                    file !== checkoutWorkflowAccess &&
+                    file !== checkoutPublication) ||
                 (!ownerMember(file) && !isTestCaller(file) && file !== "src/cmd/load-plan/plan-recovery-flow.ts") ||
                 !isAllowedNamedImport(node, ["planPublicationRecovery"])
             )

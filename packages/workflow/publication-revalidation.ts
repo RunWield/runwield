@@ -1,3 +1,4 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
 /** Recover a changed, unpublished source without reusing stale validation evidence. */
@@ -12,12 +13,7 @@ import {
 import { basename, join } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
-import {
-    readRetainedExecutionPlan,
-    recoverSealedPlanFormatting,
-    restartPlanValidation,
-    withPlanPublication,
-} from "../../src/plan-store/index.ts";
+import { readRetainedExecutionPlan, recoverSealedPlanFormatting } from "../../src/plan-store/index.ts";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { resolveTargetedWorkRecordSource } from "../../src/shared/work-records/auto-generation.ts";
@@ -37,7 +33,7 @@ export const CANDIDATE_REVALIDATION_MESSAGE =
 
 /** Check the reviewed candidate before phase selection, under both Plan locks. */
 export async function prepareReviewedCandidateRevalidation(projectRoot: string, planName: string): Promise<boolean> {
-    return await withPlanPublication(projectRoot, planName, async (entry) => {
+    return await checkoutPlanPublication.withScope(projectRoot, planName, async (entry) => {
         if (!entry || entry.publication) return false;
         return await (async () => {
             const plan = await checkoutPlanDocuments.open(entry.path).load(planName);
@@ -53,7 +49,7 @@ export async function prepareReviewedCandidateRevalidation(projectRoot: string, 
                 planName,
             );
             if (current === identity) return false;
-            await restartPlanValidation(entry.path, planName, entry.id, entry.planId);
+            await checkoutPlanPublication.restartValidation(entry.path, planName, entry.id, entry.planId);
             return true;
         })();
     });
@@ -195,7 +191,7 @@ async function preserveAttempt(attempt: PublicationAttempt): Promise<void> {
  * Integrated/published attempts are deliberately excluded: a push may have happened.
  */
 export async function preparePublicationRevalidation(projectRoot: string, planName: string): Promise<string | null> {
-    return await withPlanPublication(projectRoot, planName, async (entry) => {
+    return await checkoutPlanPublication.withScope(projectRoot, planName, async (entry) => {
         const publication = entry?.publication;
         if (!entry || !publication || !["candidate_sealed", "artifacts_committed"].includes(publication.phase)) {
             return null;
@@ -236,7 +232,7 @@ export async function preparePublicationRevalidation(projectRoot: string, planNa
             }
             await preserveAttempt(attempt);
             await retirePublicationCopies(projectRoot, attempt);
-            await restartPlanValidation(executionCwd, planName, entry.id, entry.planId);
+            await checkoutPlanPublication.restartValidation(executionCwd, planName, entry.id, entry.planId);
             await retirePublicationForRevalidation(projectRoot, entry.id, attempt.revision);
             return attempt.revalidation!.archiveRoot;
         })();

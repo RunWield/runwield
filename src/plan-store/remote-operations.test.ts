@@ -1,5 +1,6 @@
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { authenticatedProjectStoreRequest } from "../shared/remote/project-store-request.ts";
@@ -51,7 +52,9 @@ import type { composedRemoteFixture } from "../shared/remote/composed-store-fixt
 import { withCollaborationServer } from "../cmd/plans/collaboration-command-test-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { prepareSequenceReview } from "../shared/testing/plan-query-fixture.ts";
-import { packageFixture, startDriver, tree } from "../shared/testing/plan-package-fixture.ts";
+import { create, packageFixture, read, startDriver, tree } from "../shared/testing/plan-package-fixture.ts";
+import { recordPlanEvent } from "../shared/testing/plan-state-fixture.ts";
+import { createExecutionStartPorts, startActiveExecutionWorkflow } from "../shared/workflow/execution-start.ts";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -1545,6 +1548,12 @@ test("home-owned snapshot publication retains frozen documents without touching 
         ok("snapshotId" in sealed.result && sealed.result.snapshotId, JSON.stringify(sealed));
         ok(sealed.result.snapshotDigest);
         ok(sealed.result.attemptId);
+        const unconfirmed = await service.execute({
+            kind: "read-publication-reference",
+            planId: "plan-one",
+            planName: "one",
+        });
+        deepEqual(unconfirmed.result, { publicationReference: null });
         const read = await service.execute({
             kind: "read-frozen",
             planId: "plan-one",
@@ -1652,6 +1661,105 @@ test("retained delivery permits owner-side record persistence and index reconcil
     } finally {
         await connection?.close();
         if (moved) await rename(`${fixture.root}-unavailable`, fixture.root);
+        await fixture.cleanup();
+    }
+});
+
+test("current publication lookup stops returning the old receipt after reopening and starting a new execution", async () => {
+    const fixture = await publicationFixture();
+    let connection: Awaited<ReturnType<typeof connectOwner>> | undefined;
+    let nextCheckout: string | undefined;
+    try {
+        const delivered = await fixture.drive();
+        equal(delivered.code, 0, delivered.text);
+        const original = (await read(fixture.identity)).metadata.workflow?.delivery;
+        ok(original);
+        const register = () =>
+            projects.home.register({
+                projectId: fixture.identity.projectId,
+                repositoryId: fixture.identity.repositoryId,
+                displayName: "Publication owner",
+            });
+        connection = await connectOwner(await register());
+        const managedRead = async () =>
+            (
+                await connection!.client.execute({
+                    kind: "read-publication-reference",
+                    planId: "plan-one",
+                    planName: "one",
+                })
+            ).result;
+        const localRead = () => checkoutPlanPublication.readReference(fixture.root, "one", "plan-one");
+        deepEqual(await localRead(), original.source);
+        deepEqual(await managedRead(), { publicationReference: original.source });
+
+        await create(fixture.identity, { planId: "plan-other", name: "other" });
+        for (const { planId, planName } of [
+            { planId: "plan-one", planName: "other" },
+            { planId: "plan-other", planName: "one" },
+        ]) {
+            await rejects(
+                checkoutPlanPublication.readReference(fixture.root, planName, planId),
+                /Plan identity or name changed/,
+            );
+            await rejects(connection.client.execute({ kind: "read-publication-reference", planId, planName }), {
+                status: 409,
+            });
+        }
+        deepEqual(await localRead(), original.source);
+        deepEqual(await managedRead(), { publicationReference: original.source });
+
+        await fixture.scope(() =>
+            recordPlanEvent({
+                cwd: fixture.root,
+                planName: "one",
+                event: "review_reopened",
+                currentStatus: "verified",
+            }),
+        );
+        equal(await localRead(), undefined);
+        deepEqual(await managedRead(), { publicationReference: null });
+        const reopened = (await read(fixture.identity)).metadata;
+        equal(reopened.definition.status, "draft");
+        equal(reopened.workflow?.attempt, undefined);
+        deepEqual(reopened.workflow?.delivery, original);
+
+        await fixture.scope(async () => {
+            await recordPlanEvent({
+                cwd: fixture.root,
+                planName: "one",
+                event: "review_approved",
+                currentStatus: "draft",
+            });
+            await recordPlanEvent({
+                cwd: fixture.root,
+                planName: "one",
+                event: "readiness_passed",
+                currentStatus: "approved",
+            });
+            const plan = await checkoutPlanDocuments.open(fixture.root).load("one");
+            ok(plan);
+            const next = await startActiveExecutionWorkflow({
+                cwd: fixture.root,
+                planName: "one",
+                currentStatus: "ready_for_work",
+                triageMeta: plan.attrs,
+                ports: createExecutionStartPorts(),
+            });
+            nextCheckout = next.executionCwd;
+            ok(next.worktreeId && next.worktreeId !== original.source.attemptId);
+        });
+        equal(await localRead(), undefined);
+        await connection.close();
+        connection = await connectOwner(await register());
+        deepEqual(await managedRead(), { publicationReference: null });
+        const executing = (await read(fixture.identity)).metadata;
+        equal(executing.definition.status, "in_progress");
+        ok(executing.workflow?.attempt);
+        deepEqual(executing.workflow?.delivery, original);
+    } finally {
+        await connection?.close();
+        if (nextCheckout) await git(fixture.root, ["worktree", "remove", "--force", nextCheckout]);
         await fixture.cleanup();
     }
 });

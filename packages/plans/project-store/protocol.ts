@@ -239,6 +239,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         "read-workflow-attempts": ["kind", "planIds"],
         "check-publication-owner": ["kind", "planId", "claim"],
         "read-publication": ["kind", "planId", "reference"],
+        "read-publication-reference": ["kind", "planId", "planName"],
         "settle-publication": [...common, "reference"],
         "settle-in-place": [...common, "attemptId"],
         "read-execution-documents": ["kind", "planId", "input"],
@@ -633,6 +634,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             !command.checkpoint ||
             ![
                 "validation_checkpoint_saved",
+                "validation_invalidated",
                 "execution_started",
                 "execution_failed",
                 "implementation_finished",
@@ -677,6 +679,8 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         (typeof command.automatic !== "boolean" || typeof command.pendingPublication !== "boolean")
     )
         throw new Error("Invalid recording context request.");
+    if (command.kind === "read-publication-reference" && (typeof command.planName !== "string" || !command.planName))
+        throw new Error("Invalid publication Plan name.");
     if (command.kind === "read-delivery-sources" && typeof command.confirmed !== "boolean")
         throw new Error("Invalid recording source request.");
     if ((command.kind === "reserve-recording" || command.kind === "prepare-record") && !identity(command.attemptId))
@@ -845,6 +849,8 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
         if (!/^[a-f0-9]{64}$/.test(result.unshareResultDigest ?? "")) throw new Error("Invalid unshare result digest.");
     }
     if ("ownerDiagnostics" in result) allowed = ["ownerDiagnostics"];
+    if ("publicationReference" in result && request.command.kind === "read-publication-reference")
+        allowed = ["publicationReference"];
     if ("importResult" in result) allowed = ["importResult"];
     if ("familyController" in result) allowed = ["familyController"];
     if ("unsharePreview" in result) allowed = ["unsharePreview"];
@@ -1144,6 +1150,17 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
             !Array.isArray(result.documentView.documents)
         )
             throw new Error("Invalid Plan document reply.");
+    } else if (request.command.kind === "read-publication-reference") {
+        if (!("publicationReference" in result)) throw new Error("Invalid publication reference reply.");
+        if (result.publicationReference !== null) {
+            const reference = assertPackagePublicationReference(result.publicationReference);
+            if (
+                reference.planId !== request.command.planId ||
+                reference.projectId !== request.binding.projectId ||
+                reference.repositoryId !== request.binding.repositoryId
+            )
+                throw new Error("Publication reference reply belongs to another Plan or repository.");
+        }
     } else if (request.command.kind === "read-publication" || request.command.kind === "verify-recording-delivery") {
         if (
             !("manifest" in result) ||
@@ -1157,7 +1174,10 @@ export function validateProjectStoreReply(reply: ProjectStoreReply, request: Pro
         if (
             !("execution" in result) ||
             (result.execution !== null &&
-                (!identity(result.execution.attemptId) || !Array.isArray(result.execution.input?.inputs)))
+                (!identity(result.execution.attemptId) ||
+                    !Array.isArray(result.execution.input?.inputs) ||
+                    (result.execution.executionMode !== undefined &&
+                        result.execution.executionMode !== "non_git_in_place")))
         )
             throw new Error("Invalid execution context reply.");
     } else if (request.command.kind === "read-execution-documents") {

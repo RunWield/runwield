@@ -411,7 +411,7 @@ action and the original readiness or execution attempt. Workspace acknowledges a
 Attached individual review uses the same owner and keeps the external host responsible for dispatching its worker.
 Approve for Later permits readiness only. Older decisions without verifiable authorization require an explicit Run.
 
-[Plan publication recovery](runwield-package-architecture/publication-recovery.md) describes how Plans settles imported delivery using Project Runtime observations.
+[Checkout Plan publication](runwield-package-architecture/checkout-publication.md) holds the checked host scope, freezes Plan input and copy policy, and records delivery settlement through the local or managed owner. [Plan publication recovery](runwield-package-architecture/publication-recovery.md) describes how Plans settles imported delivery using Project Runtime observations.
 
 ## Project-bound Plan Store
 

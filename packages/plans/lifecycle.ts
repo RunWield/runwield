@@ -1222,6 +1222,7 @@ export interface ManagedLifecycleDecision {
 export interface ManagedExecutionCheckpoint {
     event:
         | "validation_checkpoint_saved"
+        | "validation_invalidated"
         | "execution_started"
         | "execution_failed"
         | "implementation_finished"

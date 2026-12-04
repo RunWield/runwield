@@ -1158,9 +1158,17 @@ Ordinary local and manual-SSH package selection and independent copy settings ar
 all intermediate phases. Fresh target proof binds the reviewed candidate, exact copy bytes, owner, repository, Plan,
 attempt and retained source. One atomic metadata settlement records verified delivery and releases the owner-wide
 attempt before registry cleanup. Lost acknowledgements reconcile the same effect. Missing inputs, foreign identities,
-a missing registry entry or an old receipt cannot substitute for proof. Live documents survive both refusal and retry.
+a missing registry entry or an old receipt cannot substitute for proof. Publication scope checks the attempt in its
+recorded repository before revalidation. Live documents survive both refusal and retry.
 Changed code requires revalidation; an unpublished owned copies commit is separated from the new candidate so the final
 ancestry still contains one copies commit. Non-Git completion retains explicit in-place evidence.
+The local and laptop owners expose the same settled publication reference for the exact Plan. Reading it leaves
+the attempt, repository and Plan files untouched. Sealed inputs are available for publication and Recorder work
+while the attempt is open. A settled reference becomes available only after the owner records delivery.
+
+- Given a managed execution seals its candidate, the laptop reports no settled reference until publication is
+  confirmed. After the owner commits the receipt, a resumed host can recover the same reference after registry cleanup
+  without changing the target or replaying delivery.
 
 **Requirement: Import publishes complete families and recovers the same identities.** One durable batch intent reserves
 all new IDs and retains complete import inputs before publication. Until the batch commits, ID and name lookup report
@@ -1236,7 +1244,9 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
   existing copies before checking for changed implementation; unchanged code does not repeat validation or copies.
 - Given the last child of a ready Sequence, publication retains the staged parent completion and settles it only after
   target proof. Interrupted settlement resumes; a reopened parent keeps its newer status and editor work.
-- Given a historical package receipt and a reopened Plan or new execution, that receipt cannot complete the new work.
+- Given a reopened Plan or a new execution, current delivery lookup reports no settled reference. The prior receipt remains available for historical recording and cannot complete the new work.
+- Given a linked clone with a copied registry entry, publication still requires the recorded execution repository.
+  Local and managed delivery lookups refuse a confirmed receipt when its Plan ID and name identify different Plans.
 - Given competing package writers from worktrees or explicitly linked clones, one stale revision wins once; a
   metadata edit and document edit both survive. An active native lock is not stolen; process exit releases it.
 - Given interruption during package publication, inspection reports pending recovery without writes. The next

@@ -1,3 +1,5 @@
+import { getExecutionPublicationPolicy } from "../shared/settings.ts";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { readOwnerDeliverySources } from "@runwield/plans/published-sources";
@@ -70,13 +72,7 @@ import { findWorkRecordById } from "../shared/work-records/store.ts";
 import { workRecordFiles } from "@runwield/plans/work-record-files";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
-import {
-    freezePlanPublicationPolicy,
-    sealPackagePublication,
-    settlePackagePublication,
-    assertPackagePublicationOwner,
-    settlePackageInPlace,
-} from "./publication.ts";
+import { settlePackageInPlace } from "./publication.ts";
 import {
     listPlanPackages,
     readPlanPackageInput,
@@ -1277,9 +1273,16 @@ export class PreparedProjectStore {
                     if (command.claim.planId !== command.planId || command.claim.planName !== plan.metadata.name)
                         throw new Error("Publication Plan mismatch.");
                     await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
-                        assertPackagePublicationOwner(command.claim),
+                        checkoutPlanPublication.assertOwner(command.claim),
                     );
                     return { plan: await checkoutDocuments.load(plan.metadata.name) };
+                }
+                if (command.kind === "read-publication-reference") {
+                    return {
+                        publicationReference:
+                            (await checkoutPlanPublication.readReference(this.cwd, command.planName, command.planId)) ??
+                            null,
+                    };
                 }
                 if (command.kind === "read-publication") {
                     if (command.reference.planId !== command.planId) throw new Error("Publication Plan mismatch.");
@@ -1289,7 +1292,15 @@ export class PreparedProjectStore {
                     return { documentView: await readPlanDocuments(command.planId, command.resource) };
                 if (command.kind === "read-execution") {
                     const attempt = plan.metadata.workflow?.attempt;
-                    return { execution: attempt ? { attemptId: attempt.attemptId, input: attempt.input } : null };
+                    return {
+                        execution: attempt
+                            ? {
+                                  attemptId: attempt.attemptId,
+                                  input: attempt.input,
+                                  executionMode: attempt.executionMode,
+                              }
+                            : null,
+                    };
                 }
                 if (command.kind === "read-execution-documents") {
                     const documents = await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
@@ -1997,7 +2008,11 @@ export class PreparedProjectStore {
                                     this.signal,
                                 );
                                 await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
-                                    settlePackageInPlace(plan.metadata.name, SYSTEM_WORK_RECORD_MNEMOTECA_PORT),
+                                    settlePackageInPlace(
+                                        this.cwd,
+                                        plan.metadata.name,
+                                        SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                                    ),
                                 );
                             } else if (command.kind === "settle-publication") {
                                 if (!this.launch || command.reference.planId !== command.planId)
@@ -2033,7 +2048,7 @@ export class PreparedProjectStore {
                                 );
                                 await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                     planPublicationRecovery.withConfirmedDelivery(proof, async () => {
-                                        await settlePackagePublication(this.cwd, proof);
+                                        await checkoutPlanPublication.settle(this.cwd, proof);
                                         await retainPublishedWorkRecordSource(this.cwd, {
                                             ...proof,
                                             phase: "publication_verified",
@@ -2071,7 +2086,11 @@ export class PreparedProjectStore {
                                 if ((await readPlanDocuments(command.planId)).revision !== command.expectedRevision)
                                     throw new Error("Plan revision changed.");
                                 await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
-                                    freezePlanPublicationPolicy(plan.metadata.name, command.attemptId, command.policy),
+                                    checkoutPlanPublication.freezePolicy(
+                                        plan.metadata.name,
+                                        command.attemptId,
+                                        command.policy,
+                                    ),
                                 );
                             } else if (command.kind === "seal-publication") {
                                 const before = await readPlanDocuments(command.planId);
@@ -2090,12 +2109,13 @@ export class PreparedProjectStore {
                                     this.cwd,
                                     plan.metadata.name,
                                     () =>
-                                        sealPackagePublication(
+                                        checkoutPlanPublication.seal(
                                             plan.metadata.name,
                                             command.attemptId,
                                             command.validatedCommit,
                                             command.targetBranch,
                                             command.preparation,
+                                            this.homeOwner ? undefined : getExecutionPublicationPolicy(this.cwd),
                                         ),
                                 );
                                 return {

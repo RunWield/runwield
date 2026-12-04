@@ -880,3 +880,11 @@ export function getDeliveryCopyPolicy(projectRoot: string) {
         ),
     };
 }
+
+/** Read the execution repository's settings before the owner freezes publication policy. */
+export function getExecutionPublicationPolicy(projectRoot: string) {
+    return {
+        ...getDeliveryCopyPolicy(projectRoot),
+        autoGenerateRecords: shouldAutoGenerateWorkRecordsOnPlanCompletion(projectRoot),
+    };
+}

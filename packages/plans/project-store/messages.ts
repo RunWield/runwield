@@ -99,6 +99,14 @@ export interface ProjectStorePublicationRead {
     planId: string;
     reference: PackagePublicationReference;
 }
+export interface ProjectStorePublicationReferenceRead {
+    kind: "read-publication-reference";
+    planId: string;
+    planName: string;
+}
+export interface ProjectStorePublicationReference {
+    publicationReference: PackagePublicationReference | null;
+}
 export interface ProjectStorePublication {
     manifest: PackagePublicationManifest;
 }
@@ -112,7 +120,7 @@ export interface ProjectStoreExecutionDocumentsRead {
     input: PackageWorkflowInput;
 }
 export interface ProjectStoreExecution {
-    execution: { attemptId: string; input: PackageWorkflowInput } | null;
+    execution: { attemptId: string; input: PackageWorkflowInput; executionMode?: "non_git_in_place" } | null;
 }
 export interface ProjectStoreWorkflowAttemptsRead {
     kind: "read-workflow-attempts";
@@ -642,6 +650,7 @@ export type ProjectStoreCommand =
     | ProjectStoreInPlaceSettlement
     | ProjectStorePublicationCheck
     | ProjectStorePublicationRead
+    | ProjectStorePublicationReferenceRead
     | ProjectStoreExecutionRead
     | ProjectStoreWorkflowAttemptsRead
     | ProjectStoreExecutionDocumentsRead
@@ -744,6 +753,7 @@ export interface ProjectStoreReply {
         | ProjectStoreOwnerDiagnostics
         | ProjectStoreImportResult
         | ProjectStorePublication
+        | ProjectStorePublicationReference
         | ProjectStoreExecution
         | ProjectStoreWorkflowAttempts
         | ProjectStoreExecutionDocuments

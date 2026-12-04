@@ -1,6 +1,6 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
-import { readPlanPublicationReference } from "../../src/plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { createGitPort } from "@runwield/project-runtime/git-port";
@@ -116,7 +116,7 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
             args.projectRoot,
             args.planName,
             source.plan.attrs,
-            await readPlanPublicationReference(args.projectRoot, args.planName),
+            await checkoutPlanPublication.readReference(args.projectRoot, args.planName, source.plan.attrs.planId),
         );
         if (delivered) return delivered;
     }

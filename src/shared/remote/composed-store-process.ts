@@ -1,3 +1,4 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
@@ -686,13 +687,8 @@ const clear = managed ? await activateRemoteProjectOwner(input) : () => {};
 try {
     const { openPublication } = await import("@runwield/workflow/publication-runtime");
     const publication = openPublication(input.cwd);
-    const {
-        selectedPublicationCopies,
-        importPlans,
-        savePlanProse,
-        stageValidationPassedInExecutionWorktree,
-        settlePackagePublication,
-    } = await import("../../plan-store/index.ts");
+    const { importPlans, savePlanProse, stageValidationPassedInExecutionWorktree } =
+        await import("../../plan-store/index.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { readPublishedDeliverySources, readPublishedRecordMarkdown } =
         await import("@runwield/plans/published-sources");
@@ -1220,6 +1216,47 @@ try {
         } else {
             await runPlansCommand(["history", "show", "proposal", input.attemptId!]);
         }
+    } else if (command === "managed-in-place-publication-scope") {
+        const { reservePlanExecution } = await import("../../plan-store/index.ts");
+        const { git } = await import("../git-test-fixture.ts");
+        const { addEntry, getWorktreeRegistryPath } = await import("@runwield/project-runtime/test-fixtures");
+        const planName = "in-place";
+        await authorCheckoutPlan(input.cwd, { planName, contextMarkdown: "# In-place Plan\n" });
+        await recordPlanEvent({ cwd: input.cwd, planName, event: "review_approved", currentStatus: "draft" });
+        await recordPlanEvent({ cwd: input.cwd, planName, event: "readiness_passed", currentStatus: "approved" });
+        const attemptId = await checkoutPlanAccess.withWorkflow(input.cwd, planName, () =>
+            reservePlanExecution(planName, { executionMode: "non_git_in_place" }),
+        );
+        const documents = checkoutPlanDocuments.open(input.cwd);
+        const plan = await documents.load(planName);
+        ok(plan?.attrs.planId);
+        const staleCheckout = `${input.cwd}-stale-git-attempt`;
+        await addEntry(input.cwd, {
+            id: attemptId,
+            planName,
+            planId: plan.attrs.planId,
+            baseBranch: "main",
+            baseRef: "refs/heads/main",
+            baseCommit: await git(input.cwd, ["rev-parse", "HEAD"]),
+            branch: "rw/stale-in-place",
+            path: staleCheckout,
+            status: "active",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+        });
+        const registryPath = getWorktreeRegistryPath(input.cwd);
+        const registry = await readFile(registryPath, "utf8");
+        const check = await checkoutPlanAccess.withWorkflow(input.cwd, planName, () =>
+            checkoutPlanPublication.withScope(input.cwd, planName, async (entry) => {
+                equal(entry, null);
+                await rejects(stat(staleCheckout), { code: "ENOENT" });
+                return "in-place";
+            }),
+        );
+        equal(check, "in-place");
+        equal(await checkoutPlanPublication.readReference(input.cwd, planName, plan.attrs.planId), undefined);
+        equal((await documents.load(planName))?.revision, plan.revision);
+        equal(await readFile(registryPath, "utf8"), registry);
     } else if (command === "managed-workflow-observe") {
         const { plans } = await import("@runwield/plans");
         const { projects } = await import("@runwield/projects");
@@ -1237,7 +1274,7 @@ try {
         const activity = await project.readActivity([missing, ...requestedIds, planId]);
         const progress = await project.forPlan(planId).readProgress();
         console.log(JSON.stringify({ progress, activity: [...activity] }));
-    } else if (command === "managed-recovery-seed") {
+    } else if (command === "managed-recovery-seed" || command === "managed-publication-missing-registry-row") {
         const { openProjectPlanStore } = await import("@runwield/plans/store");
         const { plans } = await import("@runwield/plans");
         const { projects } = await import("@runwield/projects");
@@ -1261,6 +1298,29 @@ try {
         const layout = resolveProjectRuntimeLayout(input.cwd);
         const original = await findById(input.cwd, state.worktreeId);
         ok(original);
+        if (command === "managed-publication-missing-registry-row") {
+            const registryPath = layout.primary.worktreeRegistryPath;
+            const saved = await readFile(registryPath, "utf8");
+            const empty = JSON.stringify({ version: 2, entries: [] });
+            await writeFile(registryPath, empty);
+            try {
+                let callbackRan = false;
+                await rejects(
+                    checkoutPlanAccess.withWorkflow(input.cwd, planName, () =>
+                        checkoutPlanPublication.withScope(input.cwd, planName, (entry) => {
+                            callbackRan = true;
+                            return Promise.resolve(entry);
+                        }),
+                    ),
+                    /recorded publication attempt is unavailable/,
+                );
+                equal(callbackRan, false);
+                equal(await readFile(registryPath, "utf8"), empty);
+                equal((await checkoutPlanDocuments.open(input.cwd).load(planName))?.revision, plan.revision);
+            } finally {
+                await writeFile(registryPath, saved);
+            }
+        }
         console.log(
             JSON.stringify({
                 planId: document.planId,
@@ -1414,7 +1474,7 @@ try {
             );
             ok(later.plan?.markdown.includes(managed ? "Laptop sibling sentinel" : "Remote personal decoy"));
             await checkoutPlanAccess.withWorkflow(input.cwd, "family/first", async () => {
-                await selectedPublicationCopies.freezePolicy("family/first", execution.worktreeId!, {
+                await checkoutPlanPublication.freezePolicy("family/first", execution.worktreeId!, {
                     plans: false,
                     workRecords: false,
                     autoGenerateRecords: true,
@@ -1458,7 +1518,7 @@ try {
                 equal(staging.attrs.status, "reviewed");
                 ok(staging.planPaths.includes("docs/plans/family/first.md"));
                 equal((await checkoutPlanDocuments.open(input.cwd).load("family/first"))?.attrs.status, "reviewed");
-                await selectedPublicationCopies.seal("family/first", execution.worktreeId!, commit, "main", true);
+                await checkoutPlanPublication.seal("family/first", execution.worktreeId!, commit, "main", true);
                 const { autoGenerateWorkRecordForCompletedPlan } = await import("../work-records/auto-generation.ts");
                 const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
                 const recordId = managed ? crypto.randomUUID() : undefined;
@@ -1521,7 +1581,7 @@ try {
                         attempt = await publication.resume(attempt).verify();
                     },
                 });
-                await settlePackagePublication(input.cwd, attempt);
+                await checkoutPlanPublication.settle(input.cwd, attempt);
                 equal((await checkoutPlanDocuments.open(input.cwd).load("family/first"))?.attrs.status, "verified");
                 const cleanup = await publication.resume(attempt).cleanup();
                 ok(cleanup.complete, JSON.stringify(cleanup));
