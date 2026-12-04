@@ -246,9 +246,9 @@ export async function writeControllerState(
     if (currentPackageSelection()) {
         return await packageWorkflowLocks([identity.planName], async () => {
             const before = await readControllerRecord(cwd, identity);
-            if (options.initializeOnly) return before!;
             if (options.expectedRevision !== undefined && options.expectedRevision !== before?.revision)
                 throw new StaleControllerWriteError();
+            if (options.initializeOnly) return before!;
             await updatePackageWorkflowMetadata(identity.planName, updates);
             return (await readControllerRecord(cwd, identity))!;
         });
@@ -265,10 +265,10 @@ export async function writeControllerState(
             // Runtime entry precedes the inode lock. Re-entering migration here
             // could recover an old write and wait for the very lock we own.
             const before = await readControllerRecordAtPath(dirname(path), identity);
-            if (options.initializeOnly && before) return before;
             if (options.expectedRevision !== undefined && (before?.revision || 0) !== options.expectedRevision) {
                 throw new StaleControllerWriteError();
             }
+            if (options.initializeOnly && before) return before;
             const recovery = options.recovery === undefined ? before?.recovery : options.recovery;
             const record: ControllerRecord = {
                 version: 1,
@@ -428,6 +428,7 @@ export async function prepareControllerView(
     cwd: string,
     identity: WorkflowIdentity,
     legacy: WorkflowControllerState & WorkflowWorktreeContext,
+    expectedRevision?: number,
 ) {
     await enterProjectRuntime(cwd);
     return await withProjectRuntimeReadScope(async () => {
@@ -435,10 +436,19 @@ export async function prepareControllerView(
         const liveEntry = lookup.kind === "live" ? lookup.entry : null;
         const attempt = liveEntry?.status === "planning" ? null : liveEntry;
         let record = await readControllerRecord(cwd, identity);
+        let preparedRevision = expectedRevision;
+        if (preparedRevision !== undefined && (record?.revision ?? 0) !== preparedRevision)
+            throw new StaleControllerWriteError();
         if ((attempt || lookup.kind === "retired") && record?.recovery) {
             // Once the registry owns the attempt, old import hints are finished.
             // Keeping them would resurrect a phantom attempt after publication prunes it.
-            record = await writeControllerState(cwd, identity, {}, { recovery: null });
+            record = await writeControllerState(
+                cwd,
+                identity,
+                {},
+                { recovery: null, expectedRevision: preparedRevision },
+            );
+            if (preparedRevision !== undefined) preparedRevision++;
         }
         if (!record) {
             // Only the execution copy may seed legacy state once execution exists.
@@ -464,9 +474,15 @@ export async function prepareControllerView(
                 record = await writeControllerState(cwd, identity, pickControllerState(legacy), {
                     initializeOnly: true,
                     recovery,
+                    expectedRevision: preparedRevision,
                 });
+                if (preparedRevision !== undefined) preparedRevision++;
             }
         }
-        return await inspectControllerView(cwd, identity, legacy);
+        // Advance only for maintenance writes this call committed under the controller lock.
+        // A fresh view may already contain a different writer's change.
+        const view = await inspectControllerView(cwd, identity, legacy);
+        if (preparedRevision !== undefined && view.revision !== preparedRevision) throw new StaleControllerWriteError();
+        return view;
     });
 }

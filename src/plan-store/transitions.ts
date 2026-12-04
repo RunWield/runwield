@@ -10,7 +10,6 @@ import {
     withOrderedTransitionResources,
     type TransitionResource,
 } from "@runwield/plans/checkout-locks";
-import {} from "@runwield/plans/checkout-markdown";
 import {
     activeTransitionIds,
     managedRecreatePending,
@@ -50,7 +49,7 @@ import { withControllerWriteTracking, writeControllerState } from "@runwield/pla
 import { getKnownFrontMatterRevision } from "@runwield/plans/store-format";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
-import { updatePlanFrontMatter, writePlanMarkdownWithRevision } from "../plan-store.ts";
+import { updatePlanFrontMatter, writePlanMarkdownWithRevision } from "@runwield/plans/checkout-plan-writes";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";

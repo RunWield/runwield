@@ -85,6 +85,12 @@ test("definition commands reject protected lifecycle fields without changing the
 test("Plan file commands preserve exact whitespace and reject a stale edit through the owner interface", async () => {
     const fixture = await packageFixture();
     try {
+        await rejects(
+            operatePlanFile(fixture.root, { path: "docs/plans/raw.md", mode: "write", content: "# Raw file\n" }),
+            /canonical Plans with plan_written/,
+        );
+        equal(await checkoutPlanDocuments.open(fixture.root).load("raw"), null);
+        await rejects(access(join(fixture.root, "docs", "plans", "raw.md")), { code: "ENOENT" });
         await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             contextMarkdown: "# Proposal\n\n  exact text  \n",

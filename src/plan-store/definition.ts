@@ -13,7 +13,7 @@ import {
     saveManagedEpicReview,
 } from "./managed.ts";
 import { type PlanFrontMatter } from "@runwield/plans";
-import { updatePlanFrontMatter } from "../plan-store.ts";
+import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { updatePackageWorkflowMetadata } from "@runwield/plans/lifecycle-metadata";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 

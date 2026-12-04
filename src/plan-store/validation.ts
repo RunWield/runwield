@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
-import { updatePlanFrontMatter } from "../plan-store.ts";
+import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";

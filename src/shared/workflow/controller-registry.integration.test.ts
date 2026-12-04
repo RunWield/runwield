@@ -21,12 +21,12 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
-import { updatePlanFrontMatter } from "../../plan-store.ts";
+import { seedPlanState as updatePlanFrontMatter } from "../testing/plan-state-fixture.ts";
 import { type PlanDocumentMetadata } from "@runwield/plans";
 import { injectFrontMatter, mergeFrontMatterText } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
 
-import { savePlan } from "../../plan-store.ts";
+import { saveRestoredPlan as savePlan } from "../../plan-store.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { addEntry, getWorktreeRegistryPath, pruneEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { loadPlanActionEvidence } from "./plan-actions.ts";

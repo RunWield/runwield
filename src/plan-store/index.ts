@@ -11,7 +11,7 @@ export {
     type PlanFileCommand,
     type PlanFileResult,
 } from "./agent-files.ts";
-export { readPlanDocuments, savePlanDocument, readPlanDocumentLink, saveReviewedPlanDocument } from "./documents.ts";
+export { readPlanDocuments, savePlanDocument, readPlanDocumentLink } from "./documents.ts";
 export { importPlans, importedPlanCopyChoice, PlanImportRefusedError } from "./imports.ts";
 export {
     onboardExternalPlan,

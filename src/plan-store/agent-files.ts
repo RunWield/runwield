@@ -2,6 +2,7 @@ import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { withPackageProject } from "@runwield/plans/project-workflow-scope";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { plans } from "@runwield/plans";
+import { isEpicArtifactPlanName } from "@runwield/plans/format";
 import {
     managedPlanStoreActive,
     withCurrentManagedProjectConnection,
@@ -17,14 +18,16 @@ import {
     saveManagedDocumentBatch,
 } from "@runwield/plans/managed-plan-documents";
 import { managedDocumentRoot } from "@runwield/plans/managed-plan-client";
-import { mkdir, readFile, stat, realpath, lstat } from "node:fs/promises";
+import { readFile, realpath, lstat } from "node:fs/promises";
 import { dirname, basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readPlanPackage } from "@runwield/plans/package-storage";
 import { projectPlanDocuments, type PreparedPlanDocumentEdit } from "@runwield/plans/project-plan-documents";
 import { currentRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { writePlanMarkdownWithRevisionLocked } from "../plan-store.ts";
-import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
-import { atomicWriteTextFileIfAbsent } from "@runwield/resources/fs";
+import {
+    createRetainedAgentPlanFile,
+    inspectWritableCheckoutPlan,
+    writePlanMarkdownWithRevisionLocked,
+} from "@runwield/plans/checkout-plan-writes";
 
 export interface PlanFileCommand {
     path: string;
@@ -242,21 +245,12 @@ async function operatePlanFileInScope(cwd: string, command: PlanFileCommand): Pr
     const planName = relative(cwd, absolute).replaceAll("\\", "/").slice("docs/plans/".length, -3);
     if (mode === "write") {
         if (command.content === undefined) throw new Error("Plan creation requires string content.");
-        await withPlanCatalogLock(cwd, () =>
-            withPlanLock(cwd, planName, async () => {
-                try {
-                    await stat(absolute);
-                    throw new Error(
-                        `Refusing to overwrite an existing Plan: ${path}. Re-read it and use exact-text edit.`,
-                    );
-                } catch (error) {
-                    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-                }
-                await mkdir(dirname(absolute), { recursive: true });
-                await atomicWriteTextFileIfAbsent(absolute, command.content!);
-            }),
-        );
+        await createRetainedAgentPlanFile(cwd, planName, absolute, command.content);
         return { message: `Successfully created Plan ${path}.` };
+    }
+    if (mode === "prepare-edit" && !isEpicArtifactPlanName(planName)) {
+        const current = await inspectWritableCheckoutPlan(absolute);
+        if (current.kind === "malformed") throw current.error;
     }
     const current = await readFile(absolute, "utf8");
     if (mode === "read" || mode === "prepare-edit") return { message: "Read Plan document.", content: current };
@@ -264,6 +258,6 @@ async function operatePlanFileInScope(cwd: string, command: PlanFileCommand): Pr
         throw new Error("Plan edit requires path, oldText, and newText.");
     const expectedRevision = await plans.documents.revision(current);
     const next = exactEdit(current, command.oldText, command.newText, path);
-    await writePlanMarkdownWithRevisionLocked(cwd, planName, absolute, next, expectedRevision);
+    await writePlanMarkdownWithRevisionLocked(cwd, planName, absolute, next, expectedRevision, "agent-edit");
     return { message: `Successfully edited Plan ${path}.` };
 }

@@ -14,7 +14,7 @@ import { LegacyPackageContinuation } from "./workflows.ts";
 import { listControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
 import { preparePlanWorkflow } from "./index.ts";
 import { realpath as fsRealpath } from "node:fs/promises";
-import { updatePlanFrontMatter } from "../plan-store.ts";
+import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { canonicalizeStoredPlanName, canonicalPlanStatus, getDeclaredPlanStatus } from "@runwield/plans/format";
 
 import type { MissingExecutionWorktreeRecovery } from "../shared/workflow/execution-worktree-rescue.ts";

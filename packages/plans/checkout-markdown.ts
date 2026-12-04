@@ -3,7 +3,13 @@ import { dirname, resolve } from "node:path";
 import { projects } from "@runwield/projects";
 import { atomicWriteTextFile, type ContainedFileSnapshot } from "@runwield/resources/fs";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
-import { parsePlanTextStrict, planDocumentMarkdown, PLANS_DIR_NAME, type PlanTextMalformed } from "./format.ts";
+import {
+    getPlanRevisionForText,
+    parsePlanTextStrict,
+    planDocumentMarkdown,
+    PLANS_DIR_NAME,
+    type PlanTextMalformed,
+} from "./format.ts";
 import { observePlanRevisions } from "./store-format.ts";
 import { StalePlanWriteError } from "./store-errors.ts";
 
@@ -95,14 +101,33 @@ export async function writeRetainedPlanMarkdown(
     return await writeExactRetainedPlanMarkdown(path, planDocumentMarkdown(markdown), expectedRevision);
 }
 
+/** Replace raw artifact bytes under the caller's lock without parsing them as Plan front matter. */
+export async function writeExactCheckoutArtifact(path: string, markdown: string, expectedRevision: string) {
+    return await writeExactCheckoutMarkdown(path, markdown, expectedRevision, false);
+}
+
 /** Restore proven checkout bytes without normalizing their retained metadata. */
 export async function writeExactRetainedPlanMarkdown(
     path: string,
     markdown: string,
     expectedRevision: string,
 ): Promise<string> {
+    return await writeExactCheckoutMarkdown(path, markdown, expectedRevision, true);
+}
+
+async function writeExactCheckoutMarkdown(
+    path: string,
+    markdown: string,
+    expectedRevision: string,
+    parsePlan: boolean,
+) {
     const [parent, file] = await Promise.all([lstat(dirname(path), { bigint: true }), lstat(path, { bigint: true })]);
     const source = await readExactRetainedPlanMarkdown(path);
-    const current = source.kind === "read" ? await parsePlanTextStrict(source.markdown, path) : source;
+    const current =
+        source.kind !== "read"
+            ? source
+            : parsePlan
+              ? await parsePlanTextStrict(source.markdown, path)
+              : { kind: "loaded" as const, revision: await getPlanRevisionForText(source.markdown) };
     return await writeObservedCheckoutMarkdown(path, markdown, { expectedRevision, current }, { parent, file });
 }
