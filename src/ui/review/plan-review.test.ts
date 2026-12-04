@@ -49,9 +49,9 @@ function retainedReviewTest(name: string, run: (root: string) => Promise<void>):
     });
 }
 
-async function makePlanFile(root?: string): Promise<PlanReviewFixture> {
+async function makePlanFile(root?: string, body = "Do the thing."): Promise<PlanReviewFixture> {
     const dir = root ?? (await fsMkdtemp(join(tmpdir(), "runwield-plan-review-")));
-    await seedPlan(dir, "plan", "# Plan\n\nDo the thing.\n", {
+    await seedPlan(dir, "plan", `# Plan\n\n${body}\n`, {
         planId: "review-plan",
         classification: "PLANNED_CHANGE",
         status: "draft",
@@ -181,6 +181,62 @@ test("submitPlanForReview serves a real review and records approval metadata", a
         assertStringIncludes(scriptedBrowser.urls[0], "/review/plan?token=");
     } finally {
         await fsRm(dir, { recursive: true });
+    }
+});
+
+test("two live Plan Reviews on one listener read and approve each Project independently", async () => {
+    const first = await makePlanFile(undefined, "First Project's Plan.");
+    const second = await makePlanFile(undefined, "Second Project's Plan.");
+    const firstOpened = Promise.withResolvers<string>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const controller = new AbortController();
+    const scripted = createScriptedReviewBrowser("decision", approvedDecision());
+    const firstReview = submitPlanForReview({
+        cwd: first.dir,
+        planName: "plan",
+        planPath: first.planPath,
+        signal: controller.signal,
+        browser: {
+            async open(url) {
+                firstOpened.resolve(url);
+                await releaseFirst.promise;
+                return controller.signal.aborted ? false : await scripted.browser.open(url);
+            },
+        },
+    });
+    try {
+        const firstUrl = await Promise.race([
+            firstOpened.promise,
+            firstReview.then(() => {
+                throw new Error("The first review finished before opening its page.");
+            }),
+        ]);
+        assertStringIncludes((await readReviewPagePayload(firstUrl)).plan, "First Project's Plan.");
+        const secondReview = await submitPlanForReview({
+            cwd: second.dir,
+            planName: "plan",
+            planPath: second.planPath,
+            signal: controller.signal,
+            browser: {
+                async open(url) {
+                    assertEquals(new URL(url).origin, new URL(firstUrl).origin);
+                    assertStringIncludes((await readReviewPagePayload(url)).plan, "Second Project's Plan.");
+                    assertStringIncludes((await readReviewPagePayload(firstUrl)).plan, "First Project's Plan.");
+                    return await scripted.browser.open(url);
+                },
+            },
+        });
+        assertEquals(secondReview.approved, true);
+        assertEquals(await planStatus(first.dir), "draft");
+        assertEquals(await planStatus(second.dir), "approved");
+        releaseFirst.resolve();
+        assertEquals((await firstReview).approved, true);
+        assertEquals(await planStatus(first.dir), "approved");
+    } finally {
+        controller.abort();
+        releaseFirst.resolve();
+        await Promise.allSettled([firstReview]);
+        await Promise.all([fsRm(first.dir, { recursive: true }), fsRm(second.dir, { recursive: true })]);
     }
 });
 
