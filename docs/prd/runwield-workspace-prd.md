@@ -968,7 +968,8 @@ Only Approve & Run authorizes execution, and only for the current Session; appro
 to run the Plan. Refreshing a live Plan review loads the current saved text from the checkout or store that owns the
 review. A Sequence refresh includes all its members. Refreshing a live Code Review regenerates the diff from its
 original comparison in the current worktree. Each tab's decision applies to the version it displayed, including when
-the TUI or an ACP client opened the review. If the displayed revision has changed, the tab must refresh before its
+the TUI or an ACP client opened the review. Concurrent standalone reviews keep each tab's authorized Project and Plan
+for page loads, reloads, and decisions. If the displayed revision has changed, the tab must refresh before its
 decision can be accepted. When the reply to a live Plan decision is interrupted, retrying the same decision from the
 open tab reuses the request ID. A changed decision or displayed revision starts a new request. A review request that
 supplies an approval value must use a boolean. Malformed values leave the Plan and live review unchanged. Feedback
@@ -1151,6 +1152,8 @@ Workspace preserves the draft and shows the current review.
 - Given a Workspace Plan review, chat replies and revisions stay on the page. Approval returns to its Session in the
   same tab. Code Review chat stays on the page; approval or no-chat feedback returns to its Session. A failed decision
   stays in review.
+- Given standalone Plan Review tabs open for different Projects, each tab loads and reloads its own Plan. Approving
+  either Plan leaves the other Plan's status unchanged and its review available.
 - Given a live Plan review that requires recovery to verify its saved source, Workspace shows the recovery reason and
   offers to reload the same review. The Session continues waiting. Repeating the same submission returns the original
   recovery outcome, and a fresh submission can proceed when Workspace can verify the saved source again.

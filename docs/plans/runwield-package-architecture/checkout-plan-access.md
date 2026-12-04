@@ -61,6 +61,9 @@ needed. [Retained approval receipts](../../../src/plan-store/approval-readiness.
 
 ### Reads and document discovery
 
+The shared standalone review listener dispatches each authorized token in its registration's context. The review
+still revalidates the selected Project, repository, personal owner, and current Plan revision for each request.
+
 | Operation                                                                            | Contract                                                                                                                                                                                                                            |
 | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `withReadScope(cwd, run)`                                                            | Reads from the validated Project source. An empty Project stays unregistered.                                                                                                                                                       |
