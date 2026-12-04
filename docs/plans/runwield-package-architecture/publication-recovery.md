@@ -49,10 +49,32 @@ A `LegacyPackageSettlement` records the outcome, imported attempt ID, import rec
 
 Doctor check, Plan catalog reads, and project edit observations continue to use passive evidence. Doctor repair and Load Plan action preparation use fresh publication proof on the explicit action path. Attached Workflow uses Runtime's Git facts and its own saved receipt to confirm delivery and retry cleanup. If the recorded target is unavailable, the host pauses at delivery so the same attempt can retry cleanup. Workflow's active publication transaction retains the recorded upstream and the candidate and copy evidence it must check in the fetched repository. Its transaction and receipt stay with Workflow.
 
-The imported continuation adapter calls [Plans transition reconciliation](../../../packages/plans/transition-recovery.ts)
-to verify retained transition evidence and settle its journal. The host still enters the original checkout and uses
-[Plan document location](../../../src/plan-store/location.ts) to resolve the Markdown for settlement. Plans checks
-the imported attempt and commits the canonical Plan only after publication or abandonment is proven.
+Plans [enters the recorded execution](../../../packages/plans/project-workflow-access.ts), reconciles its
+[transition journal](../../../packages/plans/transition-recovery.ts), and checks the original
+[document location](../../../packages/plans/retained-plan-location.ts) against checkout and Git evidence.
+An explicit action can settle the canonical Plan when publication or abandonment is proven. An unfinished attempt
+keeps its original checkout authority. The application supplies the authenticated execution host for SSH and
+performs explicit checkout preparation when the user resumes work.
+
+### Managed retained execution files
+
+Plans keeps the transferred controller, original attempt binding, publication and abandonment evidence, and recording
+links under the admitted laptop owner. The SSH service verifies the transfer before it calls Plans. The package checks
+the transfer's Project, repository, and personal owner again. It keeps the saved entry's nested attempt Plan ID and
+name aligned with its outer binding. An imported Plan can resume canonical work after proof for that exact original
+Plan and attempt. Work Record lookup, preparation, and settlement keep that attempt ID when it is already selected. A name match, proof from an older attempt, or an ambiguous original cannot release that check.
+
+| Owner operation | Input and outcome |
+| --------------- | ----------------- |
+| `validateManagedRuntimeContinuations(owner, transfer)`, `activateManagedRuntimeContinuations(owner, transfer)` | Verify controller and registry membership against previous destinations before source retirement. Activation installs the matching controller and immutable attempt binding. |
+| `readRetainedManagedExecution(owner, reference, attemptId?)`, `readRetainedManagedExecutionBatch(owner, planIds)`, `readRetainedManagedAttempt(owner, planId, attemptId)` | Inspect one retained attempt, active attempts keyed by durable Plan ID, or the exact Plan and attempt. Each observation checks stored identity, controller, and any completion proof. |
+| `checkpointRetainedManagedExecution(owner, request, proofSource?)` | Check the observed controller revision and apply named fields. A change that requires execution or publication proof asks the authenticated host for a fresh observation. Returns the committed revision. |
+| `settleRetainedManagedCleanup(owner, request, confirmCleanup)`, `settleRetainedManagedAbandonment(owner, request, proveRecovery)` | Verify the original attempt under the receipt lock. The host confirms Git cleanup and completes the existing Work Record delivery workflow, or proves abandonment from execution-host evidence. Plans writes the matching settlement and returns its revision. A retry returns the recorded result. |
+| `readRetainedRecordingFiles(owner, planId, attemptId)`, `saveRetainedRecordingIdentity(owner, planId, attemptId, source)`, `saveRetainedRecordingLink(owner, planId, attemptId, source, link)` | Read the retained proof and record provenance, fix the recording source for the attempt, or save its checked Work Record link. |
+
+The host owns authenticated SSH requests, process lifetime and Work Record delivery coordination. Plans owns the retained
+bytes, receipt locks, revisions and replay. [Retained file operations](../../../packages/plans/managed-retained-execution-files.ts) ·
+[Authenticated evidence requests](../../../src/plan-store/retained-managed-execution.ts)
 
 Real Git coverage exercises stale local targets, unavailable remotes, absent branches with a matching ref suffix,
 shallow history, damaged refs, and unchanged working files, index, refs, and `FETCH_HEAD`. A resumed host turn

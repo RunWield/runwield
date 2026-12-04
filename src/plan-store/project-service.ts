@@ -1,3 +1,4 @@
+import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
 import {
     listLocalArchivedPlans,
     readLocalArchivedPlan,
@@ -864,13 +865,15 @@ export class PreparedProjectStore {
                             operationDigest(JSON.stringify({ binding: this.binding, command })),
                             command.planId,
                             async () => {
-                                const execution = await (
-                                    await import("./retained-managed-execution.ts")
-                                ).readRetainedManagedExecution(this.homeOwner!, command.planId, command.attemptId);
-                                if (!execution) throw new Error("Retained recording attempt changed.");
                                 const warning = await (
                                     await import("./retained-recording.ts")
-                                ).settleRetainedRecord(this.homeOwner!, this.launch!, command.planId, this.signal);
+                                ).settleRetainedRecord(
+                                    this.homeOwner!,
+                                    this.launch!,
+                                    command.planId,
+                                    command.attemptId,
+                                    this.signal,
+                                );
                                 if (warning) throw new Error(warning);
                                 return { revision: command.expectedRevision };
                             },
@@ -889,6 +892,7 @@ export class PreparedProjectStore {
                                 this.launch,
                                 command.reference,
                                 command.pendingPublication,
+                                command.attemptId,
                                 this.signal,
                             )) ?? null,
                     };
@@ -939,7 +943,6 @@ export class PreparedProjectStore {
                 }
                 if (command.kind === "read-retained-execution") {
                     if (!this.homeOwner) throw new Error("Retained remote execution requires its home owner.");
-                    const { readRetainedManagedExecution } = await import("./retained-managed-execution.ts");
                     return {
                         retainedExecution:
                             (await readRetainedManagedExecution(
@@ -2065,9 +2068,7 @@ export class PreparedProjectStore {
                                 );
                             } else if (command.kind === "reserve-execution") {
                                 if (this.homeOwner) {
-                                    const retained = await (
-                                        await import("./retained-managed-execution.ts")
-                                    ).readRetainedManagedExecution(this.homeOwner, command.planId);
+                                    const retained = await readRetainedManagedExecution(this.homeOwner, command.planId);
                                     if (retained && !retained.cleanupComplete && !retained.abandonmentComplete)
                                         throw new Error(
                                             "The original retained execution must finish publication and cleanup or be deliberately abandoned before replacement.",

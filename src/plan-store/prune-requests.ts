@@ -8,7 +8,7 @@ import { projects } from "@runwield/projects";
 import { unlinkSync } from "node:fs";
 import { readFile, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
+import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { checkedProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { openNativeFileLock } from "../shared/native-file-lock.ts";
 import { ensurePrivateDir, writeJsonAtomically } from "../shared/private-json-file.ts";

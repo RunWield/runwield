@@ -1,7 +1,7 @@
 import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
 import { readPlanPackage } from "@runwield/plans/package-storage";
-import { withPackageWorkflow } from "../../../plan-store/workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { readPublishedDeliverySources, loadPublishedWorkRecordSource } from "../../../plan-store/index.ts";
 const selection: PackageWorkflowSelection = JSON.parse(process.argv[2]);
 const current = await readPlanPackage(selection.identity, { planId: selection.planId });

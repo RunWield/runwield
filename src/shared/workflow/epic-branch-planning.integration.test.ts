@@ -1,3 +1,4 @@
+import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import {
@@ -32,7 +33,7 @@ import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { resolveEpicContinuation, runEpicChildContinuation } from "./epic-continuation.ts";
 
-import { PlanningNotStartedError, resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";

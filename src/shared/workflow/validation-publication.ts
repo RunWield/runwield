@@ -47,7 +47,7 @@ import { logValidationFailure } from "./validation-state-errors.ts";
 import { withPlanPublication } from "../../plan-store/index.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { resolveTargetedWorkRecordSource } from "../work-records/auto-generation.ts";
-import { workflowEpicArtifacts } from "../../plan-store/index.ts";
+import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";

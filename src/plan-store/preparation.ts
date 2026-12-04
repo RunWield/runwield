@@ -6,7 +6,8 @@ import { selectLocalPlanWorkflow, withLocalPlanWorkflow } from "./access.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { packageWorkflowLocks, loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
-import { LegacyPackageContinuation, releaseSettledPackageAttempt, withPackageWorkflow } from "./workflows.ts";
+import { LegacyPackageContinuation, releaseSettledPackageAttempt } from "./workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 /** Action-owned runtime preparation. Passive lookups must not call this module. */
 import { isProjectPlan, parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./index.ts";

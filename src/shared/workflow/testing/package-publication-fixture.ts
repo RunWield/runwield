@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import { join } from "node:path";
 import { packageFixture, create, read } from "../../testing/plan-package-fixture.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
-import { withPackageWorkflow } from "../../../plan-store/workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "../execution-start.ts";
 import { git } from "../../git-test-fixture.ts";

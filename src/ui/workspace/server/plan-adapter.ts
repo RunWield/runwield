@@ -21,11 +21,11 @@ import {
 } from "@runwield/plans/format";
 import {
     editCheckoutPlanBody,
-    openProjectPlanStore,
     openRegisteredPlanDocuments,
     planDocumentsForCheckout,
     readCheckoutPlanDisplayCatalog,
 } from "../../../plan-store/index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import {
     type PlanEvent,
     type PlanEventDetails,

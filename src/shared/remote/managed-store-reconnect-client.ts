@@ -15,13 +15,9 @@ const input: Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> &
 await lines.cancel();
 const clear = await activateRemoteProjectOwner(input);
 try {
-    const {
-        planDocumentsForCheckout,
-        openProjectPlanStore,
-        openProjectPlanLifecycle,
-        withLocalPlanWorkflow,
-        readPlanResource,
-    } = await import("../../plan-store/index.ts");
+    const { planDocumentsForCheckout, openProjectPlanLifecycle, withLocalPlanWorkflow, readPlanResource } =
+        await import("../../plan-store/index.ts");
+    const { openProjectPlanStore } = await import("@runwield/plans/store");
     const { archiveSavedPlan, restoreSavedPlan } = await import("../testing/plan-query-fixture.ts");
     const plan = await planDocumentsForCheckout(input.cwd).load(input.planId);
     if (!plan || plan.path !== input.expectedPath || !plan.path.startsWith(input.resources.globalRoot))

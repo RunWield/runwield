@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import { deepEqual, equal, notEqual, ok, rejects } from "node:assert/strict";
 import { plans } from "@runwield/plans";
-import { projects } from "@runwield/projects";
+import { projects, type HomeProjectOwner } from "@runwield/projects";
+import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import { LaptopProjectStoreService } from "../remote/project-store-service.ts";
 import { ProjectStoreClient } from "@runwield/plans/project-store-wire";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
@@ -17,26 +18,32 @@ import {
     importPlans,
     loadPlanDetail,
     openProjectPlanLifecycle,
-    openProjectPlanStore,
     savePlanBodyById,
     withLocalPlanWorkflow,
 } from "../../plan-store/index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
 import { hashPlanBody } from "@runwield/plans/format";
 import { addEntry, findById, updateEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { loadPlan, loadPlanBodyById } from "../testing/plan-query-fixture.ts";
 import { seedPlanController } from "../testing/plan-state-fixture.ts";
 
-async function retainedFixture() {
+async function retainedFixture(epicId?: string) {
     const fixture = await packageFixture();
     const planId = "retained-plan";
     ok(plans.identity.isValid(planId));
     const directory = join(fixture.root, "docs/plans");
-    await fs.mkdir(directory, { recursive: true });
-    const source = join(directory, "active.md");
+    const planName = epicId ? "epic/active" : "active";
+    const source = join(directory, `${planName}.md`);
+    await fs.mkdir(dirname(source), { recursive: true });
+    if (epicId)
+        await fs.writeFile(
+            join(directory, "epic.md"),
+            `---\nplanId: ${epicId}\nclassification: PROJECT\nstatus: ready_for_work\n---\n# Epic\n`,
+        );
     await fs.writeFile(
         source,
-        `---\nplanId: ${planId}\nclassification: PLANNED_CHANGE\nstatus: implemented\n---\n# Original attempt\n`,
+        `---\nplanId: ${planId}\nclassification: PLANNED_CHANGE\nstatus: implemented\n${epicId ? "parentPlan: epic\n" : ""}---\n# Original attempt\n`,
     );
     await git(fixture.root, ["add", "docs"]);
     await git(fixture.root, ["commit", "-m", "legacy fixture"]);
@@ -45,7 +52,7 @@ async function retainedFixture() {
     await git(fixture.root, ["worktree", "add", "-b", "execution", execution]);
     await addEntry(fixture.root, {
         id: "original-attempt",
-        planName: "active",
+        planName,
         planId,
         path: execution,
         branch: "execution",
@@ -56,8 +63,8 @@ async function retainedFixture() {
         createdAt: "2026-01-01",
         updatedAt: "2026-01-01",
     });
-    equal((await importPlans(fixture.root, source)).kind, "committed");
-    const checkoutPath = join(execution, "docs/plans/active.md");
+    equal((await importPlans(fixture.root, epicId ? directory : source)).kind, "committed");
+    const checkoutPath = join(execution, "docs/plans", `${planName}.md`);
     const store = openProjectPlanStore(fixture.identity.projectId, { admitted: fixture.identity });
     return { ...fixture, planId, source, execution, checkoutPath, store };
 }
@@ -72,6 +79,73 @@ async function passiveReadState(fixture: Awaited<ReturnType<typeof retainedFixtu
         refs: await git(fixture.root, ["show-ref"]),
     };
 }
+
+test("bound Manual QA lookup follows the original imported checklist until settlement without changing evidence", async () => {
+    const epicId = plans.identity.parse("retained-epic")!;
+    const fixture = await retainedFixture(epicId);
+    try {
+        const { root, planId, store } = fixture;
+        const relativePath = `plans/${epicId}/manual-qa.md`;
+        const artifacts = store.artifacts;
+        const checklist = join(root, "docs/plans/epic/manual-qa.md");
+        const section = {
+            childHeading: "Active child",
+            checklistMarkdown: "Manual verification steps for epic/active\n\n- [ ] Verify the original attempt",
+        };
+        await seedPlanController(
+            root,
+            { planId, planName: "epic/active" },
+            { executionReport: "Report from the original child execution" },
+        );
+        const journalDir = resolveProjectRuntimeLayout(root).selected.transitionJournalsDir;
+        await fs.mkdir(journalDir, { recursive: true });
+        const childJournal = join(journalDir, "settled-child.json");
+        const otherJournal = join(journalDir, "unrelated.json");
+        for (const [transitionId, planName, path] of [
+            ["settled-child", "epic/active", childJournal],
+            ["unrelated", "another-plan", otherJournal],
+        ]) {
+            await fs.writeFile(path, JSON.stringify({ transitionId, planName, state: "committed" }));
+        }
+        const absent = await passiveReadState(fixture);
+        equal((await store.read(planId)).attrs.worktreeId, "original-attempt");
+        equal(await artifacts.read(epicId, "manual-qa.md"), null);
+        deepEqual(await artifacts.findManualQaSection(epicId, planId), { exists: false, relativePath });
+        await rejects(fs.readFile(checklist), { code: "ENOENT" });
+        deepEqual(await passiveReadState(fixture), absent);
+
+        deepEqual(await artifacts.appendManualQaSection(epicId, planId, section), { status: "recorded", relativePath });
+        await rejects(fs.readFile(childJournal), { code: "ENOENT" });
+        ok(await fs.readFile(otherJournal, "utf8"));
+        const generated = await fs.readFile(checklist, "utf8");
+        ok(generated.includes('child="epic/active"'));
+        await fs.writeFile(
+            checklist,
+            generated.replace("- [ ] Verify the original attempt", "- [x] Checked by the user"),
+        );
+        const retained = await fs.readFile(checklist);
+        deepEqual(await artifacts.appendManualQaSection(epicId, planId, section), {
+            status: "already_present",
+            relativePath,
+        });
+        deepEqual(await fs.readFile(checklist), retained);
+        const before = await passiveReadState(fixture);
+        deepEqual(await artifacts.findManualQaSection(epicId, planId), { exists: true, relativePath });
+        deepEqual(await passiveReadState(fixture), before);
+        deepEqual(await fs.readFile(checklist), retained);
+
+        await withLocalPlanWorkflow(root, "epic/active", async () => {
+            await updateEntry(root, "original-attempt", { status: "abandoned" });
+        });
+        equal((await read(fixture.identity, planId)).metadata.workflow?.legacySettlement?.outcome, "abandoned");
+        const settled = await passiveReadState(fixture);
+        deepEqual(await artifacts.findManualQaSection(epicId, planId), { exists: false, relativePath });
+        deepEqual(await passiveReadState(fixture), settled);
+        deepEqual(await fs.readFile(checklist), retained);
+    } finally {
+        await fixture.cleanup();
+    }
+});
 
 test("Project Plan reads see current retained execution bytes without updating the imported package", async () => {
     const fixture = await retainedFixture();
@@ -304,6 +378,107 @@ test("Project lifecycle uses the original live Plan revision and refuses to arch
     }
 });
 
+async function writeManagedAbandonment(owner: HomeProjectOwner, checkoutId: string, attempt: WorktreeRegistryEntry) {
+    const { projectId, repositoryId } = owner;
+    const key = createHash("sha256").update(`${checkoutId}/${attempt.id}`).digest("hex");
+    const directory = join(
+        owner.executionAccountHome,
+        ".wld",
+        "projects",
+        projectId,
+        "internal",
+        "retained-executions",
+        repositoryId,
+        key,
+    );
+    await fs.mkdir(directory, { recursive: true });
+    const binding = {
+        projectId,
+        repositoryId,
+        planId: attempt.planId,
+        planName: attempt.planName,
+        personalOwner: owner.personalOwner.identity,
+    };
+    await fs.writeFile(
+        join(directory, "binding.json"),
+        JSON.stringify({
+            ...binding,
+            version: 1,
+            transferId: crypto.randomUUID(),
+            checkoutId: checkoutId,
+            attempt,
+        }),
+    );
+    await fs.writeFile(
+        join(directory, "controller.json"),
+        JSON.stringify({
+            version: 1,
+            revision: 1,
+            planId: attempt.planId,
+            planName: attempt.planName,
+            state: {},
+        }),
+    );
+    await fs.writeFile(
+        join(directory, "abandonment.json"),
+        JSON.stringify({
+            planId: attempt.planId,
+            proof: { request: { ...binding, attemptId: attempt.id, purpose: "abandoned" }, entry: attempt },
+        }),
+    );
+    return directory;
+}
+
+test("home Plan workflow requires settlement of the exact imported Plan and attempt", async () => {
+    const fixture = await retainedFixture();
+    try {
+        const { root, identity, planId } = fixture;
+        const owner = projects.home.inspect(identity.projectId, identity.repositoryId);
+        await updateEntry(root, "original-attempt", { status: "abandoned" });
+        const attempt = await findById(root, "original-attempt");
+        ok(attempt);
+        const resume = () =>
+            projects.home.withOwner(owner, () =>
+                withLocalPlanWorkflow(root, attempt.planName, () => Promise.resolve("resumed"), planId),
+            );
+
+        const alias = await writeManagedAbandonment(owner, identity.checkoutId, {
+            ...attempt,
+            planId: "different-plan",
+            planName: planId,
+        });
+        await rejects(resume, /requires its original execution owner/);
+        await fs.rm(alias, { recursive: true });
+
+        await writeManagedAbandonment(owner, identity.checkoutId, { ...attempt, id: "obsolete-attempt" });
+        await rejects(resume, /requires its original execution owner/);
+        const changed = await writeManagedAbandonment(owner, identity.checkoutId, {
+            ...attempt,
+            branch: "replacement",
+        });
+        await rejects(resume, /Imported execution owner changed/);
+        await fs.rm(changed, { recursive: true });
+
+        const original = await writeManagedAbandonment(owner, identity.checkoutId, attempt);
+        const bindingPath = join(original, "binding.json");
+        const originalBinding = await fs.readFile(bindingPath, "utf8");
+        const binding: { attempt: WorktreeRegistryEntry } = JSON.parse(originalBinding);
+        await fs.writeFile(
+            bindingPath,
+            JSON.stringify({ ...binding, attempt: { ...binding.attempt, planId: "unrelated-plan" } }),
+        );
+        await rejects(resume, /Retained execution binding names another Plan/);
+        await fs.writeFile(bindingPath, originalBinding);
+
+        const ambiguous = await writeManagedAbandonment(owner, crypto.randomUUID(), attempt);
+        await rejects(resume, /Retained execution ownership is ambiguous/);
+        await fs.rm(ambiguous, { recursive: true });
+        equal(await resume(), "resumed");
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 test("the local laptop owner and its managed endpoint enforce the original execution archive guard", async () => {
     const fixture = await retainedFixture();
     try {
@@ -342,52 +517,7 @@ test("the local laptop owner and its managed endpoint enforce the original execu
         await updateEntry(fixture.root, "original-attempt", { status: "abandoned" });
         const attempt = await findById(fixture.root, "original-attempt");
         ok(attempt);
-        const key = createHash("sha256").update(`${fixture.identity.checkoutId}/${attempt.id}`).digest("hex");
-        const directory = join(
-            owner.executionAccountHome,
-            ".wld",
-            "projects",
-            projectId,
-            "internal",
-            "retained-executions",
-            repositoryId,
-            key,
-        );
-        await fs.mkdir(directory, { recursive: true });
-        const binding = {
-            projectId,
-            repositoryId,
-            planId: fixture.planId,
-            planName: attempt.planName,
-            personalOwner: owner.personalOwner.identity,
-        };
-        await fs.writeFile(
-            join(directory, "binding.json"),
-            JSON.stringify({
-                ...binding,
-                version: 1,
-                transferId: crypto.randomUUID(),
-                checkoutId: fixture.identity.checkoutId,
-                attempt,
-            }),
-        );
-        await fs.writeFile(
-            join(directory, "controller.json"),
-            JSON.stringify({
-                version: 1,
-                revision: 1,
-                planId: fixture.planId,
-                planName: attempt.planName,
-                state: {},
-            }),
-        );
-        await fs.writeFile(
-            join(directory, "abandonment.json"),
-            JSON.stringify({
-                planId: fixture.planId,
-                proof: { request: { ...binding, attemptId: attempt.id, purpose: "abandoned" }, entry: attempt },
-            }),
-        );
+        await writeManagedAbandonment(owner, fixture.identity.checkoutId, attempt);
         const archived = await client.execute(command);
         ok("revision" in archived.result && archived.result.revision);
         equal((await store.readArchived(fixture.planId)).revision, archived.result.revision);

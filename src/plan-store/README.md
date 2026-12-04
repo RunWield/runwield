@@ -6,7 +6,7 @@ decisions. Plans owns the review inputs, individual and Sequence commits, and th
 [Individual decisions](../../packages/plans/individual-review.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) ·
 [Recovery](../../packages/plans/transition-journal.ts)
 
-For project-scoped commands, call `openProjectPlanStore(projectId)` from `index.ts`. The returned
+For project-scoped commands, call `openProjectPlanStore(projectId)` from `@runwield/plans/store`. The returned
 [`ProjectPlanStore`](../../packages/plans/store.ts) reads Plans by ID and requires the observed revision for changes.
 Workspace uses its active registration for the Board, sidebar, attention dashboard, search, documents, and review routes.
 The TUI picker carries the selected Project and Plan IDs into the load operation. Hosted and attached
@@ -15,7 +15,7 @@ and enter the selected workflow for review or submission. The selected workflow 
 and reopen review in its verified retained checkout. A request already admitted to that checkout requires
 the canonical owner to author prose. Core workflows read richer execution documents through
 `planDocumentsForCheckout`, which preserves the selected Plan and its admitted source.
-Other hosts can open the same store with an identity admitted by Projects.
+Other hosts can open the same store with an identity admitted by Projects. The checkout adapter handles command workflow entry and managed admission.
 The runtime selects the owner and the `@runwield/plans/file-snapshots` driver stores retained workflow inputs.
 
 Managed SSH supplies an authenticated Plan store request function at bootstrap. `@runwield/plans` checks the

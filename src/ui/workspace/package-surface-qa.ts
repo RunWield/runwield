@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { packageFixture, create } from "../../shared/testing/plan-package-fixture.ts";
 import { readPlanPackage } from "@runwield/plans/package-storage";
-import { withPackageWorkflow } from "../../plan-store/workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { restoreWorkRecordDocument } from "../../shared/work-records/store.ts";
 import { recordAttrs, recordBody } from "../../shared/work-records/test-fixtures/package-records.ts";

@@ -13,7 +13,8 @@ import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan
 import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
 /** Opaque request continuation. Its JSON representation remains the existing saved admission record. */
 import { selectLocalPlanWorkflow } from "./access.ts";
-import { withPackageWorkflow, withRecordedPlanAttempt } from "./workflows.ts";
+import { withRecordedPlanAttempt } from "./workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 const planAccess = Symbol("Plan access");
 export interface PlanAccess {

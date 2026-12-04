@@ -2,7 +2,6 @@ import { readActiveProjectPlan } from "@runwield/plans/project-plan-catalog";
 import { bindCheckoutPlanRead } from "@runwield/plans/project-plan-read-access";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projectPlanDocuments } from "./checkout-documents.ts";
-import { checkoutPlanArtifacts } from "./checkout-artifacts.ts";
 
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { plans, type PlanId } from "@runwield/plans";
@@ -10,10 +9,8 @@ import type {
     EditProjectPlanBody,
     ProjectPlanDocument,
     ProjectPlanStore,
-    ProjectPlanStoreOptions,
     PlanAuthoringInput,
 } from "@runwield/plans/store";
-import type { ProjectId } from "@runwield/projects";
 import { checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
@@ -49,50 +46,16 @@ interface CoreProjectPlanStore extends ProjectPlanStore {
     withWorkflow<Result>(planId: PlanId, name: string, run: (cwd: string) => Promise<Result>): Promise<Result>;
 }
 
-/** Open without admitting a fresh Project or exposing an owner locator. */
-export function openProjectPlanStore(projectId: ProjectId, options: ProjectPlanStoreOptions = {}): ProjectPlanStore {
-    return projectPlanStore(bindProjectPlanStoreOperations(projectId, options));
-}
-
-function projectPlanStore({
-    projectId,
-    run,
-    workRecords,
-    history,
-    publicationCopies,
-    list,
-    read,
-    readArchived,
-    create,
-    revise,
-    editBody,
-}: ReturnType<typeof bindProjectPlanStoreOperations>): ProjectPlanStore {
-    return {
-        projectId,
-        artifacts: checkoutPlanArtifacts(run),
-        history,
-        publicationCopies,
-        workRecords,
-        list,
-        read,
-        readArchived,
-        create,
-        revise,
-        editBody,
-    };
-}
-
 /** Resolve a host checkout without creating a Project during a passive read. */
 export function openPlanStoreForCheckout(cwd: string): CoreProjectPlanStore | undefined {
     const identity = checkoutPlanIdentity(cwd);
     if (!identity) return undefined;
-    const binding = bindProjectPlanStoreOperations(identity.projectId, { admitted: identity });
-    const { run, author, resolveAuthoredPlan, editBodyWithHash } = binding;
-    const store = projectPlanStore(binding);
+    const { store, run, author, resolveAuthoredPlan, editBodyWithHash, resolveHistoryPlan } =
+        bindProjectPlanStoreOperations(identity.projectId, { admitted: identity });
     return {
         ...store,
         editBodyWithHash,
-        resolveHistoryPlan: binding.resolveHistoryPlan,
+        resolveHistoryPlan,
         author,
         resolveAuthoredPlan,
         withWorkflow: (id, name, operation) =>

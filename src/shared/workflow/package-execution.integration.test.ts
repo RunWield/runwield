@@ -8,7 +8,8 @@ import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-data
 import { packageWorkflowRevision, updatePlanPackageMetadata } from "@runwield/plans/package-storage";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { settleDiscardedRecoveryAttempt } from "../../cmd/load-plan/plan-recovery-discard.ts";
-import { openProjectPlanStore, preparePlanWorkflow } from "../../plan-store/index.ts";
+import { preparePlanWorkflow } from "../../plan-store/index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import { createGitPort } from "../git-port.ts";
 import { systemLocalCIPort } from "./validation-local-ci.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
@@ -24,7 +25,8 @@ import fs from "node:fs/promises";
 import { join } from "node:path";
 import { create, read, packageFixture, startDriver } from "../testing/plan-package-fixture.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
-import { withPackageWorkflow, type PackageExecutionContinuation } from "../../plan-store/workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
+import type { PackageExecutionContinuation } from "../../plan-store/workflows.ts";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";

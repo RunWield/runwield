@@ -57,10 +57,10 @@ Those counts include type-only imports. Pi-AI and ACP each had six direct refere
 CI now checks Plans, Pi-AI, Bundled Assets, Parsing, Resources, and Session Files alongside Tools, Agents,
 Projects, Project Runtime, Plan Document Format, Plan Storage Format, and Workflow Publication Format. It
 traces imports and type references from their source and tests to root `src/` and checks production package
-cycles. Pi-AI’s remote model test exercises its public bindings over loopback HTTP. The application still
-opens the Plan store, admits Projects, supplies authenticated SSH transport, and wires local search. Those
-adapters live under `src/plan-store/` and `src/shared/`. [Boundary check](../../scripts/check-package-boundaries.ts) ·
-[Plan Store opener](../../src/plan-store/project-plans.ts) · [Remote model test](../../packages/pi-ai/remote-model-composition.test.ts)
+cycles. Pi-AI’s remote model test exercises its public bindings over loopback HTTP. Plans opens the Project Plan Store.
+The application resolves command checkouts, admits Projects for host operations, supplies authenticated SSH
+transport, and wires local search. [Boundary check](../../scripts/check-package-boundaries.ts) ·
+[Plan Store opener](../../packages/plans/store.ts) · [Remote model test](../../packages/pi-ai/remote-model-composition.test.ts)
 
 Workflow still uses host validation, publication, and recovery code under `src/shared/workflow/`. Session
 Runtime still uses the file store, Pi session construction, and managed integrations under `src/`. ACP now has
@@ -384,27 +384,29 @@ Approve for Later permits readiness only. Older decisions without verifiable aut
 
 ## Project-bound Plan Store
 
-The application's Plan operations, including `openProjectPlanStore(projectId, options?)`, are exposed through `src/plan-store/index.ts`. Each handle addresses one canonical `ProjectId` from Projects.
-The personal Workspace uses its active registration. A CLI or worker with an admitted checkout can use the identity returned by Projects.
-The managed runtime uses its configured owner connection. The store checks the binding before each operation.
-[Application Plan operations](../../src/plan-store/index.ts) · [Runtime opener](../../src/plan-store/project-plans.ts)
+Open `openProjectPlanStore(projectId, options?)` from `@runwield/plans/store`. Plans assembles every operation
+and collection behind one owner binding. Workspace can supply its active registry and a worker can supply
+the identity admitted by Projects. Managed SSH supplies the authenticated owner connection at startup. Opening
+a handle inspects the registration without creating or migrating it. Each use rechecks the Project and personal
+owner. Mutations run their existing admission and preparation. [Store contract](../../packages/plans/store.ts) ·
+[Store binding](../../packages/plans/project-store-binding.ts)
 
-Import the `ProjectPlanStore` contract, `StalePlanWriteError`, and the retained data types `PackageAttemptContinuation`, `PackageWorkflowInput`, `PackagePublicationManifest`, and `PreparedPlanImport` directly from `@runwield/plans/store`. The application and its managed worker share these definitions across the existing owner connection. [Store contract](../../packages/plans/store.ts)
-
-| Property or operation | Purpose |
-| --------------------- | ------- |
+| Property or operation | Result |
+| --------------------- | ------ |
 | `projectId` | The Project ID verified by the bound handle. |
-| **`list()`** | Active Plan display entries and per-document diagnostics. Older checkout documents can appear without IDs. |
-| **`read(planId)`** | Active Plan with the exact durable ID, its logical document reference, and revision. |
-| `readArchived(planId)` | Archived Plan by durable ID. |
-| `create(input)`, `revise(planId, input)`, `editBody(planId, input)` | Author a Plan or edit an observed revision. The store checks revision, identity, and review locks. |
-| [`history`](../../packages/plans/store.ts) | `list(planId)`, `read(planId, version)`, `restore(planId, version, expectedRevision)` for milestones and frozen documents. |
-| [`artifacts`](../../packages/plans/store.ts) | `read(planId, name)`, `save(planId, name, body, expectedRevision?)`, `findManualQaSection(epicPlanId, childPlanId)`, `appendManualQaSection(epicPlanId, childPlanId, section)` for Epic artifacts and child manual QA. |
-| [`workRecords`](../../packages/plans/store.ts) | `list()`, `read(recordId)`, `create(input)` for Project Work Records. |
-| [`publicationCopies`](../../packages/plans/publication-copies.ts) | `read(reference)` for frozen copies associated with a sealed publication reference. |
+| `list()` | Active Plan documents and per-document diagnostics. Older checkout documents can appear without IDs. |
+| `read(planId)`, `readArchived(planId)` | The active or archived document for the exact durable ID, with its logical reference and revision. |
+| `create(input)`, `revise(planId, input)`, `editBody(planId, input)` | The committed document and its revision. Create assigns the Plan ID. Revisions and prose edits check the observed revision. |
+| `history.list(planId)`, `history.read(planId, version)`, `history.restore(planId, version, expectedRevision)` | The current revision and milestone catalog, the frozen version documents, or the new revision after restoring. |
+| `artifacts.read(planId, name)`, `artifacts.save(planId, name, body, expectedRevision?)` | The Epic artifact's Markdown, logical reference, and revision. Read returns `null` for an absent optional artifact. |
+| `artifacts.findManualQaSection(epicPlanId, childPlanId)`, `artifacts.appendManualQaSection(epicPlanId, childPlanId, section)` | Whether the child section exists or whether the append recorded it or found it already present. Both return the checklist's logical reference. |
+| `workRecords.list()`, `workRecords.read(recordId)`, `workRecords.create(input)` | All Work Record documents, one document or `null`, or the persisted record with its assigned ID and filename. |
+| `publicationCopies.read(reference)` | The exact Markdown and destinations frozen for a sealed publication reference. |
 
-Opening a handle inspects the Project registration without creating or migrating the registry. Mutations still run
-their existing admission and preparation. The binding rechecks Project and personal owner on each use. [Store binding](../../packages/plans/project-store-binding.ts)
+Checkout commands use the application adapter to enter the selected host workflow or admit a checkout over
+SSH. The adapter adds workflow entry and command compatibility methods to the package store. The store's
+Plan and artifact operations use the same package implementation from either entry point.
+[Checkout adapter](../../src/plan-store/project-plans.ts)
 
 Plans resolves both active reads inside that binding. Canonical reads use package files and managed reads use the
 bound laptop connection. Explicit retained executions can browse earlier checkout documents and use checked registry
@@ -583,7 +585,14 @@ implementation. [Local history](../../packages/plans/local-history.ts)
 
 ### Plan artifacts and publication copies
 
-An Epic can own a Manual QA checklist and an integration report. Use `store.artifacts` with the stable Plan ID and artifact name to read or save either document. A read of an absent optional document returns `null`. A successful read returns the Markdown, its logical reference, and the revision used for editing. The QA operations take the Epic and child IDs so a retried append can recognize the child's existing section. The Plans filesystem driver checks active Epic ownership, reads artifacts with their package revision, and revalidates saves under the Plan family locks. When appending generated QA, Plans checks the child’s execution attempt and frozen input. Workflow resumes unfinished imported executions and supplies the generated checklist. [Store contract](../../packages/plans/store.ts) · [Bound artifact operations](../../packages/plans/project-plan-artifacts.ts)
+An Epic can own a Manual QA checklist and an integration report. The bound artifact collection uses the
+canonical package, the managed owner, or an explicitly admitted retained checkout. Read and save verify the
+Epic's exact ID. Manual QA also checks that the child belongs to that Epic. Generated QA uses the frozen
+attempt when the package owns execution. For an imported attempt still under its original checkout, append first
+reconciles the recorded transition and checks the original attempt, repository, and Git evidence. During that attempt, lookup checks the same checkout checklist and its child-name section. After verified
+settlement it checks the canonical checklist and its durable child-ID section. Lookup leaves Plan state, artifacts,
+and Git refs untouched. The workflow supplies the generated Markdown. [Artifact operations](../../packages/plans/project-plan-artifacts.ts) ·
+[Selected Plan access](../../packages/plans/project-workflow-access.ts)
 
 Sessions that register a Plan document keep its stable Plan ID and resource so the TUI and Workspace can reopen it after a rename or archive. Older references that contain only a name still resolve that name through the admitted store. If a different Plan later takes that name, the old reference alone cannot identify the original. Workspace document editing and Attached document reads use the same package content and revision while retaining their existing permissions and response formats.
 

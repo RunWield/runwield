@@ -1,3 +1,4 @@
+import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
 import { readLocalArchivedPlan as loadArchivedPlan } from "@runwield/plans/project-plan-catalog";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
@@ -64,7 +65,6 @@ export async function archiveProjectCatalogPlan(
         }
         if (references.legacyImport && !workflow?.legacySettlement) {
             const evidence = await readPlanImportEvidence(owner, references.legacyImport, planId);
-            const { readRetainedManagedExecution } = await import("./retained-managed-execution.ts");
             for (const attempt of evidence.attempts) {
                 if (attempt.status === "validated" || attempt.status === "abandoned") continue;
                 const retained = await readRetainedManagedExecution(owner, planId, attempt.id);

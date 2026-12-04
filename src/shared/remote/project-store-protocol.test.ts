@@ -4,8 +4,10 @@ import {
     validateProjectStoreRequest,
     validateProjectStoreReply,
     parseHistoryList,
+    type ProjectStoreReply,
 } from "@runwield/plans/project-store-wire";
 import { parseProjectId } from "@runwield/projects";
+import { createPublicationAttempt } from "@runwield/workflow/publication";
 import { test } from "node:test";
 import { equal, throws, rejects } from "node:assert/strict";
 const binding = {
@@ -26,6 +28,93 @@ test("the protocol refuses paths, forged authority, unsupported operations and p
         throws(() => validateProjectStoreRequest(JSON.parse(JSON.stringify({ binding, command }))));
     throws(() => validateProjectStoreRequest({ ...valid, binding: { ...binding, ownerId: "foreign" } }));
 });
+test("retained recording accepts a historical reference or an exact selected attempt", () => {
+    const request = {
+        binding,
+        command: { kind: "read-retained-recording" as const, reference: "plan-one", pendingPublication: true },
+    };
+    validateProjectStoreRequest(request);
+    const selected = { ...request.command, attemptId: "active-attempt" };
+    validateProjectStoreRequest({ binding, command: selected });
+    throws(() => validateProjectStoreRequest({ binding, command: { ...selected, attemptId: "../other" } }));
+    throws(() => validateProjectStoreRequest({ binding, command: { ...selected, reference: " plan-one" } }));
+});
+
+test("an exact retained recording reply identifies the selected Project, Plan, and attempt", () => {
+    const planId = "plan-one";
+    const planName = "retained-plan";
+    const attemptId = "selected-attempt";
+    const baseCommit = "a".repeat(40);
+    const now = "2026-01-01T00:00:00Z";
+    const attempt = {
+        id: attemptId,
+        planId,
+        planName,
+        baseBranch: "main",
+        baseRef: "main",
+        baseCommit,
+        branch: "retained-branch",
+        path: "/fixture/worktree",
+        status: "active" as const,
+        createdAt: now,
+        updatedAt: now,
+    };
+    const execution = {
+        projectId: binding.projectId,
+        repositoryId: binding.repositoryId,
+        personalOwner: "fixture-owner",
+        checkoutId: "checkout-one",
+        planId,
+        planName,
+        attempt,
+        controller: { version: 1 as const, revision: 1, planId, planName, state: {} },
+    };
+    const proof = createPublicationAttempt({
+        attemptId,
+        planId,
+        planName,
+        targetBranch: attempt.baseBranch,
+        executionBranch: attempt.branch,
+        executionCwd: attempt.path,
+        publicationRoot: "/fixture/publication",
+        validatedCommit: attempt.baseCommit,
+        targetHeadAtSeal: attempt.baseCommit,
+        now,
+    });
+    const reply = { binding, result: { retainedRecording: { execution, proof } } } satisfies ProjectStoreReply;
+    const request = {
+        binding,
+        command: { kind: "read-retained-recording" as const, reference: planId, attemptId, pendingPublication: true },
+    };
+    validateProjectStoreReply(reply, request);
+
+    for (const invalid of [
+        { ...execution, projectId: parseProjectId(crypto.randomUUID())! },
+        { ...execution, repositoryId: "repository-other" },
+        { ...execution, planId: "other-plan", attempt: { ...attempt, planId: "other-plan" } },
+        { ...execution, attempt: { ...attempt, id: "older-attempt" } },
+        { ...execution, attempt: { ...attempt, planId: "other-plan" } },
+        { ...execution, attempt: { ...attempt, planName: "different-name" } },
+    ]) {
+        throws(
+            () =>
+                validateProjectStoreReply(
+                    { binding, result: { retainedRecording: { execution: invalid, proof } } },
+                    request,
+                ),
+            /Invalid retained recording reply/,
+        );
+    }
+
+    const historical = {
+        binding,
+        command: { kind: "read-retained-recording" as const, reference: planName, pendingPublication: true },
+    };
+    validateProjectStoreRequest(historical);
+    validateProjectStoreReply(reply, historical);
+    validateProjectStoreReply({ binding, result: { retainedRecording: null } }, historical);
+});
+
 test("a managed review handoff belongs to the answer that requested it", () => {
     const reference = {
         planId: "plan-one",

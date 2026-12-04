@@ -8,7 +8,7 @@ import { planDocumentsForCheckout } from "./project-plans.ts";
 import { restoreRecreatedPlanExecution } from "./recovery.ts";
 import { getTransitionJournalDir } from "@runwield/plans/transition-journal";
 import { replayManagedRecreateTransition, runRecoveryTransition } from "./transitions.ts";
-import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
+import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { inspectCheckoutWorktrees, openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import type { WorktreeSnapshot } from "@runwield/project-runtime";
 import { validateWorktreeRecreation } from "@runwield/project-runtime/retained-worktree-git";

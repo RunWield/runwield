@@ -59,7 +59,7 @@ import type {
     RecoveryJournal,
 } from "../shared/workflow/execution-recovery-proof.ts";
 import { projects } from "@runwield/projects";
-import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
+import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 
 export interface TransitionResult {
     status: "committed" | "rolled_back" | "needs_recovery" | "blocked";

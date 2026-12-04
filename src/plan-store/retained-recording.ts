@@ -5,13 +5,17 @@ import { workRecords, type GeneratedWorkRecordSections } from "@runwield/plans/w
 import { type HomeProjectOwner } from "@runwield/projects";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
-import fs from "node:fs/promises";
 import type { ManagedProjectStoreLaunch } from "../shared/remote/project-store-launch.ts";
 import { readManagedRetainedRecordingProof } from "../shared/remote/project-store-launch.ts";
-import { readRetainedManagedExecution } from "./retained-managed-execution.ts";
+import {
+    readRetainedManagedAttempt,
+    readRetainedManagedExecution,
+    readRetainedRecordingFiles,
+    saveRetainedRecordingIdentity,
+    saveRetainedRecordingLink,
+    type RetainedRecordingIdentity,
+} from "@runwield/plans/managed-retained-execution-files";
 import { operationHash } from "@runwield/plans/operation-receipts";
-import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
-import { writeJsonAtomically } from "../shared/private-json-file.ts";
 import { withWorkRecordMutation } from "@runwield/plans/work-record-files";
 import {
     readPreparedPackageRecord,
@@ -19,59 +23,31 @@ import {
     generatePreparedPackageRecord,
     settlePreparedRecord,
 } from "../shared/work-records/package-recording.ts";
-import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../shared/work-records/mnemoteca-port.ts";
-interface RetainedRecordingIdentity {
-    planId: string;
-    name: string;
-}
 interface RetainedRecordingOwner {
     owner: HomeProjectOwner;
     execution: RetainedManagedExecution;
     source: RetainedRecordingIdentity;
 }
 const recordingOwners = new AsyncLocalStorage<RetainedRecordingOwner>();
-function directory(owner: HomeProjectOwner, execution: RetainedManagedExecution): string {
-    return join(
-        owner.executionAccountHome,
-        ".wld",
-        "projects",
-        owner.projectId,
-        "internal",
-        "retained-executions",
-        owner.repositoryId,
-        operationHash(`${execution.checkoutId}/${execution.attempt.id}`),
-    );
-}
-async function readJson<T>(path: string): Promise<T | undefined> {
-    const info = await fs.lstat(path).catch((error) => {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
-        throw error;
-    });
-    if (!info) return undefined;
-    if (!info.isFile() || info.isSymbolicLink()) throw new Error("Retained recording evidence must be a regular file.");
-    return await fs
-        .readFile(path, "utf8")
-        .then((text) => JSON.parse(text))
-        .catch((error) => {
-            if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
-            throw error;
-        });
-}
 export async function readRetainedRecordingContext(
     owner: HomeProjectOwner,
     launch: ManagedProjectStoreLaunch,
     reference: string,
     pendingPublication: boolean,
+    attemptId?: string,
     signal?: AbortSignal,
 ): Promise<RetainedRecordingContext | undefined> {
-    const execution = await readRetainedManagedExecution(owner, reference);
+    const execution =
+        attemptId === undefined
+            ? await readRetainedManagedExecution(owner, reference)
+            : await readRetainedManagedAttempt(owner, reference, attemptId);
     if (!execution) return undefined;
-    const root = directory(owner, execution);
-    await assertManagedRuntimePath(root, owner.executionAccountHome);
-    const previous =
-        (await readJson<PublicationAttempt>(join(root, "cleanup.json"))) ||
-        (await readJson<PublicationAttempt>(join(root, "verified-publication.json")));
+    const { previous, recordingIdentity, workRecord } = await readRetainedRecordingFiles(
+        owner,
+        execution.planId,
+        execution.attempt.id,
+    );
     const { proof, sources, recordCopy } = await readManagedRetainedRecordingProof(
         launch,
         execution,
@@ -79,7 +55,6 @@ export async function readRetainedRecordingContext(
         pendingPublication,
         signal,
     );
-    const recordingIdentity = await readJson<RetainedRecordingIdentity>(join(root, "record-owner.json"));
     if (
         recordingIdentity &&
         (!sources.workRecordOwner ||
@@ -87,9 +62,6 @@ export async function readRetainedRecordingContext(
             recordingIdentity.name !== sources.workRecordOwner.name)
     )
         throw new Error("Retained recording owner changed after preparation.");
-    const workRecord = await readJson<import("@runwield/plans").PlanFrontMatter["workRecord"]>(
-        join(root, "record-link.json"),
-    );
     const source = sources.workRecordOwner
         ? {
               ...sources.workRecordOwner,
@@ -124,15 +96,21 @@ export async function recordRetainedRecordingBacklink(
         source.recordingAttemptId !== context.execution.attempt.id
     )
         throw new Error("Recording backlink changed retained ownership.");
-    const path = join(directory(context.owner, context.execution), "record-link.json");
-    await assertManagedRuntimePath(path, context.owner.executionAccountHome);
-    await withWorkRecordMutation(() => Promise.resolve(writeJsonAtomically(path, workRecord)));
+    await withWorkRecordMutation(() =>
+        saveRetainedRecordingLink(
+            context.owner,
+            context.execution.planId,
+            context.execution.attempt.id,
+            context.source,
+            workRecord,
+        ),
+    );
     return true;
 }
 export async function prepareRetainedRecord(
     owner: HomeProjectOwner,
     launch: ManagedProjectStoreLaunch,
-    reference: string,
+    planId: string,
     attemptId: string,
     expectedRevision: string,
     pendingPublication: boolean,
@@ -140,16 +118,25 @@ export async function prepareRetainedRecord(
     signal?: AbortSignal,
 ) {
     return await withWorkRecordMutation(async () => {
-        const context = await readRetainedRecordingContext(owner, launch, reference, pendingPublication, signal);
-        if (!context?.source || context.execution.attempt.id !== attemptId)
-            throw new Error("Retained recording source is unavailable or changed.");
+        const context = await readRetainedRecordingContext(
+            owner,
+            launch,
+            planId,
+            pendingPublication,
+            attemptId,
+            signal,
+        );
+        if (!context?.source) throw new Error("Retained recording source is unavailable or changed.");
         const source = context.source;
         if (operationHash(JSON.stringify(context.execution.controller)) !== expectedRevision)
             throw new Error("Retained recording controller changed before preparation.");
-        const identityPath = join(directory(owner, context.execution), "record-owner.json");
-        await assertManagedRuntimePath(identityPath, owner.executionAccountHome);
         const sourceIdentity = { planId: source.planId, name: source.name };
-        writeJsonAtomically(identityPath, sourceIdentity);
+        await saveRetainedRecordingIdentity(
+            owner,
+            context.execution.planId,
+            context.execution.attempt.id,
+            sourceIdentity,
+        );
         const prepared = await reservePreparedPackageRecord(
             attemptId,
             context.execution.controller.state.validationCheckpoint?.hostRecorder,
@@ -177,12 +164,14 @@ export async function prepareRetainedRecord(
 export async function settleRetainedRecord(
     owner: HomeProjectOwner,
     launch: ManagedProjectStoreLaunch,
-    reference: string,
+    planId: string,
+    attemptId: string,
     signal?: AbortSignal,
 ): Promise<string | undefined> {
     return await withWorkRecordMutation(async () => {
-        const context = await readRetainedRecordingContext(owner, launch, reference, false, signal);
-        if (!context?.preparation?.record) return undefined;
+        const context = await readRetainedRecordingContext(owner, launch, planId, false, attemptId, signal);
+        if (!context) throw new Error("Retained recording attempt changed.");
+        if (!context.preparation?.record) return undefined;
         if (context.proof.retainedPublicationPolicy?.workRecords) {
             const frozen = context.preparation.record;
             const { approveWorkRecord } = await import("../shared/work-records/lifecycle.ts");

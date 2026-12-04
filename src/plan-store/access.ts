@@ -1,7 +1,7 @@
 import { inspectLocalHomeStore, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { currentPackageSelection, type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
-import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
+import { projects } from "@runwield/projects";
 import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 
@@ -16,7 +16,6 @@ export function missingHomePlan(path: string) {
 
 import { join } from "node:path";
 import { listPlanPackages, readPlanPackage } from "@runwield/plans/package-storage";
-import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { canonicalizeStoredPlanName } from "@runwield/plans/format";
 import { getStoredPlanPath } from "../plan-store.ts";
 
@@ -41,7 +40,11 @@ export async function planDocumentReference(cwd: string, reference: string): Pro
           );
 }
 
-import { readSettledWorkflowCatalog, withPackageWorkflow } from "./workflows.ts";
+import {
+    lookupLocalPlanWorkflow,
+    readSettledWorkflowCatalog,
+    withPackageWorkflow,
+} from "@runwield/plans/project-workflow-access";
 
 /** Resolve only canonical identity; requested names and paths never discover checkout documents. */
 export async function selectLocalPlanWorkflow(
@@ -55,24 +58,6 @@ export async function selectLocalPlanWorkflow(
     return await readSettledWorkflowCatalog(store.identity, () =>
         lookupLocalPlanWorkflow(store.identity, reference, byId),
     );
-}
-
-/** Resolve the canonical binding within the caller's workflow observation. */
-export async function lookupLocalPlanWorkflow(
-    identity: ProjectIdentity,
-    reference: string,
-    byId = false,
-): Promise<PackageWorkflowSelection> {
-    const catalog = await listPlanPackages(identity, true);
-    const issue = catalog.issues[0];
-    if (issue) throw new PlanPackageError(issue.kind, issue.message);
-    const plan = catalog.packages.find(
-        (entry) =>
-            entry.metadata.planId === reference ||
-            (!byId && (entry.metadata.name === reference || join(entry.path, "context.md") === reference)),
-    );
-    if (!plan) throw new Error(`No canonical Plan named ${reference}. Import external Markdown explicitly.`);
-    return { identity, planId: plan.metadata.planId, expectedRevision: plan.metadata.revision };
 }
 
 export async function withLocalPlanWorkflow<T>(

@@ -1,3 +1,4 @@
+import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { projects } from "@runwield/projects";
 import { PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
 import { isCurrentPlan } from "../../plan-store/index.ts";
@@ -86,11 +87,7 @@ import {
     resolvePlanWithPrimaryRecovery,
     resumePlanPublicationCleanup,
 } from "../../plan-store/index.ts";
-import {
-    needsSessionPlanningWorktree,
-    PlanningNotStartedError,
-    resolveWorkflowPlanLocation,
-} from "../../plan-store/index.ts";
+import { needsSessionPlanningWorktree, resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import type { CommandContext } from "../registry.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import { buildPlanRecoveryUserMessage, buildValidationRecoveryNotice } from "@runwield/workflow/decisions";

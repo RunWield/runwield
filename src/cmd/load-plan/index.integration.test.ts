@@ -60,11 +60,11 @@ import { putPlanOnHold } from "./plan-hold.ts";
 import {
     openPlanLifecycleForCheckout,
     openPlanStoreForCheckout,
-    openProjectPlanStore,
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
 } from "../../plan-store/index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import { reopenSavedPlanReview } from "./reopen-plan-review.ts";
 import { runLoadPlanCommand } from "./index.ts";
 import { getLoadPlanCompletions } from "./getArgumentCompletions.ts";

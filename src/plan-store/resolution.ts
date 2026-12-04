@@ -213,7 +213,6 @@ export async function resolvePlanWithPrimaryRecovery(
     return {
         ...repaired,
         plan: repaired.plan,
-        recoveredWorktree: location.recoveredWorktree,
     };
 }
 

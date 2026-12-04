@@ -9,7 +9,7 @@ import { type HomeProjectOwner } from "@runwield/projects";
 import { readFile, lstat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ManagedRuntimeTransfer } from "../shared/project-runtime-managed.ts";
-import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
+import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { parsePlanFrontMatter, canonicalizeStoredPlanName } from "@runwield/plans/format";
 import { getStoredPlanPath } from "../plan-store.ts";
 import {
@@ -22,8 +22,8 @@ import { readControllerRecordAtPath } from "@runwield/plans/retained-checkout";
 import {
     readRetainedManagedExecution,
     parseRetainedManagedController,
-    checkpointRetainedManagedExecution,
-} from "./retained-managed-execution.ts";
+} from "@runwield/plans/managed-retained-execution-files";
+import { checkpointRetainedManagedExecution } from "./retained-managed-execution.ts";
 import { ensurePrivateDir, writeTextAtomically } from "../shared/private-json-file.ts";
 import { recoverLegacyPlanControllers } from "@runwield/project-runtime/controller-recovery";
 import {

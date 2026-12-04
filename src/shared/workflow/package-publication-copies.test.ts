@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { create, read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
-import { openProjectPlanStore } from "../../plan-store/index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import { addEntry, findById, pruneEntry } from "@runwield/project-runtime/test-fixtures";
 
 test("pruned publication can resume only with a matching retained delivery receipt", async () => {

@@ -3,12 +3,8 @@ import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { equal, ok, rejects, deepEqual } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import {
-    PreparedProjectStore,
-    withLocalPlanWorkflow,
-    selectedPublicationCopies,
-    openProjectPlanStore,
-} from "./index.ts";
+import { PreparedProjectStore, withLocalPlanWorkflow, selectedPublicationCopies } from "./index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import { publicationFixture } from "../shared/workflow/testing/package-publication-fixture.ts";
 import { git } from "../shared/git-test-fixture.ts";
 

@@ -1,3 +1,4 @@
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { type ProjectIdentity } from "@runwield/projects";
 import { mock } from "bun:test";
 import { existsSync } from "node:fs";
@@ -24,7 +25,6 @@ mock.module("@runwield/resources/fs", () => ({
         };
     },
 }));
-const { withPackageWorkflow } = await import("../workflows.ts");
 const { runPackagePlanReviewDecisionTransition } = await import("@runwield/plans/transition-journal");
 const result = await withPackageWorkflow(
     request.identity.checkoutRoot,

@@ -11,7 +11,7 @@ import {
     renamePlanPackage,
 } from "@runwield/plans/package-storage";
 import { findPlansByParent } from "../testing/plan-query-fixture.ts";
-import { workflowEpicArtifacts } from "../../plan-store/index.ts";
+import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import {
     applyPlanReviewConversation,
     openProjectPlanLifecycle,
@@ -31,7 +31,7 @@ import { create, read, packageFixture } from "../testing/plan-package-fixture.ts
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
-import { withPackageWorkflow } from "../../plan-store/workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { git } from "../git-test-fixture.ts";

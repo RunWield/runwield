@@ -36,14 +36,15 @@ import {
     formatCapturedProcessOutput,
     PROCESS_STREAM_OUTPUT_LIMIT_BYTES,
 } from "./process-output.ts";
-import { workflowEpicArtifacts } from "../../plan-store/index.ts";
+import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
-import { defaultEpicBranchName, ensureEpicBranch } from "./epic-branch.ts";
+import { ensureEpicBranch } from "./epic-branch.ts";
+import { defaultEpicBranchName } from "@runwield/plans/epic-branch";
 import type { LocalCIPort, LocalCIResult } from "./validation-local-ci.ts";
 import { createValidationSessionPort, type SemanticReviewPort } from "./validation-session-adapter.ts";
 import {

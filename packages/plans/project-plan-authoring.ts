@@ -1,3 +1,4 @@
+import { bindProjectPlanArtifacts } from "./project-plan-artifacts.ts";
 import { readActiveProjectPlan, readProjectPlanDisplayCatalog } from "./active-plan-catalog.ts";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -69,6 +70,7 @@ import type {
     PlanAuthoringInput,
     ProjectPlanDocument,
     ProjectPlanStoreOptions,
+    ProjectPlanStore,
     ReviseProjectPlan,
 } from "./store.ts";
 import type { PackageDocuments } from "./history.ts";
@@ -488,19 +490,21 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
         return await revise(current.planId, { ...draft, expectedRevision });
     }
 
-    return {
-        ...binding,
-        ...bindProjectPlanHistory(run),
+    const { history, resolveHistoryPlan } = bindProjectPlanHistory(run);
+    const store: ProjectPlanStore = {
+        projectId,
+        artifacts: bindProjectPlanArtifacts(run),
+        history,
+        workRecords: binding.workRecords,
+        publicationCopies: binding.publicationCopies,
         list: () => run(readProjectPlanDisplayCatalog, "read"),
-        read: (id: PlanId) => run((cwd) => readActiveProjectPlan(cwd, requireBoundPlanId(id)), "read"),
-        readArchived: (id: PlanId) => run((cwd) => readProjectArchivedPlan(cwd, requireBoundPlanId(id)), "read"),
+        read: (id) => run((cwd) => readActiveProjectPlan(cwd, requireBoundPlanId(id)), "read"),
+        readArchived: (id) => run((cwd) => readProjectArchivedPlan(cwd, requireBoundPlanId(id)), "read"),
         create,
         revise,
         editBody,
-        editBodyWithHash,
-        resolveAuthoredPlan,
-        author,
     };
+    return { store, run, resolveHistoryPlan, editBodyWithHash, resolveAuthoredPlan, author };
 }
 
 function assertCheckoutRegistration(owner: ProjectIdentity, registrationPath: string): void {

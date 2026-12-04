@@ -625,10 +625,16 @@ export async function generateManagedRetainedRecord(
     if (!managedPersonalStoreActive()) return undefined;
     return await withManagedProjectConnection(async () => {
         const owner = await client(args.cwd, true);
+        const selected = currentManagedRetainedExecution();
+        const recordingAttempt =
+            selected && (args.planName === selected.planName || args.planName === selected.planId)
+                ? selected
+                : undefined;
         const response = (
             await owner.execute({
                 kind: "read-retained-recording",
-                reference: args.planName,
+                reference: recordingAttempt?.planId ?? args.planName,
+                ...(recordingAttempt ? { attemptId: recordingAttempt.attempt.id } : {}),
                 pendingPublication: Boolean(args.pendingPublication),
             })
         ).result;

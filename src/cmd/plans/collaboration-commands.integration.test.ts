@@ -1,3 +1,4 @@
+import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { seedPlan as seedStoredPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { getCwd } from "../../constants.ts";
@@ -29,7 +30,6 @@ import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 import { create, packageFixture, read } from "../../shared/testing/plan-package-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
-import { PlanningNotStartedError } from "../../plan-store/index.ts";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import {

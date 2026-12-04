@@ -1,3 +1,4 @@
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 /** Subprocess fault injection at actual filesystem boundaries; package machinery remains real. */
 import fs from "node:fs";
@@ -532,7 +533,6 @@ try {
                 }
                 const { plans } = await import("@runwield/plans");
                 const { openHostProjectWorkflows } = await import("@runwield/workflow/project-host");
-                const { withPackageWorkflow } = await import("../../plan-store/workflows.ts");
                 const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
                 const { recordPlanEvent } = await import("./plan-state-fixture.ts");
                 const { preparePlanWorkflow } = await import("../../plan-store/index.ts");
@@ -695,7 +695,6 @@ try {
                 break;
             }
             case "saved-workflow-admission": {
-                const { withPackageWorkflow } = await import("../../plan-store/workflows.ts");
                 result = await withPackageWorkflow(
                     request.identity.checkoutRoot,
                     {
@@ -746,7 +745,7 @@ try {
                 result = current;
                 break;
             case "history": {
-                const { openProjectPlanStore } = await import("../../plan-store/index.ts");
+                const { openProjectPlanStore } = await import("@runwield/plans/store");
                 const { plans } = await import("@runwield/plans");
                 const { history } = openProjectPlanStore(request.identity.projectId, { admitted: request.identity });
                 const selectedId = plans.identity.parse(planId);

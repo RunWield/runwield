@@ -1,3 +1,4 @@
+import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 /** Shared Plan action evidence and lifecycle executor. */
@@ -20,7 +21,6 @@ import {
     type PlanWorktreeExpectation,
 } from "@runwield/plans/lifecycle";
 import { applyObservedPlanEvent } from "../../plan-store/index.ts";
-import { PlanningNotStartedError } from "../../plan-store/index.ts";
 
 export type PlanActionName =
     | "move_status"

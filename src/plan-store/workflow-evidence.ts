@@ -15,7 +15,7 @@ import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-i
 import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { validatedRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { PlanNotFoundError, type ProjectPlanReadAvailability } from "@runwield/plans/store";
-import { readRetainedManagedExecutionBatch } from "./retained-managed-execution.ts";
+import { readRetainedManagedExecutionBatch } from "@runwield/plans/managed-retained-execution-files";
 import { readManagedActivePlanDocument } from "@runwield/plans/managed-plan-client";
 import { inspectManagedWorkflowAttempts } from "./managed.ts";
 import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";

@@ -425,6 +425,8 @@ export interface ProjectStoreRetainedRecordingSettle extends RetainedCleanupRequ
 export interface ProjectStoreRetainedRecordingRead {
     kind: "read-retained-recording";
     reference: string;
+    /** When provided, reference is the exact durable ID of the selected attempt's Plan. */
+    attemptId?: string;
     pendingPublication: boolean;
 }
 export interface ProjectStoreRetainedRecordingPrepare extends RetainedCleanupRequest {

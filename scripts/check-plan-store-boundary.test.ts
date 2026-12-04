@@ -24,10 +24,8 @@ test("Plan boundary catches static imports, reexports, type queries and construc
 
 test("Plan boundary permits public operations, pure formatting and explicit private owner membership", () => {
     equal(
-        inspectPlanStoreImports(
-            "src/tools/example.ts",
-            'import { openProjectPlanStore } from "../plan-store/index.ts";',
-        ).length,
+        inspectPlanStoreImports("src/tools/example.ts", 'import { openProjectPlanStore } from "@runwield/plans/store";')
+            .length,
         0,
     );
     equal(
@@ -334,17 +332,19 @@ test("managed Plan document operations are restricted to named adapters", () => 
     equal(inspectPlanStoreImports("src/plan-store/index.ts", save.replace("import", "export")).length, 1);
 });
 
-test("only the checkout artifact adapter can import the scoped artifact operations", () => {
-    const entry = "@runwield/plans/project-plan-artifacts";
-    const adapter = "src/plan-store/checkout-artifacts.ts";
-    const named = `import {
-        appendProjectManualQaSection, findProjectManualQaSection, readProjectPlanArtifact, saveProjectPlanArtifact
-    } from "${entry}";`;
-    equal(inspectPlanStoreImports(adapter, named).length, 0);
-    equal(inspectPlanStoreImports(adapter, `import * as artifacts from "${entry}";`).length, 1);
-    equal(inspectPlanStoreImports(adapter, `import { appendManagedQa } from "${entry}";`).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", named).length, 1);
-    equal(inspectPlanStoreImports("src/ui/workspace/example.ts", named).length, 1);
+test("the package composes bound artifacts and legacy workflow callers use the named adapter", async () => {
+    const entry = "@runwield/plans/workflow-epic-artifacts";
+    const composition = "packages/plans/project-plan-authoring.ts";
+    const binder = 'import { bindProjectPlanArtifacts } from "./project-plan-artifacts.ts";';
+    const workflow = `import { workflowEpicArtifacts } from "${entry}";`;
+    equal(inspectPlanStoreImports(composition, binder).length, 0);
+    equal(inspectPlanStoreImports(composition, 'import * as artifacts from "./project-plan-artifacts.ts";').length, 1);
+    const appBinder = binder.replace("./project-plan-artifacts.ts", "../../packages/plans/project-plan-artifacts.ts");
+    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", appBinder).length, 1);
+    equal(inspectPlanStoreImports("src/tools/qa-checklist-generated.ts", workflow).length, 0);
+    equal(inspectPlanStoreImports("src/tools/qa-checklist-generated.ts", appBinder).length, 1);
+    equal(inspectPlanStoreImports("src/ui/workspace/example.ts", workflow).length, 1);
+    deepEqual(Object.keys(await import("@runwield/plans/workflow-epic-artifacts")), ["workflowEpicArtifacts"]);
 });
 
 test("Plan authoring adapters import only their named operations", async () => {
@@ -486,7 +486,10 @@ test("the public Project Plan store excludes driver values", async () => {
     const errors = 'export { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";';
     equal(inspectPlanStoreImports(file, errors).length, 0);
     const store = await import("@runwield/plans/store");
-    equal(Object.keys(store).sort().join(","), "PlanNotFoundError,StalePlanBodyError,StalePlanWriteError");
+    equal(
+        Object.keys(store).sort().join(","),
+        "PlanNotFoundError,StalePlanBodyError,StalePlanWriteError,openProjectPlanStore",
+    );
     equal("PlanNotFoundError" in (await import("@runwield/plans")), false);
 });
 
@@ -518,7 +521,11 @@ test("only named Plan adapters can prepare or clear a package workflow scope", (
     equal(inspectPlanStoreImports("src/tools/example.ts", readers).length, 1);
     for (const name of ["preparePackageWorkflow", "withoutPackageProject"]) {
         const source = `import { ${name} as admission } from "${entry}";`;
-        equal(inspectPlanStoreImports(workflow, source).length, 0);
+        equal(inspectPlanStoreImports(workflow, source).length, name === "withoutPackageProject" ? 0 : 1);
+        equal(
+            inspectPlanStoreImports("packages/plans/project-workflow-access.ts", source).length,
+            name === "preparePackageWorkflow" ? 0 : 1,
+        );
         equal(inspectPlanStoreImports(store, source).length, 1);
         equal(inspectPlanStoreImports(journal, source).length, name === "preparePackageWorkflow" ? 0 : 1);
     }
