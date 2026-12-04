@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { getHomeDir } from "../../constants.ts";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
-import { createGitPort } from "../../shared/git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";

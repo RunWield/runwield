@@ -12,6 +12,7 @@
         "./owned-paths": "./owned-paths.ts",
         "./registry-inspection": "./registry-inspection.ts",
         "./worktrees": "./worktrees.ts",
+        "./git-port": "./git-port.ts",
         "./git-probe": "./git-probe.ts",
         "./git-upstream": "./git-upstream.ts",
         "./git-snapshot": "./git-snapshot.ts",

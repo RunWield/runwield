@@ -14,7 +14,7 @@ import { assertEquals, assertExists } from "../../testing/assertions.ts";
 import { join } from "node:path";
 
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";

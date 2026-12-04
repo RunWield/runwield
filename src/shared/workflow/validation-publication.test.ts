@@ -26,7 +26,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeSystemStatusEvent, SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { createValidationProgress } from "@runwield/workflow/state";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { buildVerifiedResult } from "./validation-publication.ts";
 import { ok as assert } from "node:assert/strict";

@@ -14,7 +14,7 @@ import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures
 import { settleDiscardedRecoveryAttempt } from "../../cmd/load-plan/plan-recovery-discard.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { systemLocalCIPort } from "./validation-local-ci.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";

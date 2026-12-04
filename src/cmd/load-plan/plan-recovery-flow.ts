@@ -12,7 +12,7 @@ import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
 import { readMissingExecutionPlan } from "@runwield/plans/retained-plan-location";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
-import { createGitPort } from "../../shared/git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import {
     buildPlanRecoveryUserMessage,
     buildValidationUserMessage,

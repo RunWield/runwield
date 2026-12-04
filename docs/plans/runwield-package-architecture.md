@@ -224,6 +224,18 @@ Commands that start with a directory resolve identity through Projects before en
 
 Runtime uses Workflow's private publication format to validate saved attempts during registry inspection and storage recovery. The format contains the saved schema, phases, and evidence checks. It uses Plans' private storage format for Plan IDs, frozen publication references, and copy policy. These dependencies give Runtime the validators without loading either domain's operations. Workflow owns phase transitions and publication decisions. Consumers still use the existing Plans and Workflow entry points. [Publication state machine](../adr/015-proof-bearing-publication-state-machine.md)
 
+### Project Runtime Git port
+
+Workflow and its hosts use `createGitPort(): GitPort` from `@runwield/project-runtime/git-port` for
+Git subprocess calls. `branchHead` resolves a local branch and `isAncestor` checks whether its tip
+contains a supplied commit. `captureTree` captures tracked changes and non-ignored untracked files
+without changing the Git index. `diffTrees` compares a baseline tree with a later tree, and
+`diffAgainstTree` compares a baseline tree with a fresh snapshot of the working tree.
+
+Real Git tests cover the branch and snapshot operations. Worktree preparation, integration, and
+cleanup belong to Project Runtime's checkout contract. Workflow owns validation and publication
+decisions. [Git port](../../packages/project-runtime/git-port.ts)
+
 ### Project Runtime worktrees
 
 Execution hosts and Workflow use `openCheckoutWorktrees(checkout: ProjectIdentity): CheckoutWorktrees`.

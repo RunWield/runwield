@@ -1037,7 +1037,7 @@ ${outcome.feedback || ""}`,
             const { SYSTEM_SEMANTIC_REVIEW_PORT } = await import("../../../src/shared/workflow/validation.ts");
             const { runWorkflowValidationToStableBoundary } =
                 await import("../../../src/shared/workflow/validation.ts");
-            const { createGitPort } = await import("../../../src/shared/git-port.ts");
+            const { createGitPort } = await import("@runwield/project-runtime/git-port");
             const { systemLocalCIPort } = await import("../../../src/shared/workflow/validation-local-ci.ts");
             const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
             const validationPorts = {

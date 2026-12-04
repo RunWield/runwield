@@ -31,7 +31,7 @@ import { buildPlanSummary } from "../plan-presentation.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { WorkflowValidationResult } from "./validation.ts";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { systemLocalCIPort } from "./validation-local-ci.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";

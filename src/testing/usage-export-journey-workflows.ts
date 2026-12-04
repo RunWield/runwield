@@ -7,7 +7,7 @@ import { ok as assert } from "node:assert/strict";
 import { fauxAssistantMessage, fauxToolCall, type AssistantMessage } from "@earendil-works/pi-ai";
 import { assertEquals } from "./assertions.ts";
 
-import { createGitPort } from "../shared/git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { git } from "../shared/git-test-fixture.ts";
 import { setExactProjectCustomSetting } from "../shared/settings.ts";
 import { HostedSession } from "@runwield/session-runtime/host";

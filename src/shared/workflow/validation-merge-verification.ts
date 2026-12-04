@@ -1,3 +1,4 @@
+import type { GitPort } from "@runwield/project-runtime/git-port";
 import { captureForegroundProcess } from "@runwield/resources/process";
 /**
  * @module shared/workflow/validation-merge-verification
@@ -84,7 +85,7 @@ interface VerifyPostMergeCandidatePublishedOptions {
     projectRoot: string;
     worktreeBranch: string;
     worktreeBaseBranch: string | undefined;
-    git: import("../git-port.ts").GitPort;
+    git: GitPort;
     executionCommit?: string;
     metadataCommit?: string;
     targetBranch?: string;
@@ -113,7 +114,7 @@ interface VerifyPostMergeCandidatePublishedOptions {
  * @param {string} opts.projectRoot
  * @param {string} opts.worktreeBranch
  * @param {string | undefined} opts.worktreeBaseBranch
- * @param {import('../git-port.ts').GitPort} opts.git
+ * @param {GitPort} opts.git
  * @param {string} [opts.executionCommit] Validated candidate, when Delivery Evidence names one.
  * @param {string} [opts.metadataCommit] Commit carrying the staged Plan metadata.
  * @param {string} [opts.targetBranch] Branch the evidence says was published to.

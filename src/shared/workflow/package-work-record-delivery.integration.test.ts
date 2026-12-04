@@ -59,7 +59,7 @@ test("ordinary Recorder shares retained preparation and canonical settlement", a
         const { HostedSession } = await import("@runwield/session-runtime/host");
         const { runValidationAttempt } = await import("./validation-supervisor.ts");
         const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
-        const { createGitPort } = await import("../git-port.ts");
+        const { createGitPort } = await import("@runwield/project-runtime/git-port");
         const { systemLocalCIPort } = await import("./validation-local-ci.ts");
         const { attachRecorder, makeUi } = await import("./validation-test-helpers.ts");
         const { createWorkRecordMnemotecaFixture } = await import("../work-records/test-fixtures/mnemoteca-port.ts");
