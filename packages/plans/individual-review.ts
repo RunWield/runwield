@@ -27,19 +27,19 @@ import {
     buildPlanEventUpdates,
     isPlanReviewableWithoutReopen,
     reopensReviewOnEdit,
+    samePlanWorktreeExpectation,
     type PlanApprovalAction,
     type SharedPlanReviewDecision,
 } from "./lifecycle.ts";
 import { loadPackageWorkflowPlan, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
 import {
     sameReviewControllerEvidence,
-    reviewControllerEvidence,
+    retainedApprovalControllerEvidence,
     type IndividualReviewSource,
     type SharedPlanReviewEvidence,
 } from "./live-review.ts";
 import {
     captureBatchOperation,
-    operationDigest,
     hasRetainedReviewCommit,
     runReceiptedOperation,
     type BatchOperationIntent,
@@ -146,7 +146,7 @@ function reviewEvidenceIssue(
         return reviewRejected("Live review Plan evidence does not match this Plan. Reload the Plan and review again.");
     if (observed.evidence.status !== previous.status)
         return reviewRejected("Plan Status changed after review opened. Reload the Plan and review again.");
-    if (JSON.stringify(observed.evidence.worktree) !== JSON.stringify(previous.worktree))
+    if (!samePlanWorktreeExpectation(observed.evidence.worktree, previous.worktree))
         return reviewRejected("Plan worktree evidence changed after review opened. Reload the Plan and review again.");
     return null;
 }
@@ -581,11 +581,6 @@ export async function settleRetainedReviewExecutionWrite(
     retainPlanReviewOperationResult({ approved: true, revision: afterRevision }, proof);
     await writeRetainedReviewProof(cwd, proof, current);
     return afterRevision;
-}
-
-/** Fingerprint the controller semantics retained with a review. */
-export function retainedApprovalControllerEvidence(source: WorkflowControllerState) {
-    return operationDigest(JSON.stringify(reviewControllerEvidence(source)));
 }
 
 function retainedExecutionControllerEvidence({

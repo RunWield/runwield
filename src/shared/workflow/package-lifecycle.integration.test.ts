@@ -1,9 +1,14 @@
+import { plans } from "@runwield/plans";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlanController, inspectPlanFixtureController } from "../testing/plan-state-fixture.ts";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
-import { loadPlanActionEvidence } from "./plan-actions.ts";
+import {
+    loadPlanActionEvidence,
+    readApprovedExecutionEvidence,
+    readPlanActionCandidate,
+} from "@runwield/workflow/plan-actions";
 import { savePlanBodyById } from "../../plan-store/index.ts";
 import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import {
@@ -28,8 +33,9 @@ import { test } from "node:test";
 import { equal, deepEqual, ok, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
-import { join } from "node:path";
-import { create, read, packageFixture } from "../testing/plan-package-fixture.ts";
+import { dirname, join } from "node:path";
+import { create, read, packageFixture, tree } from "../testing/plan-package-fixture.ts";
+import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
@@ -37,6 +43,37 @@ import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { git } from "../git-test-fixture.ts";
+
+test("readPlanActionCandidate reports absent canonical Plans without recovering blocked packages", async () => {
+    const f = await packageFixture();
+    try {
+        const plan = await create(f.identity);
+        const plans = dirname(plan.path);
+        const internal = join(dirname(plans), "internal", "plan-packages");
+        const runtime = resolveProjectRuntimeLayout(f.root).primary.internalRoot;
+        const missingId = "plan-missing";
+        const before = [await tree(plans), await tree(internal), await tree(runtime)];
+        deepEqual(await readPlanActionCandidate(f.root, missingId), {
+            kind: "invalid_action",
+            message: "Plan not found.",
+        });
+        deepEqual([await tree(plans), await tree(internal), await tree(runtime)], before);
+
+        const metadata = join(plan.path, "plan.wld.json");
+        const original = await fs.readFile(metadata);
+        await fs.writeFile(metadata, "{invalid");
+        await rejects(readPlanActionCandidate(f.root, missingId), { kind: "malformed_metadata" });
+        equal(await fs.readFile(metadata, "utf8"), "{invalid");
+        await fs.writeFile(metadata, original);
+
+        const intent = join(internal, "intent.json");
+        await fs.writeFile(intent, "{invalid");
+        await rejects(readPlanActionCandidate(f.root, missingId), { kind: "pending_recovery" });
+        equal(await fs.readFile(intent, "utf8"), "{invalid");
+    } finally {
+        await f.cleanup();
+    }
+});
 
 test("explicit package admission reads home bytes despite a poisoned repository Plan", async () => {
     const f = await packageFixture();
@@ -214,13 +251,31 @@ test("shared review and readiness retain complete input and ignore controller-on
                     collaborationRecommendation: "autonomous",
                 });
                 equal(result.approved, true, result.feedback || "Package review must approve current input");
-                await recordPlanEvent({
-                    cwd: f.root,
-                    planName: "one",
+                const approved = await loadPackageWorkflowPlan("one");
+                const committed = await lifecycle.applyEvent(displayedVersion.planId, {
                     event: "readiness_passed",
-                    currentStatus: "approved",
+                    expectedRevision: approved.revision,
                 });
-                equal((await loadPackageWorkflowPlan("one")).attrs.status, "ready_for_work");
+                const evidence = await readApprovedExecutionEvidence(f.root, "one", committed);
+                equal(evidence?.status, "ready_for_work");
+                equal(evidence?.planId, committed.planId);
+                equal(evidence?.revision, committed.revision);
+                deepEqual(evidence?.worktree, { kind: "none" });
+                equal(await readApprovedExecutionEvidence(f.root, "different", committed), undefined);
+                const missingId = plans.identity.parse("missing");
+                ok(missingId);
+                equal(
+                    await readApprovedExecutionEvidence(f.root, "one", { ...committed, planId: missingId }),
+                    undefined,
+                );
+                equal(
+                    await readApprovedExecutionEvidence(f.root, "one", { ...committed, revision: approved.revision }),
+                    undefined,
+                );
+                equal(
+                    await readApprovedExecutionEvidence(f.root, "one", { ...committed, controllerEvidence: "stale" }),
+                    undefined,
+                );
             },
         );
         const current = await read(f.identity);
@@ -490,6 +545,16 @@ test("internal load/actions and ordinary body save keep selected package authori
             equal((await loadPackageWorkflowPlan("one")).attrs.status, "draft");
             equal((await read(f.identity)).metadata.revision, 1);
         });
+        const evidence = await loadPlanActionEvidence(f.root, p.metadata.planId);
+        ok(evidence.kind === "success");
+        const lifecycle = openProjectPlanLifecycle(f.identity.projectId, { admitted: f.identity });
+        const planId = plans.identity.parse(p.metadata.planId);
+        ok(planId);
+        await lifecycle.archive(planId, { expectedRevision: evidence.evidence.revision, force: true });
+        const archived = await loadPlanActionEvidence(f.root, p.metadata.planId);
+        equal(archived.kind, "invalid_action");
+        equal(archived.message, "This Plan is archived.");
+        equal((await loadPlanActionEvidence(f.root, "missing")).kind, "invalid_action");
     } finally {
         await f.cleanup();
     }

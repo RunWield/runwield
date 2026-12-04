@@ -122,12 +122,12 @@ async function selectPackage(
     identity: ProjectStoreIdentity,
     target: PackagePlanTarget,
     selection?: PackageReadSelection,
-    activeOnly = false,
+    requireFound = false,
 ): Promise<LoadedPlanPackage> {
     // Known identities never pass through the admitted publication's frozen-name alias.
     if (typeof target !== "string") {
         const plan = await readPlanPackage(identity, target);
-        if (activeOnly && plan.kind === "missing") throw new PlanNotFoundError(target.planId);
+        if (requireFound && plan.kind === "missing") throw new PlanNotFoundError(target.planId);
         if (plan.kind !== "loaded") throw new PlanPackageError(plan.kind, plan.message);
         if (target.expectedName !== undefined && (plan.metadata.name !== target.expectedName || isArchived(plan)))
             throw new PlanAccessMismatchError("The bound Plan identity or name changed.");
@@ -421,8 +421,8 @@ function resourceFields(loaded: PackagePlanText, { name, planId }: LoadedPlanPac
 }
 
 function forOwner(identity: ProjectStoreIdentity) {
-    const select = (target: PackagePlanTarget, selection?: PackageReadSelection, activeOnly = false) =>
-        selectPackage(identity, target, selection, activeOnly);
+    const select = (target: PackagePlanTarget, selection?: PackageReadSelection, requireFound = false) =>
+        selectPackage(identity, target, selection, requireFound);
 
     async function requiredReviewPackages(plan: LoadedPlanPackage): Promise<LoadedPlanPackage[]> {
         if (!plan.metadata.parentPlanId) return [plan];
@@ -717,6 +717,27 @@ function forOwner(identity: ProjectStoreIdentity) {
         return resourceFields(loaded, selected.metadata);
     }
 
+    async function readActionSource(planId: string) {
+        const selected = await select({ planId }, undefined, true);
+        const attempt = selected.metadata.workflow?.attempt;
+        const checkout = attempt && !isArchived(selected) && inspectPackageAttemptOwner(identity, planId, attempt);
+        const reservation =
+            checkout && attempt && attempt.executionMode !== "non_git_in_place"
+                ? { checkout, attemptId: attempt.attemptId }
+                : undefined;
+        try {
+            const retained =
+                !projects.home.isOwner(identity) && selected.metadata.references.legacyImport
+                    ? (await projectRetainedExecutionPlan(identity, selected)).retained
+                    : undefined;
+            const loaded = retained ?? (await projectPackage(identity, selected));
+            return { plan: resourceFields(loaded, selected.metadata), reservation };
+        } catch (cause) {
+            if (!reservation) throw cause;
+            return { reservation, error: cause instanceof Error ? cause : new Error(String(cause)) };
+        }
+    }
+
     async function readEditorResource(planId: PlanId, activeOnly = true) {
         const { selected, retained, loaded, editTarget } = await readGeneration({ planId }, undefined, { activeOnly });
         return { selected, retained, editTarget, resource: resourceFields(loaded, selected.metadata) };
@@ -821,6 +842,7 @@ function forOwner(identity: ProjectStoreIdentity) {
             return { ...projectPlanDocumentFields(resource), planId };
         },
         readResource,
+        readActionSource,
         readActiveWorkflowByName,
         async readDocumentWriteSource(target: PackagePlanTarget, selection?: PackageReadSelection) {
             const { selected, retained, loaded } = await readGeneration(target, selection);

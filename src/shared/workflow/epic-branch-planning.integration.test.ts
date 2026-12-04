@@ -39,7 +39,8 @@ import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 import { executePlan } from "./plan-executor.ts";
-import { executePlanAction, loadPlanActionEvidence } from "./plan-actions.ts";
+import { executePlanAction } from "../../plan-store/index.ts";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
 type PlanFixtureAttribute = string | number | boolean | string[];
 type PlanFixtureAttributes = Record<string, PlanFixtureAttribute>;

@@ -93,12 +93,13 @@ import { getPlanRevisionForText } from "@runwield/plans/format";
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost, mcpFixtureServer } from "../mcp/integration-fixture.ts";
-import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { buildSemanticRepairSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import { agentRegistry } from "@runwield/agents";
 import { getHomeDir } from "../../constants.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
 interface DeferredVoidResult {
     promise: Promise<void>;
@@ -855,15 +856,31 @@ async function exerciseRepairCompactionFollowUp(disconnect: boolean) {
                 classification: "PLANNED_CHANGE",
                 executionAgent: "engineer",
             });
+            const attemptId = "29c0436d";
+            await addEntry(projectRoot, {
+                id: attemptId,
+                planId,
+                planName: "repair-follow-up",
+                path: worktreeRoot,
+                branch: "repair-worktree",
+                baseBranch: "main",
+                baseRef: "refs/heads/main",
+                baseCommit: await git(projectRoot, ["rev-parse", "HEAD"]),
+                status: "active",
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+            });
             const actionEvidence = await loadPlanActionEvidence(worktreeRoot, planId);
             if (actionEvidence.kind !== "success") throw new Error(actionEvidence.message);
+            const observedWorktree = actionEvidence.evidence.worktree;
+            assertEquals(observedWorktree.kind === "attempt" && observedWorktree.id, attemptId);
             const approvedRevision = await getPlanRevisionForText(planBody);
             const activeWorkflow: ActiveExecutionWorkflow = {
                 planName: "repair-follow-up",
                 projectRoot: worktreeRoot,
                 executionCwd: worktreeRoot,
                 executionAgent: "engineer",
-                worktreeId: "29c0436d",
+                worktreeId: attemptId,
                 worktreeBranch: "repair-worktree",
                 worktreeBaseBranch: "main",
                 triageMeta: {

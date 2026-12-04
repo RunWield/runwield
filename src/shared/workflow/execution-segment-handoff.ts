@@ -5,12 +5,15 @@ import type {
     ExecutionSegmentContinuation,
     HandoffExecutionOwner,
     HandoffImage,
-    PlanActionEvidence,
     SegmentHandoffContinuation,
     SegmentHandoffPayload,
     SemanticRepairSegmentContinuation,
 } from "@runwield/workflow/segment-handoff";
-import { loadPlanActionEvidence } from "./plan-actions.ts";
+import {
+    loadPlanActionEvidence,
+    planActionEvidenceMismatch,
+    type PlanActionEvidence,
+} from "@runwield/workflow/plan-actions";
 
 export type HandoffRejectionKind = "refresh_required" | "recovery_required";
 
@@ -18,6 +21,8 @@ export type HandoffRejection = {
     kind: HandoffRejectionKind;
     message: string;
 };
+
+type WorkflowWorktree = Pick<BuildExecutionContinuationArgs["activeWorkflow"], "executionMode" | "worktreeId">;
 
 const HANDOFF_EXECUTION_OWNERS: ReadonlySet<string> = new Set<HandoffExecutionOwner>([
     "engineer",
@@ -153,13 +158,13 @@ export async function resolvePendingSegmentHandoff(args: {
         return { kind: "recovery_required", message: "Segment handoff belongs to a different Session." };
     }
     const evidence = await loadPlanActionEvidence(args.projectRoot, continuation.plan.planId);
-    if (evidence.kind === "refresh_required" || evidence.kind === "invalid_action") {
+    if (evidence.kind === "invalid_action") {
         return { kind: "refresh_required", message: evidence.message };
     }
-    if (evidence.kind === "recovery_required" || evidence.kind === "activation_unavailable") {
+    if (evidence.kind === "recovery_required") {
         return { kind: "recovery_required", message: evidence.message };
     }
-    if (!sameEvidence(evidence.evidence, continuation.preparedEvidence)) {
+    if (planActionEvidenceMismatch(evidence.evidence, continuation.preparedEvidence)) {
         return {
             kind: "refresh_required",
             message: "Plan or worktree evidence changed after the handoff was prepared.",
@@ -216,6 +221,7 @@ function parseContinuation(
         session?: { runwieldSessionId?: string };
         plan?: { planId?: string; planName?: string; approvedRevision?: string; approvedStatus?: string };
         preparedEvidence?: PlanActionEvidence;
+        activeWorkflow?: WorkflowWorktree;
         executionOwner?: string;
         reviewOperationId?: string;
         approval?: { imageSegmentId?: string; images?: HandoffImage[] };
@@ -243,6 +249,13 @@ function parseContinuation(
         return {
             kind: "recovery_required",
             result: { kind: "recovery_required", message: "Segment handoff marker is missing identity or evidence." },
+        };
+    }
+    const worktree = candidate.preparedEvidence.worktree;
+    if (!validPreparedWorktree(worktree, candidate.plan.planId, candidate.activeWorkflow)) {
+        return {
+            kind: "recovery_required",
+            result: { kind: "recovery_required", message: "Segment handoff marker lacks valid worktree evidence." },
         };
     }
     // A marker carries the runtime Agent that will resume the segment. `engineer`
@@ -274,6 +287,29 @@ function parseContinuation(
     return { kind: "ok", continuation: candidate as SegmentHandoffContinuation };
 }
 
+function validPreparedWorktree(
+    worktree: PlanActionEvidence["worktree"] | undefined,
+    planId: string,
+    workflow: WorkflowWorktree | undefined,
+): boolean {
+    if (!worktree || typeof worktree !== "object" || Array.isArray(worktree)) return false;
+    const recordedAttemptId = workflow?.worktreeId;
+    const worktreeBacked = workflow?.executionMode === "worktree" || Boolean(recordedAttemptId);
+    if (worktree.kind === "none") return !worktreeBacked;
+    if (worktree.kind !== "attempt" || worktree.planId !== planId) return false;
+    if (workflow?.executionMode === "non_git_in_place" || (worktreeBacked && worktree.id !== recordedAttemptId))
+        return false;
+    return [
+        worktree.id,
+        worktree.planId,
+        worktree.status,
+        worktree.branch,
+        worktree.baseBranch,
+        worktree.baseRef,
+        worktree.baseCommit,
+    ].every((value) => typeof value === "string" && value.trim().length > 0);
+}
+
 /** The transcript owns launch acceptance as soon as it records the first turn entry. */
 export function segmentHandoffWasDispatched({ entries, entryIndex: markerIndex }: PendingSegmentMarker): boolean {
     for (let index = markerIndex + 1; index < entries.length; index += 1) {
@@ -283,15 +319,4 @@ export function segmentHandoffWasDispatched({ entries, entryIndex: markerIndex }
         if (entry.role === "user" || entry.role === "assistant" || entry.role === "tool") return true;
     }
     return false;
-}
-
-function sameEvidence(left: PlanActionEvidence, right: PlanActionEvidence): boolean {
-    return (
-        left.planId === right.planId &&
-        left.planName === right.planName &&
-        left.revision === right.revision &&
-        left.status === right.status &&
-        (!right.controllerEvidence || left.controllerEvidence === right.controllerEvidence) &&
-        JSON.stringify(left.worktree) === JSON.stringify(right.worktree)
-    );
 }

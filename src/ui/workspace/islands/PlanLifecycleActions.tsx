@@ -9,7 +9,7 @@ import {
 } from "../constants.ts";
 
 import type { PlanFrontMatter } from "@runwield/plans/format";
-import type { PlanActionRequest } from "../../../shared/workflow/plan-actions.ts";
+import type { PlanActionRequest } from "@runwield/workflow/plan-actions";
 import type { getPlanLifecycleActionMetadata } from "@runwield/plans/lifecycle";
 import type { ACTION_META, ResumeCheck } from "../server/plan-adapter.ts";
 

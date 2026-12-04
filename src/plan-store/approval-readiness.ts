@@ -11,23 +11,29 @@ import {
 import { withPlanPackageCatalogDiscovery } from "@runwield/plans/package-storage";
 import {
     commitRetainedApprovalReadiness,
-    retainedApprovalControllerEvidence as computeRetainedApprovalControllerEvidence,
     retainedExecutionControllerStillCurrent,
     settleRetainedReviewExecutionWrite,
     StaleRetainedReviewWriteError,
     verifyRetainedApprovalController,
 } from "@runwield/plans/individual-review";
 import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
-import { sameReviewControllerEvidence } from "@runwield/plans/live-review";
+import { readRetainedApprovalControllerEvidence, sameReviewControllerEvidence } from "@runwield/plans/live-review";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { retainedPlanReviewReceiptDirectory } from "@runwield/plans/sequence-review";
 import { applyManagedProjectLifecycleEvent, recordProjectPlanEvent } from "./events.ts";
 import type { InternalProjectPlanReviewEventResult } from "@runwield/plans/retained-plan-review";
 import { updateRetainedPlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
-import { buildPlanEventUpdates, type PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
-import { loadPlanActionEvidence, SAVED_APPROVAL_CHANGED } from "../shared/workflow/plan-actions.ts";
-import type { WorkflowControllerState } from "@runwield/plans/controller-state";
+import {
+    buildPlanEventUpdates,
+    samePlanWorktreeExpectation,
+    type PlanWorktreeExpectation,
+} from "@runwield/plans/lifecycle";
+import {
+    loadPlanActionEvidence,
+    planActionEvidenceMismatch,
+    SAVED_APPROVAL_CHANGED,
+} from "@runwield/workflow/plan-actions";
 import type { PlanFrontMatter } from "@runwield/plans";
 
 /** Match the accepted child generation and operational evidence retained by the Sequence receipt. */
@@ -44,12 +50,6 @@ export function acceptedSequenceApprovalIsCurrent(
         plan.attrs.status === "ready_for_work" &&
         sameReviewControllerEvidence(planAttrs, plan.attrs),
     );
-}
-
-/** Read a durable proof only for Plans whose controller identifies the review or start. */
-export function retainedApprovalControllerEvidence(controller: WorkflowControllerState) {
-    if (controller.retainedReviewApprovalId || controller.retainedReviewExecution)
-        return computeRetainedApprovalControllerEvidence(controller);
 }
 
 interface RetainedApprovedExecutionPlan {
@@ -122,7 +122,7 @@ export async function finishAcceptedRetainedExecutionStart({
                     plan.attrs.status !== "ready_for_work" ||
                     plan.revision !== expectedRevision ||
                     (expectedControllerEvidence &&
-                        retainedApprovalControllerEvidence(plan.attrs) !== expectedControllerEvidence)
+                        readRetainedApprovalControllerEvidence(plan.attrs) !== expectedControllerEvidence)
                 )
                     throw new AcceptedPlanReviewSupersededError();
                 const updates = buildPlanEventUpdates("execution_started", "ready_for_work", {
@@ -223,17 +223,19 @@ export async function finishAcceptedIndividualPlanReadiness(
     const observed = await loadPlanActionEvidence(cwd, planId);
     if (
         observed.kind !== "success" ||
-        observed.evidence.planName !== planName ||
-        observed.evidence.revision !== ready.revision ||
-        (ready.worktree && JSON.stringify(ready.worktree) !== JSON.stringify(observed.evidence.worktree)) ||
-        observed.evidence.status !== (epic ? "ready_for_decomposition" : "ready_for_work")
+        planActionEvidenceMismatch(observed.evidence, {
+            ...ready,
+            planId,
+            planName,
+            status: epic ? "ready_for_decomposition" : "ready_for_work",
+        })
     )
         throw new AcceptedPlanReviewSupersededError();
     const { plan } = await checkoutPlanLocations.inspect(cwd, planName);
     if (
         plan?.revision !== ready.revision ||
         (ready.controllerEvidence
-            ? ready.controllerEvidence !== retainedApprovalControllerEvidence(plan.attrs)
+            ? ready.controllerEvidence !== readRetainedApprovalControllerEvidence(plan.attrs)
             : ready.controllerRevision !== undefined && plan.controllerRevision !== ready.controllerRevision)
     )
         throw new AcceptedPlanReviewSupersededError();
@@ -297,10 +299,7 @@ async function commitLocalReadiness(
         const reviewWorktree = accepted.reviewEvidence?.worktree;
         if (reviewWorktree) {
             const observed = await loadPlanActionEvidence(cwd, planId);
-            if (
-                observed.kind !== "success" ||
-                JSON.stringify(reviewWorktree) !== JSON.stringify(observed.evidence.worktree)
-            )
+            if (observed.kind !== "success" || !samePlanWorktreeExpectation(reviewWorktree, observed.evidence.worktree))
                 throw new AcceptedPlanReviewSupersededError();
         }
         const { documentRoot } = await checkoutPlanLocations.inspect(cwd, planName);
@@ -315,7 +314,7 @@ async function commitLocalReadiness(
             controllerRevision: await verifyRetainedApprovalController(documentRoot, proof),
             worktree: reviewWorktree,
             ...(proof.controllerState.retainedReviewApprovalId && {
-                controllerEvidence: retainedApprovalControllerEvidence(proof.controllerState),
+                controllerEvidence: readRetainedApprovalControllerEvidence(proof.controllerState),
             }),
         };
     };

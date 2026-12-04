@@ -3,7 +3,7 @@ import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { projects } from "@runwield/projects";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { recordPlanEvent, seedPlan } from "../shared/testing/plan-state-fixture.ts";
-import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { applySharedPlanReviewDecision } from "../shared/testing/plan-query-fixture.ts";
 import { capturePlanReviewInput } from "../shared/testing/plan-query-fixture.ts";
 import { importUnfinishedPlanFixture, withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";

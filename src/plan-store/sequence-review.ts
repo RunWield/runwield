@@ -45,7 +45,7 @@ import {
     loadPlanActionEvidence,
     readApprovedExecutionEvidence,
     SAVED_APPROVAL_CHANGED,
-} from "../shared/workflow/plan-actions.ts";
+} from "@runwield/workflow/plan-actions";
 import { recordSequenceReviewTransitionOutcome } from "./transitions.ts";
 import { workflowEvents } from "@runwield/workflow/events";
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";

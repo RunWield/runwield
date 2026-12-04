@@ -336,6 +336,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/ui/workspace/package-surface-qa.ts": ["withPackageWorkflow"],
     },
     [epicBranch]: {
+        [activePlanCatalog]: ["readLegacyEpicBranch"],
         [retainedPlanLocation]: ["readLegacyEpicBranch"],
         "src/cmd/load-plan/plan-epic-flow.ts": ["defaultEpicBranchName", "readLegacyEpicBranch"],
         "src/shared/workflow/epic-branch.ts": [
@@ -354,7 +355,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/cmd/load-plan/index.ts": ["PlanningNotStartedError"],
         "src/cmd/plans/collaboration-commands.integration.test.ts": ["PlanningNotStartedError"],
         "src/shared/workflow/epic-branch-planning.integration.test.ts": ["PlanningNotStartedError"],
-        "src/shared/workflow/plan-actions.ts": ["PlanningNotStartedError"],
+        "src/plan-store/plan-actions.ts": ["PlanningNotStartedError"],
         "src/shared/workflow/planning-worktree.test.ts": ["PlanningNotStartedError"],
         [workflowObservations]: ["resolveRetainedPlanLocation"],
         "src/plan-store/import-source.ts": ["WorkflowPlanDocumentUnavailable"],
@@ -1081,6 +1082,15 @@ const workspaceReviewReceiptMembers = new Set([
 ]);
 
 function isLiveReviewTransportImport(file: string, target: string, specifier: ts.Node): boolean {
+    if (
+        target === liveReviewEvidence &&
+        [
+            "packages/workflow/plan-actions.ts",
+            "src/shared/attached/coordinator.ts",
+            "src/shared/workflow/execution-start.ts",
+        ].includes(file)
+    )
+        return isAllowedNamedImport(specifier, ["readRetainedApprovalControllerEvidence"]);
     if (target === liveReviewEvidence && file === "packages/session-runtime/hosted-session.ts")
         return isAllowedNamedImport(specifier, ["PlanReviewSubmissionSource"]);
     if (target === liveReviewEvidence && file === "packages/session-runtime/interaction-broker.ts")

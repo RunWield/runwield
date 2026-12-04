@@ -70,6 +70,17 @@ export function sameReviewControllerEvidence(left: WorkflowControllerState, righ
     );
 }
 
+/** Fingerprint the controller semantics retained with a review. */
+export function retainedApprovalControllerEvidence(source: WorkflowControllerState) {
+    return operationDigest(JSON.stringify(reviewControllerEvidence(source)));
+}
+
+/** Read a durable proof when the controller identifies a retained review or start. */
+export function readRetainedApprovalControllerEvidence(source: WorkflowControllerState): string | undefined {
+    if (source.retainedReviewApprovalId || source.retainedReviewExecution)
+        return retainedApprovalControllerEvidence(source);
+}
+
 export interface IndividualReviewSource {
     packageInput?: PackageWorkflowInput;
     cwd: string;

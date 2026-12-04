@@ -1,4 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { readRetainedApprovalControllerEvidence } from "@runwield/plans/live-review";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -74,7 +75,7 @@ import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import { finishAcceptedRetainedExecutionStart, retainedApprovalControllerEvidence } from "../../plan-store/index.ts";
+import { finishAcceptedRetainedExecutionStart } from "../../plan-store/index.ts";
 
 export function normalizeExecutionTargetBranch(value) {
     if (typeof value !== "string") return undefined;
@@ -518,7 +519,8 @@ async function startActiveExecutionWorkflowInScope({
             prepare: async ({ beforePlan, markEffect }) => {
                 if (
                     expectedControllerEvidence &&
-                    (!beforePlan || retainedApprovalControllerEvidence(beforePlan.attrs) !== expectedControllerEvidence)
+                    (!beforePlan ||
+                        readRetainedApprovalControllerEvidence(beforePlan.attrs) !== expectedControllerEvidence)
                 )
                     throw new Error(
                         "Plan controller changed after approval. Open the saved Plan before starting execution.",
@@ -773,7 +775,7 @@ async function startActiveExecutionWorkflowInScope({
         prepare: async ({ beforePlan, markEffect, registerRollback }) => {
             if (
                 expectedControllerEvidence &&
-                (!beforePlan || retainedApprovalControllerEvidence(beforePlan.attrs) !== expectedControllerEvidence)
+                (!beforePlan || readRetainedApprovalControllerEvidence(beforePlan.attrs) !== expectedControllerEvidence)
             )
                 throw new Error(
                     "Plan controller changed after approval. Open the saved Plan before starting execution.",

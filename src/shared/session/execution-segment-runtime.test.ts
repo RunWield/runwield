@@ -22,7 +22,7 @@ import {
 } from "@runwield/session-runtime/transcript";
 import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
 import { buildExecutionSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
-import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
 interface TranscriptEntry {
     type?: string;

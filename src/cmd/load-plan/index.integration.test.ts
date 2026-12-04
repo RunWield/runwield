@@ -47,7 +47,8 @@ import { createPlanSessionSurface } from "./plan-session-surface.ts";
 import { discardWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { addEntry, findById, removeEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { setCustomSetting } from "../../shared/settings.ts";
-import { executePlanAction, loadPlanActionEvidence } from "../../shared/workflow/plan-actions.ts";
+import { executePlanAction } from "../../plan-store/index.ts";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { importPlans } from "../../plan-store/index.ts";
 import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 

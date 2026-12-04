@@ -11,7 +11,7 @@ import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/pl
 import type { PlanFrontMatter, PlanId } from "@runwield/plans";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
-import type { PlanActionRequest, PlanActionResult } from "../../shared/workflow/plan-actions.ts";
+import type { PlanActionRequest, PlanActionResult } from "@runwield/workflow/plan-actions";
 import type { EpicIntegrationGateResult } from "../../shared/workflow/epic-integration.ts";
 
 /** An image attached to a review decision. */

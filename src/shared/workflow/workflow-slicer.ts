@@ -17,7 +17,7 @@ import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/
 import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
 import { hasRecordedRequestDispatch } from "@runwield/session-runtime/request-attempts";
 import type { PlanDecompositionApproval } from "@runwield/workflow/events";
-import { SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";
+import { SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { buildSlicerRequest } from "./workflow-prompts.ts";
 import { ensureEpicBranch } from "./epic-branch.ts";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";

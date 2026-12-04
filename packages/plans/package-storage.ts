@@ -918,8 +918,22 @@ async function scanOnce<Entry extends PlanPackageHeader>(
                 if (!intent || (name !== intent.to && !(intent.operation === "rename" && name === intent.from))) {
                     const inspected = await inspect(paths, name);
                     if (inspected.kind === "loaded") catalog.packages.push(inspected);
+                    else if (inspected.kind === "missing")
+                        catalog.issues.push({
+                            kind: "unavailable",
+                            path: inspected.path,
+                            message: "Plan package changed during inspection; retry the read.",
+                        });
                     else catalog.issues.push(inspected);
                 }
+            } else if (
+                entries.some((entry) => !entry.isDirectory() && resources.some((resource) => resource === entry.name))
+            ) {
+                catalog.issues.push({
+                    kind: "unavailable",
+                    path,
+                    message: "Saved Plan documents have no package metadata.",
+                });
             }
             for (const entry of entries) {
                 if (entry.isSymbolicLink())

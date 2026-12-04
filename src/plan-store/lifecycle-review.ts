@@ -54,7 +54,7 @@ import { recoverAcceptedSequenceReview, recoverOwnerReviewAnswer } from "@runwie
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { assertPackageWorkflowInput } from "./workflows.ts";
-import { loadPlanActionEvidence, type PlanActionResult } from "../shared/workflow/plan-actions.ts";
+import { loadPlanActionEvidence, type PlanActionResult } from "@runwield/workflow/plan-actions";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { bindCheckoutPlanLifecycle, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { renderPlanReviewMarkdown } from "./resources.ts";

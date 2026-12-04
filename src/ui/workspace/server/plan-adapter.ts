@@ -4,7 +4,7 @@ import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-wor
 import { plans } from "@runwield/plans";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-import type { PlanActionName } from "../../../shared/workflow/plan-actions.ts";
+import type { PlanActionName } from "@runwield/workflow/plan-actions";
 import { loadPlanDetail as readPlanDetail } from "../../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
@@ -41,7 +41,8 @@ import {
     autoGenerateWorkRecordForCompletedPlan,
     formatWorkRecordAutoGenerationResult,
 } from "../../../shared/work-records/auto-generation.ts";
-import { executePlanAction, loadPlanActionEvidence } from "../../../shared/workflow/plan-actions.ts";
+import { executePlanAction } from "../../../plan-store/index.ts";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { PLAN_LIFECYCLE_ACTIONS } from "../constants.ts";
 
 export type WorkspacePlanDetailOptions = { reviewOnly?: boolean; documentName?: string };
