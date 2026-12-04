@@ -4,7 +4,9 @@
 
 import type { PlanFrontMatter } from "@runwield/plans";
 import { deepStrictEqual as assertEqual, ok as assert, rejects } from "node:assert/strict";
-import { stat } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { assertEventIncludes } from "../testing/scenario-runner.ts";
 import type { GoldenScriptTurn } from "../testing/scenario-actor.ts";
 import type { captureGoldenDeliveryEvidence } from "../testing/published-plan-fixture.ts";
@@ -64,6 +66,29 @@ interface GoldenScenarioResult {
 
 function plans(result: GoldenScenarioResult): CapturedPlan[] {
     return result.state.projectState?.plans || [];
+}
+
+async function describeSurvivingExecutionPath(path: string, planName: string, info: Stats) {
+    if (!info.isDirectory()) return { kind: info.isSymbolicLink() ? "symlink" : "non-directory" };
+    const entries = await readdir(path, { withFileTypes: true }).catch(() => undefined);
+    if (!entries) return { kind: "unreadable-directory" };
+    const gitMarker = entries.find((entry) => entry.name === ".git");
+    const knownNames = [".git", ".gitignore", ".pi", ".wld", "docs", "README.md", `golden-${planName}.txt`];
+    const runtime = entries.find((entry) => entry.name === ".wld");
+    const runtimeEntries = runtime?.isDirectory()
+        ? await readdir(join(path, ".wld")).catch(() => undefined)
+        : undefined;
+    return {
+        kind: entries.length ? "directory" : "empty-directory",
+        gitMarker: gitMarker?.isFile() ? "file" : gitMarker ? "other" : "absent",
+        implementationArtifact: entries.some((entry) => entry.name === `golden-${planName}.txt`),
+        projectFiles: entries.some((entry) => [".gitignore", "docs", "README.md"].includes(entry.name)),
+        runtimeDirectory: Boolean(runtime),
+        runtimeSettings: runtimeEntries?.includes("settings.json"),
+        runtimeOtherEntries: runtimeEntries?.filter((entry) => entry !== "settings.json").length,
+        piDirectory: entries.some((entry) => entry.name === ".pi"),
+        otherEntries: entries.filter((entry) => !knownNames.includes(entry.name)).length,
+    };
 }
 
 function reviewTurns(planName: string, artifact: string, firstTurn: number): GoldenScriptTurn[] {
@@ -355,9 +380,25 @@ export const concurrentPlansIdentityScenario = {
                 result.state.publishedB?.registeredWorktrees?.length === 1,
                 "Expected only the primary worktree in Git",
             );
-            for (const path of executionPaths) {
-                assert(path);
-                await rejects(stat(path), { code: "ENOENT" }, `Expected execution worktree removed: ${path}`);
+            for (const { path, planName } of registryEntries) {
+                assert(path && (planName === "concurrent-a" || planName === "concurrent-b"));
+                const pathStat = lstat(path);
+                const survivingPath = await pathStat.catch(() => undefined);
+                const diagnostics = survivingPath
+                    ? ` ${JSON.stringify({
+                          ...(await describeSurvivingExecutionPath(path, planName, survivingPath)),
+                          executionBranchesPresent: result.state.publishedB.worktreeBranchExists,
+                          registryEntries: result.state.projectState?.registryEntries?.length,
+                          planRegistered: result.state.projectState?.registryEntries?.some(
+                              (entry) => entry.planName === planName,
+                          ),
+                      })}`
+                    : "";
+                await rejects(
+                    pathStat,
+                    { code: "ENOENT" },
+                    `Expected execution worktree removed: ${planName}${diagnostics}`,
+                );
             }
             assert(result.state.publishedB.worktreeBranchExists === false, "Expected both execution branches removed");
             assert(
