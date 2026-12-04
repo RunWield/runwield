@@ -249,6 +249,8 @@
       "dependencies": {
         "@runwield/agents": "workspace:*",
         "@runwield/parsing": "workspace:*",
+        "@runwield/pi-ai": "workspace:*",
+        "@runwield/plan-storage-format": "workspace:*",
         "@runwield/plans": "workspace:*",
         "@runwield/project-runtime": "workspace:*",
         "@runwield/projects": "workspace:*",

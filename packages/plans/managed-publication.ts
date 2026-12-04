@@ -142,6 +142,7 @@ export async function sealManagedPublication(
     validatedCommit: string,
     targetBranch: string,
     preparation: boolean,
+    publicationPolicy?: ExecutionPublicationPolicy,
 ): Promise<PackagePublicationReference> {
     return await withManagedProjectConnection(async () => {
         const plan = await loadPackageWorkflowPlan(planName);
@@ -155,6 +156,7 @@ export async function sealManagedPublication(
             validatedCommit,
             targetBranch,
             preparation,
+            ...(publicationPolicy ? { publicationPolicy } : {}),
         });
         const inspected = projects.checkout.inspect(managedExecutionRoot());
         if (inspected.kind !== "existing" || !result.snapshotId || !result.snapshotDigest)

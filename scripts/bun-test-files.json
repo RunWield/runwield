@@ -70,6 +70,7 @@
     "packages/tools/triage-report.test.ts",
     "packages/tools/user-interview.test.ts",
     "packages/workflow/delivery-report.test.ts",
+    "packages/workflow/execution-preferences.test.ts",
     "packages/workflow/guided-review.test.ts",
     "packages/workflow/plan-actions.test.ts",
     "packages/workflow/review-diff.test.ts",

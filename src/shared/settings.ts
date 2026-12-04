@@ -94,39 +94,6 @@ export async function setDefaultPlanServerUrl(value: string, scope: SettingsScop
     await setCustomSetting(PLAN_SERVER_URL_SETTING_KEY, normalizePlanServerUrl(value), scope);
 }
 
-/**
- * Whether merged execution worktrees should be removed after successful merge-back.
- * Defaults to true; set `cleanupMergedWorktrees: false` in global or project
- * settings to keep merged worktree checkouts for inspection.
- */
-export function shouldCleanupMergedWorktrees(projectRoot: string): boolean {
-    if (!projectRoot) throw new Error("shouldCleanupMergedWorktrees: projectRoot is required");
-    return getMergedCustomSetting("cleanupMergedWorktrees", projectRoot) !== false;
-}
-
-/**
- * Whether completed top-level Plans should automatically generate or reconcile Work Records.
- * Defaults to true; only a literal nested `workRecords.autoGenerateOnPlanCompletion: false` disables it.
- */
-export function shouldAutoGenerateWorkRecordsOnPlanCompletion(projectRoot: string): boolean {
-    if (!projectRoot) throw new Error("shouldAutoGenerateWorkRecordsOnPlanCompletion: projectRoot is required");
-    const workRecords = getMergedCustomSetting("workRecords", projectRoot);
-    if (!workRecords || typeof workRecords !== "object" || Array.isArray(workRecords)) return true;
-    return workRecords.autoGenerateOnPlanCompletion !== false;
-}
-
-/**
- * Whether standalone Planned Changes merge into their authored target branch.
- * Defaults to false: deliver to a Plan Branch instead.
- */
-export function shouldAutoMergePlansIntoTargetBranch(projectRoot: string): boolean {
-    if (!projectRoot) throw new Error("shouldAutoMergePlansIntoTargetBranch: projectRoot is required");
-    const plans = getMergedCustomSetting("plans", projectRoot);
-    return Boolean(
-        plans && typeof plans === "object" && !Array.isArray(plans) && plans.autoMergeIntoTargetBranch === true,
-    );
-}
-
 function validateNonNegativeIntegerSetting(value: JsonValue | undefined, key: string): number {
     const numberValue = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
     if (typeof numberValue !== "number" || !Number.isInteger(numberValue) || numberValue < 0) {
@@ -185,29 +152,4 @@ export function getGuidedReviewMode(projectRoot: string): GuidedReviewMode {
         return normalized;
     }
     return "none";
-}
-
-/** Internal publication policy, resolved at the executing repository binding.
- * @param {string} projectRoot
- */
-export function getDeliveryCopyPolicy(projectRoot: string) {
-    const plans = getMergedCustomSetting("plans", projectRoot);
-    const records = getMergedCustomSetting("workRecords", projectRoot);
-    return {
-        plans: Boolean(plans && typeof plans === "object" && !Array.isArray(plans) && plans.deliveryCopies === true),
-        workRecords: !(
-            records &&
-            typeof records === "object" &&
-            !Array.isArray(records) &&
-            records.deliveryCopies === false
-        ),
-    };
-}
-
-/** Read the execution repository's settings before the owner freezes publication policy. */
-export function getExecutionPublicationPolicy(projectRoot: string) {
-    return {
-        ...getDeliveryCopyPolicy(projectRoot),
-        autoGenerateRecords: shouldAutoGenerateWorkRecordsOnPlanCompletion(projectRoot),
-    };
 }

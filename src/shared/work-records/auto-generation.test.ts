@@ -1,7 +1,7 @@
 import { createValidationProgress } from "@runwield/workflow/state";
 import { runWorkRecordsCommand } from "../../cmd/wr/index.ts";
 import { runHostValidation } from "../workflow/testing/run-host-validation.ts";
-import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { createHash } from "node:crypto";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -749,7 +749,7 @@ for (const scenario of ["original", "replacement Epic", "different record"]) {
         await withRuntimeCommandFixture("ordinary-retained-epic-", async ({ projectRoot: root, setModelMessages }) => {
             const epic = scenario === "original" ? "-epic" : "epic";
             const planName = scenario === "original" ? `${epic}/01-Child's $value; results` : `${epic}/01-child`;
-            await rememberNonGitExecutionConsent("featurePlan", root);
+            workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
             await saveEpicWithChild(root, true, planName, epic);
             await seedInPlaceState(root, planName, {
                 status: "reviewed",

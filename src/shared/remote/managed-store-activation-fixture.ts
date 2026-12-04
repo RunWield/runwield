@@ -30,6 +30,8 @@ export async function qualifyManagedStoreActivation(
     remoteTarget: boolean,
     copyDocuments: boolean,
     recordParent: boolean,
+    historicalRetainedPolicy?: "automatic" | "explicit",
+    revalidateCandidate = false,
 ): Promise<void> {
     await withProcessGlobalTestLock(async () => {
         const root = await realpath(await gitFixture.checkout());
@@ -72,15 +74,51 @@ export async function qualifyManagedStoreActivation(
         let replayedRetainedRecord = false;
         let settledRetainedRecordOperation: string | undefined;
         let keptOlderAttempt = false;
+        let checkedHistoricalAuthority = false;
+        let provedCandidate: string | undefined;
         const executionConnection = Bun.serve({
             hostname: "127.0.0.1",
             port: 0,
             async fetch(request) {
                 const url = new URL(request.url);
                 let command: ProjectStoreCommand | undefined;
+                let binding: ProjectStoreBinding | undefined;
                 if (url.pathname === "/project-store") {
                     const storeRequest: ProjectStoreRequest = await request.clone().json();
                     command = storeRequest.command;
+                    binding = storeRequest.binding;
+                    if (
+                        historicalRetainedPolicy &&
+                        !checkedHistoricalAuthority &&
+                        command.kind === "read-retained-recording"
+                    ) {
+                        checkedHistoricalAuthority = true;
+                        const wrongCredentials = await fetch(`${endpoint}/project-store`, {
+                            method: "POST",
+                            headers: { ...headers, Authorization: "Bearer wrong", "Content-Type": "application/json" },
+                            body: JSON.stringify(storeRequest),
+                        });
+                        equal(wrongCredentials.status, 401);
+                        await wrongCredentials.text();
+                        const wrongProject = await fetch(`${endpoint}/project-store`, {
+                            method: "POST",
+                            headers: { ...headers, "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                ...storeRequest,
+                                binding: { ...storeRequest.binding, projectId: randomUUID() },
+                            }),
+                        });
+                        equal(wrongProject.status, 403);
+                        await wrongProject.text();
+                        const wrongAttempt = await fetch(`${endpoint}/project-store`, {
+                            method: "POST",
+                            headers: { ...headers, "Content-Type": "application/json" },
+                            body: JSON.stringify({ ...storeRequest, command: { ...command, attemptId: randomUUID() } }),
+                        });
+                        equal(wrongAttempt.status, 200);
+                        const reply: ProjectStoreReply = await wrongAttempt.json();
+                        deepEqual(reply.result, { retainedRecording: null });
+                    }
                     if (
                         recordParent &&
                         !olderAttempt &&
@@ -110,6 +148,45 @@ export async function qualifyManagedStoreActivation(
                         ? ownerRequest.clone()
                         : undefined;
                 const response = await fetch(ownerRequest);
+                if (
+                    revalidateCandidate &&
+                    response.ok &&
+                    command?.kind === "execution-checkpoint" &&
+                    command.checkpoint.event === "publication_candidate_staged"
+                ) {
+                    provedCandidate = command.checkpoint.details.validatedCommit;
+                    const reply: ProjectStoreReply = await response.clone().json();
+                    ok("revision" in reply.result && reply.result.revision);
+                    ok(binding);
+                    const unrelated = await git(root, ["rev-parse", "refs/heads/main"]);
+                    ok(unrelated !== provedCandidate);
+                    const signed = new ProjectStoreClient(
+                        authenticatedProjectStoreRequest(endpoint, control.credential),
+                        binding,
+                    );
+                    for (const preparation of [true, false]) {
+                        const operationId = randomUUID();
+                        await rejects(
+                            signed.execute({
+                                kind: "seal-publication",
+                                planId: command.planId,
+                                attemptId: command.attemptId,
+                                operationId,
+                                expectedRevision: reply.result.revision,
+                                validatedCommit: unrelated,
+                                targetBranch: command.checkpoint.details.targetBranch,
+                                preparation,
+                            }),
+                            { status: 409 },
+                        );
+                        const { result } = await signed.execute({
+                            kind: "reconcile",
+                            planId: command.planId,
+                            operationId,
+                        });
+                        deepEqual(result, { operationId, status: "unstarted" });
+                    }
+                }
                 if (olderAttempt && command && response.ok) {
                     if (replay) {
                         const repeated = await fetch(replay);
@@ -210,6 +287,8 @@ export async function qualifyManagedStoreActivation(
                         copyDocuments,
                         recordParent,
                         remoteTarget,
+                        historicalRetainedPolicy,
+                        revalidateCandidate,
                         collaborationUrl,
                         preparationOperationId,
                         connection: { port: executionConnection.port, credential: control.credential },
@@ -225,6 +304,7 @@ export async function qualifyManagedStoreActivation(
                 `${new TextDecoder().decode(publicJourney.stderr)}\nRejected owner commands: ${rejectedCommands.join(", ")}`,
             );
             equal(returnedHistoricalPull, true);
+            if (historicalRetainedPolicy) equal(checkedHistoricalAuthority, true);
             if (recordParent) {
                 equal(replayedRetainedRecord, true);
                 ok(settledRetainedRecordOperation, "The fixture must observe the standalone recording receipt.");
@@ -232,6 +312,7 @@ export async function qualifyManagedStoreActivation(
             }
             deepEqual(preparationHeaders, [null], "Preparing execution must not acknowledge a complete review");
             const publicResult: {
+                advancedCandidate?: string;
                 retainedRecordId: string;
                 retainedPlanId: string;
                 retainedAttemptId: string;
@@ -243,13 +324,17 @@ export async function qualifyManagedStoreActivation(
                 registryPath: string;
                 legacyRuntime: string;
             } = JSON.parse(new TextDecoder().decode(publicJourney.stdout));
+            if (revalidateCandidate) {
+                ok(publicResult.advancedCandidate);
+                equal(provedCandidate, publicResult.advancedCandidate);
+            }
             ok(publicResult.planId);
             ok(publicResult.attemptId);
             ok(publicResult.executionCwd.startsWith(`${remoteHome}/.wld/`));
             await rejects(stat(publicResult.executionCwd), { code: "ENOENT" });
             equal(
                 await git(remoteTarget ? join(temporary, "upstream.git") : root, ["show", "main:managed-code.txt"]),
-                "delivered code",
+                revalidateCandidate ? "revalidated delivery" : "delivered code",
             );
             ok(publicResult.registryPath.startsWith(`${remoteHome}/.wld/projects/`));
             ok((await stat(publicResult.registryPath)).isFile());
@@ -294,6 +379,13 @@ export async function qualifyManagedStoreActivation(
                             record.attrs.status === "approved",
                     ),
             );
+            if (historicalRetainedPolicy) {
+                ok("recordResources" in retainedRecords);
+                deepEqual(
+                    retainedRecords.recordResources.map((record) => record.attrs.recordId).sort(),
+                    [publicResult.retainedRecordId, publicResult.recordId].sort(),
+                );
+            }
             ok(publicResult.recordId);
             const recorded = await client.execute({
                 kind: "read-record",

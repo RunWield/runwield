@@ -34,6 +34,7 @@ import { candidateIdentity } from "@runwield/workflow/decisions";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import {
     attachRecorder,
     git,
@@ -1167,6 +1168,139 @@ const stoppedReviewRepository = defineGitFixture(async (root) => {
     await fsWriteFile(join(root, "implementation.ts"), "export const value = 0;\n");
     await git(root, ["add", "."]);
     await git(root, ["commit", "-m", "Plan and baseline"]);
+});
+
+const concurrentReviewRepository = defineGitFixture((root) =>
+    withRetainedPlanFixture(root, async () => {
+        await seedPlan(root, "p", "# Capture the reviewed implementation\n", {
+            planId: "semantic-review-edit",
+            classification: "PLANNED_CHANGE",
+            status: "implemented",
+            humanReviewMode: "always",
+        });
+        await fsWriteFile(join(root, "implementation.ts"), "export const value = 0;\n");
+        await git(root, ["add", "."]);
+        await git(root, ["commit", "-m", "Plan and implementation baseline"]);
+    }),
+);
+
+test("Semantic Review approval keeps the diff supplied before a concurrent checkout edit", async () => {
+    const projectRoot = await concurrentReviewRepository.checkout();
+    return await withRetainedPlanFixture(projectRoot, async () => {
+        const worktreeRoot = await fsMkdtemp(join(tmpdir(), "semantic-review-edit-"));
+        try {
+            const entry = await createTestWorktreeAttempt({
+                projectRoot,
+                worktreeRoot,
+                planName: "p",
+                planId: "semantic-review-edit",
+                baseBranch: "main",
+                baseRef: "refs/heads/main",
+            });
+            const implementation = join(entry.path, "implementation.ts");
+            await fsWriteFile(implementation, "export const value = 1;\n");
+            let shown = "";
+            const plan = await checkoutPlanDocuments.open(entry.path).load("p");
+            assert(plan);
+            const uiAPI = makeUi();
+            const hostedSession = attachRecorder(
+                new HostedSession({ id: "semantic-review-edit", cwd: projectRoot }),
+                uiAPI,
+            );
+            hostedSession.setActiveExecutionWorkflow({
+                planName: "p",
+                triageMeta: plan.attrs,
+                executionAgent: "engineer",
+                projectRoot,
+                executionCwd: entry.path,
+                executionMode: "worktree",
+                worktreeId: entry.id,
+                worktreeBranch: entry.branch,
+                worktreeBaseBranch: entry.baseBranch,
+                worktreeBaseRef: entry.baseRef,
+            });
+            setInteraction(hostedSession, (request) =>
+                Promise.reject(new Error(`Unexpected interaction with an unreviewed patch: ${request.type}`)),
+            );
+            let checks = 0;
+            const args: ValidationTestArgs = {
+                hostedSession,
+                planName: "p",
+                planContent: plan.markdown,
+                triageMeta: plan.attrs,
+                git: createGitPort(),
+                localCI: {
+                    run: () => {
+                        checks++;
+                        return Promise.resolve({ kind: "completed", exitCode: 0, output: "ok" });
+                    },
+                },
+                semanticReviewPort: {
+                    runIsolatedAgentSession: async (options) => {
+                        const files = parseDiffFiles(
+                            await getWorktreeReviewDiff(entry.path, entry.baseBranch, entry.baseRef),
+                        );
+                        const results = await executeWorkflowTestTools(
+                            options,
+                            files.map(({ path }) => ({
+                                name: "review_diff",
+                                arguments: {
+                                    command: "show",
+                                    scope: "full",
+                                    path,
+                                    maxBytes: 65536,
+                                },
+                            })),
+                        );
+                        shown = results
+                            .map(({ content }) => {
+                                const message = content[0];
+                                assert(message?.type === "text");
+                                const patch = message.text.match(/\n```diff\n([\s\S]+)\n```$/)?.[1];
+                                assert(patch);
+                                return patch;
+                            })
+                            .join("");
+                        assertStringIncludes(shown, "+export const value = 1;");
+                        await fsWriteFile(implementation, "export const value = 2;\n");
+                        await executeWorkflowTestTools(options, [
+                            { name: "review_complete", arguments: { approved: true } },
+                        ]);
+                        return [];
+                    },
+                },
+            };
+            const mechanical = await runValidationPhase(args);
+            assertEquals(mechanical.kind, "paused");
+            const semantic = await runValidationPhase(args);
+            assertEquals(semantic.kind, "paused");
+            const reviewed = await checkoutPlanDocuments.open(entry.path).load("p");
+            assertEquals(
+                reviewed?.attrs.status,
+                "reviewed",
+                JSON.stringify({ mechanical, semantic, messages: uiAPI.messages }),
+            );
+            assertEquals(reviewed?.attrs.validationCheckpoint?.candidateIdentity, candidateIdentity(shown, "p"));
+            assertStringIncludes(
+                await getWorktreeReviewDiff(entry.path, entry.baseBranch, entry.baseRef),
+                "+export const value = 2;",
+            );
+            assertEquals((await runValidationPhase(args)).kind, "paused");
+            assertEquals(checks, 2);
+            const revalidating = await checkoutPlanDocuments.open(entry.path).load("p");
+            assertEquals(revalidating?.attrs.status, "implemented");
+            assertEquals(revalidating?.attrs.validationPhase, "semantic");
+            assertEquals(revalidating?.attrs.validationCheckpoint?.candidateIdentity, undefined);
+            assertEquals(await git(projectRoot, ["rev-parse", entry.baseRef]), entry.baseCommit);
+            assertEquals(
+                uiAPI.messages.some((message) => message.includes("reviewed diff changed")),
+                true,
+            );
+        } finally {
+            await fsRm(worktreeRoot, { recursive: true });
+            await fsRm(projectRoot, { recursive: true });
+        }
+    });
 });
 
 test("Core resumes an edited reviewed candidate through CI and Semantic Review before a new Code Review", async () => {

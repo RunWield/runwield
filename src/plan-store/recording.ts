@@ -1,3 +1,4 @@
+import { openPublication } from "@runwield/workflow/publication-runtime";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readManagedRecordingContext, settleManagedPublication } from "@runwield/plans/managed-publication";
 import { readLocalArchivedPlan } from "@runwield/plans/project-plan-catalog";
@@ -23,13 +24,18 @@ import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 
 export async function readPlanRecordingContext(
+    cwd: string,
     planName: string,
     automatic: boolean,
     pendingPublication?: boolean,
 ): Promise<PlanRecordingContext | undefined> {
     if (managedPersonalStoreActive()) return await readManagedRecordingContext(planName, automatic, pendingPublication);
     const selection = currentPackageSelection();
-    if (!selection) return undefined;
+    if (!selection) {
+        if (!automatic || !pendingPublication) return undefined;
+        const policy = await openPublication(cwd).retainedRecordingPolicy(planName);
+        return policy && { autoGenerateRecords: policy.autoGenerateRecords };
+    }
     const selected = await selectedPackage(planName);
     const preparation = automatic && pendingPublication ? selected.metadata.workflow?.recordingPreparation : undefined;
     const retained = preparation ? await readPlanPackagePublication(selection.identity, preparation) : undefined;

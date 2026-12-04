@@ -56,3 +56,5 @@ export interface ProjectWorkflows {
 export function openProjectWorkflows(projectId: ProjectId): ProjectWorkflows {
     return openHostProjectWorkflows(projectId);
 }
+
+export { workflowExecutionPreferences } from "./execution-preferences.ts";

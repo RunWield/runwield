@@ -306,7 +306,12 @@ export async function mutateManagedExecutionCheckpoint(
         let resolved = attemptId;
         if (!resolved) {
             const { owner, checkout } = await managedPlanClientAccess(cwd, true);
-            resolved = await findRetainedManagedExecutionCheckpointAttempt(cwd, owner.binding, checkout, command);
+            if (command.checkpoint.event === "publication_candidate_staged")
+                throw new Error("Publication candidate staging requires its exact active attempt.");
+            resolved = await findRetainedManagedExecutionCheckpointAttempt(cwd, owner.binding, checkout, {
+                ...command,
+                checkpoint: command.checkpoint,
+            });
             resolved ??= (await readManagedExecution(cwd, command.planId))?.attemptId;
         }
         if (!resolved) throw new Error("Execution checkpoint belongs to another attempt.");

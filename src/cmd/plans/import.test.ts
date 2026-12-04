@@ -1,13 +1,15 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { test } from "node:test";
-import { equal, deepEqual } from "node:assert/strict";
+import { equal, deepEqual, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { withPlanCommandFixture } from "./plans-command-test-fixture.ts";
 import { runPlansCommand } from "./index.ts";
+import { importedPlanCopyChoice } from "../../plan-store/index.ts";
 
-import { getDeliveryCopyPolicy } from "../../shared/settings.ts";
-import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { projects } from "@runwield/projects";
 
 test("public Plan import preserves sources and retries without duplicate packages or implicit copy consent", async () => {
     await withPlanCommandFixture("public-plan-import-", async ({ projectRoot }) => {
@@ -24,7 +26,11 @@ test("public Plan import preserves sources and retries without duplicate package
         equal(second.length, 1);
         equal(second[0].attrs.planId, first[0].attrs.planId);
         equal(await fs.readFile(source, "utf8"), "# Proposal\n");
-        deepEqual(getDeliveryCopyPolicy(projectRoot), { plans: false, workRecords: true });
+        deepEqual(workflowExecutionPreferences.read(projectRoot).publication, {
+            plans: false,
+            workRecords: true,
+            autoGenerateRecords: true,
+        });
         equal(getExactProjectCustomSetting("plans", projectRoot), undefined);
     });
 });
@@ -62,7 +68,11 @@ for (const answer of ["", "yes", "no", null] as const) {
                               importDeliveryCopiesAnswer: expected,
                           },
                 );
-                deepEqual(getDeliveryCopyPolicy(projectRoot), { plans: expected ?? false, workRecords: false });
+                deepEqual(workflowExecutionPreferences.read(projectRoot).publication, {
+                    plans: expected ?? false,
+                    workRecords: false,
+                    autoGenerateRecords: true,
+                });
                 await runPlansCommand(["import", folder]);
                 equal(prompts, answer === null ? 2 : 1);
                 equal((await checkoutPlanDocuments.open(projectRoot).list()).length, 1);
@@ -90,5 +100,43 @@ test("explicit import assigns an idless legacy draft without changing its source
         equal(await fs.readFile(source, "utf8"), markdown);
         await runPlansCommand(["import", source]);
         equal((await checkoutPlanDocuments.open(projectRoot).list())[0].attrs.planId, plans[0].attrs.planId);
+    });
+});
+
+test("folder import repairs an interrupted copy-choice receipt without asking again", async () => {
+    await withPlanCommandFixture("recover-plan-import-choice-", async ({ projectRoot }) => {
+        const folder = join(projectRoot, "docs/plans");
+        await fs.mkdir(folder, { recursive: true });
+        await fs.writeFile(join(folder, "resume.md"), "# Resume\n");
+        await runPlansCommand(["import", join(folder, "resume.md")]);
+        const checkout = projects.checkout.inspect(projectRoot);
+        if (checkout.kind !== "existing") throw new Error("Expected an admitted checkout.");
+        const owner = projects.home.find(checkout.identity.projectId, checkout.identity.repositoryId);
+        if (!owner) throw new Error("Expected a personal Project store.");
+        const receipt = join(projects.home.storeLocation(owner), "internal/plan-packages/import-copy-choice.json");
+        setExactProjectCustomSetting("plans", { archiveKeepLast: 4 }, projectRoot);
+        // Reopen the real persisted state after the settings commit and before the Plan receipt.
+        equal(workflowExecutionPreferences.applyPlanImportCopyChoice(projectRoot, true), true);
+        await rejects(fs.stat(receipt), { code: "ENOENT" });
+        const settings = join(projectRoot, ".wld", "settings.json");
+        deepEqual(JSON.parse(await fs.readFile(settings, "utf8")).plans, {
+            archiveKeepLast: 4,
+            deliveryCopies: true,
+            importDeliveryCopiesAnswer: true,
+        });
+        // A later active preference remains distinct from the original one-time choice.
+        await workflowExecutionPreferences.update(projectRoot, "project", {
+            key: "planDeliveryCopies",
+            enabled: false,
+        });
+        equal(workflowExecutionPreferences.applyPlanImportCopyChoice(projectRoot, false), true);
+        equal(await importedPlanCopyChoice(projectRoot, folder), false);
+        await runPlansCommand(["import", folder]);
+        deepEqual(JSON.parse(await fs.readFile(receipt, "utf8")), { version: 1, deliveryCopies: true });
+        deepEqual(JSON.parse(await fs.readFile(settings, "utf8")).plans, {
+            archiveKeepLast: 4,
+            deliveryCopies: false,
+            importDeliveryCopiesAnswer: true,
+        });
     });
 });

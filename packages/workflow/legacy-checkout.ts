@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { plans } from "@runwield/plans";
 import type { HostWorkflow } from "./project-host.ts";
@@ -24,8 +25,10 @@ export function openWorkflow({ cwd, planName, planId: requestedPlanId }: Checkou
             if (status === "approved" || status === "ready_for_work") return { status, admission: "ready" };
             if (status !== "in_progress") return { status, admission: "unavailable" };
             if (await checkoutPlanLocations.hasActiveExecutionCheckout(source)) return { status, admission: "resume" };
-            const { hasNonGitExecutionConsent } = await import("../../src/shared/non-git-execution-consent.ts");
-            const inPlace = attrs.executionMode === "non_git_in_place" && hasNonGitExecutionConsent("featurePlan", cwd);
+
+            const inPlace =
+                attrs.executionMode === "non_git_in_place" &&
+                workflowExecutionPreferences.hasNonGitConsent(cwd, "featurePlan");
             return { status, admission: inPlace ? "resume" : "unavailable" };
         },
         async startOrResume(options = {}) {

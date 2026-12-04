@@ -1,3 +1,5 @@
+import { equal, ok } from "node:assert/strict";
+import { stageValidationPassedInExecutionWorktree } from "../../../plan-store/index.ts";
 import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { recordPlanEvent } from "../../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -187,6 +189,30 @@ export async function publicationFixture(
                     });
                 },
             );
+        },
+        async stageCandidate(candidate: string, targetBranch = "main") {
+            const targetHeadBeforeMerge = await git(f.root, ["rev-parse", targetBranch]);
+            const { attrs } = await this.scope(() =>
+                stageValidationPassedInExecutionWorktree({
+                    projectRoot: f.root,
+                    executionCwd: workflow.executionCwd!,
+                    planName: "one",
+                    details: {
+                        executionMode: "worktree",
+                        deliveryEvidence: {
+                            version: 1,
+                            mode: "worktree_merge",
+                            executionCommit: candidate,
+                            targetBranch,
+                            targetHeadBeforeMerge,
+                        },
+                    },
+                }),
+            );
+            const evidence = attrs.deliveryEvidence;
+            ok(evidence?.mode === "worktree_merge");
+            equal(evidence.executionCommit, candidate);
+            equal(evidence.targetBranch, targetBranch);
         },
         async scope<T>(run: () => Promise<T>) {
             return await withPackageWorkflow(

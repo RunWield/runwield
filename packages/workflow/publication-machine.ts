@@ -1,3 +1,5 @@
+import type { ExecutionPublicationPolicy } from "@runwield/plan-storage-format";
+import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
@@ -26,7 +28,6 @@ import {
 } from "../../src/plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getExecutionPublicationPolicy } from "../../src/shared/settings.ts";
 import { inspectCommitAtRef, inspectRemoteBranch } from "@runwield/project-runtime/publication-git";
 import { resolvePublicationUpstream as resolveRemoteTarget } from "@runwield/project-runtime/git-upstream";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
@@ -540,6 +541,7 @@ export type StartPublicationAttemptInput = {
     executionCwd: string;
     validatedCommit: string;
     targetHeadAtSeal: string;
+    publicationPolicy?: Readonly<ExecutionPublicationPolicy>;
 };
 
 export async function startPublicationAttempt(args: StartPublicationAttemptInput): Promise<PublicationAttempt> {
@@ -581,21 +583,18 @@ export async function startPublicationAttempt(args: StartPublicationAttemptInput
         validatedCommit: args.validatedCommit,
         targetHeadAtSeal: args.targetHeadAtSeal,
     });
+    const policy = args.publicationPolicy ?? workflowExecutionPreferences.read(args.executionCwd).publication;
     if (checkoutPlanAccess.hasCanonicalAccess()) {
-        await checkoutPlanPublication.freezePolicy(
-            args.planName,
-            args.attemptId,
-            getExecutionPublicationPolicy(args.executionCwd),
-        );
-        publication.packageInput = await checkoutPlanPublication.seal(
+        publication.packageInput = await checkoutPlanPublication.sealWithPolicy(
             args.planName,
             args.attemptId,
             args.validatedCommit,
             args.targetBranch,
+            policy,
         );
     } else {
         publication.deliveryMetadataVersion = 1;
-        publication.retainedPublicationPolicy = getExecutionPublicationPolicy(args.executionCwd);
+        publication.retainedPublicationPolicy = policy;
     }
     await updatePublication(args.projectRoot, args.attemptId, null, publication);
     return publication;

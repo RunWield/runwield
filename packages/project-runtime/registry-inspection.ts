@@ -21,7 +21,10 @@ export interface WorktreeCheckpointReceipt {
     before: string;
     requestDigest: string;
     inputTree?: string;
+    reviewBaseTree?: string;
     targetCommit?: string;
+    targetBranch?: string;
+    rejectedCommit?: string;
     commit?: string;
     tree?: string;
 }

@@ -8,6 +8,7 @@
         "./decisions": "./decisions.ts",
         "./delivery-evidence": "./delivery-evidence.ts",
         "./delivery-report": "./delivery-report.ts",
+        "./execution-preferences": "./execution-preferences.ts",
         "./events": "./events.ts",
         "./host-contract": "./host-contract.ts",
         "./interactions": "./interactions.ts",
@@ -27,6 +28,8 @@
     "dependencies": {
         "@runwield/agents": "workspace:*",
         "@runwield/parsing": "workspace:*",
+        "@runwield/pi-ai": "workspace:*",
+        "@runwield/plan-storage-format": "workspace:*",
         "@runwield/plans": "workspace:*",
         "@runwield/project-runtime": "workspace:*",
         "@runwield/projects": "workspace:*",

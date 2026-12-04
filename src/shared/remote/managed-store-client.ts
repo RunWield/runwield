@@ -88,6 +88,8 @@ async function executeManagedFixture() {
         copyDocuments: boolean;
         recordParent: boolean;
         remoteTarget: boolean;
+        revalidateCandidate?: boolean;
+        historicalRetainedPolicy?: "automatic" | "explicit";
         collaborationUrl: string;
         preparationOperationId: string;
     } = JSON.parse((await lines.read()).value || "{}");
@@ -96,8 +98,27 @@ async function executeManagedFixture() {
     const { getRunWieldRuntimeDir } = await import("@runwield/project-runtime/legacy-paths");
     const { mkdir: seedDirectory, writeFile: seedFile, rename: moveSeed } = await import("node:fs/promises");
     const { join: seedPath } = await import("node:path");
+    const { readFile: readFixtureSettings, rm: removeFixtureSettings } = await import("node:fs/promises");
+    const historicalSettingsPath = seedPath(input.cwd, ".wld", "settings.json");
+    const originalHistoricalSettings = input.historicalRetainedPolicy
+        ? await readFixtureSettings(historicalSettingsPath).catch((error: NodeJS.ErrnoException) => {
+              if (error.code !== "ENOENT") throw error;
+              return undefined;
+          })
+        : undefined;
+    async function restoreHistoricalSettings() {
+        if (!input.historicalRetainedPolicy) return;
+        if (originalHistoricalSettings) await seedFile(historicalSettingsPath, originalHistoricalSettings);
+        else await removeFixtureSettings(historicalSettingsPath, { force: true });
+    }
     const { withRetainedPlanFixture } = await import("../testing/retained-plan-fixture.ts");
     const { createTestWorktreeAttempt, git: fixtureGit } = await import("../worktree-test-helpers.ts");
+    if (input.historicalRetainedPolicy) {
+        const gitDirectory = await fixtureGit(input.cwd, ["rev-parse", "--absolute-git-dir"]);
+        const excludes = seedPath(gitDirectory, "info", "exclude");
+        const existing = await readFixtureSettings(excludes, "utf8");
+        await seedFile(excludes, `${existing}\n.wld/settings.json\n`);
+    }
     const { seedPlanController, planFixtureControllerPath } = await import("../testing/plan-state-fixture.ts");
     const { resolveProjectRuntimeLayout: seedLayout } = await import("@runwield/project-runtime/layout");
     const retainedPlanId = crypto.randomUUID();
@@ -369,6 +390,19 @@ async function executeManagedFixture() {
                     validatedCommit: candidate.executionCommit,
                     targetHeadAtSeal: retainedAttempt.baseCommit,
                 });
+                if (input.historicalRetainedPolicy) {
+                    // The pre-policy registry persisted version 1 delivery metadata without this field.
+                    const { updatePublication } = await import("@runwield/project-runtime/test-fixtures");
+                    await updatePublication(input.cwd, retainedAttempt.id, publication, {
+                        ...publication,
+                        retainedPublicationPolicy: undefined,
+                    });
+                    const original = await deliveries.attempt(retainedAttempt.id).load();
+                    ok(original);
+                    equal(original.deliveryMetadataVersion, 1);
+                    equal(Object.hasOwn(original, "retainedPublicationPolicy"), false);
+                    publication = original;
+                }
                 const staging = await stageValidationPassedInExecutionWorktree({
                     projectRoot: input.cwd,
                     executionCwd: retainedAttempt.path,
@@ -400,30 +434,60 @@ async function executeManagedFixture() {
                         { expectedRevision: child.revision, expectedControllerRevision: child.controllerRevision },
                     );
                 }
-                const retainedRecord = await recordRetained({
-                    cwd: input.cwd,
-                    planName: "retained",
-                    pendingPublication: true,
-                    mnemotecaPort: retainedIndex,
-                    runRecorderStep: (prompt) => {
-                        const reference: { successorRecordId: string; source: { planId: string } } = JSON.parse(prompt);
-                        if (
-                            existingRecordId &&
-                            (reference.successorRecordId !== existingRecordId ||
-                                reference.source.planId !== retainedParentId)
-                        )
-                            throw new Error("Retained child checkpoint did not reach its parent's Recorder.");
-                        return Promise.resolve({
-                            title: "Retained delivery",
-                            summary: "Delivered the original execution through its laptop owner.",
+                const { workflowExecutionPreferences } = await import("@runwield/workflow/execution-preferences");
+                if (input.historicalRetainedPolicy) {
+                    await workflowExecutionPreferences.update(input.cwd, "project", {
+                        key: "autoGenerateWorkRecords",
+                        enabled: false,
+                    });
+                    const disabled = await recordRetained({
+                        cwd: retainedAttempt.path,
+                        planName: "retained",
+                        pendingPublication: true,
+                        mnemotecaPort: retainedIndex,
+                        runRecorderStep: () => {
+                            throw new Error(
+                                "Automatic Recorder ran with historical metadata and a disabled preference.",
+                            );
+                        },
+                    });
+                    equal(disabled.status, "disabled");
+                    if (input.historicalRetainedPolicy === "automatic")
+                        await workflowExecutionPreferences.update(input.cwd, "project", {
+                            key: "autoGenerateWorkRecords",
+                            enabled: true,
                         });
-                    },
-                });
-                if (retainedRecord.status !== "generated" && retainedRecord.status !== "linked")
-                    throw new Error(`Retained Recorder failed: ${JSON.stringify(retainedRecord)}`);
-                retainedRecordId = retainedRecord.recordId || "";
-                if (existingRecordId && retainedRecordId !== existingRecordId)
-                    throw new Error("Retained recording lost the child's checkpointed Work Record identity.");
+                }
+                if (input.historicalRetainedPolicy !== "explicit") {
+                    let recorderCalls = 0;
+                    const retainedRecord = await recordRetained({
+                        cwd: input.cwd,
+                        planName: "retained",
+                        pendingPublication: true,
+                        mnemotecaPort: retainedIndex,
+                        runRecorderStep: (prompt) => {
+                            recorderCalls++;
+                            const reference: { successorRecordId: string; source: { planId: string } } =
+                                JSON.parse(prompt);
+                            if (
+                                existingRecordId &&
+                                (reference.successorRecordId !== existingRecordId ||
+                                    reference.source.planId !== retainedParentId)
+                            )
+                                throw new Error("Retained child checkpoint did not reach its parent's Recorder.");
+                            return Promise.resolve({
+                                title: "Retained delivery",
+                                summary: "Delivered the original execution through its laptop owner.",
+                            });
+                        },
+                    });
+                    if (retainedRecord.status !== "generated" && retainedRecord.status !== "linked")
+                        throw new Error(`Retained Recorder failed: ${JSON.stringify(retainedRecord)}`);
+                    if (input.historicalRetainedPolicy) equal(recorderCalls, 1);
+                    retainedRecordId = retainedRecord.recordId || "";
+                    if (existingRecordId && retainedRecordId !== existingRecordId)
+                        throw new Error("Retained recording lost the child's checkpointed Work Record identity.");
+                }
                 const artifact = await checkpointExecutionWorktree({
                     worktreePath: retainedAttempt.path,
                     branch: retainedAttempt.branch,
@@ -461,16 +525,43 @@ async function executeManagedFixture() {
         );
         const { retryWorkRecordForPlan } = await import("../work-records/auto-generation.ts");
         const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT: retryIndex } = await import("@runwield/plans/work-record-mnemoteca");
-        const retriedRetained = await retryWorkRecordForPlan({
-            cwd: input.cwd,
-            planName: "retained",
-            mnemotecaPort: retryIndex,
-            runRecorderStep: () => {
-                throw new Error("Accepted retained Recorder sections must survive cleanup.");
-            },
-        });
+        const { workflowExecutionPreferences } = await import("@runwield/workflow/execution-preferences");
+        if (input.historicalRetainedPolicy)
+            await workflowExecutionPreferences.update(input.cwd, "project", {
+                key: "autoGenerateWorkRecords",
+                enabled: false,
+            });
+        let explicitRecorderCalls = 0;
+        const retry = () =>
+            retryWorkRecordForPlan({
+                cwd: input.cwd,
+                planName: "retained",
+                mnemotecaPort: retryIndex,
+                runRecorderStep: () => {
+                    explicitRecorderCalls++;
+                    if (input.historicalRetainedPolicy !== "explicit" || explicitRecorderCalls > 1)
+                        throw new Error("Accepted retained Recorder sections must survive cleanup.");
+                    return Promise.resolve({
+                        title: "Explicit historical retry",
+                        summary: "Recorded the verified managed Git delivery.",
+                    });
+                },
+            });
+        const retriedRetained = await retry();
+        if (input.historicalRetainedPolicy === "explicit") {
+            equal(retriedRetained.status, "generated", JSON.stringify(retriedRetained));
+            ok(retriedRetained.recordId);
+            retainedRecordId = retriedRetained.recordId;
+            equal((await retry()).recordId, retainedRecordId);
+            equal(explicitRecorderCalls, 1);
+            deepEqual(
+                (await workRecordCollections.forCheckout(input.cwd).list()).map((record) => record.attrs.recordId),
+                [retainedRecordId],
+            );
+        }
         if (retriedRetained.recordId !== retainedRecordId)
             throw new Error(`Retained record retry lost identity: ${JSON.stringify(retriedRetained)}`);
+        await restoreHistoricalSettings();
         if ((await checkoutPlanDocuments.open(input.cwd).list()).length)
             throw new Error("Retained execution became a canonical Plan implicitly.");
         await authorCheckoutPlan(input.cwd, {
@@ -561,6 +652,13 @@ async function executeManagedFixture() {
             },
         });
         if (!reviewed.approved) throw new Error("Public browser review did not approve the Plan.");
+        if (input.revalidateCandidate) {
+            const { setExactProjectCustomSetting } = await import("../settings.ts");
+            setExactProjectCustomSetting("verification_command", "test -f managed-code.txt", input.cwd);
+            setExactProjectCustomSetting("codereview", "ask", input.cwd);
+            await fixtureGit(input.cwd, ["add", "--force", ".wld/settings.json"]);
+            await fixtureGit(input.cwd, ["commit", "-m", "Configure managed validation"]);
+        }
         const attemptId = await checkoutPlanAccess.withWorkflow(input.cwd, "public-tool", () =>
             reservePlanExecution("public-tool", { targetBranch: "main" }),
         );
@@ -612,6 +710,7 @@ async function executeManagedFixture() {
             (await checkoutPlanDocuments.open(input.cwd).load("public-tool"))?.attrs.status !== "reviewed"
         )
             throw new Error("Git execution completed without matching publication proof.");
+        let advancedCandidate: string | undefined;
         await checkoutPlanAccess.withWorkflow(input.cwd, "public-tool", async () => {
             const { openPublication } = await import("@runwield/workflow/publication-runtime");
             const deliveries = openPublication(input.cwd);
@@ -622,17 +721,112 @@ async function executeManagedFixture() {
                 if (!result.success) throw new Error("Git commit unavailable.");
                 return new TextDecoder().decode(result.stdout).trim();
             };
-            await checkoutPlanPublication.freezePolicy("public-tool", attemptId, {
-                plans: input.copyDocuments,
-                workRecords: input.copyDocuments,
-                autoGenerateRecords: true,
+            const { ProjectStoreClient } = await import("@runwield/plans/project-store-wire");
+            const { authenticatedProjectStoreRequest } = await import("./project-store-request.ts");
+            const { createHash } = await import("node:crypto");
+            ok(input.connection && input.resources.personalOwner);
+            const owner = new ProjectStoreClient(
+                authenticatedProjectStoreRequest(
+                    `http://127.0.0.1:${input.connection.port}`,
+                    input.connection.credential,
+                ),
+                {
+                    projectId: inspectedIdentity.identity.projectId,
+                    repositoryId: inspectedIdentity.identity.repositoryId,
+                    ownerId: createHash("sha256").update(input.resources.personalOwner.identity).digest("hex"),
+                },
+            );
+            const sourcePlan = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
+            const planId = plans.identity.parse(sourcePlan?.attrs.planId);
+            ok(sourcePlan && planId && execution.executionCwd);
+            const targetAtStart = await commit(input.cwd, "refs/heads/main");
+            const codeAtStart = await commit(execution.executionCwd, "HEAD");
+            const policy = { plans: input.copyDocuments, workRecords: input.copyDocuments, autoGenerateRecords: true };
+            if (input.revalidateCandidate) {
+                for (const validatedCommit of [targetAtStart, codeAtStart]) {
+                    for (const preparation of [true, false]) {
+                        const operationId = crypto.randomUUID();
+                        await rejects(
+                            owner.execute({
+                                kind: "seal-publication",
+                                planId,
+                                attemptId,
+                                expectedRevision: sourcePlan.revision,
+                                operationId,
+                                validatedCommit,
+                                targetBranch: "main",
+                                preparation,
+                                publicationPolicy: policy,
+                            }),
+                            { status: 409 },
+                        );
+                        const { result } = await owner.execute({ kind: "reconcile", planId, operationId });
+                        deepEqual(result, { operationId, status: "unstarted" });
+                    }
+                }
+                equal((await checkoutPlanDocuments.open(input.cwd).load("public-tool"))?.revision, sourcePlan.revision);
+            }
+            const { openHostCheckoutWorktrees } = await import("@runwield/project-runtime/retained-worktrees");
+            const worktree = (await openHostCheckoutWorktrees(input.cwd)).forAttempt(attemptId);
+            const checkpointRequest = { phase: "candidate" as const, planId, checkpointId: "legacy" };
+            const firstCandidate = await worktree.checkpoint({
+                ...checkpointRequest,
+                mergeTargetRef: targetAtStart,
+                ...(input.revalidateCandidate ? {} : { targetBranch: "main" }),
             });
-            await checkoutPlanPublication.seal(
-                "public-tool",
-                attemptId,
-                await commit(execution.executionCwd!, "HEAD"),
-                "main",
-                true,
+            ok(firstCandidate.commit && firstCandidate.targetCommit);
+            if (input.revalidateCandidate) {
+                await fixtureGit(input.cwd, ["commit", "--allow-empty", "-m", "Advance the registered target"]);
+                const currentTarget = await commit(input.cwd, "refs/heads/main");
+                const replayed = await worktree.checkpoint({
+                    ...checkpointRequest,
+                    mergeTargetRef: currentTarget,
+                    targetBranch: "main",
+                });
+                deepEqual(replayed, { ...firstCandidate, outcome: "already_recorded" });
+                await fixtureGit(input.cwd, ["branch", "alternate-target", targetAtStart]);
+                await rejects(
+                    checkoutPlanPublication.observeReviewedCandidate(input.cwd, {
+                        projectId: inspectedIdentity.identity.projectId,
+                        repositoryId: inspectedIdentity.identity.repositoryId,
+                        personalOwner: input.resources.personalOwner.identity,
+                        planId,
+                        attemptId,
+                        generation: "legacy",
+                        targetBranch: "alternate-target",
+                    }),
+                    /does not match a reviewed candidate checkpoint/,
+                );
+            }
+            const { stageValidationPassedInExecutionWorktree } = await import("../../plan-store/index.ts");
+            await stageValidationPassedInExecutionWorktree({
+                projectRoot: input.cwd,
+                executionCwd: execution.executionCwd,
+                planName: "public-tool",
+                details: {
+                    executionMode: "worktree",
+                    deliveryEvidence: {
+                        version: 1,
+                        mode: "worktree_merge",
+                        executionCommit: firstCandidate.commit,
+                        targetBranch: "main",
+                        targetHeadBeforeMerge: firstCandidate.targetCommit,
+                    },
+                },
+            });
+            const reviewed = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
+            const evidence = reviewed?.attrs.deliveryEvidence;
+            ok(evidence?.mode === "worktree_merge");
+            equal(evidence.executionCommit, firstCandidate.commit);
+            equal(evidence.targetHeadBeforeMerge, firstCandidate.targetCommit);
+            ok(
+                await checkoutPlanPublication.prepareRecording(
+                    "public-tool",
+                    attemptId,
+                    firstCandidate.commit,
+                    "main",
+                    policy,
+                ),
             );
             const { autoGenerateWorkRecordForCompletedPlan } = await import("../work-records/auto-generation.ts");
             const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
@@ -654,8 +848,8 @@ async function executeManagedFixture() {
                 targetBranch: "main",
                 executionBranch: execution.worktreeBranch!,
                 executionCwd: execution.executionCwd!,
-                validatedCommit: await commit(execution.executionCwd!, "HEAD"),
-                targetHeadAtSeal: await commit(input.cwd, "refs/heads/main"),
+                validatedCommit: firstCandidate.commit,
+                targetHeadAtSeal: firstCandidate.targetCommit,
             });
             const publicationStore = openPlanStoreForCheckout(input.cwd);
             if (!publicationStore || !attempt.packageInput)
@@ -679,6 +873,171 @@ async function executeManagedFixture() {
                 (await checkoutPlanDocuments.open(input.cwd).load("public-tool"))?.attrs.status !== "reviewed"
             )
                 throw new Error("Unpublished Git was incorrectly accepted as delivery.");
+            if (input.revalidateCandidate) {
+                const original = attempt.packageInput;
+                const executionCwd = execution.executionCwd!;
+                const { git } = await import("../git-test-fixture.ts");
+                const { workflowExecutionPreferences } = await import("@runwield/workflow/execution-preferences");
+                const { runHostValidation } = await import("../workflow/testing/run-host-validation.ts");
+                const { coverage, hostRequest } = await import("../workflow/testing/validation-host-fixture.ts");
+                const before = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
+                ok(before?.attrs.planId);
+                const recordedId = before.attrs.workRecord?.recordId;
+                ok(recordedId);
+                await workflowExecutionPreferences.update(input.cwd, "project", {
+                    key: "workRecordDeliveryCopies",
+                    enabled: false,
+                });
+                equal(workflowExecutionPreferences.read(executionCwd).publication.workRecords, false);
+                await git(input.cwd, ["add", ".wld/settings.json"]);
+                await git(input.cwd, ["commit", "-m", "Change Work Record copy preference"]);
+                const runtimeLogs = join(executionCwd, ".wld", "debug");
+                await seedDirectory(runtimeLogs, { recursive: true });
+                await writeFile(join(runtimeLogs, "session.log"), "Untracked runtime bookkeeping.\n");
+                await writeFile(join(executionCwd, "managed-code.txt"), "revalidated delivery\n");
+                await git(executionCwd, ["add", "managed-code.txt"]);
+                await git(executionCwd, ["commit", "-m", "Revalidated managed delivery"]);
+                advancedCandidate = await git(executionCwd, ["rev-parse", "HEAD"]);
+                ok(/^[a-f0-9]{40}$/.test(advancedCandidate));
+                ok(advancedCandidate !== attempt.validatedCommit);
+                for (const preparation of [true, false]) {
+                    const operationId = crypto.randomUUID();
+                    await rejects(
+                        owner.execute({
+                            kind: "seal-publication",
+                            planId: before.attrs.planId,
+                            attemptId,
+                            operationId,
+                            expectedRevision: before.revision,
+                            validatedCommit: advancedCandidate,
+                            targetBranch: "main",
+                            preparation,
+                        }),
+                        { status: 409 },
+                    );
+                    const { result } = await owner.execute({
+                        kind: "reconcile",
+                        planId: before.attrs.planId,
+                        operationId,
+                    });
+                    deepEqual(result, { operationId, status: "unstarted" });
+                }
+                const run = { projectRoot: input.cwd, planName: "public-tool" };
+                const inspectPause = async (outcome: Awaited<ReturnType<typeof runHostValidation>>) => {
+                    if (outcome.kind === "verified") return;
+                    const { readFile } = await import("node:fs/promises");
+                    const { remoteBackgroundTaskLogDirectory } =
+                        await import("@runwield/session-runtime/background-tasks");
+                    const logs = remoteBackgroundTaskLogDirectory() ?? join(getHomeDir(), ".wld");
+                    console.error(await readFile(join(logs, "debug/validation-errors.jsonl"), "utf8").catch(() => ""));
+                };
+                const initial = await runHostValidation(run);
+                if (initial.kind !== "host_request") await inspectPause(initial);
+                const reviewer = hostRequest(initial, "reviewer");
+                const reviewed = await runHostValidation({
+                    ...run,
+                    resume: {
+                        kind: "reviewer",
+                        identity: reviewer.identity,
+                        outcome: { approved: true },
+                        coverage: coverage(reviewer),
+                    },
+                });
+                const codeReview = hostRequest(reviewed, "decision");
+                equal(codeReview.interaction._meta?.presentation, "code_review_offer");
+                const plan = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
+                ok(plan?.attrs.planId && plan.attrs.validationCheckpoint?.candidateIdentity);
+                const planId = plans.identity.parse(plan.attrs.planId);
+                ok(planId);
+                const { openHostCheckoutWorktrees } = await import("@runwield/project-runtime/retained-worktrees");
+                const worktrees = await openHostCheckoutWorktrees(input.cwd);
+                const targetAtReview = await git(input.cwd, ["rev-parse", "main"]);
+                const checkpoint = () =>
+                    worktrees.forAttempt(attemptId).checkpoint({
+                        phase: "candidate",
+                        planId,
+                        checkpointId: plan.attrs.validationCheckpoint!.generation,
+                        targetBranch: "main",
+                        mergeTargetRef: targetAtReview,
+                    });
+                const protectedState = async () =>
+                    await Promise.all([
+                        owner.execute({ kind: "read", resource: "context.md", planId }),
+                        owner.execute({ kind: "read-publication", planId, reference: original }),
+                        owner.execute({ kind: "read-record", planId, recordId: recordedId }),
+                    ]);
+                const saved = await protectedState();
+                ok("records" in saved[2].result && saved[2].result.records.length === 1);
+                const refuse = async (validatedCommit: string, targetBranch: string) => {
+                    const operationId = crypto.randomUUID();
+                    await rejects(
+                        owner.execute({
+                            kind: "execution-checkpoint",
+                            operationId,
+                            planId,
+                            attemptId,
+                            expectedRevision: plan.revision,
+                            checkpoint: {
+                                event: "publication_candidate_staged",
+                                details: { validatedCommit, targetBranch },
+                            },
+                        }),
+                        { status: 409 },
+                    );
+                    const { result } = await owner.execute({ kind: "reconcile", planId, operationId });
+                    deepEqual(result, { operationId, status: "unstarted" });
+                    deepEqual(await protectedState(), saved);
+                };
+                await writeFile(join(executionCwd, "managed-code.txt"), "Unreviewed edit after approval.\n");
+                const late = await checkpoint();
+                ok(late.commit && late.commit !== advancedCandidate);
+                await refuse(late.commit, "main");
+                await git(executionCwd, ["reset", "--keep", advancedCandidate]);
+                const good = await checkpoint();
+                ok(good.commit && good.commit !== late.commit);
+                equal(await git(executionCwd, ["show", `${good.commit}:managed-code.txt`]), "revalidated delivery");
+                const housekeeping = await git(executionCwd, ["diff", "--name-only", advancedCandidate, good.commit]);
+                ok(housekeeping === "" || housekeeping === ".gitignore");
+                advancedCandidate = good.commit;
+                const unrelated = await git(input.cwd, ["rev-parse", "main"]);
+                ok(unrelated !== advancedCandidate);
+                await refuse(unrelated, "main");
+                await refuse(advancedCandidate, "wrong-target");
+
+                const outcome = await runHostValidation({
+                    ...run,
+                    resume: {
+                        kind: "decision",
+                        identity: codeReview.identity,
+                        answer: { outcome: "selected", value: "skip" },
+                    },
+                });
+                await inspectPause(outcome);
+                equal(outcome.kind, "verified", JSON.stringify(outcome));
+                const settled = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
+                equal(settled?.attrs.validationCheckpoint, null);
+                const reference = await checkoutPlanPublication.readReference(input.cwd, "public-tool", attempt.planId);
+                ok(reference && reference.inputId !== original.inputId);
+                const { result } = await owner.execute({ kind: "read-publication", planId: attempt.planId, reference });
+                ok("manifest" in result);
+                equal(result.manifest.validatedCommit, advancedCandidate);
+                equal(result.manifest.recordingOutcome?.recordId, recordedId);
+                deepEqual(result.manifest.copies, copies);
+                deepEqual(
+                    result.manifest.copies.filter(({ kind }) => kind === "work-record"),
+                    [result.manifest.preparedRecord],
+                );
+                deepEqual(await publicationStore.publicationCopies.read(original), copies);
+                const originalRecord = copies.find(({ kind }) => kind === "work-record");
+                ok(originalRecord);
+                const publishedCopy = await captureForegroundProcess("git", {
+                    cwd: input.cwd,
+                    args: ["show", `main:${originalRecord.path}`],
+                });
+                ok(publishedCopy.success);
+                deepEqual(Buffer.from(publishedCopy.stdout), Buffer.from(originalRecord.text));
+                return;
+            }
             attempt = await deliveries.resume(attempt).commitCopies();
             await publishExecutionWorktreeIsolated({
                 projectRoot: input.cwd,
@@ -1553,6 +1912,7 @@ async function executeManagedFixture() {
             throw new Error(`Saved managed continuation entered replacement attempts: ${invalidResumes.join(", ")}`);
         const { resolveProjectRuntimeLayout } = await import("@runwield/project-runtime/layout");
         const finalResult = {
+            advancedCandidate,
             retainedRecordId,
             retainedPlanId,
             retainedAttemptId: retainedAttempt.id,

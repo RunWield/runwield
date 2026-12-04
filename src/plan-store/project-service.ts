@@ -1,6 +1,6 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { prepareSequenceReview, snapshotSequenceReview } from "@runwield/plans/retained-plan-review";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
-import { getExecutionPublicationPolicy } from "../shared/settings.ts";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
@@ -1132,6 +1132,8 @@ export class PreparedProjectStore {
                                                     command.attemptId,
                                                     command.expectedRevision,
                                                     command.checkpoint,
+                                                    this.launch,
+                                                    this.signal,
                                                 ),
                                             planId,
                                         );
@@ -1369,6 +1371,7 @@ export class PreparedProjectStore {
                         recording:
                             (await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                 readPlanRecordingContext(
+                                    this.cwd,
                                     plan.metadata.name,
                                     command.automatic,
                                     command.pendingPublication,
@@ -2109,11 +2112,14 @@ export class PreparedProjectStore {
                                 const before = await readPlanDocuments(command.planId);
                                 if (before.revision !== command.expectedRevision)
                                     throw new Error("Plan revision changed.");
+                                const { attempt, delivery } = plan.metadata.workflow ?? {};
+                                // The Plan owner verifies the exact receipt after settlement clears the attempt.
+                                const mode = attempt ? attempt.executionMode : delivery?.mode;
                                 if (
                                     (!command.validatedCommit || !command.targetBranch) &&
                                     (command.validatedCommit !== "" ||
                                         command.targetBranch !== "" ||
-                                        plan.metadata.workflow?.attempt?.executionMode !== "non_git_in_place")
+                                        mode !== "non_git_in_place")
                                 )
                                     throw new Error(
                                         "Publication requires Git evidence or its reserved non-Git execution.",
@@ -2128,7 +2134,10 @@ export class PreparedProjectStore {
                                             command.validatedCommit,
                                             command.targetBranch,
                                             command.preparation,
-                                            this.homeOwner ? undefined : getExecutionPublicationPolicy(this.cwd),
+                                            this.homeOwner
+                                                ? undefined
+                                                : workflowExecutionPreferences.read(this.cwd).publication,
+                                            command.publicationPolicy,
                                         ),
                                 );
                                 return {

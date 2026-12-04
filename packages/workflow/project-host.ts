@@ -1,9 +1,9 @@
+import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { plans, type PlanId } from "@runwield/plans";
 import type { ProjectPlanStoreOptions } from "@runwield/plans/store";
 import { projects, type ProjectId } from "@runwield/projects";
 import { workflowActivityRoots } from "@runwield/plans/workflow-observations";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { hasNonGitExecutionConsent } from "../../src/shared/non-git-execution-consent.ts";
 import { readWorkflowActivity } from "./activity.ts";
 import type { ExecutionStartOptions } from "../../src/shared/workflow/execution-start.ts";
 import { observeWorkflowAttempt, readWorkflowSource, inspectExecutionCheckout } from "./workflow-source.ts";
@@ -53,7 +53,10 @@ export function openHostProjectWorkflows(
                         const attempt = await observeWorkflowAttempt(source);
                         const inPlace =
                             source.attrs.executionMode === "non_git_in_place" &&
-                            Boolean(registryRoot && hasNonGitExecutionConsent("featurePlan", registryRoot));
+                            Boolean(
+                                registryRoot &&
+                                workflowExecutionPreferences.hasNonGitConsent(registryRoot, "featurePlan"),
+                            );
                         return {
                             status,
                             admission: attempt?.status === "active" || inPlace ? "resume" : "unavailable",

@@ -1,4 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readRetainedApprovalControllerEvidence } from "@runwield/plans/live-review";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
@@ -35,8 +36,7 @@ import {
 } from "./plan-branch.ts";
 import { resolveChildEpicExecutionBranch } from "./epic-branch.ts";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
-import { hasNonGitExecutionConsent, rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
-import { requestHostedSessionInteraction, emitSystemStatus } from "@runwield/session-runtime/host";
+import { requestHostedSessionInteraction, emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import {
     hasExecutionChangesSince,
@@ -109,12 +109,10 @@ async function runCymbalIndexForExecutionWorktree(hostedSession, worktreePath) {
     emitExecutionWorktreeIndexWarning(hostedSession, stderr || stdout || `cymbal exited with code ${output.code}.`);
 }
 
-/**
- * @param {import('@runwield/session-runtime/host').HostedSession} hostedSession
- * @param {string} projectRoot
- * @returns {Promise<boolean>}
- */
-export async function confirmNonGitFeaturePlanExecution(hostedSession, projectRoot) {
+async function confirmNonGitFeaturePlanExecution(
+    hostedSession: HostedSession | undefined,
+    projectRoot: string,
+): Promise<boolean> {
     const response = await requestHostedSessionInteraction(
         hostedSession,
         {
@@ -129,7 +127,7 @@ export async function confirmNonGitFeaturePlanExecution(hostedSession, projectRo
         hostedSession?.getManagedOperationCapability?.() || null,
     );
     if (response.outcome !== "selected" || response.value !== "proceed") return false;
-    await rememberNonGitExecutionConsent("featurePlan", projectRoot);
+    workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
     return true;
 }
 
@@ -165,8 +163,6 @@ export interface ExecutionStartPorts {
     loadCanonicalExecutionPlanSource: typeof checkoutExecutionDocuments.inspect;
     recordWorkflowMetric: typeof recordWorkflowMetric;
     probeGitRepository: typeof probeGitRepository;
-    hasNonGitExecutionConsent: typeof hasNonGitExecutionConsent;
-    confirmNonGitFeaturePlanExecution: typeof confirmNonGitFeaturePlanExecution;
     now: () => number;
 }
 
@@ -179,8 +175,6 @@ export function createExecutionStartPorts(): ExecutionStartPorts {
         loadCanonicalExecutionPlanSource: checkoutExecutionDocuments.inspect,
         recordWorkflowMetric,
         probeGitRepository,
-        hasNonGitExecutionConsent,
-        confirmNonGitFeaturePlanExecution,
         now: () => Date.now(),
     };
 }
@@ -408,8 +402,6 @@ async function startActiveExecutionWorkflowInScope({
     const ensurePlanFile = checkoutExecutionDocuments.materialize;
     const recordWorkflowMetricFn = ports.recordWorkflowMetric;
     const probeGit = ports.probeGitRepository;
-    const hasConsent = ports.hasNonGitExecutionConsent;
-    const confirmNonGit = ports.confirmNonGitFeaturePlanExecution;
     const now = ports.now;
     // Plan identity is durable state, so it is never sourced from an injected seam.
     // This used to fall back to a synthetic `test-plan:<name>` id whenever `ports`
@@ -447,7 +439,10 @@ async function startActiveExecutionWorkflowInScope({
     emitPreparingExecutionTarget(hostedSession);
     const gitProbe = await probeGit(projectRoot);
     if (!gitProbe.ok) {
-        if (!hasConsent("featurePlan", projectRoot) && !(await confirmNonGit(hostedSession, projectRoot))) {
+        if (
+            !workflowExecutionPreferences.hasNonGitConsent(projectRoot, "featurePlan") &&
+            !(await confirmNonGitFeaturePlanExecution(hostedSession, projectRoot))
+        ) {
             throw new Error(
                 "Plan execution canceled because Git is not available and in-place execution was not approved.",
             );

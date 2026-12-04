@@ -7,45 +7,10 @@
  * rather than when review behavior does.
  */
 
-import { createHash } from "node:crypto";
 import { isPlannedChangeClassification } from "@runwield/plans/format";
-import { isRunWieldOwnedRuntimePath } from "@runwield/project-runtime/owned-paths";
+import { extractDiffPaths, isPlanDocumentPath } from "@runwield/project-runtime/git-snapshot";
+export { candidateIdentity, extractDiffPaths } from "@runwield/project-runtime/git-snapshot";
 import type { TriageMeta } from "./state.ts";
-
-/**
- * A Plan document, as opposed to implementation work.
- *
- * Any path under `docs/plans/` counts, not just this Plan's own file: a Plan that only
- * edits sibling Plan documents has still implemented nothing.
- */
-function isPlanDocumentPath(path: string, planName: string): boolean {
-    return path === `docs/plans/${planName}.md` || /^docs\/plans\/.+\.md$/.test(path);
-}
-
-/** Identify reviewed implementation files without validation's own Plan and runtime writes. */
-export function candidateIdentity(diffText: string, planName: string): string {
-    const implementation = diffText
-        .split(/(?=^diff --git )/m)
-        .filter((section) => {
-            const paths = extractDiffPaths(section);
-            return (
-                paths.length === 0 ||
-                paths.some((path) => !isPlanDocumentPath(path, planName) && !isRunWieldOwnedRuntimePath(path))
-            );
-        })
-        .join("");
-    return createHash("sha256").update(implementation).digest("hex");
-}
-
-export function extractDiffPaths(diffText: string): string[] {
-    const paths: string[] = [];
-    const diffHeaderPattern = /^diff --git ("a\/(?:\\.|[^"])*"|a\/.*?) ("b\/(?:\\.|[^"])*"|b\/.*)$/gm;
-    let match: RegExpExecArray | null;
-    while ((match = diffHeaderPattern.exec(diffText)) !== null) {
-        paths.push(...match.slice(1).map((path) => (path.startsWith('"') ? path.slice(3, -1) : path.slice(2))));
-    }
-    return paths;
-}
 
 /**
  * Whether a diff contains work outside the Plan document itself.

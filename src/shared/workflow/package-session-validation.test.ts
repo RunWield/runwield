@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -7,7 +8,6 @@ import { equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { create, read } from "../testing/plan-package-fixture.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
@@ -27,7 +27,8 @@ test("session validation resumes the exact non-Git package attempt outside its o
         const admitted = await projects.checkout.admit(root);
         ok(admitted.kind === "existing");
         const identity = admitted.identity;
-        await rememberNonGitExecutionConsent("featurePlan", root);
+        workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
+        await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
         setExactProjectCustomSetting("verification_command", "test -f result.txt", root);
         setExactProjectCustomSetting("codereview", "none", root);
         const plan = await create(identity);
@@ -82,6 +83,7 @@ test("session validation resumes the exact non-Git package attempt outside its o
         equal(result.kind, "verified", JSON.stringify(result));
         const delivered = await read(identity);
         equal(delivered.metadata.workflow?.delivery?.source.attemptId, workflow.packageAttemptId);
+        equal(delivered.metadata.workflow?.publicationPolicy?.autoGenerateRecords, false);
         equal(delivered.metadata.definition.status, "verified");
     } finally {
         session.dispose();

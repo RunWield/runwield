@@ -13,7 +13,7 @@ import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@run
 import { buildEngineerPausedMessage, runEngineerWithPlan } from "./engineer-runner.ts";
 import { runPlanningAgent } from "./planning-agent.ts";
 import { executePlan } from "./plan-executor.ts";
-import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readCurrentPairCheckpoint, restorePairExecutionState } from "@runwield/session-runtime/pair-checkpoints";
 import { restoreExecutionWorkflow } from "@runwield/session-runtime/workflow-recovery";
 
@@ -186,7 +186,7 @@ test("Pair execution reports a durable checkpoint and settles without a form", a
                     currentStatus: "approved",
                 });
             });
-            await rememberNonGitExecutionConsent("featurePlan", projectRoot);
+            workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
             const interactionRequests: RuntimeInteractionRequest[] = [];
             const sessionManager = SessionManager.create(projectRoot, alternateRoot);
             const fixture = createAgentSession(projectRoot, interactionRequests, undefined, sessionManager);

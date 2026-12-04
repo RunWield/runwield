@@ -520,6 +520,12 @@ freezes the execution repository's independent Plan-copy and Work Record-copy ch
 changes do not replace them. Lifecycle and record confidence remain pending until an independent execution-host probe
 proves the matching Git candidate and target, or confirms the reserved non-Git execution. Reconnect reconciles the
 original operation and proof; it does not repeat Git publication or substitute a matching commit string supplied by a caller.
+If the host stopped after saving recording or final publication input but before acknowledging it in the Plan, a resumed
+attempt uses the original policy, family inputs, and target. The same attempt may seal a newly reviewed Git commit with
+those inputs. A retained final publication also preserves the Work Record decision and finished copy payload. After
+settlement, a replay must match the receipt's exact candidate and target. A fresh seal request for the same settled
+non-Git attempt returns its original receipt with empty candidate and target. Conflicting inputs leave the original
+files and Plan references untouched.
 
 **Acceptance: Composed delivery survives cleanup and relocation.** Given imported Epic siblings and a saved external-host
 continuation, editing a sibling is visible to later planning without publication. A fresh host resumes the exact saved
@@ -1196,12 +1202,14 @@ Ordinary local and manual-SSH package selection and independent copy settings ar
 
 **Requirement: Package delivery settles from applicable proof before cleanup.** The existing publication record owns
 all intermediate phases. Fresh target proof binds the reviewed candidate, exact copy bytes, owner, repository, Plan,
-attempt and retained source. One atomic metadata settlement records verified delivery and releases the owner-wide
-attempt before registry cleanup. Lost acknowledgements reconcile the same effect. Missing inputs, foreign identities,
+attempt and retained source. One atomic metadata settlement records verified delivery, clears the validation checkpoint,
+and releases the owner-wide attempt before registry cleanup. Lost acknowledgements reconcile the same effect. Missing inputs, foreign identities,
 a missing registry entry or an old receipt cannot substitute for proof. Publication scope checks the attempt in its
 recorded repository before revalidation. Live documents survive both refusal and retry.
 Changed code requires revalidation; an unpublished owned copies commit is separated from the new candidate so the final
-ancestry still contains one copies commit. Non-Git completion retains explicit in-place evidence.
+ancestry still contains one copies commit. The Plan owner must have recorded validation evidence for the new Git
+commit and the same target before sealing it. The attempt keeps its original delivery settings and any finished Work
+Record and copy, including after a lost acknowledgement. Non-Git completion retains explicit in-place evidence.
 The local and laptop owners expose the same settled publication reference for the exact Plan. Reading it leaves
 the attempt, repository and Plan files untouched. Sealed inputs are available for publication and Recorder work
 while the attempt is open. A settled reference becomes available only after the owner records delivery.
@@ -1209,6 +1217,16 @@ while the attempt is open. A settled reference becomes available only after the 
 - Given a managed execution seals its candidate, the laptop reports no settled reference until publication is
   confirmed. After the owner commits the receipt, a resumed host can recover the same reference after registry cleanup
   without changing the target or replaying delivery.
+- Given a finished Work Record and a lost seal acknowledgement, publication of a newly reviewed commit keeps that
+  record and its single copy after the Plan owner verifies the new commit and original target. Missing or mismatched
+  evidence leaves the retained inputs and Plan unchanged.
+- Given a managed Git Plan is ready to record or seal its first candidate, the authenticated request needs the owner's
+  recorded Git proof for that exact commit and target. Exact replays can use an existing immutable seal.
+- Given an authenticated managed execution reviews a changed candidate, the Plan owner observes the current Git
+  checkout and its validation checkpoint through the trusted launcher before sealing. It verifies the sealed Git tree
+  against the recorded reviewed diff, allowing RunWield's deterministic Git ignore update and the exclusion of
+  untracked RunWield runtime files. A late source edit, or a request naming another commit or target, leaves the Plan
+  and original seal unchanged.
 
 **Requirement: Import publishes complete families and recovers the same identities.** One durable batch intent reserves
 all new IDs and retains complete import inputs before publication. Until the batch commits, ID and name lookup report
@@ -1724,6 +1742,12 @@ A recorded attempt keeps its landing branch through setting changes and retries.
 branch makes the Plan Verified. Epic and Sequence children deliver to their parent's branch; PROJECT, QUICK_FIX, and
 non-Git execution keep their existing delivery behavior.
 
+**Requirement: Keep execution preferences with the admitted Project.** The effective execution preferences use
+Project settings over personal settings. SSH uses the authenticated laptop for personal preferences. A non-Git
+Project can remember separate approvals for planned work and Quick Fixes. Approval for one applies only to that
+Project and that kind of work. Publication records the effective Plan copy, Work Record copy, and automatic Work
+Record generation preferences with its attempt before preparing delivery artifacts.
+
 **Requirement: Identify publication blockers.** When local publication pauses for tracked or staged user changes, the
 recovery notice lists the blocking paths and keeps those changes. The paths stay visible through retries. Before moving
 a local target ref for delivery metadata, RunWield finds the checkout that holds that branch and checks its index and
@@ -1753,6 +1777,10 @@ after publication is an explicit user choice.
   value.
 - Given dirty unrelated files in the primary checkout, publication to an unchecked-out Plan Branch keeps them, confirms
   delivery, generates the Work Record, and cleans up the worktree.
+- Given one non-Git Project with remembered approval for planned work, starting a Quick Fix there or planned work
+  in another Project still requires approval.
+- Given publication that has frozen its policy, editing personal or Project preferences preserves its prepared
+  copies and recording decision. A new publication uses the latest effective preferences.
 - Given an Epic or Sequence child, delivery reaches the parent's branch.
 - Given a dirty tracked file that blocks local publication, the recovery prompt names that file and its contents and
   the target branch stay as they were.
@@ -2053,6 +2081,20 @@ unrelated defects in the original change. Both approving and rejecting require c
 An incomplete decision returns the unread file chunks and instructions for reading them, in the same review context.
 Listing files, rereading one chunk, or reading the wrong diff scope cannot satisfy coverage. Coverage proves that the
 code was supplied to the Reviewer, not that the judgment is correct.
+
+**Acceptance: Edits during Semantic Review.** Approval records the candidate supplied to the Reviewer. An edit
+made while the Reviewer is still working requires revalidation before Code Review or publication.
+If the checkout changes after the final review check, publication verifies the new Git checkpoint against the approved
+candidate before it can use that checkpoint.
+If the same worktree checkpoint later records only RunWield's own Git ignore update, the saved review remains valid
+when its original tree and the exact update can be verified.
+
+**Acceptance: Retry an interrupted Git checkpoint.** If a Git hook rejects a reviewed candidate, its pending receipt
+keeps its original target. After repairing and reviewing changed files, the owner can record a separate candidate
+in the same validation run. A checked retry of an older pending receipt retains its original target and verifies the
+committed files against the accepted review, including after a Git hook changes the files. If the hook commits changed
+files, the original receipt stays rejected. The owner can review those files as a separate candidate in the same
+validation run, and later recovery leaves the rejected receipt intact.
 
 **Requirement: Bind saved human approval to the current candidate.**
 

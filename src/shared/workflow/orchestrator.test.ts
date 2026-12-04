@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
@@ -365,8 +366,9 @@ test("QUICK_FIX keeps its real workflow when Engineer stops before task_complete
     });
 });
 
-test("non-Git QUICK_FIX cancellation stops before creating an Agent session", async () => {
+test("non-Git Quick Fix requests its own consent when only Plan execution is approved", async () => {
     await withRuntimeCommandFixture("orchestrator-quick-fix-cancel-", async ({ projectRoot }) => {
+        workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
         const interactions: RuntimeInteractionRequest[] = [];
         const fixture = createSessionFixture(projectRoot, (request) => {
             interactions.push(request);
@@ -387,10 +389,16 @@ test("non-Git QUICK_FIX cancellation stops before creating an Agent session", as
             localCI: ci.port,
         });
 
+        assertEquals(interactions.length, 1);
+        const [approval] = interactions;
+        if (approval.type !== "select") throw new Error(`Unexpected approval type ${approval.type}.`);
+        assertStringIncludes(approval.prompt, "QUICK_FIX");
         assertEquals(
-            interactions.map((request) => request.type),
-            ["select"],
+            approval.options?.map(({ value }) => value),
+            ["proceed", "cancel"],
         );
+        assertEquals(workflowExecutionPreferences.hasNonGitConsent(projectRoot, "featurePlan"), true);
+        assertEquals(workflowExecutionPreferences.hasNonGitConsent(projectRoot, "quickFix"), false);
         assertEquals(fixture.hostedSession.getRootAgentName(), null);
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow(), null);
         assertEquals(ci.calls, []);

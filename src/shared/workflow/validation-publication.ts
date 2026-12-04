@@ -1,4 +1,5 @@
 import { formatWorkRecordRetryCommand } from "../work-records/auto-generation.ts";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -23,7 +24,7 @@ import {
 } from "@runwield/workflow/delivery-evidence";
 import { relative } from "node:path";
 import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
-import { getCodeReviewMode, getGuidedReviewMode, getExecutionPublicationPolicy } from "../settings.ts";
+import { getCodeReviewMode, getGuidedReviewMode } from "../settings.ts";
 
 /**
  * @module shared/workflow/validation-publication
@@ -43,7 +44,6 @@ import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
-import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
 import {
     shouldContinueParentEpicAfterValidation,
@@ -366,14 +366,18 @@ async function runLockedPublicationPhase(
             pendingPublication: Boolean(checkoutPlanAccess.hasCanonicalAccess()),
             ...humanReviewMetadata,
         });
-        if (await preparePlanInPlacePublication(context.projectRoot, args.planName)) {
-            await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot, true);
+        const inPlace = await preparePlanInPlacePublication(context.executionCwd || context.projectRoot, args.planName);
+        if (inPlace) {
+            if (inPlace.recordingPending)
+                await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot, true);
             if (!args.triageMeta.planId) throw new Error("In-place delivery requires its selected Plan ID.");
             await settlePackageInPlace(
                 context.projectRoot,
                 args.planName,
                 args.workRecordMnemotecaPort,
                 args.triageMeta.planId,
+                undefined,
+                inPlace.policy,
             );
             return { recorded: true, result: await buildVerifiedResult(args, context.projectRoot) };
         }
@@ -414,9 +418,6 @@ async function runLockedPublicationPhase(
         return outcome;
     }
 
-    // A remotely verified publication spends its execution attempt. The registry
-    // entry remains the only publication authority until cleanup completes.
-    const cleanupMergedWorktrees = true;
     const planPath = `docs/plans/${args.planName}.md`;
     // Captured once, as plain strings: the guards above narrowed both, but TypeScript
     // drops that narrowing inside the hoisted helpers below.
@@ -717,10 +718,6 @@ async function runLockedPublicationPhase(
             }
         }
         if (!publicationAttempt) {
-            await atStage(
-                "candidate_checkpoint",
-                async () => await ensureRunWieldOwnedGitignoreBlock(context.executionCwd),
-            );
             const targetHead = await args.git.branchHead(context.projectRoot, targetBranch);
             await atStage(
                 "candidate_checkpoint",
@@ -748,6 +745,10 @@ async function runLockedPublicationPhase(
                         planId,
                         planDescription: args.triageMeta?.summary,
                         mergeTargetRef: targetHead,
+                        targetBranch,
+                        reviewedIdentity:
+                            executionPlan?.attrs.validationCheckpoint?.candidateIdentity ??
+                            args.validationCheckpoint?.candidateIdentity,
                     }),
             );
             const targetHeadAtSeal = candidate.targetCommit ?? targetHead;
@@ -770,14 +771,16 @@ async function runLockedPublicationPhase(
                         },
                     },
                 });
+            const publicationPolicy = workflowExecutionPreferences.read(context.executionCwd).publication;
             if (checkoutPlanAccess.hasCanonicalAccess()) {
-                await checkoutPlanPublication.freezePolicy(
+                const recordingPending = await checkoutPlanPublication.prepareRecording(
                     args.planName,
                     worktreeId,
-                    getExecutionPublicationPolicy(context.executionCwd),
+                    candidate.commit,
+                    targetBranch,
+                    publicationPolicy,
                 );
-                await checkoutPlanPublication.seal(args.planName, worktreeId, candidate.commit, targetBranch, true);
-                await runPostVerificationHandoffs(args, context.executionCwd, true);
+                if (recordingPending) await runPostVerificationHandoffs(args, context.executionCwd, true);
             }
             publicationAttempt = await attemptReference.start({
                 planName: args.planName,
@@ -786,6 +789,7 @@ async function runLockedPublicationPhase(
                 executionCwd: context.executionCwd,
                 validatedCommit: candidate.commit,
                 targetHeadAtSeal,
+                publicationPolicy,
             });
         }
 
@@ -816,7 +820,8 @@ async function runLockedPublicationPhase(
                             triageMeta: args.triageMeta,
                             executionMode: "worktree",
                             deliveryEvidence,
-                            cleanupMergedWorktrees,
+                            // Confirmed publication spends the attempt after its recorded cleanup.
+                            cleanupMergedWorktrees: true,
                             ...humanReviewMetadata,
                         },
                     }),

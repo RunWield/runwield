@@ -1,3 +1,6 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
+import type { ExecutionPublicationPolicy } from "@runwield/plan-storage-format";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { publishedWorkRecordFailed } from "@runwield/plans/published-sources";
 import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
@@ -95,6 +98,8 @@ export interface Publication {
     attempt(attemptId: string): PublicationAttemptReference;
     /** Bind publication operations to the revision in a previously read attempt. */
     resume(record: PublicationAttempt): RecordedPublicationAttempt;
+    /** Read the current retained Plan's frozen policy before preparing its publication artifacts. */
+    retainedRecordingPolicy(planName: string): Promise<Readonly<ExecutionPublicationPolicy> | undefined>;
     /** Restart validation for a changed candidate before integration. Return its archive path, or null if no reset ran. */
     revalidate(planName: string): Promise<string | null>;
     /** Restart validation if the reviewed candidate changed before publication. Return true when validation restarts. */
@@ -108,6 +113,22 @@ export interface Publication {
     ): Promise<PublicationAttempt>;
 }
 
+async function readRetainedRecordingPolicy(
+    cwd: string,
+    planName: string,
+): Promise<Readonly<ExecutionPublicationPolicy> | undefined> {
+    const { plan, registryRoot } = await checkoutPlanLocations.inspect(cwd, planName);
+    if (!plan?.attrs.planId) return undefined;
+    const evidence = await readPlanActionWorktreeEvidence(registryRoot, plan.attrs.planId);
+    if (evidence.kind !== "ok") throw new Error(evidence.message);
+    const record = evidence.live?.publication;
+    if (!record || record.packageInput) return undefined;
+    if (record.planId !== plan.attrs.planId || record.planName !== planName)
+        throw new Error("Retained publication belongs to a different Plan.");
+    const { record: current } = await readPublicationForResume(registryRoot, record);
+    return current.retainedPublicationPolicy;
+}
+
 /** Open publication operations for a project's checkout. */
 export function openPublication(projectRoot: string): Publication {
     return {
@@ -118,6 +139,7 @@ export function openPublication(projectRoot: string): Publication {
                 stagingRoot: () => publicationRootForAttempt(projectRoot, attemptId),
             };
         },
+        retainedRecordingPolicy: (planName) => readRetainedRecordingPolicy(projectRoot, planName),
         resume(snapshot) {
             const current = (allowRetained = false) => readPublicationForResume(projectRoot, snapshot, allowRetained);
             const prepareCopies = async () => {

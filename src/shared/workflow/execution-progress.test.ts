@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import process from "node:process";
 import { planFixtureJournalDirectory, seedPlan, seedPlanState } from "../testing/plan-state-fixture.ts";
@@ -710,15 +711,13 @@ test("execution preparation progress reports non-Git in-place preparation withou
             planId: PLAN_ID,
         });
 
+        workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
         await startActiveExecutionWorkflow({
             planName: "non-git-progress",
             triageMeta: { planId: PLAN_ID, classification: "PLANNED_CHANGE" },
             currentStatus: "ready_for_work",
             hostedSession,
-            ports: {
-                ...createExecutionStartPorts(),
-                hasNonGitExecutionConsent: () => true,
-            },
+            ports: createExecutionStartPorts(),
         });
 
         const messages = messagesFrom(events);

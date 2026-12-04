@@ -1,11 +1,27 @@
 import { resolve } from "node:path";
-import { projects, type ProjectIdentity } from "@runwield/projects";
+import { isDeepStrictEqual } from "node:util";
+import { assertExecutionPublicationPolicy } from "@runwield/plan-storage-format";
+import { projects, type ProjectIdentity, type ProjectStoreIdentity } from "@runwield/projects";
 import {
     findReusableCheckoutWorktree,
     readCheckoutWorktrees,
     readLegacyActiveCheckoutWorktree,
 } from "@runwield/project-runtime/retained-worktrees";
+import {
+    getBranchHead,
+    inspectEntryGit,
+    isCommitAncestorOfBranch,
+    resolveTargetBranchName,
+} from "@runwield/project-runtime/retained-worktree-git";
 import { isNonterminalWorktreeStatus, readWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
+import { assertNoTrackedOrIndexedRuntimePaths, gitStatusPaths } from "@runwield/project-runtime/git-runtime-safety";
+import { isRunWieldOwnedGitPath } from "@runwield/project-runtime/owned-paths";
+import {
+    candidateIdentity,
+    diffTrees,
+    isReviewedWorktreeTree,
+    resolveWorktreeReviewBaseTree,
+} from "@runwield/project-runtime/git-snapshot";
 import {
     checkedProjectRuntimeLayout,
     ProjectRuntimeReadPendingError,
@@ -13,9 +29,10 @@ import {
 } from "@runwield/project-runtime/layout";
 import type { PublicationAttempt } from "@runwield/workflow-publication-format";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import type { WorktreeDeliveryEvidence } from "./document-format/document.ts";
 import { updatePlanFrontMatter } from "./checkout-plan-writes.ts";
 import { withOrderedTransitionResources, withPlanLock, type TransitionResource } from "./checkout-locks.ts";
-import { buildPlanEventUpdates } from "./lifecycle.ts";
+import { buildPlanEventUpdates, type ManagedPublicationCandidateRequest } from "./lifecycle.ts";
 import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
 import { recoverGeneratedManualQaArtifact } from "./artifact-files.ts";
 import {
@@ -38,6 +55,7 @@ import { managedPlanClientAccess, readManagedExecution, readManagedPlan } from "
 import { currentManagedPlanSelection } from "./managed-plan-scope.ts";
 import { sameProjectStoreBinding } from "./project-store-wire.ts";
 import { planPublicationRecovery } from "./publication-recovery.ts";
+import { readPublicationInput } from "./publication-input.ts";
 import { workRecordFiles } from "./work-record-files.ts";
 import { normalizeRecorderOutput } from "./work-records/recorder-output.ts";
 import { inspectPackageAttemptOwner, projectPlanFiles } from "./project-plan-files.ts";
@@ -52,11 +70,14 @@ import {
     retainPlanPackagePublication,
     readPlanPackage,
     withPlanPackageLocks,
-    findPlanPackagePublication,
-    findPlanPackageRecordingPreparation,
+    inspectPlanPackagePublications,
+    type LoadedPlanPackage,
+    type PackageAttemptReference,
+    type PackageWorkflowEvidence,
 } from "./package-storage.ts";
 import {
     selectedPackage,
+    commitPackageWorkflowMetadata,
     loadPackageWorkflowPlan,
     packageWorkflowLocks,
     updatePackageWorkflowMetadata,
@@ -274,31 +295,312 @@ async function readPlanPublicationReference(
             return await readSettledWorkflowCatalog(identity, async () => {
                 const planId = expectedPlanId ?? (await lookupLocalPlanWorkflow(identity, planName)).planId;
                 const selected = await selectedPackage({ planId, expectedName: planName });
-                const workflow = selected.metadata.workflow;
-                const delivery = workflow?.delivery;
-                if (
-                    selected.metadata.definition.status !== "verified" ||
-                    workflow?.attempt ||
-                    !delivery ||
-                    !samePackagePublicationReference(workflow?.publication, delivery.source)
-                )
-                    return undefined;
-
-                const controller = await projectPlanFiles.forOwner(identity).readController(selected);
-                if (controller.verifiedAt !== delivery.verifiedAt) return undefined;
-                if (delivery.mode === "non_git_in_place") {
-                    return controller.deliveryEvidence?.mode === "non_git_in_place" ? delivery.source : undefined;
-                }
-                const receipt = controller.publicationReceipt;
-                return receipt?.validatedCommit === delivery.validatedCommit &&
-                    receipt.publishedCommit === delivery.publishedCommit &&
-                    receipt.targetBranch === delivery.targetBranch
-                    ? delivery.source
-                    : undefined;
+                return (await currentPackageDelivery(identity, selected))?.source;
             });
         },
         () => undefined,
     );
+}
+
+async function currentPackageDelivery(identity: ProjectStoreIdentity, plan: LoadedPlanPackage) {
+    const workflow = plan.metadata.workflow;
+    const delivery = workflow?.delivery;
+    if (
+        plan.metadata.definition.status !== "verified" ||
+        workflow?.attempt ||
+        !delivery ||
+        !samePackagePublicationReference(workflow?.publication, delivery.source)
+    )
+        return undefined;
+
+    const controller = await projectPlanFiles.forOwner(identity).readController(plan);
+    if (controller.verifiedAt !== delivery.verifiedAt) return undefined;
+    if (delivery.mode === "non_git_in_place")
+        return controller.deliveryEvidence?.mode === "non_git_in_place" ? delivery : undefined;
+
+    const receipt = controller.publicationReceipt;
+    return receipt?.validatedCommit === delivery.validatedCommit &&
+        receipt.publishedCommit === delivery.publishedCommit &&
+        receipt.targetBranch === delivery.targetBranch
+        ? delivery
+        : undefined;
+}
+
+interface ImmutablePublicationInput {
+    reference: PackagePublicationReference;
+    manifest: PackagePublicationManifest;
+}
+
+interface PublicationSourceRequest {
+    validatedCommit: string;
+    targetBranch: string;
+}
+
+type AttemptPublicationSource =
+    | { kind: "settled"; final: ImmutablePublicationInput }
+    | {
+          kind: "active";
+          binding: PackageAttemptReference;
+          policy?: ExecutionPublicationPolicy;
+          final?: ImmutablePublicationInput;
+          exactFinal?: ImmutablePublicationInput;
+          recording?: ImmutablePublicationInput;
+      };
+
+function assertPublicationBinding(manifest: PackagePublicationManifest, binding: PackageAttemptReference): void {
+    if (
+        binding.input.inputs.some((input) => !manifest.members.some((member) => isDeepStrictEqual(member.input, input)))
+    )
+        throw new Error("Retained publication input does not match this execution attempt.");
+}
+
+function assertMatchingPublicationOrigins(first: PackagePublicationManifest, next: PackagePublicationManifest): void {
+    const familyInputs = ({ members }: PackagePublicationManifest) =>
+        members.map(({ input }) => input).sort((left, right) => left.planId.localeCompare(right.planId));
+    const recording = first.stage === "recording" ? first : next;
+    const final = first.stage === "recording" ? next : first;
+    const matchingPayload =
+        first.stage === next.stage
+            ? isDeepStrictEqual(first.copies, next.copies) &&
+              isDeepStrictEqual(first.preparedRecord, next.preparedRecord) &&
+              isDeepStrictEqual(first.recordingOutcome, next.recordingOutcome)
+            : isDeepStrictEqual(final.copies, recording.copies) ||
+              (final.workRecordCopies &&
+                  final.preparedRecord &&
+                  isDeepStrictEqual(final.copies, [...recording.copies, final.preparedRecord]));
+    // A legacy direct final can predate the optional recording policy. Once present, decisions must agree.
+    const matchingSetting = (left: boolean | undefined, right: boolean | undefined) =>
+        left === right || (first.stage !== next.stage && (left === undefined || right === undefined));
+    if (
+        first.targetBranch !== next.targetBranch ||
+        first.planCopies !== next.planCopies ||
+        !matchingSetting(first.workRecordCopies, next.workRecordCopies) ||
+        !matchingSetting(first.autoGenerateRecords, next.autoGenerateRecords) ||
+        !isDeepStrictEqual(familyInputs(first), familyInputs(next)) ||
+        !matchingPayload
+    )
+        throw new Error("Conflicting immutable publication inputs claim this execution attempt.");
+}
+
+/** Resolve immutable publication inputs while the owning Plan is locked. */
+async function resolveAttemptPublicationSource(
+    identity: ProjectStoreIdentity,
+    plan: LoadedPlanPackage,
+    attemptId: string,
+    candidate?: PublicationSourceRequest,
+): Promise<AttemptPublicationSource> {
+    const { planId, workflow } = plan.metadata;
+    const binding = workflow?.attempt;
+    if (!binding && workflow?.delivery?.source.attemptId === attemptId) {
+        const receipt = await currentPackageDelivery(identity, plan);
+        if (!receipt) throw new Error("Retained publication does not match the verified delivery.");
+        const reference = receipt.source;
+        const manifest = await readPlanPackagePublication(identity, reference);
+        if (
+            manifest.planId !== planId ||
+            manifest.stage ||
+            manifest.validatedCommit !== receipt.validatedCommit ||
+            manifest.targetBranch !== receipt.targetBranch
+        )
+            throw new Error("Retained publication does not match the verified delivery.");
+        if (
+            candidate &&
+            (candidate.validatedCommit !== manifest.validatedCommit || candidate.targetBranch !== manifest.targetBranch)
+        )
+            throw new Error("Sealed publication does not match this candidate.");
+        return { kind: "settled", final: { reference, manifest } };
+    }
+    if (
+        !binding ||
+        binding.attemptId !== attemptId ||
+        binding.repositoryId !== identity.repositoryId ||
+        binding.personalOwner !== identity.personalOwner.identity
+    )
+        throw new Error("Publication belongs to a different execution attempt.");
+
+    const policy = workflow?.publicationPolicy?.attemptId === attemptId ? workflow.publicationPolicy : undefined;
+    const inputs = new Map<string, ImmutablePublicationInput>();
+    // Check acknowledged digests before considering any candidate discovered on disk.
+    for (const [reference, stage] of [
+        [workflow?.publication, undefined],
+        [workflow?.recordingPreparation, "recording"],
+    ] as const) {
+        if (reference?.attemptId !== attemptId) continue;
+        const manifest = await readPlanPackagePublication(identity, reference);
+        if (manifest.planId !== planId || manifest.stage !== stage)
+            throw new Error("Retained publication input does not match this execution attempt.");
+        inputs.set(reference.inputId, { reference, manifest });
+    }
+    for await (const input of inspectPlanPackagePublications(identity, planId, attemptId)) {
+        const acknowledged = inputs.get(input.reference.inputId);
+        if (acknowledged && !samePackagePublicationReference(acknowledged.reference, input.reference))
+            throw new Error("Retained publication input is missing or changed.");
+        if (!acknowledged) inputs.set(input.reference.inputId, input);
+    }
+
+    let final: ImmutablePublicationInput | undefined;
+    let exactFinal: ImmutablePublicationInput | undefined;
+    let recording: ImmutablePublicationInput | undefined;
+    for (const input of inputs.values()) {
+        const { manifest } = input;
+        assertPublicationBinding(manifest, binding);
+        if (
+            policy &&
+            ((manifest.workRecordCopies !== undefined && manifest.workRecordCopies !== policy.workRecords) ||
+                (manifest.autoGenerateRecords !== undefined &&
+                    manifest.autoGenerateRecords !== policy.autoGenerateRecords))
+        )
+            throw new Error("Conflicting immutable publication inputs claim this execution attempt.");
+
+        if (manifest.stage === "recording") {
+            if (recording) throw new Error("Multiple recording inputs claim this attempt.");
+            recording = input;
+        } else {
+            if (final) assertMatchingPublicationOrigins(final.manifest, manifest);
+            final ??= input;
+            if (manifest.validatedCommit === candidate?.validatedCommit) exactFinal = input;
+        }
+    }
+    if (final && recording) assertMatchingPublicationOrigins(recording.manifest, final.manifest);
+    const original = final ?? recording;
+    if (original && candidate && original.manifest.targetBranch !== candidate.targetBranch) {
+        if (final && exactFinal) throw new Error("Durable publication input does not match this attempt.");
+        if (final) throw new Error("Sealed publication does not match this candidate.");
+        throw new Error("Recording preparation belongs to another delivery attempt.");
+    }
+    return { kind: "active", binding, policy, final, exactFinal, recording };
+}
+
+/** Observe the exact candidate checkpoint in the attached execution checkout. */
+async function observeReviewedCandidate(
+    cwd: string,
+    request: ManagedPublicationCandidateRequest,
+): Promise<WorktreeDeliveryEvidence> {
+    const owner = projects.checkout.inspect(cwd);
+    if (
+        owner.kind !== "existing" ||
+        owner.identity.projectId !== request.projectId ||
+        owner.identity.repositoryId !== request.repositoryId ||
+        owner.identity.personalOwner.identity !== request.personalOwner
+    )
+        throw new Error("Publication candidate belongs to another execution owner.");
+    const entry = (await readCheckoutWorktrees(cwd)).find(({ id }) => id === request.attemptId);
+    if (
+        !entry ||
+        entry.planId !== request.planId ||
+        !isNonterminalWorktreeStatus(entry.status) ||
+        entry.status === "planning"
+    )
+        throw new Error("The reviewed execution has no matching worktree.");
+    const targetBranch = await resolveTargetBranchName(cwd, request.targetBranch ?? entry.baseBranch);
+    const targetHead = await getBranchHead(cwd, targetBranch);
+    const git = await inspectEntryGit(cwd, entry);
+    if (
+        git.kind !== "attached" ||
+        (git.dirty && (await gitStatusPaths(git.path)).some((path) => !isRunWieldOwnedGitPath(path)))
+    )
+        throw new Error("The reviewed candidate requires its attached, clean Git checkout.");
+    await assertNoTrackedOrIndexedRuntimePaths(git.path);
+    const key = `candidate:${request.generation}`;
+    const checkpointReceipts = Object.entries(entry.checkpoints ?? {}).flatMap(([storedKey, receipt]) =>
+        (storedKey === key || storedKey.startsWith(`${key}:`)) &&
+        receipt.commit === git.headCommit &&
+        receipt.tree === git.headTree &&
+        receipt.targetCommit &&
+        (receipt.targetBranch ?? entry.baseBranch) === targetBranch
+            ? [{ ...receipt, targetCommit: receipt.targetCommit }]
+            : [],
+    );
+    const receipts = [];
+    for (const receipt of checkpointReceipts) {
+        if (
+            receipt.targetBranch ||
+            receipt.targetCommit === targetHead ||
+            (await isCommitAncestorOfBranch(cwd, receipt.targetCommit, targetBranch))
+        )
+            receipts.push(receipt);
+    }
+    const targetCommits = new Set(receipts.map(({ targetCommit }) => targetCommit));
+    const targetCommit = targetCommits.has(targetHead)
+        ? targetHead
+        : targetCommits.size === 1
+          ? [...targetCommits][0]
+          : undefined;
+    if (!targetCommit) throw new Error("Git does not match a reviewed candidate checkpoint for the authorized target.");
+    if (request.reviewedIdentity) {
+        const baseRef = targetBranch === entry.baseBranch ? entry.baseRef : undefined;
+        const baseTree = await resolveWorktreeReviewBaseTree(git.path, targetBranch, baseRef, git.headCommit);
+        const identify = async (tree: string) =>
+            candidateIdentity(await diffTrees(git.path, baseTree, tree), entry.planName);
+        if ((await identify(git.headTree)) !== request.reviewedIdentity) {
+            let matched = false;
+            for (const { before, inputTree, targetCommit: receiptTarget } of receipts) {
+                if (
+                    receiptTarget === targetCommit &&
+                    inputTree &&
+                    (await identify(inputTree)) === request.reviewedIdentity &&
+                    (await isReviewedWorktreeTree(git.path, inputTree, git.headTree, before))
+                ) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) throw new Error("The sealed Git candidate differs from the approved review.");
+        }
+    }
+    return {
+        version: 1,
+        mode: "worktree_merge",
+        executionCommit: git.headCommit,
+        targetBranch,
+        targetHeadBeforeMerge: targetCommit,
+    };
+}
+/** Persist the trusted execution launcher's observation under the same lock as the Plan's retained inputs. */
+async function stageReviewedCandidate(
+    planId: string,
+    attemptId: string,
+    expectedRevision: string,
+    evidence: WorktreeDeliveryEvidence,
+): Promise<string> {
+    const target = { planId };
+    return await packageWorkflowLocks([target], async () => {
+        const selection = currentPackageSelection();
+        if (!selection || !projects.home.isOwner(selection.identity))
+            throw new Error("Managed candidate staging requires its personal owner.");
+        const plan = await selectedPackage(target);
+        const original = await resolveAttemptPublicationSource(selection.identity, plan, attemptId, {
+            validatedCommit: evidence.executionCommit,
+            targetBranch: evidence.targetBranch,
+        });
+        const files = projectPlanFiles.forOwner(selection.identity);
+        const controller = await files.readController(plan);
+        if (
+            original.kind !== "active" ||
+            original.binding.executionMode === "non_git_in_place" ||
+            plan.metadata.definition.status !== "reviewed" ||
+            controller.validationPhase !== "delivery"
+        )
+            throw new Error("Managed candidate staging requires its active reviewed Git attempt.");
+        const retained = original.final ?? original.recording;
+        if (!original.exactFinal && retained && retained.manifest.validatedCommit !== evidence.executionCommit) {
+            const review = controller.validationCheckpoint;
+            if (review?.attemptId !== attemptId || review.nextPhase !== "delivery" || !review.candidateIdentity)
+                throw new Error("A changed candidate requires its own reviewed validation checkpoint.");
+        }
+        await files.assertReviewInput(target, selection, original.binding.input);
+        if (isDeepStrictEqual(controller.deliveryEvidence, evidence)) return expectedRevision;
+        return await commitPackageWorkflowMetadata(target, { deliveryEvidence: evidence }, expectedRevision);
+    });
+}
+
+function withPackagePublicationPolicy(
+    workflow: PackageWorkflowEvidence | undefined,
+    attemptId: string,
+    policy: ExecutionPublicationPolicy,
+): PackageWorkflowEvidence {
+    assertExecutionPublicationPolicy(policy);
+    return { ...workflow, publicationPolicy: { ...policy, attemptId } };
 }
 
 /** Retain execution repository settings before sealing documents or preparing a Work Record. */
@@ -312,32 +614,14 @@ async function freezePlanPublicationPolicy(
         const selection = currentPackageSelection();
         if (!selection) throw new Error("Publication policy requires explicit Plan admission.");
         const plan = await selectedPackage(planName);
-        const attempt = plan.metadata.workflow?.attempt;
-        if (
-            !attempt ||
-            attempt.attemptId !== attemptId ||
-            attempt.repositoryId !== selection.identity.repositoryId ||
-            attempt.personalOwner !== selection.identity.personalOwner.identity
-        )
-            throw new Error("Publication policy belongs to a different execution attempt.");
-        const retained = plan.metadata.workflow?.publicationPolicy;
-        if (retained?.attemptId === attemptId) return;
-        if (
-            plan.metadata.workflow?.publication?.attemptId === attemptId ||
-            plan.metadata.workflow?.recordingPreparation?.attemptId === attemptId
-        )
-            throw new Error("Publication input was already sealed without this execution policy.");
-        if ([policy.plans, policy.workRecords, policy.autoGenerateRecords].some((value) => typeof value !== "boolean"))
-            throw new Error("Publication policy requires explicit execution settings.");
-        await updatePackageWorkflowMetadata(planName, {}, undefined, {
-            ...plan.metadata.workflow,
-            publicationPolicy: {
-                attemptId,
-                plans: policy.plans,
-                workRecords: policy.workRecords,
-                autoGenerateRecords: policy.autoGenerateRecords,
-            },
-        });
+        const source = await resolveAttemptPublicationSource(selection.identity, plan, attemptId);
+        if (source.kind === "settled" || source.final || source.recording || source.policy) return;
+        await updatePackageWorkflowMetadata(
+            { planId: plan.metadata.planId },
+            {},
+            undefined,
+            withPackagePublicationPolicy(plan.metadata.workflow, attemptId, policy),
+        );
     });
 }
 
@@ -348,9 +632,17 @@ async function sealPackagePublication(
     targetBranch: string,
     preparation = false,
     legacyPolicy?: ExecutionPublicationPolicy,
+    publicationPolicy?: ExecutionPublicationPolicy,
 ): Promise<PackagePublicationReference> {
     if (managedPlanStoreActive())
-        return await sealManagedPublication(planName, attemptId, validatedCommit, targetBranch, preparation);
+        return await sealManagedPublication(
+            planName,
+            attemptId,
+            validatedCommit,
+            targetBranch,
+            preparation,
+            publicationPolicy,
+        );
     const selection = currentPackageSelection();
     if (!selection) throw new Error("Package publication requires explicit admission.");
     const catalog = await listPlanPackages(selection.identity, true);
@@ -367,81 +659,97 @@ async function sealPackagePublication(
         selection.identity,
         family.map((p) => p.metadata.planId),
         async () => {
-            const current = await selectedPackage(planName);
-            const workflow = current.metadata.workflow;
-            const priorReference = preparation ? workflow?.recordingPreparation : workflow?.publication;
-            if (priorReference) {
-                const prior = await readPlanPackagePublication(selection.identity, priorReference);
-                if (prior.attemptId === attemptId && prior.targetBranch === targetBranch) {
-                    if (preparation || prior.validatedCommit === validatedCommit) return priorReference;
-                    const controller = await projectPlanFiles.forOwner(selection.identity).readController(current);
-                    if (current.metadata.definition.status !== "reviewed" || controller.validationPhase !== "delivery")
-                        throw new Error("The changed candidate requires validation and review.");
-                    const source = await retainPlanPackagePublication(selection.identity, {
-                        ...prior,
-                        validatedCommit,
-                    });
-                    await updatePackageWorkflowMetadata(planName, {}, undefined, { ...workflow, publication: source });
-                    return source;
-                }
-            }
-            const controller = await projectPlanFiles.forOwner(selection.identity).readController(current);
-            const binding = workflow?.attempt;
-            if (
-                !binding ||
-                binding.attemptId !== attemptId ||
-                binding.repositoryId !== selection.identity.repositoryId ||
-                binding.personalOwner !== selection.identity.personalOwner.identity ||
-                current.metadata.definition.status !== "reviewed" ||
-                controller.validationPhase !== "delivery"
-            )
-                throw new Error("Package publication requires this attempt's validation and review evidence.");
-            const durable = await findPlanPackagePublication(
-                selection.identity,
-                current.metadata.planId,
-                attemptId,
+            const target = { planId: plan.metadata.planId };
+            const current = await selectedPackage(target);
+            let workflow = current.metadata.workflow;
+            const original = await resolveAttemptPublicationSource(selection.identity, current, attemptId, {
                 validatedCommit,
-                preparation ? "recording" : undefined,
-            );
-            if (durable) {
-                const retained = await readPlanPackagePublication(selection.identity, durable);
-                if (
-                    retained.targetBranch !== targetBranch ||
-                    binding.input.inputs.some(
-                        (ref) =>
-                            !retained.members.some(
-                                (member) => member.input.planId === ref.planId && member.input.inputId === ref.inputId,
-                            ),
-                    )
-                )
-                    throw new Error("Durable publication input does not match this attempt.");
-                await updatePackageWorkflowMetadata(planName, {}, undefined, {
-                    ...workflow,
-                    [preparation ? "recordingPreparation" : "publication"]: durable,
-                });
-                return durable;
+                targetBranch,
+            });
+            if (original.kind === "settled") return original.final.reference;
+            const { binding, exactFinal, final, recording } = original;
+            if (exactFinal && samePackagePublicationReference(workflow?.publication, exactFinal.reference))
+                return exactFinal.reference;
+
+            const files = projectPlanFiles.forOwner(selection.identity);
+            const controller = await files.readController(current);
+            const delivery = controller.deliveryEvidence;
+            const retained = final ?? recording;
+            const changedCandidate = !exactFinal && retained && retained.manifest.validatedCommit !== validatedCommit;
+            const exactRecording = recording?.manifest.validatedCommit === validatedCommit;
+            const needsManagedGitProof =
+                projects.home.isOwner(selection.identity) &&
+                binding.executionMode !== "non_git_in_place" &&
+                !exactFinal &&
+                !exactRecording;
+            const matchesReviewedCandidate =
+                delivery?.mode === "worktree_merge" &&
+                delivery.executionCommit === validatedCommit &&
+                delivery.targetBranch === targetBranch;
+            if (
+                current.metadata.definition.status !== "reviewed" ||
+                controller.validationPhase !== "delivery" ||
+                ((changedCandidate || needsManagedGitProof || delivery?.mode === "worktree_merge") &&
+                    !matchesReviewedCandidate)
+            )
+                throw new Error(
+                    changedCandidate
+                        ? "The changed candidate requires validation and review."
+                        : "Package publication requires this attempt's validation and review evidence.",
+                );
+
+            if (final) {
+                // A final input has already decided recording. Preserve its payload if review advanced the commit.
+                const publication =
+                    exactFinal?.reference ??
+                    (await retainPlanPackagePublication(selection.identity, { ...final.manifest, validatedCommit }));
+                await updatePackageWorkflowMetadata(target, {}, undefined, { ...workflow, publication });
+                return publication;
             }
-            if (!preparation && workflow?.recordingPreparation) {
-                const frozen = await readPlanPackagePublication(selection.identity, workflow.recordingPreparation);
-                if (frozen.attemptId !== attemptId || frozen.targetBranch !== targetBranch)
-                    throw new Error("Recording preparation belongs to another delivery attempt.");
+            if (recording) {
+                const { reference, manifest: frozen } = recording;
+                if (preparation) {
+                    if (!samePackagePublicationReference(workflow?.recordingPreparation, reference))
+                        await updatePackageWorkflowMetadata(target, {}, undefined, {
+                            ...workflow,
+                            recordingPreparation: reference,
+                        });
+                    return reference;
+                }
                 const prepared = await workRecordFiles.forOwner(selection.identity).readPreparation(frozen.attemptId);
                 if (prepared?.sections !== undefined) normalizeRecorderOutput(prepared.sections);
                 const record = prepared?.record;
-                const recordingOwner = await readPlanPackage(selection.identity, { planId: ownerId });
+                const recordingOwnerId =
+                    frozen.members.find(({ input }) => input.planId === frozen.planId)?.metadata.parentPlanId ||
+                    frozen.planId;
+                const recordingOwner = await readPlanPackage(selection.identity, { planId: recordingOwnerId });
                 if (recordingOwner.kind !== "loaded") throw new Error(recordingOwner.message);
-                const source = await retainPlanPackagePublication(selection.identity, {
+                const publication = await retainPlanPackagePublication(selection.identity, {
                     ...frozen,
                     stage: undefined,
                     validatedCommit,
                     preparedRecord: record,
                     recordingOutcome: recordingOwner.metadata.workflow?.workRecord,
-                    copies: [...frozen.copies, ...(record && frozen.workRecordCopies && targetBranch ? [record] : [])],
+                    copies: [
+                        ...frozen.copies,
+                        ...(record &&
+                        frozen.workRecordCopies &&
+                        targetBranch &&
+                        !frozen.copies.some((copy) => isDeepStrictEqual(copy, record))
+                            ? [record]
+                            : []),
+                    ],
                 });
-                await updatePackageWorkflowMetadata(planName, {}, undefined, { ...workflow, publication: source });
-                return source;
+                await updatePackageWorkflowMetadata(target, {}, undefined, {
+                    ...workflow,
+                    recordingPreparation: reference,
+                    publication,
+                });
+                return publication;
             }
-            await projectPlanFiles.forOwner(selection.identity).assertReviewInput(planName, selection, binding.input);
+            await files.assertReviewInput(target, selection, binding.input);
+            if (publicationPolicy && !original.policy)
+                workflow = withPackagePublicationPolicy(workflow, attemptId, publicationPolicy);
             const members = [];
             for (const member of family) {
                 const fresh = await readPlanPackage(selection.identity, { planId: member.metadata.planId });
@@ -483,17 +791,14 @@ async function sealPackagePublication(
                 validatedCommit,
                 targetBranch,
                 planCopies,
-                ...(preparation
-                    ? {
-                          stage: "recording" as const,
-                          workRecordCopies: policy.workRecords,
-                          autoGenerateRecords: policy.autoGenerateRecords,
-                      }
+                ...(preparation ? { stage: "recording" as const } : {}),
+                ...(preparation || frozenPolicy?.attemptId === attemptId
+                    ? { workRecordCopies: policy.workRecords, autoGenerateRecords: policy.autoGenerateRecords }
                     : {}),
                 members,
                 copies,
             });
-            await updatePackageWorkflowMetadata(planName, {}, undefined, {
+            await updatePackageWorkflowMetadata(target, {}, undefined, {
                 ...workflow,
                 [preparation ? "recordingPreparation" : "publication"]: source,
             });
@@ -590,6 +895,7 @@ async function settlePackagePublication(root: string, attempt: PublicationAttemp
         {
             status: "verified",
             verifiedAt: attempt.verifiedAt,
+            validationCheckpoint: null,
             publicationReceipt: {
                 validatedCommit: attempt.validatedCommit,
                 publishedCommit: attempt.publishedCommit,
@@ -774,53 +1080,85 @@ async function recoverPackageRecordingPreparation(planName: string): Promise<boo
     const plan = await selectedPackage(planName);
     const binding = plan.metadata.workflow?.attempt;
     if (!binding) return false;
-    const reference =
-        plan.metadata.workflow?.recordingPreparation ||
-        (await findPlanPackageRecordingPreparation(selection.identity, plan.metadata.planId, binding.attemptId));
-    if (!reference) return false;
-    const manifest = await readPlanPackagePublication(selection.identity, reference);
+    const source = await resolveAttemptPublicationSource(selection.identity, plan, binding.attemptId);
+    if (source.kind !== "active" || (!source.recording && !source.final)) return false;
     const controller = await projectPlanFiles.forOwner(selection.identity).readController(plan);
-    if (
-        manifest.stage !== "recording" ||
-        manifest.attemptId !== binding.attemptId ||
-        binding.repositoryId !== manifest.repositoryId ||
-        binding.personalOwner !== manifest.personalOwner ||
-        binding.input.inputs.some(
-            (input) =>
-                !manifest.members.some(
-                    (member) => member.input.planId === input.planId && member.input.inputId === input.inputId,
-                ),
-        )
-    )
-        throw new Error("Retained recording input does not apply to this delivery attempt.");
     // A changed implementation returns to CI and review while retaining the original Plan input.
     if (plan.metadata.definition.status !== "reviewed" || controller.validationPhase !== "delivery") return false;
-    if (!plan.metadata.workflow?.recordingPreparation)
-        await updatePackageWorkflowMetadata(planName, {}, undefined, { recordingPreparation: reference });
+    const reference = source.recording?.reference;
+    if (
+        !source.final &&
+        reference &&
+        !samePackagePublicationReference(plan.metadata.workflow?.recordingPreparation, reference)
+    )
+        await updatePackageWorkflowMetadata({ planId: plan.metadata.planId }, {}, undefined, {
+            recordingPreparation: reference,
+        });
     return true;
 }
 
+/** Prepare the original recording input. A finished seal already owns recording decisions. */
+async function preparePlanPublicationRecording(
+    planName: string,
+    attemptId: string,
+    validatedCommit: string,
+    targetBranch: string,
+    policy: ExecutionPublicationPolicy,
+): Promise<boolean> {
+    const reference = await sealPackagePublication(
+        planName,
+        attemptId,
+        validatedCommit,
+        targetBranch,
+        true,
+        undefined,
+        policy,
+    );
+    const manifest = managedPlanStoreActive()
+        ? await readPublicationInput(managedExecutionRoot(), reference)
+        : await readPlanPackagePublication(currentPackageSelection()!.identity, reference);
+    return manifest.stage === "recording";
+}
+
+/** Seal the final publication after consulting any original durable input. */
+async function sealPlanPublicationWithPolicy(
+    planName: string,
+    attemptId: string,
+    validatedCommit: string,
+    targetBranch: string,
+    policy: ExecutionPublicationPolicy,
+): Promise<PackagePublicationReference> {
+    return await sealPackagePublication(planName, attemptId, validatedCommit, targetBranch, false, undefined, policy);
+}
+
 /** Reserve recording evidence for an in-place completion without exposing its attempt metadata. */
-async function preparePlanInPlacePublication(planName: string, policy: ExecutionPublicationPolicy): Promise<boolean> {
+async function preparePlanInPlacePublication(
+    planName: string,
+    policy: ExecutionPublicationPolicy,
+): Promise<{ recordingPending: boolean } | undefined> {
     if (managedPlanStoreActive()) {
         const root = managedExecutionRoot();
         const plan = await loadPackageWorkflowPlan(planName);
-        const execution = await readManagedExecution(root, plan.attrs.planId!);
-        if (!execution || plan.attrs.executionMode !== "non_git_in_place")
+        if (plan.attrs.executionMode !== "non_git_in_place")
             throw new Error("In-place preparation requires its reserved non-Git execution.");
-        await freezePlanPublicationPolicy(planName, execution.attemptId, policy);
-        await sealPackagePublication(planName, execution.attemptId, "", "", true);
-        return true;
+        const execution = await readManagedExecution(root, plan.attrs.planId!);
+        if (execution)
+            return {
+                recordingPending: await preparePlanPublicationRecording(planName, execution.attemptId, "", "", policy),
+            };
+        const reference = await readManagedPublicationReference(root, planName, plan.attrs.planId);
+        if (!reference) throw new Error("In-place publication requires a recorded execution attempt.");
+        const manifest = await readPublicationInput(root, reference);
+        if (manifest.stage || manifest.targetBranch || manifest.validatedCommit)
+            throw new Error("Retained publication does not match the verified in-place delivery.");
+        return { recordingPending: false };
     }
     const selection = currentPackageSelection();
-    if (!selection) return false;
+    if (!selection) return undefined;
     const plan = await selectedPackage(planName);
-    const attempt = plan.metadata.workflow?.attempt;
-    if (!attempt) throw new Error("In-place publication requires a recorded execution attempt.");
-    if (!projects.home.isOwner(selection.identity))
-        await freezePlanPublicationPolicy(planName, attempt.attemptId, policy);
-    await sealPackagePublication(planName, attempt.attemptId, "", "", true);
-    return true;
+    const attemptId = plan.metadata.workflow?.attempt?.attemptId ?? plan.metadata.workflow?.delivery?.source.attemptId;
+    if (!attemptId) throw new Error("In-place publication requires a recorded execution attempt.");
+    return { recordingPending: await preparePlanPublicationRecording(planName, attemptId, "", "", policy) };
 }
 
 /** Admitted Plan operations for a checkout host's publication workflow. */
@@ -831,10 +1169,14 @@ export const checkoutPlanPublication = {
     recoverRecordingPreparation: recoverPackageRecordingPreparation,
     prepareGeneratedArtifacts: preparePlanGeneratedArtifacts,
     restartValidation: restartPlanValidation,
+    observeReviewedCandidate,
+    stageReviewedCandidate,
     freezePolicy: freezePlanPublicationPolicy,
     seal: sealPackagePublication,
+    sealWithPolicy: sealPlanPublicationWithPolicy,
     assertOwner: assertPackagePublicationOwner,
     settle: settlePackagePublication,
+    prepareRecording: preparePlanPublicationRecording,
     prepareInPlace: preparePlanInPlacePublication,
     settleInPlace: settlePackageInPlace,
 } as const;

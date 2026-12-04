@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
@@ -9,7 +10,6 @@ import {
 } from "@runwield/session-runtime/transcript";
 import { projects } from "@runwield/projects";
 import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
-import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -69,7 +69,7 @@ test("retained in-place handoffs persist and reopen the exact attempt or accepta
         const admitted = await projects.checkout.admit(root);
         ok(admitted.kind === "existing");
         await withRetainedCheckoutSource(admitted.identity, async () => {
-            await rememberNonGitExecutionConsent("featurePlan", root);
+            workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
             const prepare = async (planName: string) => {
                 const planId = crypto.randomUUID();
                 await seedPlan(root, planName, "# Plan", {

@@ -1,3 +1,4 @@
+import { connectOwner } from "../shared/remote/authenticated-plan-store-fixture.ts";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
@@ -1515,6 +1516,7 @@ test("home-owned snapshot publication retains frozen documents without touching 
     let connection: Awaited<ReturnType<typeof connectOwner>> | undefined;
     try {
         const candidate = await git(fixture.workflow.executionCwd!, ["rev-parse", "HEAD"]);
+        await fixture.stageCandidate(candidate);
         const registration = await projects.home.register({
             projectId: fixture.identity.projectId,
             repositoryId: fixture.identity.repositoryId,
@@ -1900,42 +1902,6 @@ test("the personal owner resumes the same managed share receipt after an uncerta
         },
     );
 });
-
-import { startRemoteControlService } from "../shared/remote/control.ts";
-async function connectOwner(owner: HomeProjectOwner) {
-    const build = { buildId: "a".repeat(64), protocol: 1 };
-    const control = startRemoteControlService(build);
-    const binding = control.registerProjectStore(owner);
-    const endpoint = `http://127.0.0.1:${control.port}`;
-    const headers = { Authorization: `Bearer ${control.credential}` };
-    try {
-        for (const action of ["handshake", "readiness"]) {
-            const response = await fetch(`${endpoint}/${action}`, {
-                method: "POST",
-                headers,
-                body: action === "handshake" ? JSON.stringify(build) : undefined,
-            });
-            equal(response.status, 200);
-            await response.text();
-        }
-    } catch (error) {
-        await control.close();
-        throw error;
-    }
-    // This synthetic connection must send the same health messages as a remote Client.
-    const health = setInterval(() => {
-        void fetch(`${endpoint}/health`, { method: "POST", headers })
-            .then((response) => response.text())
-            .catch(() => {});
-    }, 1000);
-    return {
-        client: new ProjectStoreClient(authenticatedProjectStoreRequest(endpoint, control.credential), binding),
-        async close() {
-            clearInterval(health);
-            await control.close();
-        },
-    };
-}
 
 test("family QA retries recover the child effect and finish the exact parent artifact", async () => {
     const fixture = await packageFixture();
@@ -2908,8 +2874,8 @@ test("a named managed checkpoint replays its exact receipt after recreating the 
             equal(first.code, 1, new TextDecoder().decode(first.stderr));
             const [original] = requests;
             ok(original?.command.kind === "execution-checkpoint");
+            ok(original.command.checkpoint.event === "validation_checkpoint_saved");
             const checkpoint = original.command.checkpoint.details.validationCheckpoint;
-            equal(original.command.checkpoint.event, "validation_checkpoint_saved");
             equal(original.command.attemptId, seeded.attemptId);
             ok(checkpoint);
             const [committed] = replies;

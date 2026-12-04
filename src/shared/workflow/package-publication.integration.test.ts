@@ -6,6 +6,9 @@ import { applyWorkRecordSupersession } from "@runwield/plans/work-record-superse
 import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { connectOwner } from "../remote/authenticated-plan-store-fixture.ts";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import { listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
@@ -15,7 +18,7 @@ import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
-import { equal, ok, rejects, deepEqual } from "node:assert/strict";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { packageFixture, create, read } from "../testing/plan-package-fixture.ts";
@@ -31,6 +34,8 @@ import { coverage } from "./testing/validation-host-fixture.ts";
 import type { ValidationHostResume } from "@runwield/workflow/host-contract";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
+import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
+import { publicationFixture } from "./testing/package-publication-fixture.ts";
 
 for (const remote of [false, true])
     for (const plans of [false, true]) {
@@ -262,21 +267,22 @@ async function verifyIndexRepairAndSupersession(root: string) {
     equal((await listWorkRecords(root)).find((item) => item.attrs.recordId === recordId)?.attrs.status, "superseded");
 }
 
-for (const [child, failRecording] of [
-    [false, false],
-    [true, false],
-    [false, true],
-    [true, true],
+for (const [child, failRecording, historical] of [
+    [false, false, false],
+    [true, false, false],
+    [false, true, false],
+    [true, true, false],
+    [false, false, true],
 ]) {
-    test(`non-Git package validation retains in-place proof (Sequence child: ${child}, Recorder fails: ${failRecording})`, async () => {
+    test(`non-Git package validation retains in-place proof (Sequence child: ${child}, Recorder fails: ${failRecording}, historical: ${historical})`, async () => {
         const { tmpdir } = await import("node:os");
-        const { rememberNonGitExecutionConsent } = await import("../non-git-execution-consent.ts");
+
         const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "package-in-place-")));
         try {
             const admitted = await projects.checkout.admit(root);
             ok(admitted.kind === "existing");
             const identity = admitted.identity;
-            await rememberNonGitExecutionConsent("featurePlan", root);
+            workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
             setExactProjectCustomSetting("verification_command", "test -f result.txt", root);
             setExactProjectCustomSetting("codereview", "none", root);
             if (child)
@@ -318,11 +324,150 @@ for (const [child, failRecording] of [
                 });
                 const attempt = await planWorkflow.resumeAttempt({ attemptId: workflow.packageAttemptId });
                 await attempt.acceptCompletion({});
-                await finishInPlaceValidation(root, failRecording);
+                // This released package already had a recording seal when the host stopped.
+                if (historical) {
+                    await recordPlanEvent({
+                        cwd: root,
+                        planName: "one",
+                        event: "mechanical_validation_passed",
+                        currentStatus: "implemented",
+                    });
+                    await recordPlanEvent({
+                        cwd: root,
+                        planName: "one",
+                        event: "semantic_review_passed",
+                        currentStatus: "implemented",
+                    });
+                    const attemptId = workflow.packageAttemptId!;
+                    const old = await checkoutPlanPublication.seal("one", attemptId, "", "", true, {
+                        plans: false,
+                        workRecords: false,
+                        autoGenerateRecords: false,
+                    });
+                    const stored = await read(identity);
+                    deepEqual(stored.metadata.workflow?.recordingPreparation, old);
+                    equal(Object.hasOwn(stored.metadata.workflow!, "publicationPolicy"), false);
+                    await workflowExecutionPreferences.update(root, "project", {
+                        key: "autoGenerateWorkRecords",
+                        enabled: true,
+                    });
+                }
+                if (historical) {
+                    const result = await runValidationAttempt({
+                        projectRoot: root,
+                        planName: "one",
+                        runtime: { kind: "host" },
+                    });
+                    equal(result.kind, "verified", "The saved policy suppresses the Recorder.");
+                } else await finishInPlaceValidation(root, failRecording);
                 const settled = await read(identity);
                 equal(settled.metadata.workflow?.delivery?.mode, "non_git_in_place");
                 equal(settled.metadata.workflow?.delivery?.publishedCommit, "");
                 equal(settled.metadata.definition.status, "verified");
+                if (historical) {
+                    const delivery = settled.metadata.workflow?.delivery?.source;
+                    ok(delivery);
+                    equal((await readPlanPackagePublication(identity, delivery)).autoGenerateRecords, false);
+                    equal(Object.hasOwn(settled.metadata.workflow!, "publicationPolicy"), false);
+                    const replay = await checkoutPlanPublication.prepareInPlace("one", {
+                        plans: true,
+                        workRecords: true,
+                        autoGenerateRecords: true,
+                    });
+                    deepEqual(replay, { recordingPending: false });
+                    deepEqual((await read(identity)).metadata, settled.metadata);
+
+                    const other = await create(identity, { planId: "another-plan", name: "another" });
+                    const owner = await projects.home.register({
+                        projectId: identity.projectId,
+                        repositoryId: identity.repositoryId,
+                        displayName: "Non-Git publication replay",
+                    });
+                    const { client, close } = await connectOwner(owner);
+                    try {
+                        const revision = async (planId: string) => {
+                            const { result } = await client.execute({ kind: "read", planId, resource: "context.md" });
+                            ok("revision" in result && result.revision);
+                            return result.revision;
+                        };
+                        const planId = p.metadata.planId;
+                        const expectedRevision = await revision(planId);
+                        const attemptId = delivery.attemptId;
+                        equal(settled.metadata.workflow?.attempt, undefined);
+                        const policy = { plans: true, workRecords: true, autoGenerateRecords: true };
+                        const metadataPath = join(settled.path, "plan.wld.json");
+                        const artifacts = join(
+                            owner.executionAccountHome,
+                            ".wld",
+                            "projects",
+                            owner.projectId,
+                            "internal",
+                            "plan-packages",
+                            "publications",
+                        );
+                        const metadata = await fs.readFile(metadataPath);
+                        const files = (await fs.readdir(artifacts)).sort();
+                        const manifests = await Promise.all(files.map((file) => fs.readFile(join(artifacts, file))));
+                        const records = await listWorkRecords(root);
+                        equal(records.length, 0);
+                        await client.execute({
+                            kind: "freeze-publication-policy",
+                            operationId: crypto.randomUUID(),
+                            planId,
+                            expectedRevision,
+                            attemptId,
+                            policy,
+                        });
+                        const seal = {
+                            kind: "seal-publication" as const,
+                            expectedRevision,
+                            planId,
+                            attemptId,
+                            validatedCommit: "",
+                            targetBranch: "",
+                        };
+                        for (const request of [seal, { ...seal, preparation: true, publicationPolicy: policy }]) {
+                            const { result } = await client.execute({ ...request, operationId: crypto.randomUUID() });
+                            ok("snapshotId" in result);
+                            equal(result.snapshotId, delivery.inputId);
+                            equal(result.snapshotDigest, delivery.digest);
+                            equal(result.attemptId, attemptId);
+                            equal(result.revision, expectedRevision);
+                        }
+                        await rejects(
+                            client.execute({ ...seal, targetBranch: "main", operationId: crypto.randomUUID() }),
+                            /Invalid publication input/,
+                        );
+                        for (const request of [
+                            { ...seal, attemptId: crypto.randomUUID() },
+                            {
+                                ...seal,
+                                planId: other.metadata.planId,
+                                expectedRevision: await revision(other.metadata.planId),
+                            },
+                            { ...seal, validatedCommit: "a".repeat(40) },
+                            { ...seal, validatedCommit: "a".repeat(40), targetBranch: "main" },
+                        ]) {
+                            const operationId = crypto.randomUUID();
+                            await rejects(client.execute({ ...request, operationId }), { status: 409 });
+                            const { result } = await client.execute({
+                                kind: "reconcile",
+                                planId: request.planId,
+                                operationId,
+                            });
+                            deepEqual(result, { operationId, status: "unstarted" });
+                        }
+                        deepEqual(await fs.readFile(metadataPath), metadata);
+                        deepEqual((await fs.readdir(artifacts)).sort(), files);
+                        deepEqual(
+                            await Promise.all(files.map((file) => fs.readFile(join(artifacts, file)))),
+                            manifests,
+                        );
+                        deepEqual(await listWorkRecords(root), records);
+                    } finally {
+                        await close();
+                    }
+                }
                 ok(workflow.packageAttemptId);
                 equal((await attempt.readProgress()).attemptId, workflow.packageAttemptId);
                 const reopened = await planWorkflow.resumeAttempt({ attemptId: workflow.packageAttemptId });
@@ -409,7 +554,7 @@ for (const [child, failRecording] of [
                         );
                     }
                 }
-                if (!child && !failRecording) {
+                if (!child && !failRecording && !historical) {
                     await verifyIndexRepairAndSupersession(root);
                     await recordPlanEvent({
                         cwd: root,
@@ -468,7 +613,7 @@ for (const [child, failRecording] of [
             const passive = await checkoutWorkRecords.settleInPlace(root, "one", createWorkRecordMnemotecaFixture(), {
                 expectedPlanId: p.metadata.planId,
             });
-            equal(passive?.status, child && failRecording ? "failed" : "generated");
+            equal(passive?.status, historical ? undefined : child && failRecording ? "failed" : "generated");
             if (child && failRecording) {
                 const parent = await readPlanPackage(identity, { planId: "parent" });
                 const other = await readPlanPackage(identity, { planId: "second-child" });
@@ -582,5 +727,93 @@ test("canonical in-place settlement needs the exact checkout, Plan ID, and curre
             fs.rm(root, { recursive: true, force: true }),
             fs.rm(unrelated, { recursive: true, force: true }),
         ]);
+    }
+});
+
+test("Git validation resumes an unacknowledged historical final without issuing a Recorder request", async () => {
+    const fixture = await publicationFixture(true, [], undefined, true);
+    try {
+        const execution = fixture.workflow.executionCwd!;
+        const attemptId = fixture.workflow.worktreeId!;
+        await workflowExecutionPreferences.update(execution, "project", {
+            key: "autoGenerateWorkRecords",
+            enabled: true,
+        });
+        equal(workflowExecutionPreferences.read(execution).publication.autoGenerateRecords, true);
+        await ensureRunWieldOwnedGitignoreBlock(execution);
+        const candidate = await git(execution, ["rev-parse", "HEAD"]);
+        const before = await read(fixture.identity);
+        const metadataPath = join(before.path, "plan.wld.json");
+        const metadata = await fs.readFile(metadataPath);
+        const historical = await fixture.scope(() =>
+            checkoutPlanPublication.seal("one", attemptId, candidate, "main", false, {
+                plans: true,
+                workRecords: false,
+                autoGenerateRecords: false,
+            }),
+        );
+        const original = await readPlanPackagePublication(fixture.identity, historical);
+        equal(original.stage, undefined);
+        equal(original.autoGenerateRecords, undefined, "An older final manifest predates the frozen setting field.");
+        await fs.writeFile(metadataPath, metadata);
+        const stopped = await read(fixture.identity);
+        equal(stopped.metadata.workflow?.publication, undefined);
+        equal(stopped.metadata.workflow?.recordingPreparation, undefined);
+        equal(stopped.metadata.workflow?.publicationPolicy, undefined);
+
+        await fixture.scope(async () => {
+            const initial = await runValidationAttempt({
+                projectRoot: fixture.root,
+                planName: "one",
+                runtime: { kind: "host" },
+            });
+            ok(initial.kind === "host_request" && initial.hostRequest?.kind === "decision", JSON.stringify(initial));
+            const result = await runValidationAttempt({
+                projectRoot: fixture.root,
+                planName: "one",
+                runtime: { kind: "host" },
+                hostResume: {
+                    kind: "decision",
+                    identity: initial.hostRequest.identity,
+                    answer: { outcome: "selected", value: "skip" },
+                },
+            });
+            const recorderRequests = [initial, result].filter(
+                (turn) => turn.kind === "host_request" && turn.hostRequest?.kind === "recorder",
+            );
+            equal(recorderRequests.length, 0, JSON.stringify(result));
+            equal(result.kind, "verified", JSON.stringify(result));
+            const settled = await read(fixture.identity);
+            equal(settled.metadata.workflow?.attempt, undefined);
+            deepEqual(settled.metadata.workflow?.publication, historical);
+            deepEqual(settled.metadata.workflow?.delivery?.source, historical);
+            deepEqual(await readPlanPackagePublication(fixture.identity, historical), original);
+            equal((await listWorkRecords(fixture.root)).length, 0);
+            const copiedPlan = original.copies.find((copy) => copy.kind === "plan" && copy.path.endsWith("context.md"));
+            ok(copiedPlan);
+            equal(await git(fixture.root, ["show", `main:${copiedPlan.path}`]), copiedPlan.text.trim());
+            equal(await git(fixture.root, ["show", "main:code.txt"]), "code");
+
+            const anotherCommit = await git(fixture.root, ["rev-parse", "HEAD"]);
+            ok(anotherCommit !== candidate);
+            await rejects(
+                checkoutPlanPublication.prepareRecording("one", attemptId, anotherCommit, "main", {
+                    plans: false,
+                    workRecords: true,
+                    autoGenerateRecords: true,
+                }),
+                /Sealed publication does not match this candidate/,
+            );
+            equal(
+                await checkoutPlanPublication.prepareRecording("one", attemptId, candidate, "main", {
+                    plans: false,
+                    workRecords: true,
+                    autoGenerateRecords: true,
+                }),
+                false,
+            );
+        });
+    } finally {
+        await fixture.cleanup();
     }
 });

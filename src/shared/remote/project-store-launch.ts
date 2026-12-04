@@ -367,6 +367,41 @@ export async function readManagedImportSource(
     return prepared;
 }
 
+export async function proveManagedPublicationCandidate(
+    launch: ManagedProjectStoreLaunch,
+    request: import("@runwield/plans/lifecycle").ManagedPublicationCandidateRequest,
+    signal?: AbortSignal,
+): Promise<import("@runwield/plans").WorktreeDeliveryEvidence> {
+    const result = await captureForegroundProcess("ssh", {
+        cwd: getCwd(),
+        args: ["-T", "--", launch.host, PUBLICATION_PROOF],
+        signal,
+        stdinText:
+            JSON.stringify({
+                executable: launch.executable,
+                proof: { cwd: launch.cwd, ownerIdentity: getHomeDir(), publicationCandidate: request },
+            }) + "\n",
+    });
+    if (!result.success || result.stdout.byteLength > 64 * 1024)
+        throw new Error("The execution host could not prove the reviewed Git candidate.");
+    const proof: {
+        request: typeof request;
+        evidence: import("@runwield/plans").WorktreeDeliveryEvidence;
+    } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(result.stdout));
+    if (
+        JSON.stringify(proof.request) !== JSON.stringify(request) ||
+        proof.evidence?.version !== 1 ||
+        proof.evidence.mode !== "worktree_merge" ||
+        !proof.evidence.targetBranch ||
+        ![proof.evidence.executionCommit, proof.evidence.targetHeadBeforeMerge].every((commit) =>
+            /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit),
+        )
+    )
+        throw new Error("Publication candidate proof changed its execution identity.");
+    signal?.throwIfAborted();
+    return proof.evidence;
+}
+
 export async function proveManagedNonGitExecution(
     launch: ManagedProjectStoreLaunch,
     identity: ManagedExecutionIdentity,

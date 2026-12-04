@@ -211,6 +211,7 @@ export interface ProjectStorePublicationPolicy extends PlanMutation {
 export interface ProjectStoreSeal extends PlanMutation {
     kind: "seal-publication";
     preparation?: boolean;
+    publicationPolicy?: ExecutionPublicationPolicy;
     attemptId: string;
     validatedCommit: string;
     targetBranch: string;

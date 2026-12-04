@@ -143,6 +143,10 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Arrange an ambient canonical owner while the explicit retained reader selects checkout Work Records.",
         modules: ["packages/plans/project-workflow-scope.ts"],
     },
+    "src/plan-store/publication-policy.test.ts": {
+        reason: "Arrange and inspect immutable historical seals before exercising real authenticated Plan publication.",
+        modules: ["packages/plans/package-storage.ts"],
+    },
     "src/plan-store/remote-operations.test.ts": {
         reason: "Seed legacy owner receipts, retained publication and shared Plans, then verify replay against owner evidence.",
         modules: [
