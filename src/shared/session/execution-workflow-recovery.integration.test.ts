@@ -73,7 +73,7 @@ for (const scenario of [
             const checkout = `${root}-execution`;
             try {
                 await withRetainedPlanFixture(root, async () => {
-                    await seedPlan(root, "feature", "# Original requirement", {
+                    const primaryPlanPath = await seedPlan(root, "feature", "# Original requirement", {
                         classification: "PLANNED_CHANGE",
                         status: "ready_for_work",
                         planId: "execution-plan",
@@ -85,7 +85,11 @@ for (const scenario of [
                     await enterProjectRuntime(checkout);
                     const checkoutPlan = await checkoutPlanDocuments.open(checkout).load("feature");
                     if (!checkoutPlan) throw new Error("Expected execution Plan.");
-                    await seedPlan(
+                    if (scenario === "wrong_checkout_id") {
+                        // Restore an independent historical Plan at the same path. Editing the inherited Plan preserves its ID.
+                        await fsRm(checkoutPlan.path);
+                    }
+                    const executionPlanPath = await seedPlan(
                         checkout,
                         "feature",
                         "# Original requirement",
@@ -100,7 +104,7 @@ for (const scenario of [
                             planId: scenario === "wrong_checkout_id" ? "different-plan" : "execution-plan",
                             executionAgent: "engineer",
                         },
-                        { expectedRevision: checkoutPlan.revision },
+                        scenario === "wrong_checkout_id" ? {} : { expectedRevision: checkoutPlan.revision },
                     );
                     const entry = {
                         id: "execution-attempt",
@@ -214,6 +218,26 @@ for (const scenario of [
                             payload: { outcome: "task_completed", agentName: "plan-engineer", message: "- Completed." },
                         });
                     }
+                    const registryPath = getWorktreeRegistryPath(root);
+                    const wrongCheckout =
+                        scenario === "wrong_checkout_id"
+                            ? {
+                                  primary: await fsReadFile(primaryPlanPath),
+                                  execution: await fsReadFile(executionPlanPath),
+                                  registry: await fsReadFile(registryPath),
+                                  transcript: manager.getEntries().length,
+                              }
+                            : undefined;
+                    if (wrongCheckout) {
+                        assertEquals(
+                            parsePlanFrontMatter(wrongCheckout.primary.toString()).attrs.planId,
+                            "execution-plan",
+                        );
+                        const attrs = parsePlanFrontMatter(wrongCheckout.execution.toString()).attrs;
+                        assertEquals(attrs.planId, "different-plan");
+                        assertEquals(attrs.status, "in_progress");
+                        assertEquals(attrs.executionAgent, "engineer");
+                    }
                     await restoreExecutionWorkflow(session);
                     resolvePersistedExecutionRootConfiguration(session);
                     if (scenario === "legacy_pair") {
@@ -243,6 +267,13 @@ for (const scenario of [
                             ? "recorded"
                             : "inactive",
                     );
+                    if (wrongCheckout) {
+                        assertEquals(session.getActiveExecutionWorkflow(), null);
+                        assertEquals(manager.getEntries().length, wrongCheckout.transcript);
+                        assertEquals(await fsReadFile(primaryPlanPath), wrongCheckout.primary);
+                        assertEquals(await fsReadFile(executionPlanPath), wrongCheckout.execution);
+                        assertEquals(await fsReadFile(registryPath), wrongCheckout.registry);
+                    }
                     assertEquals(
                         (await checkoutPlanDocuments.open(root).load("feature"))?.attrs.planDeviations?.length || 0,
                         0,

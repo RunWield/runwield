@@ -1,5 +1,7 @@
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { createWriteToolDefinition } from "@earendil-works/pi-coding-agent";
+import { plans } from "@runwield/plans";
+import { splitPlanMarkdownBody } from "@runwield/plans/format";
 import { equal, ok } from "node:assert/strict";
 import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,7 +26,12 @@ test("portable Plan tools create once and preserve bytes after rejected edits", 
                 undefined as never,
             );
             ok(!created.isError);
-            equal(await readFile(join(cwd, path), "utf8"), initial);
+            const original = await readFile(join(cwd, path), "utf8");
+            const { planId, status, origin } = plans.documents.parse(original).attrs;
+            ok(plans.identity.isValid(planId));
+            equal(status, "draft");
+            equal(origin, "internal");
+            equal(splitPlanMarkdownBody(original).body, `\n${initial}`);
             const refused = await write.execute(
                 "overwrite",
                 { path, content: "lost bytes" },
@@ -33,7 +40,7 @@ test("portable Plan tools create once and preserve bytes after rejected edits", 
                 undefined as never,
             );
             equal(refused.isError, true);
-            equal(await readFile(join(cwd, path), "utf8"), initial);
+            equal(await readFile(join(cwd, path), "utf8"), original);
             const changed = await edit.execute(
                 "edit",
                 { path, oldText: "Unique original text.", newText: "Reviewed text." },
@@ -43,7 +50,8 @@ test("portable Plan tools create once and preserve bytes after rejected edits", 
             );
             ok(!changed.isError);
             const saved = await readFile(join(cwd, path), "utf8");
-            equal(saved, "# Tool Plan\n\nReviewed text.\n");
+            equal(saved, original.replace("Unique original text.", "Reviewed text."));
+            equal(plans.documents.parse(saved).attrs.planId, planId);
             const stale = await edit.execute(
                 "stale",
                 { path, oldText: "Unique original text.", newText: "stale overwrite" },
@@ -52,6 +60,15 @@ test("portable Plan tools create once and preserve bytes after rejected edits", 
                 undefined as never,
             );
             equal(stale.isError, true);
+            equal(await readFile(join(cwd, path), "utf8"), saved);
+            const changedIdentity = await edit.execute(
+                "change-identity",
+                { path, oldText: planId, newText: "different-plan" },
+                undefined,
+                undefined,
+                undefined as never,
+            );
+            equal(changedIdentity.isError, true);
             equal(await readFile(join(cwd, path), "utf8"), saved);
         });
     } finally {
