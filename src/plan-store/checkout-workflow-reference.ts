@@ -1,9 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { validatedRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { plans } from "@runwield/plans";
 import { projects, type ProjectId, type ProjectStoreIdentity } from "@runwield/projects";
 import { bindProjectWorkflowPlans, PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
-import { planDocumentsForCheckout } from "./project-plans.ts";
 
 /** Identify a saved Plan or a legacy name at a host checkout. */
 export interface CheckoutWorkflowReference {
@@ -42,7 +42,7 @@ export async function resolveCheckoutWorkflowReference({
     if (!planId && resolvedProjectId) {
         const run = bindProjectWorkflowPlans(resolvedProjectId, identity ? { admitted: identity } : {});
         planId = await run(
-            async (root) => plans.identity.parse((await planDocumentsForCheckout(root).load(planName))?.attrs.planId),
+            async (root) => plans.identity.parse((await checkoutPlanDocuments.open(root).load(planName))?.attrs.planId),
             "retained",
         );
     }

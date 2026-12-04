@@ -1,10 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ActiveExecutionWorkflow } from "./state.ts";
 import type { WorkflowTaskCompletionHost } from "./events.ts";
 import { withPlanImplementationCompletion } from "../../src/plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { getPlanRevisionForText } from "@runwield/plans/format";
-import { planDocumentsForCheckout } from "../../src/plan-store/index.ts";
+
 import {
     openHostCheckoutWorktrees,
     readCheckoutWorktree,
@@ -129,7 +130,7 @@ async function finalizeLockedImplementation({
             : projectRoot;
     let currentPlan = await (async () => {
         try {
-            return await planDocumentsForCheckout(planCwd).load(planName);
+            return await checkoutPlanDocuments.open(planCwd).load(planName);
         } catch {
             return null;
         }
@@ -151,7 +152,7 @@ async function finalizeLockedImplementation({
                 }`,
             );
         }
-        currentPlan = await planDocumentsForCheckout(executionContext.executionCwd).load(planName);
+        currentPlan = await checkoutPlanDocuments.open(executionContext.executionCwd).load(planName);
         restoredMissingPlan = true;
     }
     const planId = boundPlanId || triageMeta.planId;

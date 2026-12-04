@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { projects } from "@runwield/projects";
 import { saveEpicIntegrationReview } from "../../plan-store/index.ts";
@@ -26,7 +27,7 @@ import { rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
 import { savePlanProse, preparePlanRepairDraft } from "../../plan-store/index.ts";
 import { compareChildPlansByOrder, parsePlanFrontMatter, isPlannedChangeClassification } from "@runwield/plans/format";
-import { saveChildFeaturePlans, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { saveChildFeaturePlans } from "../../plan-store/index.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import { agentRegistry } from "@runwield/agents";
 import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
@@ -249,7 +250,7 @@ export async function readEpicDeliveryState(
         }
     }
     // Drafts not yet on the branch are still part of the Epic and are not delivered.
-    for (const child of await planDocumentsForCheckout(location.documentRoot).children(epicPlanName)) {
+    for (const child of await checkoutPlanDocuments.open(location.documentRoot).children(epicPlanName)) {
         if (!family.has(child.name)) family.set(child.name, child);
     }
     const included = [...family.values()]
@@ -375,7 +376,7 @@ export async function reconcileEpicDelivery(projectRoot: string, epicPlanName: s
     const branch = epicBranchOf(prepared.plan?.attrs);
     if (!checkoutPlanAccess.hasCanonicalAccess() && branch && (await isGitRepository(projectRoot))) {
         await prepareTargetBranchPlansByParent(projectRoot, branch, epicPlanName);
-        for (const child of await planDocumentsForCheckout(prepared.documentRoot).children(epicPlanName)) {
+        for (const child of await checkoutPlanDocuments.open(prepared.documentRoot).children(epicPlanName)) {
             await preparePlanWorkflow(projectRoot, child.name);
         }
     }
@@ -750,7 +751,7 @@ async function addRepairChild(
     reportRelativePath: string,
     findings: GateFinding[],
 ): Promise<EpicContinuationResolution> {
-    const siblings = await planDocumentsForCheckout(documentRoot).children(epicPlanName);
+    const siblings = await checkoutPlanDocuments.open(documentRoot).children(epicPlanName);
     const highestOrder = Math.max(
         0,
         ...state.children.map((child) => child.order ?? 0),
@@ -795,7 +796,7 @@ async function addRepairChild(
             workKind: "BUG_FIX",
         },
     ]);
-    const child = await planDocumentsForCheckout(documentRoot).load(written.name);
+    const child = await checkoutPlanDocuments.open(documentRoot).load(written.name);
     if (!child) throw new Error(`Repair child was not saved: ${written.name}`);
     return {
         kind: "plan",
@@ -911,7 +912,7 @@ export async function runEpicIntegrationGate(
         head,
         async (checkoutPath): Promise<EpicIntegrationGateResult> => {
             // Review the requirements committed with this exact Epic head, not a primary copy.
-            const reviewEpic = await planDocumentsForCheckout(checkoutPath).load(epicPlanName);
+            const reviewEpic = await checkoutPlanDocuments.open(checkoutPath).load(epicPlanName);
             if (!reviewEpic)
                 return { kind: "paused", reason: `Epic document is missing from the checked branch: ${epicPlanName}` };
             try {

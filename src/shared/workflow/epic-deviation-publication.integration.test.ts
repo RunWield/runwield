@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -5,7 +6,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { createTestWorktreeAttempt, git, makeRepo } from "../worktree-test-helpers.ts";
 import { createGitPort } from "../git-port.ts";
@@ -42,7 +42,7 @@ test("publication repairs the Epic projection before each candidate checkpoint",
         await git(projectRoot, ["add", "."]);
         await git(projectRoot, ["commit", "-m", "Epic family"]);
         await git(projectRoot, ["branch", "epic/epic"]);
-        const primaryBefore = (await loadPlan(projectRoot, "epic"))!.markdown;
+        const primaryBefore = (await checkoutPlanDocuments.open(projectRoot).load("epic"))!.markdown;
         const worktree = await createTestWorktreeAttempt({
             projectRoot,
             planName,
@@ -66,7 +66,7 @@ test("publication repairs the Epic projection before each candidate checkpoint",
         });
         let firstSeal = "";
         try {
-            const child = (await loadPlan(worktree.path, planName))!;
+            const child = (await checkoutPlanDocuments.open(worktree.path).load(planName))!;
             await seedPlan(
                 worktree.path,
                 planName,

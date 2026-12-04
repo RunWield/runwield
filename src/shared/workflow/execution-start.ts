@@ -1,4 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { establishRetainedInPlaceAttempt } from "../../plan-store/index.ts";
 import { projects } from "@runwield/projects";
 import { reservePlanExecution, savePlanDefinition } from "../../plan-store/index.ts";
@@ -21,7 +22,7 @@ import { isMissingExecutableError, captureForegroundProcess } from "@runwield/re
 import { prepareEditedSiblingPlans } from "../../plan-store/index.ts";
 import { CLI_BIN } from "../../constants.ts";
 import { getPlanFrontMatterRevisionForText, getPlanRevisionForText } from "@runwield/plans/format";
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
 import {
     defaultPlanBranchName,
@@ -188,7 +189,7 @@ async function materializeEpicPlanFamily(projectRoot, executionCwd, planName, pl
     const materializedPaths = [];
     const relatedPlanNames = [
         parentPlan,
-        ...(await planDocumentsForCheckout(projectRoot).children(parentPlan)).map((plan) => plan.name),
+        ...(await checkoutPlanDocuments.open(projectRoot).children(parentPlan)).map((plan) => plan.name),
     ];
     for (const relatedPlanName of new Set(relatedPlanNames)) {
         if (relatedPlanName === planName) continue;
@@ -232,7 +233,8 @@ export async function reconcileExecutionPreparationLocation(
     const projectRoot = projects.checkout.primaryRoot(cwd);
     await prepareWorktreeRegistry(projectRoot);
     const records = await transitionRecovery.list(projectRoot);
-    const source = await planDocumentsForCheckout(cwd)
+    const source = await checkoutPlanDocuments
+        .open(cwd)
         .load(planName)
         .catch(() => null);
     if (options.expectedPlanId && source && source.attrs.planId !== options.expectedPlanId) {
@@ -461,7 +463,7 @@ async function startActiveExecutionWorkflowInScope({
         });
         if (reviewOperationId && attemptId !== suggestedAttemptId)
             throw new Error("A different attempt already owns this Plan.");
-        const canonicalPlan = await planDocumentsForCheckout(projectRoot).load(planName);
+        const canonicalPlan = await checkoutPlanDocuments.open(projectRoot).load(planName);
         if (!canonicalPlan) throw new Error(`Plan not found: ${planName}`);
         if (reviewOperationId && !checkoutPlanAccess.hasCanonicalAccess()) {
             if (!expectedRevision) throw new Error("In-place execution requires its approved Plan revision.");
@@ -675,7 +677,8 @@ async function startActiveExecutionWorkflowInScope({
         planAuthorityRoot === reusable?.path
             ? reusablePlanSource
             : await loadCanonicalPlanSource(planAuthorityRoot, planName);
-    const canonicalPlanForRevision = await planDocumentsForCheckout(planAuthorityRoot)
+    const canonicalPlanForRevision = await checkoutPlanDocuments
+        .open(planAuthorityRoot)
         .load(planName)
         .catch(() => null);
     if (preflightCanonicalPlanSource.kind !== "loaded") {
@@ -760,7 +763,7 @@ async function startActiveExecutionWorkflowInScope({
         worktreeId: attemptId,
         targetRef: resolvedTargetBranch || targetBranch || undefined,
         expectedRevision: checkoutPlanAccess.hasCanonicalAccess()
-            ? (await planDocumentsForCheckout(planAuthorityRoot).load(planName))?.revision
+            ? (await checkoutPlanDocuments.open(planAuthorityRoot).load(planName))?.revision
             : canonicalPlanForRevision?.revision,
         expectedPlanEvent: needsExecutionStartedEvent,
         resumeInterrupted: sourceLocation.resumeInterruptedPreparation === true,
@@ -952,7 +955,7 @@ async function startActiveExecutionWorkflowInScope({
             const materializedPlanPaths = [planFile.relativePath, ...relatedPlanPaths];
             if (needsPreparationCheckpoint)
                 await prepareExecutionSetup(hostedSession, worktree.path, materializedPlanPaths);
-            const executionPlan = await planDocumentsForCheckout(worktree.path).load(planName);
+            const executionPlan = await checkoutPlanDocuments.open(worktree.path).load(planName);
             if (!executionPlan) throw new Error(`Plan not found in its execution worktree: ${planName}`);
             // The registry pins the baseline before preparation invokes any Git hook.
             // A retry must keep that tree even if the setup receipt is still unfinished.
@@ -1178,7 +1181,7 @@ async function startActiveExecutionWorkflowInScope({
                 }
             }
             {
-                const worktreePlan = await planDocumentsForCheckout(workflow.executionCwd).load(planName);
+                const worktreePlan = await checkoutPlanDocuments.open(workflow.executionCwd).load(planName);
                 if (!worktreePlan) {
                     throw new Error(`Execution preparation did not materialize Plan file for ${planName}.`);
                 }
@@ -1210,7 +1213,7 @@ async function startActiveExecutionWorkflowInScope({
                 worktreeBranch: workflow.worktreeBranch,
                 worktreeBaseBranch: workflow.worktreeBaseBranch,
                 baselineTree: workflow.baselineTree,
-                planRevision: (await planDocumentsForCheckout(workflow.executionCwd).load(planName))?.revision,
+                planRevision: (await checkoutPlanDocuments.open(workflow.executionCwd).load(planName))?.revision,
             };
         },
     });

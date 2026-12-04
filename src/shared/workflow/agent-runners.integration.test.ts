@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
@@ -5,7 +6,6 @@ import { ok as assert } from "node:assert/strict";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
@@ -58,7 +58,7 @@ test("planning runs the real plan_written machinery with the supplied triage con
         ]);
         const fixture = createAgentSession(projectRoot, [], async (request) => {
             if (request.type === "plan_review") {
-                const beforeReview = await loadPlan(projectRoot, "fixture-plan");
+                const beforeReview = await checkoutPlanDocuments.open(projectRoot).load("fixture-plan");
                 if (!beforeReview) throw new Error("Fixture Plan disappeared before review");
                 await recordPlanEvent({
                     cwd: projectRoot,
@@ -68,7 +68,7 @@ test("planning runs the real plan_written machinery with the supplied triage con
                     expectedRevision: beforeReview.revision,
                     details: { triageMeta: beforeReview.attrs },
                 });
-                const approved = await loadPlan(projectRoot, "fixture-plan");
+                const approved = await checkoutPlanDocuments.open(projectRoot).load("fixture-plan");
                 return {
                     outcome: "accepted",
                     _meta: { approved: true, approvalAction: "run", planAttrs: approved?.attrs },

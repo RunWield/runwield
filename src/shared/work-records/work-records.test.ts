@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { projects } from "@runwield/projects";
@@ -12,7 +13,7 @@ import { seedPlan, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
 
-import { archivePlan, loadArchivedPlan, loadPlan } from "../testing/plan-query-fixture.ts";
+import { archivePlan } from "../testing/plan-query-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdtemp as fsMkdtemp, rm as fsRm, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -291,7 +292,7 @@ test("Work Record generation writes a record and active Plan backlink", async ()
         assertEquals(outcome.recordId, requestedId);
         const record = await findWorkRecordById(cwd, outcome.recordId!);
         assertEquals(record?.attrs.provenance?.sourcePlans, ["plan-standalone"]);
-        const plan = await loadPlan(cwd, "standalone");
+        const plan = await checkoutPlanDocuments.open(cwd).load("standalone");
         assertEquals(plan?.attrs.workRecord?.recordId, outcome.recordId);
         assertEquals(plan?.attrs.status, "verified");
     } finally {
@@ -310,7 +311,7 @@ test("backfill reconciles the checkpointed identity when another record cites th
             classification: "PLANNED_CHANGE",
             status: "verified",
         });
-        const plan = (await loadPlan(cwd, planName))!;
+        const plan = (await checkoutPlanDocuments.open(cwd).load(planName))!;
         await seedPlanState(
             cwd,
             planName,
@@ -342,14 +343,17 @@ test("backfill reconciles the checkpointed identity when another record cites th
         await restoreWorkRecordDocument(cwd, attrs, BODY, { fileName: "a-other.md" });
         await restoreWorkRecordDocument(cwd, { ...attrs, recordId }, BODY, { fileName: "z-checkpointed.md" });
 
-        assertEquals((await loadPlan(cwd, planName))?.attrs.validationCheckpoint?.hostRecorder?.recordId, recordId);
+        assertEquals(
+            (await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.validationCheckpoint?.hostRecorder?.recordId,
+            recordId,
+        );
         const result = await runWorkRecordBackfill(cwd, {
             mnemotecaPort: createWorkRecordMnemotecaFixture(),
             runRecorderStep: () => Promise.reject(new Error("A persisted matching record needs no Recorder turn.")),
         });
         assertEquals(result.outcomes[0]?.status, "linked");
         assertEquals(result.outcomes[0]?.recordId, recordId);
-        assertEquals((await loadPlan(cwd, planName))?.attrs.workRecord?.recordId, recordId);
+        assertEquals((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.workRecord?.recordId, recordId);
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -380,7 +384,10 @@ test("generation discards a previewed Work Record that was deleted before record
         assertEquals(outcome.status, "generated");
         assertEquals(outcome.source.existingRecord, undefined);
         assertEquals(await findWorkRecordById(cwd, removed.attrs.recordId), null);
-        assertEquals((await loadPlan(cwd, source.name))?.attrs.workRecord?.recordId, outcome.recordId);
+        assertEquals(
+            (await checkoutPlanDocuments.open(cwd).load(source.name))?.attrs.workRecord?.recordId,
+            outcome.recordId,
+        );
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -628,7 +635,10 @@ test("Work Record generation preserves canonical state when the external index i
         if (!("indexWarning" in outcome)) throw new Error("Expected an index warning");
         assertStringIncludes(outcome.indexWarning || "", "fixture index unavailable");
         assertEquals((await findWorkRecordById(cwd, outcome.recordId!))?.attrs.recordId, outcome.recordId);
-        assertEquals((await loadPlan(cwd, "index-unavailable"))?.attrs.workRecord?.recordId, outcome.recordId);
+        assertEquals(
+            (await checkoutPlanDocuments.open(cwd).load("index-unavailable"))?.attrs.workRecord?.recordId,
+            outcome.recordId,
+        );
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -782,7 +792,7 @@ test("Work Record backfill updates archived Plan backlinks", async () => {
         });
 
         assertEquals(result.outcomes[0].status, "generated");
-        const archived = await loadArchivedPlan(cwd, "archived-source");
+        const archived = await checkoutPlanDocuments.open(cwd).archived("archived-source");
         assertEquals(archived?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
         assertEquals(archived?.attrs.archivedAt, "2026-07-15T00:00:00.000Z");
     } finally {
@@ -820,7 +830,7 @@ test("Work Record backfill retries failed Plan backlinks", async () => {
         });
 
         assertEquals(result.outcomes[0].status, "generated");
-        const plan = await loadPlan(cwd, "retry");
+        const plan = await checkoutPlanDocuments.open(cwd).load("retry");
         assertEquals(plan?.attrs.workRecord?.status, "generated");
         assertEquals(plan?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
         assertEquals(plan?.attrs.workRecord?.error, undefined);
@@ -849,7 +859,7 @@ test("Work Record generation rejects empty structured sections and records failu
         });
 
         assertEquals(outcome.status, "failed");
-        const plan = await loadPlan(cwd, "empty");
+        const plan = await checkoutPlanDocuments.open(cwd).load("empty");
         assertEquals(plan?.attrs.status, "verified");
         assertEquals(plan?.attrs.workRecord?.status, "failed");
         assertStringIncludes(plan?.attrs.workRecord?.error || "", "non-empty title");
@@ -878,7 +888,7 @@ test("Work Record generation records failure backlink without changing terminal 
         });
 
         assertEquals(outcome.status, "failed");
-        const plan = await loadPlan(cwd, "bad");
+        const plan = await checkoutPlanDocuments.open(cwd).load("bad");
         assertEquals(plan?.attrs.status, "verified");
         assertEquals(plan?.attrs.workRecord?.status, "failed");
         assertStringIncludes(plan?.attrs.workRecord?.error || "", "Recorder exploded");
@@ -946,7 +956,7 @@ test("Work Record backfill ignores non-linkable existing records and generates a
         });
 
         assertEquals(result.outcomes[0].status, "generated");
-        const plan = await loadPlan(cwd, "standalone");
+        const plan = await checkoutPlanDocuments.open(cwd).load("standalone");
         assertEquals(plan?.attrs.workRecord?.recordId, result.outcomes[0].recordId);
         const generated = await findWorkRecordById(cwd, result.outcomes[0].recordId!);
         assertEquals(generated?.attrs.status, "approved");
@@ -1534,7 +1544,7 @@ test("Work Record generation snapshots standalone and Epic Ticket References det
             { url: "https://example.com/tickets/DUP", label: "epic" },
             { url: "https://example.com/tickets/CHILD-2" },
         ]);
-        assertEquals((await loadPlan(cwd, "epic/01-child"))?.attrs.workRecord, undefined);
+        assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/01-child"))?.attrs.workRecord, undefined);
     } finally {
         await cleanupTempProject(cwd);
     }

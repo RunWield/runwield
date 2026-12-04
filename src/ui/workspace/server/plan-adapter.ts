@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanResource } from "@runwield/plans/project-plan-catalog";
 import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { plans } from "@runwield/plans";
@@ -22,7 +23,6 @@ import {
 import {
     editCheckoutPlanBody,
     openRegisteredPlanDocuments,
-    planDocumentsForCheckout,
     readCheckoutPlanDisplayCatalog,
 } from "../../../plan-store/index.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
@@ -552,7 +552,7 @@ export function serializePlanError<ErrorValue>(error: ErrorValue): SerializePlan
 
 export async function loadPlanSummaries(cwd: string) {
     const resources = await checkoutPlanAccess.captureReadContext()(cwd, () =>
-        planDocumentsForCheckout(cwd).resources(),
+        checkoutPlanDocuments.open(cwd).resources(),
     );
     return summarizePlanResources(resources);
 }
@@ -570,7 +570,7 @@ function summarizePlanResources(resources: PlanSummaryResource[]) {
 }
 
 export async function loadPlanDetail(cwd: string, planId: string) {
-    const resource = await planDocumentsForCheckout(cwd).byId(planId);
+    const resource = await checkoutPlanDocuments.open(cwd).byId(planId);
     const summaries = await loadPlanSummaries(cwd);
     return serializePlanDetail(resource, summaries);
 }
@@ -598,7 +598,7 @@ export async function loadRegisteredWorkspaceDetail(
 /** @param {string} cwd @param {string} planId @param {WorkspacePlanDetailOptions} options */
 async function loadWorkspaceDetailInProject(cwd: string, planId: string, options: WorkspacePlanDetailOptions) {
     if (options.documentName) {
-        const resource = (await planDocumentsForCheckout(cwd).resources()).find(
+        const resource = (await checkoutPlanDocuments.open(cwd).resources()).find(
             (candidate) => !candidate.planId && candidate.planName === options.documentName,
         );
         if (!resource) throw new Error("Plan document not found.");
@@ -608,7 +608,7 @@ async function loadWorkspaceDetailInProject(cwd: string, planId: string, options
     }
     const detail = await readPlanDetail(cwd, planId, options.reviewOnly);
     if (options.reviewOnly) return serializeReviewDetail(detail);
-    return serializeEditableDetail(detail, await planDocumentsForCheckout(cwd).resources(), cwd);
+    return serializeEditableDetail(detail, await checkoutPlanDocuments.open(cwd).resources(), cwd);
 }
 
 type LoadedPlanDetail = Awaited<ReturnType<typeof readPlanDetail>>;
@@ -874,7 +874,7 @@ export async function applyWorkspaceLifecycleAction(
     const request = validateLifecycleActionPayload(payload, { requireRevision: true });
     const evidenceResult = await loadPlanActionEvidence(cwd, planId);
     if (evidenceResult.kind !== "success") throw new Error(evidenceResult.message);
-    const resource = await planDocumentsForCheckout(cwd).byId(planId);
+    const resource = await checkoutPlanDocuments.open(cwd).byId(planId);
     const attrs: WorkspacePlanFrontMatter = safeObject(resource.attrs);
     if (isSharedPlanLocked(attrs)) {
         const lockError = new SharedPlanLockError(attrs);

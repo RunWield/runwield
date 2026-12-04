@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { projects } from "@runwield/projects";
 import process from "node:process";
@@ -25,7 +26,7 @@ import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 import { injectFrontMatter } from "@runwield/plans/format";
 import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
-import { listPlans, loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+
 import { addEntry, findById, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { runValidationOutcomeTransition } from "../../plan-store/transitions.ts";
 import { runPlansDoctor, runPlansDoctorCommand } from "./doctor.ts";
@@ -805,7 +806,10 @@ test("plans doctor preserves old live and unattributable Plan locks", async () =
                 report.issues.some((issue) => issue.kind === "missing_plan_id"),
                 true,
             );
-            assertEquals((await listPlans(cwd)).find((plan) => plan.name === "live")?.attrs.planId, undefined);
+            assertEquals(
+                (await checkoutPlanDocuments.open(cwd).list()).find((plan) => plan.name === "live")?.attrs.planId,
+                undefined,
+            );
             assertEquals(
                 await fsReadFile(livePath, "utf8")
                     .then(() => true)
@@ -926,7 +930,7 @@ test("plans doctor --repair fixes provable registry drift without touching Git a
             await fsWriteFile(registryPath, `${JSON.stringify(registry, null, 2)}\n`);
 
             assertEquals(
-                (await listPlans(cwd)).map((plan) => plan.name),
+                (await checkoutPlanDocuments.open(cwd).list()).map((plan) => plan.name),
                 ["legacy-plan"],
             );
 
@@ -1353,7 +1357,7 @@ test("doctor leaves publication unconfirmed while the publication owner proves r
             assertEquals(
                 (
                     await planPublicationRecovery.inspectRecorded(cwd, {
-                        ...(await loadPlan(cwd, "published"))!.attrs,
+                        ...(await checkoutPlanDocuments.open(cwd).load("published"))!.attrs,
                         deliveryEvidence: evidenceFor(publishedCommit),
                     })
                 ).published,
@@ -1362,7 +1366,7 @@ test("doctor leaves publication unconfirmed while the publication owner proves r
             assertEquals(
                 (
                     await planPublicationRecovery.inspectRecorded(cwd, {
-                        ...(await loadPlan(cwd, "unpublished"))!.attrs,
+                        ...(await checkoutPlanDocuments.open(cwd).load("unpublished"))!.attrs,
                         deliveryEvidence: evidenceFor(unpublishedCommit),
                     })
                 ).published,
@@ -1558,7 +1562,7 @@ test("doctor does not prove remote publication while the publication owner can",
             assertEquals(
                 (
                     await planPublicationRecovery.inspectRecorded(cwd, {
-                        ...(await loadPlan(cwd, "remote-published"))!.attrs,
+                        ...(await checkoutPlanDocuments.open(cwd).load("remote-published"))!.attrs,
                         validatedCommit: publishedCommit,
                         targetBranch: "main",
                     })

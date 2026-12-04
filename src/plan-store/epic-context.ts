@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { projects } from "@runwield/projects";
 import { projectManagedEpic } from "./managed.ts";
@@ -21,7 +22,7 @@ import {
     formatPlanDeviationForPrompt,
     isPlannedChangeClassification,
 } from "@runwield/plans/format";
-import { findPlansByParent, loadPlan } from "./queries.ts";
+
 import type { PlanFrontMatter } from "@runwield/plans";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { resolveWorkflowPlanLocation } from "./index.ts";
@@ -82,7 +83,7 @@ async function epicChildren(primaryRoot: string, epicPlanName: string, epic: Pla
         !managedPlanStoreActive() && branch && (await isGitRepository(primaryRoot))
             ? await prepareTargetBranchPlansByParent(primaryRoot, branch, epicPlanName).catch(() => null)
             : null;
-    return (family || (await findPlansByParent(primaryRoot, epicPlanName)))
+    return (family || (await checkoutPlanDocuments.open(primaryRoot).children(epicPlanName)))
         .filter((child) => isPlannedChangeClassification(child.attrs.classification))
         .sort(compareChildPlansByOrder);
 }
@@ -189,10 +190,10 @@ export function withIntegrationNotes(markdown: string, childPlanName: string, no
 
 /** Rebuild the Epic projection from the authoritative child in this checkout. */
 export async function syncEpicChildPlanDeviations(checkoutRoot: string, childPlanName: string): Promise<string | null> {
-    const child = await loadPlan(checkoutRoot, childPlanName);
+    const child = await checkoutPlanDocuments.open(checkoutRoot).load(childPlanName);
     const epicPlanName = child?.attrs.parentPlan?.trim();
     if (!epicPlanName) return null;
-    const epic = await loadPlan(checkoutRoot, epicPlanName);
+    const epic = await checkoutPlanDocuments.open(checkoutRoot).load(epicPlanName);
     if (!epic) throw new Error(`Parent Plan ${epicPlanName} is unavailable for the child deviation projection.`);
     if (!isEpicPlan(epic.attrs)) return null;
     if (managedPlanStoreActive())
@@ -234,7 +235,7 @@ export async function recordIntegrationNotes(
     notes: ReviewIntegrationNote[] | undefined,
 ): Promise<string | null> {
     if (!notes || notes.length === 0) return null;
-    const epic = await loadPlan(checkoutRoot, epicPlanName);
+    const epic = await checkoutPlanDocuments.open(checkoutRoot).load(epicPlanName);
     if (!epic) return null;
     if (managedPlanStoreActive())
         return await projectManagedEpic(checkoutRoot, epicPlanName, childPlanName, "notes", notes);

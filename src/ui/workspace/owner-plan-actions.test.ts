@@ -1,7 +1,7 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import process from "node:process";
 import { recordPlanEvent, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { assertEquals } from "../../testing/assertions.ts";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
@@ -29,11 +29,11 @@ test("returns the stored result for an exact duplicate request", async () => {
     await withActionFixture(async (fixture) => {
         const request = makeRequest(fixture, await makeAction(fixture.projectRoot));
         const first = await runOwnerPlanAction(fixture.store, request);
-        const beforeReplay = await loadPlan(fixture.projectRoot, "demo");
+        const beforeReplay = await checkoutPlanDocuments.open(fixture.projectRoot).load("demo");
         const duplicate = await runOwnerPlanAction(fixture.store, request);
         assertEquals(first.status, 200);
         assertEquals(duplicate, first);
-        const current = await loadPlan(fixture.projectRoot, "demo");
+        const current = await checkoutPlanDocuments.open(fixture.projectRoot).load("demo");
         assertEquals(current?.attrs.status, "on_hold");
         assertEquals(current?.revision, beforeReplay?.revision);
         assertEquals(
@@ -50,7 +50,7 @@ test("returns recovery guidance for an accepted duplicate without replaying", as
         const duplicate = await runOwnerPlanAction(fixture.store, request);
         assertEquals(duplicate.status, 409);
         assertEquals(duplicate.body.result.kind, "recovery_required");
-        assertEquals((await loadPlan(fixture.projectRoot, "demo"))?.attrs.status, "draft");
+        assertEquals((await checkoutPlanDocuments.open(fixture.projectRoot).load("demo"))?.attrs.status, "draft");
         assertEquals(
             fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId).activation?.state,
             "idle",
@@ -61,7 +61,7 @@ test("returns recovery guidance for an accepted duplicate without replaying", as
 test("revalidates canonical evidence for a new request id", async () => {
     await withActionFixture(async (fixture) => {
         const action = await makeAction(fixture.projectRoot);
-        const before = await loadPlan(fixture.projectRoot, "demo");
+        const before = await checkoutPlanDocuments.open(fixture.projectRoot).load("demo");
         if (!before?.revision) throw new Error("fixture Plan missing revision");
         await seedPlan(fixture.projectRoot, "demo", "# Changed Demo\n", before.attrs, {
             expectedRevision: before.revision,
@@ -69,7 +69,7 @@ test("revalidates canonical evidence for a new request id", async () => {
         const result = await runOwnerPlanAction(fixture.store, makeRequest(fixture, action));
         assertEquals(result.status, 409);
         assertEquals(result.body.result.kind, "refresh_required");
-        assertEquals((await loadPlan(fixture.projectRoot, "demo"))?.attrs.status, "draft");
+        assertEquals((await checkoutPlanDocuments.open(fixture.projectRoot).load("demo"))?.attrs.status, "draft");
         assertEquals(
             fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId).activation?.state,
             "idle",
@@ -80,7 +80,7 @@ test("revalidates canonical evidence for a new request id", async () => {
 test("Workspace Plan action rejects changed status and worktree evidence with a real owner store", async () => {
     await withActionFixture(async (fixture) => {
         const action = await makeAction(fixture.projectRoot);
-        const before = await loadPlan(fixture.projectRoot, "demo");
+        const before = await checkoutPlanDocuments.open(fixture.projectRoot).load("demo");
         if (!before?.revision) throw new Error("fixture Plan missing revision");
         await checkoutPlanAccess.withWorkflow(fixture.projectRoot, "demo", async () => {
             await recordPlanEvent({
@@ -99,7 +99,10 @@ test("Workspace Plan action rejects changed status and worktree evidence with a 
         const result = await runOwnerPlanAction(fixture.store, makeRequest(fixture, action));
         assertEquals(result.status, 409);
         assertEquals(result.body.result.kind, "refresh_required");
-        assertEquals((await loadPlan(fixture.projectRoot, "demo"))?.attrs.status, "ready_for_work");
+        assertEquals(
+            (await checkoutPlanDocuments.open(fixture.projectRoot).load("demo"))?.attrs.status,
+            "ready_for_work",
+        );
         assertEquals(
             fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId).generation?.generation,
             0,

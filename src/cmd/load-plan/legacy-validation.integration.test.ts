@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts";
 import { inspectPlanFixtureController } from "../../shared/testing/plan-state-fixture.ts";
 import process from "node:process";
@@ -14,7 +15,7 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { getHomeDir } from "../../constants.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { createGitPort } from "../../shared/git-port.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
@@ -268,7 +269,7 @@ for (const stage of stages.flatMap((stage) => [
                 assertEquals(ciRuns, stage.ci);
                 assertEquals(reviews, stage.review);
                 assertEquals(repairs, repair ? 1 : 0);
-                assertEquals((await loadPlan(tree, "demo"))?.attrs.status, "reviewed");
+                assertEquals((await checkoutPlanDocuments.open(tree).load("demo"))?.attrs.status, "reviewed");
                 assertEquals(await git(root, ["rev-parse", "HEAD"]), baseCommit);
                 assertEquals(await fsReadFile(join(root, "implementation.txt"), "utf8"), "unrelated primary edits\n");
                 assertEquals((await findById(root, "attempt-demo"))?.path, tree);

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
@@ -15,7 +16,6 @@ import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
@@ -111,7 +111,7 @@ test("published Session restart restores project cwd while retaining removed rep
                 assert(cleanup.complete);
                 assertEquals(await fsStat(origin).catch(() => null), null);
                 assertEquals(await git(root, ["rev-parse", "HEAD"]), primaryHead);
-                assertEquals((await loadPlan(root, "delivery"))?.attrs.status, "verified");
+                assertEquals((await checkoutPlanDocuments.open(root).load("delivery"))?.attrs.status, "verified");
 
                 handle = await fixture.restartRuntime(handle, "after-publication");
                 await handle.runtime.synchronizeManagedSession(handle.adoptedSessionId);

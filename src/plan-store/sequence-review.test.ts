@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { planFixtureJournalPath } from "../shared/testing/plan-state-fixture.ts";
 import { seedPlanState, seedPlan, seedPlanController } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
@@ -27,9 +28,6 @@ import { assertEquals, assertExists, assertRejects, assertStringIncludes } from 
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { defineCommittedGitFixture } from "../shared/git-test-fixture.ts";
-
-import { resolveSiblingChildPlanDependencies } from "./index.ts";
-import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 
 import {
     applyProjectPlanReviewEvent,
@@ -82,7 +80,7 @@ async function setup(root?: string) {
 test("PROJECT type persists and selects actions without making containers executable", async () => {
     const { cwd } = await setup();
     try {
-        const plan = await loadPlan(cwd, "sequence");
+        const plan = await checkoutPlanDocuments.open(cwd).load("sequence");
         assertExists(plan);
         assertEquals(plan.attrs.type, "sequence");
         assertEquals(isProjectPlan(plan.attrs), true);
@@ -117,7 +115,10 @@ for (const approvalAction of ["run", "later"] as const) {
             });
             assertEquals(result.approved, true, result.feedback);
             for (const doc of documents) {
-                assertEquals((await loadPlan(cwd, doc.planName))?.attrs.status, "ready_for_work");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(cwd).load(doc.planName))?.attrs.status,
+                    "ready_for_work",
+                );
             }
             const events = workflowEvents(hostedSession).pending();
             assertEquals(events.length, 1);
@@ -155,7 +156,7 @@ test("Sequence approval settles each document's answers and recommendations", as
         });
         assertEquals(result.approved, true, result.feedback);
         for (const [index, doc] of documents.entries()) {
-            const saved = await loadPlan(cwd, doc.planName);
+            const saved = await checkoutPlanDocuments.open(cwd).load(doc.planName);
             assertEquals(saved?.body.includes("```wld-question"), false);
             assertStringIncludes(
                 saved?.body || "",
@@ -186,7 +187,7 @@ test("Sequence rejects stale child content before approving any member", async (
         });
         assertEquals(result.approved, false);
         assertStringIncludes(result.feedback || "", "changed");
-        assertEquals((await loadPlan(cwd, "sequence/index"))?.attrs.status, "draft");
+        assertEquals((await checkoutPlanDocuments.open(cwd).load("sequence/index"))?.attrs.status, "draft");
         assertEquals(workflowEvents(hostedSession).pending().length, 0);
     } finally {
         await fsRm(cwd, { recursive: true });
@@ -213,7 +214,7 @@ test("Sequence feedback keeps each direct edit on its Plan and does not authoriz
         });
         assertEquals(result.workflowOutcome?.outcome, "feedback");
         for (const [index, doc] of documents.entries()) {
-            const plan = await loadPlan(cwd, doc.planName);
+            const plan = await checkoutPlanDocuments.open(cwd).load(doc.planName);
             assertEquals(plan?.attrs.status, "draft");
             assertStringIncludes(plan?.body || "", `Edit ${index}.`);
             assertStringIncludes(result.feedback || "", `${doc.planName} (${doc.planId})`);
@@ -237,7 +238,7 @@ test("Sequence preflight rejects omitted children and forward dependencies", asy
             { dependencies: ["search"] },
             {},
             {
-                expectedRevision: (await loadPlan(cwd, "sequence/index"))!.revision,
+                expectedRevision: (await checkoutPlanDocuments.open(cwd).load("sequence/index"))!.revision,
             },
         );
         await assertRejects(() => prepareSequenceReview(cwd, "sequence"), Error, "forward dependency");
@@ -261,7 +262,7 @@ test("Sibling Plan ID dependency survives a child rename", async () => {
             },
         );
         await renamePlan(cwd, first.planId, "sequence/renamed", first.revision);
-        const dependencies = await resolveSiblingChildPlanDependencies(cwd, "sequence", [first.planId]);
+        const dependencies = await checkoutPlanDocuments.open(cwd).siblingDependencies("sequence", [first.planId]);
         assertEquals(dependencies[0].planName, "sequence/renamed");
         assertEquals(dependencies[0].planId, first.planId);
     } finally {
@@ -336,7 +337,7 @@ for (const reapprove of [false, true]) {
             assertEquals((result.details as ToolOutcome).outcome, "approved_execute");
             assertEquals((result.details as ToolOutcome).planName, "sequence/index");
             assertEquals(events.length, 1);
-            const child = await loadPlan(cwd, "sequence/index");
+            const child = await checkoutPlanDocuments.open(cwd).load("sequence/index");
             assertExists(child);
             const payload = events[0].payload as PlanWrittenEventPayload;
             assertEquals(payload.approval, { planId: child.attrs.planId, revision: child.revision });
@@ -377,15 +378,18 @@ test("Sequence browser transport preserves the full decision for the workflow ow
         });
         assertExists(response.sequenceDecision);
         assertEquals(response.sequenceDecision.documents?.length, 3);
-        assertEquals((await loadPlan(cwd, "sequence"))?.attrs.status, "draft");
+        assertEquals((await checkoutPlanDocuments.open(cwd).load("sequence"))?.attrs.status, "draft");
         const accepted = await openPlanLifecycleForCheckout(cwd)!.applyEvent(displayedVersion.planId, {
             ...response.sequenceDecision,
             event: "review_approved",
             displayedVersion,
         });
         assertEquals(accepted.approved, true, accepted.feedback);
-        assertEquals((await loadPlan(cwd, "sequence/search"))?.attrs.collaborationRecommendation, "pair");
-        assertStringIncludes((await loadPlan(cwd, "sequence/index"))!.body, "Reviewed tab 1.");
+        assertEquals(
+            (await checkoutPlanDocuments.open(cwd).load("sequence/search"))?.attrs.collaborationRecommendation,
+            "pair",
+        );
+        assertStringIncludes((await checkoutPlanDocuments.open(cwd).load("sequence/index"))!.body, "Reviewed tab 1.");
     } finally {
         await fsRm(cwd, { recursive: true });
     }
@@ -429,7 +433,7 @@ test("An interrupted Sequence write blocks child actions until the complete grou
             );
             await fsWriteFile(documents[1].planPath, plans[1].after);
             assertEquals((await transitionRecovery.reconcile(cwd)).remaining.length, 1);
-            const child = await loadPlan(cwd, "sequence/index");
+            const child = await checkoutPlanDocuments.open(cwd).load("sequence/index");
             assertExists(child);
             const action = await executePlanAction(cwd, {
                 planId: documents[1].planId,
@@ -439,7 +443,10 @@ test("An interrupted Sequence write blocks child actions until the complete grou
                 action: "put_on_hold",
             });
             assertEquals(action.kind, "invalid_action");
-            assertEquals((await loadPlan(cwd, "sequence/index"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(cwd).load("sequence/index"))?.attrs.status,
+                "ready_for_work",
+            );
             await fsWriteFile(documents[1].planPath, `${plans[1].after}\nNew external edit.\n`);
             assertEquals((await transitionRecovery.reconcile(cwd)).remaining.length, 1);
             assertStringIncludes(await fsReadFile(documents[1].planPath, "utf8"), "New external edit.");
@@ -514,7 +521,7 @@ test("Sequence continuation uses sibling IDs and stops at a held child", async (
             },
         });
         const { resolveEpicContinuation } = await import("../shared/workflow/epic-continuation.ts");
-        const first = await loadPlan(cwd, "sequence/index");
+        const first = await checkoutPlanDocuments.open(cwd).load("sequence/index");
         await seedPlanState(
             cwd,
             "sequence/index",
@@ -527,7 +534,7 @@ test("Sequence continuation uses sibling IDs and stops at a held child", async (
         const next = await resolveEpicContinuation({ cwd, completedPlanName: "sequence/index" });
         assertEquals(next.kind, "execute");
         assertEquals(next.childPlanName, "sequence/search");
-        const second = await loadPlan(cwd, "sequence/search");
+        const second = await checkoutPlanDocuments.open(cwd).load("sequence/search");
         await seedPlanState(
             cwd,
             "sequence/search",
@@ -623,7 +630,7 @@ for (const [failurePoint, retained] of [
                         "no failed approval may replay from the Session",
                     );
                     for (const doc of documents) {
-                        const restored = await loadPlan(cwd, doc.planName);
+                        const restored = await checkoutPlanDocuments.open(cwd).load(doc.planName);
                         assertEquals(restored?.markdown, doc.plan);
                         assertEquals(restored?.attrs, doc.frontmatter);
                     }
@@ -641,7 +648,11 @@ for (const [failurePoint, retained] of [
                     });
                     assertEquals(retry.approved, true, retry.feedback);
                     for (const doc of documents) {
-                        assertEquals((await loadPlan(cwd, doc.planName))?.attrs.status, "ready_for_work", doc.planName);
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(cwd).load(doc.planName))?.attrs.status,
+                            "ready_for_work",
+                            doc.planName,
+                        );
                     }
                     assertEquals(workflowEvents(hostedSession).pending().length, 1);
                     assertEquals(retry.workflowOutcome?.planName, "sequence/index");
@@ -740,8 +751,8 @@ for (const boundary of ["receipted-accepted", "receipted-committed"] as const) {
                         const before = await fsReadFile(first.planPath, "utf8");
                         const child = driveRetainedSequenceFault({ cwd, boundary, serialized });
                         assertEquals(child.status, 86, child.stderr);
-                        const committedParent = await loadPlan(cwd, parent.planName);
-                        const committedChild = await loadPlan(cwd, first.planName);
+                        const committedParent = await checkoutPlanDocuments.open(cwd).load(parent.planName);
+                        const committedChild = await checkoutPlanDocuments.open(cwd).load(first.planName);
                         assertExists(committedParent);
                         assertExists(committedChild);
                         assertEquals(committedChild.attrs.status, "ready_for_work");
@@ -801,7 +812,7 @@ test("Retained Sequence preserves a concurrent edit and leaves the entire group 
                 assertStringIncludes(raced[0], "Concurrent editor text.");
                 for (const member of documents.slice(1)) {
                     assertEquals(
-                        (await loadPlan(cwd, member.planName))?.attrs.status,
+                        (await checkoutPlanDocuments.open(cwd).load(member.planName))?.attrs.status,
                         "ready_for_work",
                         member.planName,
                     );
@@ -836,8 +847,11 @@ for (const controllerMember of ["parent", "first-child"] as const) {
                 const observed: RetainedSequenceFaultObservation = JSON.parse(child.stdout.trim());
                 assertEquals(observed.approved, false);
                 assertEquals(observed.pending, 0);
-                assertEquals((await loadPlan(cwd, changed.planName))?.attrs.status, "draft");
-                assertEquals((await loadPlan(cwd, changed.planName))?.attrs.validationPhase, "delivery");
+                assertEquals((await checkoutPlanDocuments.open(cwd).load(changed.planName))?.attrs.status, "draft");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(cwd).load(changed.planName))?.attrs.validationPhase,
+                    "delivery",
+                );
             });
         } finally {
             await fsRm(cwd, { recursive: true });
@@ -924,7 +938,7 @@ test("Sequence preserves committed approval when Session publication fails and c
         assertStringIncludes(result.feedback || "", "decision was saved");
         assertEquals(workflowEvents(hostedSession).pending(), []);
         for (const doc of documents) {
-            assertEquals((await loadPlan(cwd, doc.planName))?.attrs.status, "ready_for_work");
+            assertEquals((await checkoutPlanDocuments.open(cwd).load(doc.planName))?.attrs.status, "ready_for_work");
         }
         manager.appendCustomEntry = append;
         const fresh = await prepareSequenceReview(cwd, "sequence");
@@ -953,7 +967,7 @@ for (const editKind of ["none", "formatting", "meaningful"] as const) {
                 { planName: "sequence/search", executionAgent: "engineer", collaborationRecommendation: "autonomous" },
             ]);
             for (const doc of initial) {
-                const current = await loadPlan(cwd, doc.planName);
+                const current = await checkoutPlanDocuments.open(cwd).load(doc.planName);
                 assertExists(current);
                 await seedPlanState(
                     cwd,
@@ -986,9 +1000,12 @@ for (const editKind of ["none", "formatting", "meaningful"] as const) {
                 },
             });
             assertEquals(result.workflowOutcome?.outcome, "conversation");
-            assertEquals(result.revision, (await loadPlan(cwd, documents[0].planName))?.revision);
+            assertEquals(
+                result.revision,
+                (await checkoutPlanDocuments.open(cwd).load(documents[0].planName))?.revision,
+            );
             for (const [index, doc] of documents.entries()) {
-                const saved = await loadPlan(cwd, doc.planName);
+                const saved = await checkoutPlanDocuments.open(cwd).load(doc.planName);
                 assertEquals(
                     saved?.attrs.status,
                     index === 1 && editKind === "meaningful" ? "draft" : doc.frontmatter.status,

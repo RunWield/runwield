@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { legacyPlanFixturePath } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -14,7 +15,6 @@ import { startReviewWorkspaceServer } from "../workspace/server.ts";
 import { join } from "node:path";
 
 import { parsePlanFrontMatter, type PlanFrontMatter } from "@runwield/plans/format";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import type { BrowserPort } from "../../shared/browser-port.ts";
 import { submitPlanForReview } from "./plan-review.ts";
@@ -59,11 +59,11 @@ async function makePlanFile(root?: string, body = "Do the thing."): Promise<Plan
         affectedPaths: [],
     });
     await preparePlanWorkflow(dir, "plan");
-    return { dir, planPath: (await loadPlan(dir, "plan"))!.path };
+    return { dir, planPath: (await checkoutPlanDocuments.open(dir).load("plan"))!.path };
 }
 
 async function planStatus(dir: string): Promise<string | undefined> {
-    return (await loadPlan(dir, "plan"))?.attrs.status;
+    return (await checkoutPlanDocuments.open(dir).load("plan"))?.attrs.status;
 }
 
 function approvedDecision(overrides: ReviewDecisionBody = {}): ReviewDecisionBody {
@@ -140,13 +140,13 @@ test("grouped Sequence chat preserves intermediate-round intent with its decisio
         const result = await submitPlanForReview({
             cwd: dir,
             planName: "sequence",
-            planPath: (await loadPlan(dir, "sequence"))!.path,
+            planPath: (await checkoutPlanDocuments.open(dir).load("sequence"))!.path,
             sequenceDocuments: documents,
             browser: scripted.browser,
         });
         assertEquals(result.conversationTurn, true);
         assertEquals(result.sequenceDecision?.feedback, "Revise the group.");
-        assertEquals((await loadPlan(dir, "sequence"))?.attrs.status, "draft");
+        assertEquals((await checkoutPlanDocuments.open(dir).load("sequence"))?.attrs.status, "draft");
     } finally {
         await fsRm(dir, { recursive: true });
     }
@@ -170,7 +170,7 @@ test("submitPlanForReview serves a real review and records approval metadata", a
             browser: scriptedBrowser.browser,
         });
 
-        const savedPlan = await loadPlan(dir, "plan");
+        const savedPlan = await checkoutPlanDocuments.open(dir).load("plan");
         assertEquals(result.approved, true);
         assertEquals(result.feedback, "looks good");
         assertEquals(result.approvalAction, "run");
@@ -273,7 +273,7 @@ retainedReviewTest("submitPlanForReview can approve a refreshed front matter rew
 
         assertEquals(result.approved, true);
         assertEquals(result.cancellationReason, undefined);
-        assertEquals((await loadPlan(dir, "plan"))?.attrs.status, "approved");
+        assertEquals((await checkoutPlanDocuments.open(dir).load("plan"))?.attrs.status, "approved");
     } finally {
         await fsRm(dir, { recursive: true });
     }
@@ -313,7 +313,7 @@ retainedReviewTest("submitPlanForReview can approve refreshed Markdown formattin
 
         assertEquals(result.approved, true, result.feedback);
         assertEquals(result.cancellationReason, undefined);
-        assertEquals((await loadPlan(dir, "plan"))?.attrs.status, "approved");
+        assertEquals((await checkoutPlanDocuments.open(dir).load("plan"))?.attrs.status, "approved");
     } finally {
         await fsRm(dir, { recursive: true });
     }
@@ -333,7 +333,7 @@ retainedReviewTest("submitPlanForReview displays and approves a substantive edit
         const result = await submitPlanForReview({ cwd: dir, planName: "plan", planPath, browser });
 
         assertEquals(result.approved, true);
-        assertEquals((await loadPlan(dir, "plan"))?.attrs.status, "approved");
+        assertEquals((await checkoutPlanDocuments.open(dir).load("plan"))?.attrs.status, "approved");
         assertStringIncludes(await fsReadFile(planPath, "utf8"), "Do a different thing.");
     } finally {
         await fsRm(dir, { recursive: true });
@@ -398,7 +398,7 @@ collaborationRecommendation: pair
             triageMeta: { classification: "PROJECT", complexity: "HIGH", summary: "Epic", affectedPaths: [] },
             browser: scriptedBrowser.browser,
         });
-        const attrs = (await loadPlan(dir, "plan"))?.attrs;
+        const attrs = (await checkoutPlanDocuments.open(dir).load("plan"))?.attrs;
 
         assertEquals(result.approved, true);
         assertEquals(attrs?.classification, "PROJECT");
@@ -436,7 +436,7 @@ classification: PROJECT
             },
             browser: scriptedBrowser.browser,
         });
-        const attrs = (await loadPlan(dir, "plan"))?.attrs;
+        const attrs = (await checkoutPlanDocuments.open(dir).load("plan"))?.attrs;
 
         assertEquals(attrs?.classification, "PLANNED_CHANGE");
         assertEquals(attrs?.executionAgent, "frontend-engineer");
@@ -467,7 +467,7 @@ collaborationRecommendation: pair
                 planPath,
                 browser: scriptedBrowser.browser,
             });
-            const attrs = (await loadPlan(dir, "plan"))?.attrs;
+            const attrs = (await checkoutPlanDocuments.open(dir).load("plan"))?.attrs;
 
             assertEquals(result.approved, false);
             assertEquals(attrs?.executionAgent, "frontend-engineer");
@@ -646,7 +646,7 @@ retainedReviewTest("submitPlanForReview approval preserves the prior execution a
         });
 
         assertEquals(result.approved, true);
-        const savedPlan = await loadPlan(executionDir, "plan");
+        const savedPlan = await checkoutPlanDocuments.open(executionDir).load("plan");
         assertEquals(savedPlan?.attrs.status, "approved");
         assertEquals(savedPlan?.attrs.worktreeId, "wt-prior", "review must retain the implementation attempt");
         assertEquals(savedPlan?.attrs.worktreeStatus, "active");
@@ -669,7 +669,7 @@ retainedReviewTest(
             // registry entry must be left exactly as it was.
             assertEquals(await planStatus(executionDir), "approved");
             assertEquals((await findRegistryEntryById(dir, "wt-prior"))?.status, "active");
-            assertEquals((await loadPlan(executionDir, "plan"))?.attrs.worktreeId, "wt-prior");
+            assertEquals((await checkoutPlanDocuments.open(executionDir).load("plan"))?.attrs.worktreeId, "wt-prior");
             assertEquals(await fsReadFile(legacyPlanFixturePath(dir, "plan"), "utf8"), primaryMarkdown);
         } finally {
             await fsRm(dir, { recursive: true });

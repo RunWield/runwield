@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -6,7 +7,6 @@ import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } fr
 import { test } from "node:test";
 import { join } from "node:path";
 import { dirname } from "node:path";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
@@ -21,7 +21,7 @@ async function makeProject(existingRoot?: string): Promise<{ root: string; revis
         status: "draft",
         classification: "PLANNED_CHANGE",
     });
-    const plan = await loadPlan(root, "demo");
+    const plan = await checkoutPlanDocuments.open(root).load("demo");
     if (!plan?.revision) throw new Error("fixture Plan was not saved");
     return { root, revision: plan.revision };
 }
@@ -60,7 +60,7 @@ test("rejects stale Plan revision before lifecycle mutation", async () => {
     });
 
     assertEquals(result.kind, "refresh_required");
-    const current = await loadPlan(root, "demo");
+    const current = await checkoutPlanDocuments.open(root).load("demo");
     assertEquals(current?.attrs.status, "draft");
 });
 
@@ -87,7 +87,7 @@ test("rejects replaced worktree evidence before lifecycle mutation", async () =>
             executionMode: "worktree",
             worktreeId: "attempt-two",
         });
-        const loaded = await loadPlan(executionRoot, "demo");
+        const loaded = await checkoutPlanDocuments.open(executionRoot).load("demo");
         if (!loaded?.revision) throw new Error("fixture Plan was not reloaded");
         await writeRegistry(root, [
             {
@@ -123,7 +123,7 @@ test("rejects replaced worktree evidence before lifecycle mutation", async () =>
         });
 
         assertEquals(result.kind, "recovery_required");
-        const current = await loadPlan(root, "demo");
+        const current = await checkoutPlanDocuments.open(root).load("demo");
         assertEquals(current?.attrs.status, "on_hold");
     });
 });
@@ -143,7 +143,7 @@ test("applies a valid lifecycle action and returns new evidence", async () => {
     });
 
     assertEquals(result.kind, "success");
-    const current = await loadPlan(root, "demo");
+    const current = await checkoutPlanDocuments.open(root).load("demo");
     assertEquals(current?.attrs.status, "on_hold");
 });
 
@@ -155,7 +155,7 @@ test("requires recovery when the registered execution Plan is missing", async ()
             status: "draft",
             classification: "PLANNED_CHANGE",
         });
-        const revision = (await loadPlan(root, "demo"))!.revision;
+        const revision = (await checkoutPlanDocuments.open(root).load("demo"))!.revision;
         const executionRoot = await attachExecutionWorktree(root, "rw/demo-1");
         await seedPlan(
             root,
@@ -310,8 +310,8 @@ test("live execution Plan owns action evidence when the primary copy is stale", 
                 holdReason: "pause the execution attempt",
             });
             assertEquals(action.kind, "success");
-            assertEquals((await loadPlan(executionRoot, "demo"))?.attrs.status, "on_hold");
-            assertEquals((await loadPlan(root, "demo"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(executionRoot).load("demo"))?.attrs.status, "on_hold");
+            assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.attrs.status, "draft");
         }
     });
 });
@@ -364,7 +364,7 @@ test("rejects ambiguous registry integrity issues before lifecycle mutation", as
     if (result.kind === "recovery_required") assertEquals(result.entryIds, ["duplicate"]);
     assertEquals(await fsReadFile(getWorktreeRegistryPath(root), "utf8"), registryBefore);
     assertEquals((await loadPlanActionEvidence(root, "plan-demo")).kind, "recovery_required");
-    const current = await loadPlan(root, "demo");
+    const current = await checkoutPlanDocuments.open(root).load("demo");
     assertEquals(current?.attrs.status, "draft");
 });
 

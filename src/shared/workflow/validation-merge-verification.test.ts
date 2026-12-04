@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import {
@@ -11,7 +12,6 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { assertEquals, assertExists } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { createGitPort } from "../git-port.ts";
@@ -40,7 +40,7 @@ test("a stale legacy controller receipt cannot override the completed Plan commi
             });
             await git(root, ["add", "docs/plans/legacy.md"]);
             await git(root, ["commit", "-m", "Legacy validated Plan delivered"]);
-            const plan = await loadPlan(root, "legacy");
+            const plan = await checkoutPlanDocuments.open(root).load("legacy");
             assertExists(plan);
             const document = { planName: "legacy", markdown: plan.markdown };
             assertEquals(await planPublicationRecovery.inspectRecorded(root, plan.attrs, document), {
@@ -80,7 +80,7 @@ test("legacy publication compares the committed Plan blob even when Git replaces
             });
             await git(root, ["add", path]);
             await git(root, ["commit", "-m", "Record legacy publication"]);
-            const original = await loadPlan(root, "legacy");
+            const original = await checkoutPlanDocuments.open(root).load("legacy");
             assertExists(original);
             const forged = original.markdown.replace("# Original committed Plan", "# Different local Plan");
             await fsWriteFile(join(root, path), forged);
@@ -121,7 +121,7 @@ test("legacy publication requires the exact local target ref", async () => {
             await git(root, ["add", path]);
             await git(root, ["commit", "-m", "Publish the Plan on a different branch"]);
             await git(root, ["update-ref", "refs/heads/refs/heads/missing", "HEAD"]);
-            const document = await loadPlan(root, "legacy");
+            const document = await checkoutPlanDocuments.open(root).load("legacy");
             assertExists(document);
             assertEquals(await git(root, ["show", `refs/heads/missing:${path}`]), document.markdown.trim());
             const evidence = { planName: "legacy", markdown: document.markdown };
@@ -154,7 +154,7 @@ test("an unavailable publication remote leaves continuation available without cl
                 targetBranch: "main",
                 validatedCommit: commit,
             });
-            const plan = await loadPlan(root, "pending");
+            const plan = await checkoutPlanDocuments.open(root).load("pending");
             assertExists(plan);
             assertEquals(await planPublicationRecovery.inspectRecorded(root, plan.attrs), {
                 published: false,
@@ -172,7 +172,7 @@ test("a damaged Git directory cannot turn a validated Plan into non-Git completi
     try {
         await withRetainedPlanFixture(root, async () => {
             await seedPlan(root, "done", "# Not published\n", { status: "validated", targetBranch: "release" });
-            const plan = await loadPlan(root, "done");
+            const plan = await checkoutPlanDocuments.open(root).load("done");
             assertExists(plan);
             await fsMkdir(`${root}/.git`);
             assertEquals(
@@ -226,7 +226,7 @@ test("committed validation stamp survives runtime removal and proves only its ac
             await fsRm(join(resolveProjectRuntimeLayout(root).primary.internalRoot, "controller"), {
                 recursive: true,
             });
-            const plan = await loadPlan(root, "done");
+            const plan = await checkoutPlanDocuments.open(root).load("done");
             assertExists(plan);
             assertEquals(plan.attrs.validatedCommit, executionCommit);
             assertEquals(plan.attrs.deliveryEvidence, undefined);
@@ -276,7 +276,7 @@ test("publication stamp proves remote delivery without updating a stale local ch
                 targetBranch: "release",
                 validatedCommit,
             });
-            const plan = await loadPlan(root, "done");
+            const plan = await checkoutPlanDocuments.open(root).load("done");
             assertExists(plan);
             assertEquals(await planPublicationRecovery.inspectRecorded(root, plan.attrs), {
                 published: true,
@@ -345,7 +345,7 @@ test("committed reviewed metadata alone never proves delivery", async () => {
             await seedPlan(root, "pending-review", "# Pending review", { status: "reviewed", targetBranch: "main" });
             await git(root, ["add", "docs/plans/pending-review.md"]);
             await git(root, ["commit", "-m", "Save review candidate"]);
-            const plan = await loadPlan(root, "pending-review");
+            const plan = await checkoutPlanDocuments.open(root).load("pending-review");
             assertExists(plan);
             assertEquals(
                 await planPublicationRecovery.inspectRecorded(root, plan.attrs, {

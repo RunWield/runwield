@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { buildPlanConversationRequest } from "../../shared/workflow/plan-review-conversation.ts";
 import { isSequencePlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
@@ -22,7 +23,7 @@ import { finishAcceptedIndividualPlanReadiness } from "../../shared/workflow/acc
 import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN } from "../../constants.ts";
 import { plans, type PlanFrontMatter } from "@runwield/plans";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
 import { isPlanReviewableWithoutReopen } from "@runwield/plans/lifecycle";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
@@ -295,7 +296,8 @@ export async function reviewLoadedPlanDirectly({
         const approval = sequence.approval;
         const child =
             approval &&
-            (await planDocumentsForCheckout(documentRoot)
+            (await checkoutPlanDocuments
+                .open(documentRoot)
                 .load(sequence.planName)
                 .catch(() => null));
         if (

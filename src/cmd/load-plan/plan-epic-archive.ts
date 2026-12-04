@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { archiveEpicPlanFamily, observeCheckoutPlan } from "../../plan-store/index.ts";
 /**
  * @module cmd/load-plan/plan-epic-archive
@@ -10,7 +11,7 @@ import {
     isRecoverableWorktreeStatus,
     isTerminalArchivableStatus,
 } from "@runwield/plans/format";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { startBackgroundArchive } from "./archive-background.ts";
 import { formatEpicProgressSummary } from "./plan-epic-children.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
@@ -48,7 +49,7 @@ export async function archiveEpicWithChildren({ projectRoot, plan, uiAPI }: Arch
         return false;
     }
 
-    const loadedEpic = await planDocumentsForCheckout(projectRoot).load(plan.planName);
+    const loadedEpic = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
     if (!loadedEpic) {
         uiAPI.appendSystemMessage(`Epic not found: ${plan.planName}`, true, "RunWield");
         return false;
@@ -62,7 +63,7 @@ export async function archiveEpicWithChildren({ projectRoot, plan, uiAPI }: Arch
         return false;
     }
     const epicEntry: ListedPlanForArchive = { name: plan.planName, path: loadedEpic.path, attrs: loadedEpic.attrs };
-    const children = (await planDocumentsForCheckout(projectRoot).children(plan.planName)).sort(
+    const children = (await checkoutPlanDocuments.open(projectRoot).children(plan.planName)).sort(
         compareChildPlansByOrder,
     );
     const allPlans = [epicEntry, ...children];

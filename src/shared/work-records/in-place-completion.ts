@@ -1,7 +1,8 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { workRecords } from "@runwield/plans/work-records";
 /** Approve a prepared record after Core establishes non-Git in-place completion. */
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { findWorkRecordById, replaceWorkRecord } from "./store.js";
 import { approveWorkRecord } from "./lifecycle.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
@@ -11,7 +12,7 @@ export async function completeInPlaceWorkRecord(
     planName: string,
     mnemotecaPort: WorkRecordMnemotecaPort,
 ): Promise<void> {
-    const plan = await planDocumentsForCheckout(cwd).load(planName);
+    const plan = await checkoutPlanDocuments.open(cwd).load(planName);
     if (plan?.attrs.status !== "verified" || plan.attrs.deliveryEvidence?.mode !== "non_git_in_place") return;
     const id = plan.attrs.workRecord?.recordId;
     if (!id) return;

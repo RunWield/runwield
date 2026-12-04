@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions } from "@runwield/workflow";
@@ -65,7 +66,7 @@ import {
     resolvePlanExecutionPolicy,
     assertNotReservedEpicArtifactPlanName,
 } from "@runwield/plans/format";
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { runWieldGitignoreNeedsUpdate } from "@runwield/project-runtime/owned-paths";
 import { VERSION } from "../version.js";
@@ -369,9 +370,8 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
     }
     if (record.state === "implementing" && record.execution && record.plan && pending) {
         const executionCwd = record.execution.executionCwd || currentAttachedProjectRoot(record);
-        const packagePlan = await planDocumentsForCheckout(
-            checkoutPlanAccess.hasCanonicalAccess() ? currentAttachedProjectRoot(record) : executionCwd,
-        )
+        const packagePlan = await checkoutPlanDocuments
+            .open(checkoutPlanAccess.hasCanonicalAccess() ? currentAttachedProjectRoot(record) : executionCwd)
             .load(record.plan.planName)
             .catch((error) => {
                 if (
@@ -482,7 +482,8 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
     const executionRoot = record.execution?.executionCwd;
     const location = executionRoot
         ? {
-              plan: await planDocumentsForCheckout(executionRoot)
+              plan: await checkoutPlanDocuments
+                  .open(executionRoot)
                   .load(record.plan.planName)
                   .catch(() => null),
               archived: false,
@@ -501,9 +502,9 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
     }
     const archivedPlan =
         !plan && !archived
-            ? await planDocumentsForCheckout(executionRoot || currentAttachedProjectRoot(record)).archived(
-                  record.plan.planId,
-              )
+            ? await checkoutPlanDocuments
+                  .open(executionRoot || currentAttachedProjectRoot(record))
+                  .archived(record.plan.planId)
             : null;
     // Missing execution documents are restored by the completion authority, not this projection.
     if (!plan && !archived && !archivedPlan) {
@@ -680,7 +681,7 @@ async function nextAttachedSequenceChild(record: AttachedWorkflowRecord): Promis
         plan.attrs.status !== "ready_for_work"
     )
         return;
-    const members = await planDocumentsForCheckout(documentRoot).children(record.sequence.parent.planName);
+    const members = await checkoutPlanDocuments.open(documentRoot).children(record.sequence.parent.planName);
     if (members.some(({ readAvailability }) => readAvailability?.kind === "pending"))
         throw new Error("The Sequence catalog is unavailable.");
     const children = members
@@ -1044,7 +1045,7 @@ export async function openSequenceReview(envelope: OpenSequenceReviewEnvelope): 
 }
 
 async function prepareSavedSequenceSelection(projectRoot: string, planId: string) {
-    const selected = await planDocumentsForCheckout(projectRoot).evidenceById(planId);
+    const selected = await checkoutPlanDocuments.open(projectRoot).evidenceById(planId);
     if (!selected || selected.planId !== planId || !isSequencePlan(selected.attrs))
         throw new Error("Select the parent Plan ID of a saved Sequence in this Project.");
     const parent = { planId, planName: selected.planName };
@@ -1249,7 +1250,7 @@ async function submitPlanDocument(
 
             await saveDefinition(updates);
             const planId = plan.attrs.planId ?? (await ensurePlanIdentity(documentRoot, planName)).planId;
-            const submittedPlan = await planDocumentsForCheckout(documentRoot).load(planName);
+            const submittedPlan = await checkoutPlanDocuments.open(documentRoot).load(planName);
             if (!submittedPlan || submittedPlan.attrs.planId !== planId)
                 throw new Error(`Plan identity changed: ${planName}`);
             return {
@@ -1538,9 +1539,9 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                             : undefined,
                     })
                 ).state;
-                const issuedPlan = await planDocumentsForCheckout(prepared.executionCwd || location.projectRoot).load(
-                    current.plan.planName,
-                );
+                const issuedPlan = await checkoutPlanDocuments
+                    .open(prepared.executionCwd || location.projectRoot)
+                    .load(current.plan.planName);
                 if (!issuedPlan || issuedPlan.attrs.planId !== current.plan.planId) {
                     throw new Error("The prepared execution Plan identity is missing or changed.");
                 }

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanActionEvidence } from "@runwield/workflow/segment-handoff";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
@@ -7,7 +8,7 @@ import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { type PlanFrontMatter } from "@runwield/plans";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { getPlanRevisionForText } from "@runwield/plans/format";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { retainedApprovalControllerEvidence } from "../../plan-store/index.ts";
 import { prepareWorktreeRegistry } from "../../plan-store/index.ts";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
@@ -124,7 +125,8 @@ async function resolvePlanActionAuthority(projectRoot: string, planId: string): 
                     entryIds: registry.entryIds,
                 };
             }
-            const primaryPlan = await planDocumentsForCheckout(projectRoot)
+            const primaryPlan = await checkoutPlanDocuments
+                .open(projectRoot)
                 .evidenceById(planId)
                 .catch((error) => {
                     if (registry.live) return null;
@@ -147,7 +149,8 @@ async function resolvePlanActionAuthority(projectRoot: string, planId: string): 
                 };
             }
             const executionPlan = registry.live?.path
-                ? await planDocumentsForCheckout(registry.live.path)
+                ? await checkoutPlanDocuments
+                      .open(registry.live.path)
                       .load(primaryPlan.planName)
                       .catch(() => null)
                 : null;
@@ -349,7 +352,7 @@ export async function executePlanAction(projectRoot: string, request: PlanAction
                 entryIds: [request.expectedWorktree.id, ...(registry.live ? [registry.live.id] : [])],
             };
         }
-        const selected = await planDocumentsForCheckout(projectRoot).evidenceById(request.planId);
+        const selected = await checkoutPlanDocuments.open(projectRoot).evidenceById(request.planId);
         if (!selected) return { kind: "invalid_action", message: "Plan not found." };
         await preparePlanWorkflow(projectRoot, selected.planName);
     } catch (error) {

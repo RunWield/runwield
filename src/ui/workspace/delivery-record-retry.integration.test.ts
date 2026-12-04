@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import {
     inspectPublishedWorkRecordSource,
     retainPublishedWorkRecordSource,
@@ -13,7 +14,6 @@ import { existsSync } from "node:fs";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -107,11 +107,17 @@ for (const missing of [false, true]) {
                     assertEquals(turns, 0);
                     assertEquals(await git(root, ["rev-parse", "HEAD"]), commit);
                     if (missing) {
-                        assertEquals((await loadPlan(root, "delivered"))?.body.trim(), "# Delivered");
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(root).load("delivered"))?.body.trim(),
+                            "# Delivered",
+                        );
                         await fsRm(checkoutPath);
                         await assertCompetingPlanSurvives(root, checkoutPath);
                     } else {
-                        assertEquals((await loadPlan(root, "delivered"))?.body.trim(), "# Primary edit");
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(root).load("delivered"))?.body.trim(),
+                            "# Primary edit",
+                        );
                     }
                 } finally {
                     await service.runtime.closeAllSessions();

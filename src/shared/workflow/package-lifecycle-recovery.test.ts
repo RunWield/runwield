@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import {
@@ -24,7 +25,7 @@ import {
     inspectPlanFixtureController,
 } from "../testing/plan-state-fixture.ts";
 
-import { listFixturePlanHistory, readFixtureMilestone, loadPlan } from "../testing/plan-query-fixture.ts";
+import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import {
     archivePlanPackage,
@@ -77,7 +78,7 @@ test("retained in-place handoffs persist and reopen the exact attempt or accepta
                     classification: "PLANNED_CHANGE",
                     status: "ready_for_work",
                 });
-                const ready = await loadPlan(root, planName);
+                const ready = await checkoutPlanDocuments.open(root).load(planName);
                 ok(ready);
                 return {
                     open: () => openCheckoutWorkflow({ cwd: root, planName, planId }),
@@ -87,7 +88,10 @@ test("retained in-place handoffs persist and reopen the exact attempt or accepta
             const ordinary = await prepare("ordinary");
             const started = await (await ordinary.open()).startOrResume({ executionCheckout: root });
             ok(started.state.inPlaceAttemptId);
-            equal((await loadPlan(root, "ordinary"))?.attrs.inPlaceAttemptId, started.state.inPlaceAttemptId);
+            equal(
+                (await checkoutPlanDocuments.open(root).load("ordinary"))?.attrs.inPlaceAttemptId,
+                started.state.inPlaceAttemptId,
+            );
             const reopened = await (await ordinary.open()).startOrResume({ executionCheckout: root });
             equal(reopened.state.inPlaceAttemptId, started.state.inPlaceAttemptId);
             const serializedOrdinary = JSON.parse(JSON.stringify(started.state));
@@ -96,7 +100,10 @@ test("retained in-place handoffs persist and reopen the exact attempt or accepta
             ).acceptCompletion({
                 executionReport: "Exact in-place completion.",
             });
-            equal((await loadPlan(root, "ordinary"))?.attrs.executionReport, "Exact in-place completion.");
+            equal(
+                (await checkoutPlanDocuments.open(root).load("ordinary"))?.attrs.executionReport,
+                "Exact in-place completion.",
+            );
 
             const historical = await prepare("approved");
             const reviewOperationId = crypto.randomUUID();
@@ -107,7 +114,8 @@ test("retained in-place handoffs persist and reopen the exact attempt or accepta
                 reviewOperationId,
                 expectedRevision: historical.ready.revision,
             });
-            const savedReceipt = (await loadPlan(root, "approved"))?.attrs.retainedReviewExecution;
+            const savedReceipt = (await checkoutPlanDocuments.open(root).load("approved"))?.attrs
+                .retainedReviewExecution;
             ok(savedReceipt);
             equal(savedReceipt.reviewOperationId, reviewOperationId);
             const oldSnapshot = JSON.parse(JSON.stringify({ ...approved.state, inPlaceAttemptId: undefined }));
@@ -193,7 +201,7 @@ test("retained in-place handoffs persist and reopen the exact attempt or accepta
                 ),
                 undefined,
             );
-            const before = await loadPlan(root, "approved");
+            const before = await checkoutPlanDocuments.open(root).load("approved");
             await rejects(
                 (await historical.open()).resumeSavedAttempt({
                     workflow: oldSnapshot,
@@ -201,7 +209,7 @@ test("retained in-place handoffs persist and reopen the exact attempt or accepta
                 }),
                 SavedExecutionOriginError,
             );
-            deepEqual(await loadPlan(root, "approved"), before);
+            deepEqual(await checkoutPlanDocuments.open(root).load("approved"), before);
             await rejects(
                 (await historical.open()).resumeSavedAttempt({
                     workflow: oldSnapshot,
@@ -210,7 +218,7 @@ test("retained in-place handoffs persist and reopen the exact attempt or accepta
                 }),
                 SavedExecutionOriginError,
             );
-            deepEqual(await loadPlan(root, "approved"), before);
+            deepEqual(await checkoutPlanDocuments.open(root).load("approved"), before);
             await (
                 await (
                     await historical.open()
@@ -220,8 +228,8 @@ test("retained in-place handoffs persist and reopen the exact attempt or accepta
                     reviewAttemptId: recovered?.reviewAttemptId,
                 })
             ).acceptCompletion({ executionReport: "Accepted retained report." });
-            equal((await loadPlan(root, "approved"))?.attrs.status, "implemented");
-            const plan = await loadPlan(root, "approved");
+            equal((await checkoutPlanDocuments.open(root).load("approved"))?.attrs.status, "implemented");
+            const plan = await checkoutPlanDocuments.open(root).load("approved");
             ok(plan);
             await seedPlanState(
                 root,
@@ -469,14 +477,14 @@ test("an imported dirty unfinished attempt keeps its legacy controller, checkout
             "utf8",
         );
         await withRetainedCheckoutSource(f.identity, async () => {
-            const live = await loadPlan(path, "legacy");
+            const live = await checkoutPlanDocuments.open(path).load("legacy");
             ok(live);
             await seedPlanState(path, "legacy", { status: "reviewed" }, live.attrs, {
                 expectedRevision: live.revision,
             });
         });
-        equal((await loadPlan(f.root, "legacy"))?.attrs.status, "reviewed");
-        ok((await loadPlan(f.root, "legacy"))?.body.includes("Changed retained authority"));
+        equal((await checkoutPlanDocuments.open(f.root).load("legacy"))?.attrs.status, "reviewed");
+        ok((await checkoutPlanDocuments.open(f.root).load("legacy"))?.body.includes("Changed retained authority"));
         equal(
             await fs.readFile(join((await read(f.identity, "legacy-id")).path, "plan.wld.json"), "utf8"),
             beforePassiveRead,

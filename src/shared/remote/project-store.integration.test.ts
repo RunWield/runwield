@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import {
     type ProjectStoreBinding,
@@ -17,7 +18,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { packageFixture } from "../testing/plan-package-fixture.ts";
 import { PreparedProjectStore } from "../../plan-store/index.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { startRemoteControlService } from "./control.ts";
 const build = { buildId: "a".repeat(64), protocol: 1 };
 async function admit(endpoint: string, credential: string) {
@@ -118,7 +119,7 @@ test("separate client home and fresh owner connections retain a completed operat
     let connection: Awaited<ReturnType<typeof owner>> | undefined;
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         connection = await owner(fixture.root);
         const command = {
             kind: "save-prose" as const,
@@ -141,7 +142,7 @@ test("separate client home and fresh owner connections retain a completed operat
         await connection.close();
         connection = await owner(fixture.root);
         deepEqual(await clientProcess(connection, command, home), first);
-        equal((await loadPlan(fixture.root, "proposal"))!.body, "# Remote edit\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.body, "# Remote edit\n");
         deepEqual(await readdir(home), []);
     } finally {
         await connection?.close();
@@ -155,7 +156,7 @@ test("registration, handshake, owner binding and revocation gate the real transp
     const service = startRemoteControlService(build);
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
-        const plan = (await loadPlan(fixture.root, "proposal"))!;
+        const plan = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const endpoint = `http://127.0.0.1:${service.port}`;
         const headers = { Authorization: `Bearer ${service.credential}` };
         equal((await fetch(`${endpoint}/project-store`, { method: "POST", headers })).status, 403);
@@ -194,7 +195,7 @@ test("shutdown before the final streamed byte prevents mutation admission", asyn
     const service = startRemoteControlService(build);
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const binding = service.registerProjectStore(fixture.root);
         const endpoint = `http://127.0.0.1:${service.port}`;
         await admit(endpoint, service.credential);
@@ -229,7 +230,7 @@ test("shutdown before the final streamed byte prevents mutation admission", asyn
         service.requestShutdown();
         release!();
         equal((await response).status, 403);
-        equal((await loadPlan(fixture.root, "proposal"))!.revision, before.revision);
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.revision, before.revision);
         const receipts = join(
             fixture.identity.executionAccountHome,
             ".wld",

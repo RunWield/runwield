@@ -1,4 +1,5 @@
 // @ts-nocheck: Owner-service result records have implicit types.
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -7,7 +8,6 @@ import { join } from "node:path";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -83,7 +83,7 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             let modelTurns = 0;
             const reviseArchitecture = async () => {
                 modelTurns++;
-                const current = await loadPlan(projectRoot, "epic-review");
+                const current = await checkoutPlanDocuments.open(projectRoot).load("epic-review");
                 assertExists(current);
                 await seedPlan(
                     projectRoot,
@@ -184,7 +184,7 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             assertStringIncludes(secondReview.request.reviewUrl, `interaction=${secondReview.interactionId}`);
             assertStringIncludes(secondReview.request.reviewUrl, `operation=${operationId}`);
             assertStringIncludes(
-                (await loadPlan(projectRoot, "epic-review")).markdown,
+                (await checkoutPlanDocuments.open(projectRoot).load("epic-review")).markdown,
                 "Revised architecture proposal.",
             );
             const secondAnswer = await post(
@@ -224,7 +224,7 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             assertStringIncludes(thirdReview.request.reviewUrl, `interaction=${thirdReview.interactionId}`);
             assertStringIncludes(thirdReview.request.reviewUrl, `operation=${operationId}`);
             assertStringIncludes(
-                (await loadPlan(projectRoot, "epic-review")).markdown,
+                (await checkoutPlanDocuments.open(projectRoot).load("epic-review")).markdown,
                 "Revised architecture proposal round 2.",
             );
             const opened = await opening;

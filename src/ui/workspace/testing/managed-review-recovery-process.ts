@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
@@ -16,7 +17,7 @@ import { getPlanReviewOperationReference, serializePlanReviewVersion } from "../
 import { openOwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import type { RemoteInteractiveConfig } from "../../../shared/remote/entry.ts";
 import { activateRemoteProjectOwner, connectRemotePlanOwner } from "../../../shared/remote/managed-project-owner.ts";
-import { loadPlan } from "../../../shared/testing/plan-query-fixture.ts";
+
 import { createOwnerWorkspaceApp } from "../server.ts";
 
 interface ReviewRecoveryInput extends Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> {
@@ -65,7 +66,7 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
     });
     const disconnect = await activateRemoteProjectOwner(input);
     try {
-        const draft = await loadPlan(cwd, planName);
+        const draft = await checkoutPlanDocuments.open(cwd).load(planName);
         const lifecycle = openPlanLifecycleForCheckout(cwd);
         assert(draft && lifecycle);
         const documents = sequence ? await prepareSequenceReviewPresentation(cwd, planName) : undefined;
@@ -140,7 +141,10 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
                 assert.equal(answer.action, "answer");
                 if (scenario === "committed sequence") {
                     assert(answer.response._meta?.committedPlanReview);
-                    assert.equal((await loadPlan(cwd, planName))?.attrs.status, "ready_for_work");
+                    assert.equal(
+                        (await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.status,
+                        "ready_for_work",
+                    );
                 }
                 events.push({
                     type: "interaction_resolved",
@@ -216,7 +220,7 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
             if (legacy) {
                 const effect = await fetch(`http://127.0.0.1:${input.connection.port}/fixture-review-update`);
                 assert.equal(effect.status, 200, await effect.text());
-                const current = await loadPlan(cwd, planName);
+                const current = await checkoutPlanDocuments.open(cwd).load(planName);
                 assert(current && current.revision !== draft.revision);
                 const refreshed = await staleApp.sessionContinuation.getLivePlanReview({ ...reference, planId });
                 const refreshedRevision = refreshed?.request.planReview?.documentRevision;
@@ -227,7 +231,10 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
                     assert.equal(initial.status, 409, stale);
                     assert.match(stale, /Plan documents changed/i);
                     assert.equal(receipt(), null);
-                    assert.equal((await loadPlan(cwd, planName))?.body, "# Edited while the old tab was open\n");
+                    assert.equal(
+                        (await checkoutPlanDocuments.open(cwd).load(planName))?.body,
+                        "# Edited while the old tab was open\n",
+                    );
                     const currentAnswer = {
                         ...browserAnswer,
                         _meta: { ...browserAnswer._meta, documentRevision: refreshedRevision },
@@ -243,7 +250,7 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
                             ?.decisionDigest,
                     });
                 }
-                assert.equal((await loadPlan(cwd, planName))?.attrs.status, "approved");
+                assert.equal((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.status, "approved");
                 return;
             }
             const initial = await post(app, requestId);
@@ -255,8 +262,8 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
                 assert.match(initialBody, /Update the RunWield host.*reconnect and reopen the review/i);
                 assert.equal(receipt(), null);
                 assert.equal(deliveries.length, 0);
-                assert.equal((await loadPlan(cwd, planName))?.attrs.status, "draft");
-                assert.equal((await loadPlan(cwd, `${planName}/child`))?.attrs.status, "draft");
+                assert.equal((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.status, "draft");
+                assert.equal((await checkoutPlanDocuments.open(cwd).load(`${planName}/child`))?.attrs.status, "draft");
                 return;
             }
             assert.equal(initial.status, sequence ? 202 : 409, initialBody);
@@ -272,7 +279,11 @@ async function exerciseManagedReviewRecovery(input: ReviewRecoveryInput) {
             assert.equal(deliveries.length, sequence ? 1 : 0);
             if (sequence) assert.equal(deliveries[0].response._meta?.documentRevision, documentRevision);
             const readPlans = () =>
-                Promise.all([planName, ...(sequence ? [`${planName}/child`] : [])].map((name) => loadPlan(cwd, name)));
+                Promise.all(
+                    [planName, ...(sequence ? [`${planName}/child`] : [])].map((name) =>
+                        checkoutPlanDocuments.open(cwd).load(name),
+                    ),
+                );
             const settledPlans = await readPlans();
             if (scenario === "individual") assert.equal(settledPlans[0]?.body, "# Accepted review\n");
             for (const plan of settledPlans) {

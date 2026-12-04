@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import {
@@ -12,7 +13,7 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { createGitPort } from "../git-port.ts";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -43,7 +44,7 @@ test("an interrupted validation clears running progress while retaining a resuma
         assertExists(progress);
         assertEquals(progress.outcome, "paused");
         assertEquals(Object.values(progress.checks).includes("running"), false);
-        assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "implemented");
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "implemented");
     } finally {
         hostedSession.dispose();
         await fsRm(projectRoot, { recursive: true });
@@ -102,7 +103,7 @@ async function makeReportedMismatchFixture() {
         assertEquals(staleAttrs.planId, "plan-stale-copy");
         assertEquals(staleAttrs.collaborationRecommendation, "autonomous");
 
-        const primary = await loadPlan(projectRoot, "demo");
+        const primary = await checkoutPlanDocuments.open(projectRoot).load("demo");
         assertExists(primary);
         await seedPlan(
             projectRoot,
@@ -226,7 +227,7 @@ test("stale RunWield state self-heals and validation continues", async () => {
             assertEquals(executionAfter.attrs.collaborationRecommendation, "autonomous");
             assertEquals(executionAfter.attrs.status, "implemented");
             assertEquals(executionAfter.body, "# Demo\n\nKeep the approved body.\n");
-            const primaryAfter = await loadPlan(testFixture.projectRoot, "demo");
+            const primaryAfter = await checkoutPlanDocuments.open(testFixture.projectRoot).load("demo");
             assertExists(primaryAfter);
             assertEquals(primaryAfter.attrs.status, "implemented");
             const savedWorktree = await findById(testFixture.projectRoot, "wt-demo");
@@ -249,8 +250,8 @@ test("body-only Plan amendment no longer prompts before Mechanical Validation", 
     const testFixture = await makeReportedMismatchFixture();
     try {
         await withRetainedPlanFixture(testFixture.projectRoot, async () => {
-            const primary = await loadPlan(testFixture.projectRoot, "demo");
-            const execution = await loadPlan(testFixture.executionCwd, "demo");
+            const primary = await checkoutPlanDocuments.open(testFixture.projectRoot).load("demo");
+            const execution = await checkoutPlanDocuments.open(testFixture.executionCwd).load("demo");
             assertExists(primary);
             assertExists(execution);
             await seedPlan(
@@ -308,11 +309,11 @@ test("body-only Plan amendment no longer prompts before Mechanical Validation", 
             assertEquals(prompts.length, 0);
             assertEquals(ciRuns, 1);
             assertEquals(result.kind, "failed");
-            const executionAfter = await loadPlan(testFixture.executionCwd, "demo");
+            const executionAfter = await checkoutPlanDocuments.open(testFixture.executionCwd).load("demo");
             assertExists(executionAfter);
             assertEquals(executionAfter.body, "# Demo\n\nEngineer clarified the implementation notes.\n");
             assertEquals(executionAfter.attrs.status, "implemented");
-            const primaryAfter = await loadPlan(testFixture.projectRoot, "demo");
+            const primaryAfter = await checkoutPlanDocuments.open(testFixture.projectRoot).load("demo");
             assertExists(primaryAfter);
             assertEquals(primaryAfter.body, "# Demo\n\nKeep the approved body.\n");
             assertEquals(primaryAfter.attrs.status, "implemented");
@@ -351,7 +352,7 @@ test("a missing worktree is restored from its branch", async () => {
             await fsRm(testFixture.executionCwd, { recursive: true });
             await git(testFixture.projectRoot, ["worktree", "prune"]);
 
-            const plan = await loadPlan(testFixture.projectRoot, "demo");
+            const plan = await checkoutPlanDocuments.open(testFixture.projectRoot).load("demo");
             assertExists(plan);
             const resolution = await resolveValidationExecutionContext({
                 projectRoot: testFixture.projectRoot,
@@ -389,7 +390,7 @@ test("a durable validation field survives a fresh project read", async () => {
         executionMode: "non_git_in_place",
     });
     try {
-        const first = await loadPlan(projectRoot, "resume-demo");
+        const first = await checkoutPlanDocuments.open(projectRoot).load("resume-demo");
         assertExists(first);
         await seedPlanState(
             projectRoot,
@@ -408,7 +409,7 @@ test("a durable validation field survives a fresh project read", async () => {
             {},
             { expectedRevision: first.revision },
         );
-        const reopened = await loadPlan(projectRoot, "resume-demo");
+        const reopened = await checkoutPlanDocuments.open(projectRoot).load("resume-demo");
         assertExists(reopened);
         assertEquals(reopened.attrs.validationCheckpoint?.generation, "saved-generation");
         assertEquals(reopened.attrs.status, "implemented");

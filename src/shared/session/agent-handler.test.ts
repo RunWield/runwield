@@ -1,4 +1,4 @@
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan as savePlan, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { createPlanWrittenTool } from "../../tools/plan-written.ts";
 import { applySharedPlanReviewDecision, capturePlanReviewInput } from "../testing/plan-query-fixture.ts";
@@ -224,7 +224,7 @@ test("a reopened Engineer stops before a turn with an unverified report and can 
                 planId,
                 classification: "PLANNED_CHANGE",
             });
-            const before = await loadPlan(projectRoot, planName);
+            const before = await checkoutPlanDocuments.open(projectRoot).load(planName);
             const sessionDir = join(projectRoot, "sessions");
             const originalManager = SessionManager.create(projectRoot, sessionDir);
             originalManager.appendMessage({ role: "user", timestamp: Date.now(), content: "Implement the Plan." });
@@ -287,7 +287,7 @@ test("a reopened Engineer stops before a turn with an unverified report and can 
                 );
             }
             assertEquals(modelTurns, 0);
-            assertEquals((await loadPlan(projectRoot, planName))?.revision, before?.revision);
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load(planName))?.revision, before?.revision);
             assertEquals(
                 events.some((event) => event.type === RuntimeEventTypes.ATTENTION_REQUESTED),
                 true,
@@ -313,7 +313,7 @@ test("a reopened Engineer stops before a turn with an unverified report and can 
             assertEquals(sameText.length, 2);
             const [other, handled] = sameText;
             resumed.clearActiveExecutionWorkflow();
-            const document = await loadPlan(projectRoot, planName);
+            const document = await checkoutPlanDocuments.open(projectRoot).load(planName);
             assertExists(document);
             const savedDocument = `${document.path}.temporarily-unavailable`;
             await rename(document.path, savedDocument);
@@ -351,7 +351,10 @@ test("a reopened Engineer stops before a turn with an unverified report and can 
                 await rename(savedDocument, document.path);
             }
             await handler("resume", [], sessionManager);
-            assertEquals((await loadPlan(projectRoot, planName))?.attrs.executionReport, "Done.");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load(planName))?.attrs.executionReport,
+                "Done.",
+            );
             resumed.dispose();
 
             const replay = new HostedSession({
@@ -379,7 +382,7 @@ test("verified replacement of an in-place attempt calls for new evidence even wi
             const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId });
             const bound = (await plan.startOrResume({ executionCheckout: projectRoot })).state;
             assertExists(bound.inPlaceAttemptId);
-            const before = await loadPlan(projectRoot, planName);
+            const before = await checkoutPlanDocuments.open(projectRoot).load(planName);
             assertEquals(before?.attrs.inPlaceAttemptId, bound.inPlaceAttemptId);
             const saved = { ...bound, executionStarted: true, inPlaceAttemptId: crypto.randomUUID() };
             await assertRejects(
@@ -450,7 +453,10 @@ test("verified replacement of an in-place attempt calls for new evidence even wi
                     listPendingTaskCompletions(hostedSession).map((entry) => entry.completionId),
                     [completionId],
                 );
-                assertEquals((await loadPlan(projectRoot, planName))?.revision, before?.revision);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load(planName))?.revision,
+                    before?.revision,
+                );
             } finally {
                 hostedSession.dispose();
             }
@@ -501,7 +507,7 @@ test("a durable named Plan report cannot complete a separately started ad hoc Qu
     await withRuntimeCommandFixture("handler-quick-fix-report-owner-", async ({ projectRoot, setModelResponse }) => {
         const planId = crypto.randomUUID();
         await savePlan(projectRoot, "quick-fix", "# Named Quick Fix\n", { planId, classification: "QUICK_FIX" });
-        const before = await loadPlan(projectRoot, "quick-fix");
+        const before = await checkoutPlanDocuments.open(projectRoot).load("quick-fix");
         await rememberNonGitExecutionConsent("quickFix", projectRoot);
         await setCustomSetting("verification_command", "echo verified", "project", projectRoot);
         const sessionDirectory = join(projectRoot, "sessions");
@@ -564,7 +570,7 @@ test("a durable named Plan report cannot complete a separately started ad hoc Qu
             await handler("continue", [], sessionManager);
             assertEquals(validationRuns(), 0);
             assertEquals(resumed.getActiveExecutionWorkflow(), inProgress);
-            assertEquals((await loadPlan(projectRoot, "quick-fix"))?.revision, before?.revision);
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("quick-fix"))?.revision, before?.revision);
 
             await createTaskCompletedTool({ hostedSession: resumed, agentName: "engineer" }).execute(
                 "ad-hoc-completion",
@@ -605,7 +611,7 @@ test("the root handler consumes only the saved report for its active repair gene
             "# Implement repair\n",
             projectRoot,
         );
-        const current = await loadPlan(projectRoot, planName);
+        const current = await checkoutPlanDocuments.open(projectRoot).load(planName);
         assertExists(current?.attrs.planId);
         const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId: current.attrs.planId });
         const attempt = (await plan.resumeAttempt()).state;
@@ -740,7 +746,7 @@ test("real Plan review feedback resumes the handler and saved approval settles w
             async requestInteraction(request) {
                 if (request.type !== "plan_review") throw new Error(`Unexpected interaction ${request.type}`);
                 reviews++;
-                const plan = await loadPlan(projectRoot, "event-plan");
+                const plan = await checkoutPlanDocuments.open(projectRoot).load("event-plan");
                 if (!plan) throw new Error("Plan missing before review");
                 if (reviews === 1) {
                     reviewOpened.resolve();
@@ -777,7 +783,7 @@ test("real Plan review feedback resumes the handler and saved approval settles w
             async (context) => {
                 providers++;
                 assertEquals(JSON.stringify(context.messages).includes("Clarify the revised user journey."), true);
-                const plan = await loadPlan(projectRoot, "event-plan");
+                const plan = await checkoutPlanDocuments.open(projectRoot).load("event-plan");
                 if (!plan) throw new Error("Plan missing before revision");
                 await savePlan(
                     projectRoot,
@@ -805,7 +811,10 @@ test("real Plan review feedback resumes the handler and saved approval settles w
             assertEquals(await pending, { kind: "complete" });
             assertEquals(reviews, 2);
             assertEquals(providers, 2);
-            assertEquals((await loadPlan(projectRoot, "event-plan"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("event-plan"))?.attrs.status,
+                "ready_for_work",
+            );
         } finally {
             releaseReview.resolve();
             await pending;

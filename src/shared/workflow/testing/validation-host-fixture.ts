@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "../checkout-workflow.ts";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../../testing/plan-state-fixture.ts";
 import { rememberNonGitExecutionConsent } from "../../non-git-execution-consent.ts";
@@ -24,7 +25,6 @@ import { assertEquals, assertExists } from "../../../testing/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { defineGitFixture, git } from "../../git-test-fixture.ts";
 
-import { loadPlan } from "../../testing/plan-query-fixture.ts";
 import { withRetainedPlanFixture } from "../../testing/retained-plan-fixture.ts";
 
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
@@ -114,7 +114,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
         return await checkoutPlanAccess.withWorkflow(root, "p", async () => {
             await recordPlanEvent({ cwd: root, planName: "p", event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd: root, planName: "p", event: "readiness_passed", currentStatus: "approved" });
-            const ready = await loadPlan(root, "p");
+            const ready = await checkoutPlanDocuments.open(root).load("p");
             assertExists(ready);
             const execution = await startActiveExecutionWorkflow({
                 cwd: root,
@@ -125,7 +125,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             });
             assert(execution.executionCwd && (options.nonGit || execution.worktreeId), JSON.stringify(execution));
             cwd = await fsRealpath(execution.executionCwd);
-            const issuedPlan = await loadPlan(cwd, "p");
+            const issuedPlan = await checkoutPlanDocuments.open(cwd).load("p");
             assertExists(issuedPlan);
             id = execution.worktreeId || "in-place";
             if (!options.planOnly)
@@ -137,7 +137,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
                     attemptId: recordedExecutionAttemptId(execution),
                 })
             ).acceptCompletion({ executionReport: attrs.executionReport ?? undefined });
-            const implemented = await loadPlan(root, "p");
+            const implemented = await checkoutPlanDocuments.open(root).load("p");
             assertExists(implemented);
             await seedPlanState(
                 root,
@@ -219,7 +219,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             return result;
         },
         async plan() {
-            const plan = await loadPlan(options.retained ? cwd : root, "p");
+            const plan = await checkoutPlanDocuments.open(options.retained ? cwd : root).load("p");
             assertExists(plan);
             return plan;
         },

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { resolveRecoveryWorktree } from "../../plan-store/index.ts";
 export { resolveRecoveryWorktree } from "../../plan-store/index.ts";
 import { stat as fsStat } from "node:fs/promises";
@@ -12,7 +13,6 @@ import { stat as fsStat } from "node:fs/promises";
 
 import { refreshPlanExecutionReference, reopenPlanReview } from "../../plan-store/index.ts";
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 
 import { resolveValidationExecutionContext } from "../../shared/workflow/execution-context.ts";
 import {
@@ -170,7 +170,7 @@ export async function reopenPlanForReview({
     const { documentRoot } = await resolveWorkflowPlanLocation(projectRoot, plan.planName);
     await reopenPlanReview(documentRoot, plan.planName, priorWorktreeId, currentStatus, observed.revision);
     session.clearActiveExecutionWorkflow();
-    const refreshed = await planDocumentsForCheckout(documentRoot).load(plan.planName);
+    const refreshed = await checkoutPlanDocuments.open(documentRoot).load(plan.planName);
     if (refreshed) Object.assign(plan, refreshed);
 }
 

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readMissingExecutionPlan } from "@runwield/plans/retained-plan-location";
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -224,7 +225,6 @@ test("partial-clone passive object reads never fetch missing promised Plan blobs
                 args: ["cat-file", "-e", `${commit}:docs/plans/${childName(0)}.md`],
             });
             assertEquals(missing.success, false, "fixture must lack the promised Plan blob");
-            const { listPlans } = await import("../testing/plan-query-fixture.ts");
             await mkdir(join(partial, "docs/plans"), { recursive: true });
             await writeFile(
                 join(partial, "docs/plans/epic.md"),
@@ -255,7 +255,9 @@ test("partial-clone passive object reads never fetch missing promised Plan blobs
                     }),
                 TargetBranchSnapshotUnavailableError,
             );
-            const catalog = await withRetainedPlanReadFixture(partial, () => listPlans(partial));
+            const catalog = await withRetainedPlanReadFixture(partial, () =>
+                checkoutPlanDocuments.open(partial).list(),
+            );
             assertEquals(catalog.find((plan) => plan.name === "epic")?.readAvailability?.kind, "pending");
             assertEquals(
                 catalog

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { createElement } from "react";
@@ -12,7 +13,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { resolveSiblingChildPlanDependencyStates } from "@runwield/plans/format";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+
 import {
     buildBoardGroups,
     buildWorkspaceBoard,
@@ -507,7 +508,7 @@ test("Epic detail order ignores filename prefixes and status and follows metadat
             before.children.map((child: NamedPlan) => child.name),
             ["epic/99-first", "epic/middle", "epic/01-last"],
         );
-        const last = await loadPlan(cwd, "epic/01-last");
+        const last = await checkoutPlanDocuments.open(cwd).load("epic/01-last");
         await seedPlanState(cwd, "epic/01-last", { order: 0 }, {}, { expectedRevision: last!.revision });
         const after = await loadWorkspaceDetail(cwd, "epic-id");
         assertEquals(

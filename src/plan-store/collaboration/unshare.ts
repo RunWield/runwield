@@ -1,3 +1,5 @@
+import type { PlanResource } from "@runwield/plans/project-plan-catalog";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanUnshareTargetOptions, PlanUnshareIntent } from "@runwield/plans/collaboration-unshare";
 /** Remove a saved Shared Space and settle its collaboration state under the Project owner. */
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
@@ -39,7 +41,7 @@ import {
 import { prepareWorktreeRegistry } from "../worktree-identities.ts";
 import { admitManagedPlanCheckout, unshareManagedPlan, unshareManagedPlanById } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
-import { listPlans, listPlanResources } from "../queries.ts";
+
 import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
 
@@ -49,7 +51,6 @@ export interface UnsharePlanOptions extends PlanUnshareTargetOptions {
     cwd?: string;
 }
 
-type PlanResource = Awaited<ReturnType<typeof listPlanResources>>[number];
 type Confirm = PublicUnshareOptions["confirm"];
 type UnshareCleanup = ReturnType<typeof openPendingUnshareCleanup>;
 type PendingUnshareCleanup = NonNullable<ReturnType<UnshareCleanup["read"]>>;
@@ -93,7 +94,7 @@ async function prepareUnshareSelection(
         throw new Error("Managed unshare belongs to a different Plan.");
     const exactPlanId = expectedPlanId ?? intent.planId;
     const target = exactPlanId ?? intent.target!;
-    const selected = selectActivePlan(await listPlans(cwd), target, exactPlanId);
+    const selected = selectActivePlan(await checkoutPlanDocuments.open(cwd).list(), target, exactPlanId);
     const planId = plans.identity.parse(selected.attrs.planId);
     if (!planId) throw new Error("Shared Plan is missing planId; cannot unshare.");
     const owner = checkoutPlanIdentity(cwd);
@@ -165,7 +166,7 @@ async function inspectUnshareContext(
     expectedBinding?: string,
 ) {
     const { planId, name } = selection;
-    const resource = selectActivePlan(await listPlanResources(cwd), planId, planId);
+    const resource = selectActivePlan(await checkoutPlanDocuments.open(cwd).resources(), planId, planId);
     if (resource.planName !== name) throw changedSpace();
     const binding = localBindingDigest(resource);
     if (expectedBinding !== undefined && binding !== expectedBinding) throw changedSpace();
@@ -339,7 +340,11 @@ async function resumeUnshareCleanup(
     return await withUnshareLock(selection, async () => {
         const pending = selection.cleanup.read();
         if (!pending || (intent.confirmation !== undefined && pending.confirmation !== intent.confirmation)) return;
-        const current = selectActivePlan(await listPlanResources(cwd), selection.planId, selection.planId);
+        const current = selectActivePlan(
+            await checkoutPlanDocuments.open(cwd).resources(),
+            selection.planId,
+            selection.planId,
+        );
         const observed = collaborationDigest(current.attrs);
         if (observed !== pending.binding && observed !== collaborationDigest({})) {
             if (intent.confirmation !== undefined) throw changedSpace();
@@ -390,7 +395,7 @@ async function removeSharedSpace(
         }
     }
 
-    const current = selectActivePlan(await listPlanResources(cwd), planId, planId);
+    const current = selectActivePlan(await checkoutPlanDocuments.open(cwd).resources(), planId, planId);
     if (localBindingDigest(current) !== binding) throw changedSpace();
     const pending: PendingUnshareCleanup = {
         binding: collaborationDigest(current.attrs),

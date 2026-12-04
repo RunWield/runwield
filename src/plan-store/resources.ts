@@ -1,3 +1,5 @@
+import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { PlanReviewPresentation } from "@runwield/plans/lifecycle";
 import { currentManagedPlanSelection } from "@runwield/plans/managed-plan-scope";
@@ -124,8 +126,8 @@ export async function loadReviewPlanDocument(path: string) {
         return await readManagedPlan(managedExecutionRoot(), currentManagedPlanSelection()?.planId || path);
     const selection = currentPackageSelection();
     if (selection) return await loadPackageWorkflowPlan({ planId: selection.planId });
-    const { loadPlanFileStrict } = await import("../plan-store.ts");
-    return await loadPlanFileStrict(path);
+
+    return await checkoutPlanDocumentFiles.read(path);
 }
 
 /** Identity comparison does not disclose the admitted storage record. */
@@ -208,11 +210,12 @@ export async function readLocalPlanEditor(
 
 /** Read document and edit capability together, without requiring a surface to select a storage kind. */
 export async function loadPlanDetail(cwd: string, planId: string, reviewOnly = false) {
-    const { findPlanEvidenceById, findPlanById, loadPlanBodyById } = await import("./queries.ts");
     const { readPlanDocuments } = await import("./documents.ts");
     const { isProjectPlan } = await import("@runwield/plans/format");
     if (managedPlanStoreActive()) {
-        const resource = reviewOnly ? await findPlanEvidenceById(cwd, planId) : await loadPlanBodyById(cwd, planId);
+        const resource = reviewOnly
+            ? await checkoutPlanDocuments.open(cwd).evidenceById(planId)
+            : await checkoutPlanDocuments.open(cwd).bodyById(planId);
         const document = await readPlanDocuments(planId);
         return { resource, document, bodyEditing: document.writable };
     }
@@ -225,10 +228,13 @@ export async function loadPlanDetail(cwd: string, planId: string, reviewOnly = f
                 if (!id) throw new Error("Plan not found.");
                 return await readLocalPlanEditor(owner, id, { reviewOnly });
             }
-            const base = reviewOnly ? await findPlanEvidenceById(cwd, planId) : await findPlanById(cwd, planId);
+            const base = reviewOnly
+                ? await checkoutPlanDocuments.open(cwd).evidenceById(planId)
+                : await checkoutPlanDocuments.open(cwd).byId(planId);
             if (!base) throw new Error("Plan not found.");
             await assertReadablePlanResource(cwd, { ...base, planName: base.planName || base.name });
-            const resource = reviewOnly || isProjectPlan(base.attrs) ? base : await loadPlanBodyById(cwd, planId);
+            const resource =
+                reviewOnly || isProjectPlan(base.attrs) ? base : await checkoutPlanDocuments.open(cwd).bodyById(planId);
             return {
                 resource,
                 document: undefined,

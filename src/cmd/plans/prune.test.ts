@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
 import { projects } from "@runwield/projects";
@@ -6,7 +7,7 @@ import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixt
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
-import { archivePlan, listFixturePlanHistory, loadArchivedPlan } from "../../shared/testing/plan-query-fixture.ts";
+import { archivePlan, listFixturePlanHistory } from "../../shared/testing/plan-query-fixture.ts";
 
 import { setCustomSetting } from "../../shared/settings.ts";
 import { restoreWorkRecordDocument } from "../../shared/work-records/store.ts";
@@ -69,8 +70,8 @@ pruneTest("plans prune --yes deletes old archived Plans that have Work Records",
 
     const output = await captureLogs(() => runPlansPruneCommand(["--yes"]));
 
-    assertEquals(await loadArchivedPlan(projectRoot, "old"), null);
-    assertEquals((await loadArchivedPlan(projectRoot, "no-record"))?.body, "# No Record");
+    assertEquals(await checkoutPlanDocuments.open(projectRoot).archived("old"), null);
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).archived("no-record"))?.body, "# No Record");
     assertStringIncludes(output, "Due: 1");
     assertStringIncludes(output, "Ineligible: 1");
     assertStringIncludes(output, "Pruned 1 archived Plan unit");
@@ -84,7 +85,7 @@ pruneTest("plans prune --dry-run reports due Plans without deleting", async ({ p
 
     const output = await captureLogs(() => runPlansPruneCommand(["--dry-run"]));
 
-    assertEquals((await loadArchivedPlan(projectRoot, "old"))?.body, "# Old");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).archived("old"))?.body, "# Old");
     assertStringIncludes(output, "Dry run only");
 });
 
@@ -99,8 +100,8 @@ pruneTest("plans prune honors repository retention and keepLast settings", async
 
     const output = await captureLogs(() => runPlansPruneCommand(["--yes"]));
 
-    assertEquals(await loadArchivedPlan(projectRoot, "old"), null);
-    assertEquals((await loadArchivedPlan(projectRoot, "new"))?.body, "# New");
+    assertEquals(await checkoutPlanDocuments.open(projectRoot).archived("old"), null);
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).archived("new"))?.body, "# New");
     assertStringIncludes(output, "archiveRetentionDays=14, archiveKeepLast=1");
     assertStringIncludes(output, "Spared by keepLast: 1");
 });
@@ -213,8 +214,8 @@ test("canonical archived families retain records and remove only confirmed, cove
         assertEquals(await readFile(join(family[1].path, "context.md"), "utf8"), original + "Edited before replay.");
         await writeFile(join(family[1].path, "context.md"), original);
         assertStringIncludes(await captureLogs(() => runPlansPruneCommand(["--yes"])), "Pruned 1");
-        assertEquals(await loadArchivedPlan(projectRoot, "family"), null);
-        assertEquals(await loadArchivedPlan(projectRoot, "member"), null);
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).archived("family"), null);
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).archived("member"), null);
         for (const id of ["family", "member"])
             assertEquals(
                 await stat(
@@ -226,7 +227,10 @@ test("canonical archived families retain records and remove only confirmed, cove
         await archivePlan(projectRoot, "family", { force: true });
         await writeRecord(projectRoot, "33333333-1111-4111-8111-333333333333", "replacement");
         await confirmRetention(projectRoot, "plans", preview.due[0].token!);
-        assertEquals((await loadArchivedPlan(projectRoot, "replacement"))?.attrs.planId, "replacement");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).archived("replacement"))?.attrs.planId,
+            "replacement",
+        );
         assertEquals(await listFixturePlanHistory(projectRoot, "uncovered"), before);
         assertEquals((await previewRecordRetention(projectRoot)).due.length, 1);
     });

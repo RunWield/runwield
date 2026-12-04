@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { test } from "node:test";
 import { createHash, randomUUID } from "node:crypto";
@@ -19,7 +20,6 @@ import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture
 import {
     openPlanLifecycleForCheckout,
     openProjectPlanLifecycle,
-    planDocumentsForCheckout,
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
@@ -43,7 +43,7 @@ test("a retained checkout review reports stale after a body edit and preserves t
                 classification: "PLANNED_CHANGE",
                 status: "draft",
             });
-            const documents = planDocumentsForCheckout(fixture.root);
+            const documents = checkoutPlanDocuments.open(fixture.root);
             const original = await documents.load("review");
             const lifecycle = openPlanLifecycleForCheckout(fixture.root);
             ok(original && lifecycle);
@@ -84,7 +84,7 @@ test("a transported review decision uses the sender's source and admitted Projec
             documents: { "context.md": plan.body, "validation.md": "" },
             definition: { classification: "PLANNED_CHANGE", status: "draft" },
         });
-        const document = await planDocumentsForCheckout(fixture.root).load(plan.name);
+        const document = await checkoutPlanDocuments.open(fixture.root).load(plan.name);
         ok(document);
         const { displayedVersion } = await preparePlanReviewVersion(fixture.root, plan.name, document.path, {
             runwieldSessionId: "original-session",
@@ -422,7 +422,7 @@ for (const changed of ["timestamp", "workflow policy"] as const) {
                 contextMarkdown: "# Original Plan\n",
                 definition: { classification: "PLANNED_CHANGE" },
             });
-            const document = await planDocumentsForCheckout(fixture.root).load(plan.name);
+            const document = await checkoutPlanDocuments.open(fixture.root).load(plan.name);
             ok(document);
             const session = "historical-root-review";
             const { displayedVersion } = await preparePlanReviewVersion(fixture.root, plan.name, document.path, {
@@ -500,7 +500,7 @@ for (const parentChange of ["none", "validation document", "workflow policy"] as
                 parentPlan: parent?.name,
                 definition: { classification: "PLANNED_CHANGE" },
             });
-            const documents = planDocumentsForCheckout(fixture.root);
+            const documents = checkoutPlanDocuments.open(fixture.root);
             const document = await documents.load(plan.name);
             ok(document);
             const session = "historical-alternate-review";
@@ -588,7 +588,7 @@ for (const wire of ["current", "legacy"] as const) {
                     collaborationRecommendation: "autonomous",
                 },
             });
-            const document = await planDocumentsForCheckout(fixture.root).load(plan.name);
+            const document = await checkoutPlanDocuments.open(fixture.root).load(plan.name);
             ok(document);
             const sessionId = "transported-review-session";
             const { displayedVersion } = await preparePlanReviewVersion(fixture.root, plan.name, document.path, {
@@ -728,7 +728,7 @@ test("reordering a displayed Plan decision returns its revision and a single app
             contextMarkdown: "Original prose.\n",
             definition: { classification: "PLANNED_CHANGE" },
         });
-        const document = await planDocumentsForCheckout(fixture.root).load(plan.name);
+        const document = await checkoutPlanDocuments.open(fixture.root).load(plan.name);
         ok(document);
         const { displayedVersion } = await preparePlanReviewVersion(fixture.root, plan.name, document.path);
         const decision = {

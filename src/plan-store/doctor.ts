@@ -1,3 +1,5 @@
+import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { DoctorIssue } from "@runwield/plans/maintenance";
@@ -10,7 +12,7 @@ import { inspectManagedOwner } from "./managed.ts";
 import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
 
 import { listPlanPackages, recoverPlanPackages } from "@runwield/plans/package-storage";
-import { listArchivedPlans } from "./queries.ts";
+
 import { inspectControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
 import { hasApplicablePublicationReceipt } from "@runwield/workflow/publication";
 import { platform } from "node:process";
@@ -33,7 +35,7 @@ import {
 import { CLI_BIN } from "../constants.ts";
 import { WORKTREE_BRANCH_PREFIX } from "@runwield/project-runtime/legacy-paths";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
-import { getPlansDir, inspectPlanFileStrict } from "../plan-store.ts";
+import { getPlansDir } from "../plan-store.ts";
 import { ensurePlanIdentity } from "./index.ts";
 import {
     enterProjectRuntime,
@@ -159,7 +161,7 @@ async function collectPlanIssues(
             }
             if (!isPlanPath) continue;
             if (isEpicArtifactPlanName(planName)) continue;
-            const result = await inspectPlanFileStrict(entryPath);
+            const result = await checkoutPlanDocumentFiles.inspect(entryPath);
             if (result.kind === "malformed") {
                 issues.push({
                     kind: "malformed_plan",
@@ -239,7 +241,7 @@ function collectPlanAttributeIssues(
     }
 }
 
-type LoadedPlanInspection = Extract<Awaited<ReturnType<typeof inspectPlanFileStrict>>, { kind: "loaded" }>;
+type LoadedPlanInspection = Extract<Awaited<ReturnType<typeof checkoutPlanDocumentFiles.inspect>>, { kind: "loaded" }>;
 
 interface ArchivedPlanInspection {
     name: string;
@@ -269,7 +271,7 @@ async function collectArchivedPlanParseIssues(
                 const planName = [...prefix, entry.name.replace(/\.md$/, "")].join("/");
                 if (isEpicArtifactPlanName(planName)) continue;
                 try {
-                    const parsed = await inspectPlanFileStrict(entryPath);
+                    const parsed = await checkoutPlanDocumentFiles.inspect(entryPath);
                     if (parsed.kind !== "loaded") {
                         if (parsed.kind === "malformed") throw parsed.error;
                         throw new Error("Archived Plan could not be read.");
@@ -493,7 +495,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
     else await collectPlanIssues(projectRoot, getPlansDir(projectRoot), [], issues, discoveredPlanIds);
     const archivedPlans =
         owner || managedPlanStoreActive()
-            ? await listArchivedPlans(projectRoot)
+            ? await checkoutPlanDocuments.open(projectRoot).archives()
             : await collectArchivedPlanParseIssues(projectRoot, issues, discoveredPlanIds);
 
     // Read the registry without enforcing invariants first. A violated invariant
@@ -703,7 +705,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
             const raw = parsePlanFrontMatter(await fsReadFile(plan.path, "utf8")).attrs;
             await prepareControllerView(documentRoot, { planId: raw.planId, planName: plan.name }, raw);
             if (plan.attrs.planId) continue;
-            const inspected = await inspectPlanFileStrict(plan.path);
+            const inspected = await checkoutPlanDocumentFiles.inspect(plan.path);
             if (inspected.kind !== "loaded" || inspected.pendingControllerRepairs.length > 0) continue;
             const resource = await ensurePlanIdentity(documentRoot, plan.name);
             if (!resource.planId) continue;
@@ -714,7 +716,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
     const inspectedIdentityDocuments = await Promise.all(
         identityDocuments.map(async (plan) => {
             if (currentPackageProject() || managedPlanStoreActive()) return { ...plan, pendingControllerRepairs: [] };
-            const inspected = await inspectPlanFileStrict(plan.path);
+            const inspected = await checkoutPlanDocumentFiles.inspect(plan.path);
             return inspected.kind === "loaded" && "attrs" in inspected
                 ? { ...plan, attrs: inspected.attrs, pendingControllerRepairs: inspected.pendingControllerRepairs }
                 : { ...plan, pendingControllerRepairs: [] };

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
@@ -18,8 +19,6 @@ import process from "node:process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { basename, dirname, join } from "node:path";
-
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
@@ -55,7 +54,7 @@ async function fixture(epicChild = false) {
                 classification: "PROJECT",
                 planId: "revalidation-epic",
             });
-            const child = (await loadPlan(projectRoot, "rewrite"))!;
+            const child = (await checkoutPlanDocuments.open(projectRoot).load("rewrite"))!;
             await seedPlan(
                 projectRoot,
                 "rewrite",
@@ -77,7 +76,7 @@ async function fixture(epicChild = false) {
         await git(entry.path, ["add", "."]);
         await git(entry.path, ["commit", "-m", "Implement"]);
         const validatedCommit = await git(entry.path, ["rev-parse", "HEAD"]);
-        const plan = await loadPlan(entry.path, entry.planName);
+        const plan = await checkoutPlanDocuments.open(entry.path).load(entry.planName);
         assert(plan);
         await seedPlanState(
             entry.path,
@@ -152,7 +151,7 @@ test("rewritten publication preserves files and starts fresh validation instead 
                 await fsReadFile(join(archive, "publication.json"), "utf8"),
                 f.attempt.artifactCommit!,
             );
-            const plan = await loadPlan(f.entry.path, f.entry.planName);
+            const plan = await checkoutPlanDocuments.open(f.entry.path).load(f.entry.planName);
             assertEquals(plan?.attrs.status, "implemented");
             assertEquals(plan?.attrs.validatedCommit, undefined);
             assertEquals(plan?.attrs.humanReviewDecision, null);
@@ -195,7 +194,10 @@ test(
                 assertEquals((await findById(f.projectRoot, f.entry.id))?.publication, attempt);
                 await fsWriteFile(join(alias, "feature.txt"), "changed implementation\n");
                 assert(await openPublication(f.projectRoot).revalidate(f.entry.planName));
-                assertEquals((await loadPlan(alias, f.entry.planName))?.attrs.status, "implemented");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(alias).load(f.entry.planName))?.attrs.status,
+                    "implemented",
+                );
             } finally {
                 await f.cleanup();
             }
@@ -213,7 +215,10 @@ test("publication recovery also handles pruned pre-rewrite commits", async () =>
             await git(f.projectRoot, ["gc", "--prune=now"]);
             await assertRejects(() => git(f.projectRoot, ["cat-file", "-e", f.attempt.artifactCommit!]));
             assert(await openPublication(f.projectRoot).revalidate(f.entry.planName));
-            assertEquals((await loadPlan(f.entry.path, f.entry.planName))?.attrs.status, "implemented");
+            assertEquals(
+                (await checkoutPlanDocuments.open(f.entry.path).load(f.entry.planName))?.attrs.status,
+                "implemented",
+            );
         } finally {
             await f.cleanup();
         }
@@ -251,7 +256,7 @@ for (const boundary of ["intent", "preserved_checkout", "plan_reset"]) {
                     await fsRename(attempt.publicationRoot, join(attempt.revalidation.archiveRoot, "checkout"));
                 }
                 if (boundary === "plan_reset") {
-                    const plan = await loadPlan(f.entry.path, f.entry.planName);
+                    const plan = await checkoutPlanDocuments.open(f.entry.path).load(f.entry.planName);
                     assert(plan);
                     await seedPlanState(
                         f.entry.path,
@@ -276,7 +281,10 @@ for (const boundary of ["intent", "preserved_checkout", "plan_reset"]) {
                     cwd: getCwd(),
                 });
                 assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
-                assertEquals((await loadPlan(f.entry.path, f.entry.planName))?.attrs.status, "implemented");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(f.entry.path).load(f.entry.planName))?.attrs.status,
+                    "implemented",
+                );
                 assertEquals((await findById(f.projectRoot, f.entry.id))?.publication, undefined);
                 assertEquals(
                     await fsReadFile(join(attempt.revalidation.archiveRoot, "checkout/repair.txt"), "utf8"),
@@ -314,7 +322,7 @@ test("validation overrides stale delivery claims and reruns CI after a rewrite",
     return await withRetainedPlanFixture(f.projectRoot, async () => {
         try {
             await f.rewrite();
-            const plan = await loadPlan(f.entry.path, f.entry.planName);
+            const plan = await checkoutPlanDocuments.open(f.entry.path).load(f.entry.planName);
             assert(plan);
             const checkpoint = makeValidationCheckpoint({
                 attemptId: f.entry.id,
@@ -364,7 +372,7 @@ test("validation overrides stale delivery claims and reruns CI after a rewrite",
             });
             assertEquals(result.kind, "paused");
             assertEquals(checks, 1);
-            const current = await loadPlan(f.entry.path, f.entry.planName);
+            const current = await checkoutPlanDocuments.open(f.entry.path).load(f.entry.planName);
             assertEquals(current?.attrs.status, "implemented");
             assertEquals(current?.attrs.validationCheckpoint?.generation, "running-owner");
             assertEquals(current?.attrs.humanReviewDecision, null);
@@ -387,7 +395,7 @@ async function reviewedFixture(options: ReviewedFixtureOptions = {}) {
             planId: "rewrite-plan",
         });
         await fsWriteFile(join(entry.path, "feature.txt"), "reviewed implementation\n");
-        const plan = await loadPlan(entry.path, entry.planName);
+        const plan = await checkoutPlanDocuments.open(entry.path).load(entry.planName);
         assert(plan);
         const checkpoint = makeValidationCheckpoint({
             attemptId: entry.id,
@@ -440,7 +448,7 @@ for (const running of [false, true]) {
                 assertEquals((await findById(f.projectRoot, f.entry.id))?.publication, undefined);
                 await fsWriteFile(join(f.entry.path, "feature.txt"), "changed implementation\n");
                 assertEquals(await openPublication(f.projectRoot).revalidateReviewedCandidate(f.entry.planName), true);
-                const plan = await loadPlan(f.entry.path, f.entry.planName);
+                const plan = await checkoutPlanDocuments.open(f.entry.path).load(f.entry.planName);
                 assertEquals(plan?.attrs.status, "implemented");
                 assertEquals(plan?.attrs.validationPhase, "mechanical");
                 assertEquals(plan?.attrs.humanReviewDecision, null);
@@ -471,14 +479,14 @@ test("unchanged reviewed candidate and edits to any Plan document keep their rev
     return await withRetainedPlanFixture(f.projectRoot, async () => {
         try {
             assertEquals(await openPublication(f.projectRoot).revalidateReviewedCandidate(f.entry.planName), false);
-            const original = await loadPlan(f.entry.path, f.entry.planName);
+            const original = await checkoutPlanDocuments.open(f.entry.path).load(f.entry.planName);
             assert(original);
             await seedPlan(f.entry.path, "rewrite", "# Changed Plan prose\n", original.attrs, {
                 expectedRevision: original.revision,
             });
             await seedPlan(f.entry.path, "epic/other", "# Sibling Plan\n", { status: "draft" });
             assertEquals(await openPublication(f.projectRoot).revalidateReviewedCandidate(f.entry.planName), false);
-            const plan = await loadPlan(f.entry.path, f.entry.planName);
+            const plan = await checkoutPlanDocuments.open(f.entry.path).load(f.entry.planName);
             assertEquals(plan?.attrs.status, "reviewed");
             assertEquals(plan?.attrs.validationCheckpoint, f.checkpoint);
             assertEquals(plan?.attrs.humanReviewDecision, "changes_requested");
@@ -494,7 +502,7 @@ test("reviewed checkpoints without a candidate identity retain legacy continuati
         try {
             await fsWriteFile(join(f.entry.path, "feature.txt"), "changed implementation\n");
             assertEquals(await openPublication(f.projectRoot).revalidateReviewedCandidate(f.entry.planName), false);
-            const plan = await loadPlan(f.entry.path, f.entry.planName);
+            const plan = await checkoutPlanDocuments.open(f.entry.path).load(f.entry.planName);
             assertEquals(plan?.attrs.status, "reviewed");
             assertEquals(plan?.attrs.validationCheckpoint, f.checkpoint);
         } finally {
@@ -539,7 +547,7 @@ test("a confirmed child deviation after sealing survives publication revalidatio
                 {} as DeviationContext,
             );
             assertEquals(result.details?.decision, "recorded");
-            const epicBefore = (await loadPlan(f.entry.path, "epic"))!.markdown;
+            const epicBefore = (await checkoutPlanDocuments.open(f.entry.path).load("epic"))!.markdown;
             assertStringIncludes(epicBefore, "Replacement requirement: Ship the selected outcome only.");
             await assertRejects(() =>
                 assertPreMergeCandidateUnchanged({
@@ -549,10 +557,10 @@ test("a confirmed child deviation after sealing survives publication revalidatio
                 }),
             );
             assert(await openPublication(f.projectRoot).revalidate(f.entry.planName));
-            const child = (await loadPlan(f.entry.path, f.entry.planName))!;
+            const child = (await checkoutPlanDocuments.open(f.entry.path).load(f.entry.planName))!;
             assertEquals(child.attrs.status, "implemented");
             assertEquals(child.attrs.planDeviations?.[0].id, "late-confirmation");
-            assertEquals((await loadPlan(f.entry.path, "epic"))?.markdown, epicBefore);
+            assertEquals((await checkoutPlanDocuments.open(f.entry.path).load("epic"))?.markdown, epicBefore);
             assertEquals((await findById(f.projectRoot, f.entry.id))?.publication, undefined);
         } finally {
             hostedSession.dispose();

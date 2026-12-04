@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { currentExecutionRecoveryObservation } from "@runwield/plans/project-plan-files";
@@ -12,7 +13,7 @@ import {
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { type PlanFrontMatter } from "@runwield/plans";
-import { loadPlan, updatePlanFrontMatter, getStoredPlanPath, writePlanMarkdownWithRevision } from "../plan-store.ts";
+import { updatePlanFrontMatter, getStoredPlanPath, writePlanMarkdownWithRevision } from "../plan-store.ts";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { buildPlanEventUpdates, type PlanStatus } from "@runwield/plans/lifecycle";
 import { writeControllerState } from "@runwield/plans/workflow-controller";
@@ -70,7 +71,7 @@ export async function resetPlanExecutionMetadata(
 ) {
     if (managedPlanStoreActive()) return await recoverManagedExecution(cwd, name, mode, expectedRevision);
     const result = await withPlanLock(cwd, name, async () => {
-        const plan = await loadPlan(cwd, name);
+        const plan = await checkoutPlanDocuments.open(cwd).load(name);
         if (!plan) throw new Error(`Plan not found: ${name}`);
         const updates = buildPlanEventUpdates("recovery_reset", plan.attrs.status, { triageMeta: plan.attrs });
         return await updatePlanFrontMatter(
@@ -105,7 +106,7 @@ export async function refreshPlanExecutionReference(
 ): Promise<PlanFrontMatter> {
     if (managedPlanStoreActive())
         return await recoverManagedExecution(cwd, name, "refresh", expectedRevision, attemptId);
-    const plan = await loadPlan(cwd, name);
+    const plan = await checkoutPlanDocuments.open(cwd).load(name);
     if (!plan) throw new Error(`Plan not found: ${name}`);
     if (plan.attrs.status === "validated" || plan.attrs.worktreeId) return plan.attrs;
     const entry = await observeRecoveryAttempt(cwd, plan.attrs.planId, attemptId, "refresh");
@@ -176,21 +177,23 @@ export async function restoreRecreatedPlanExecution(
         if (!managed) throw new Error("Recreation requires the saved host recovery operation.");
         return await recreateManagedExecution(cwd, attemptId, managed);
     }
-    const source = projects.home.current() ? await loadPlan(cwd, name) : recoveryPlanSnapshot(name);
+    const source = projects.home.current()
+        ? await checkoutPlanDocuments.open(cwd).load(name)
+        : recoveryPlanSnapshot(name);
     if (!source) throw new Error("The recovery transaction has no retained Plan source.");
     const attempt = await observeRecoveryAttempt(cwd, source.attrs.planId, attemptId, "recreate");
     if (!attempt || attempt.planName !== name || attempt.planId !== source.attrs.planId)
         throw new Error("Recreated execution identity changed.");
     if (!currentPackageProject()) {
         const path = getStoredPlanPath(attempt.path, name);
-        const current = await loadPlan(attempt.path, name);
+        const current = await checkoutPlanDocuments.open(attempt.path).load(name);
         if (current?.attrs.planId && current.attrs.planId !== source.attrs.planId)
             throw new Error("The recreated checkout contains a different Plan.");
         await mkdir(dirname(path), { recursive: true });
         await writePlanMarkdownWithRevision(path, source.markdown, current?.revision);
     }
     const ownerCwd = projects.home.current() ? cwd : attempt.path;
-    const current = await loadPlan(ownerCwd, name);
+    const current = await checkoutPlanDocuments.open(ownerCwd).load(name);
     if (!current) throw new Error(`Recreated execution Plan is missing: ${name}`);
     const updates = buildPlanEventUpdates("recovery_reset", source.attrs.status, {
         triageMeta: source.attrs,
@@ -219,7 +222,7 @@ export async function retainUserVerifiedPlan(
 ): Promise<void> {
     if (managedPlanStoreActive()) {
         return await withManagedProjectConnection(async () => {
-            const accepted = await (await import("./queries.ts")).loadPlan(cwd, name);
+            const accepted = await checkoutPlanDocuments.open(cwd).load(name);
             if (!accepted || accepted.attrs.status !== "user_verified" || accepted.revision !== expectedRevision)
                 throw new Error("The accepted Plan changed. Reload it.");
             if (attemptId) {
@@ -241,18 +244,18 @@ export async function retainUserVerifiedPlan(
 
     const root = projects.checkout.primaryRoot(cwd);
     const location = projects.home.current()
-        ? { documentRoot: cwd, plan: await loadPlan(cwd, name) }
+        ? { documentRoot: cwd, plan: await checkoutPlanDocuments.open(cwd).load(name) }
         : await resolveWorkflowPlanLocation(cwd, name);
     const accepted = location.plan;
     if (!accepted || accepted.attrs.status !== "user_verified" || accepted.revision !== expectedRevision)
         throw new Error("The accepted Plan changed. Reload it.");
     if (!currentPackageProject() && location.documentRoot !== root) {
         await withPlanLock(location.documentRoot, name, async () => {
-            const current = await loadPlan(location.documentRoot, name);
+            const current = await checkoutPlanDocuments.open(location.documentRoot).load(name);
             if (!current || current.revision !== expectedRevision)
                 throw new Error("The accepted Plan changed. Reload it.");
             await withPlanLock(root, name, async () => {
-                const primary = await loadPlan(root, name);
+                const primary = await checkoutPlanDocuments.open(root).load(name);
                 if (primary && primary.attrs.planId !== accepted.attrs.planId)
                     throw new Error("The primary checkout contains a different Plan. Nothing was overwritten.");
                 await writePlanMarkdownWithRevision(

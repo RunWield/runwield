@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanDefinitionChanges } from "@runwield/plans/format";
 import { canonicalizeStoredPlanName } from "@runwield/plans/format";
 import type { ProjectPlanDocument } from "@runwield/plans/store";
@@ -7,7 +8,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { savePlanDefinition } from "./definition.ts";
 import { recordPlanEvent, type RecordPlanEventRequest } from "./events.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
-import { admitPlanStoreForCheckout, openPlanStoreForCheckout, planDocumentsForCheckout } from "./project-plans.ts";
+import { admitPlanStoreForCheckout, openPlanStoreForCheckout } from "./project-plans.ts";
 import { validatedRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 
 type SubmissionPlan = NonNullable<Awaited<ReturnType<typeof resolveWorkflowPlanLocation>>["plan"]>;
@@ -53,7 +54,7 @@ export async function withPlanSubmission<Result>(
         };
         if (store) current = await store.resolveAuthoredPlan(name, expectedPlanId);
         if (store && current) await store.withWorkflow(current.planId, name, checkPlanning);
-        else if (retained && (await planDocumentsForCheckout(cwd).load(name))) await checkPlanning(cwd);
+        else if (retained && (await checkoutPlanDocuments.open(cwd).load(name))) await checkPlanning(cwd);
         else if (expectedPlanId && !retained)
             throw new Error("The bound Plan identity changed. Nothing was submitted.");
     }

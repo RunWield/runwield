@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
  * @module cmd/load-plan/plan-hold
  * Putting a Plan on hold, and the checks that decide whether it can come back.
@@ -8,7 +9,7 @@
 
 import { projects } from "@runwield/projects";
 import { CLI_BIN } from "../../constants.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { isProjectPlan } from "@runwield/plans/format";
 import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
@@ -166,7 +167,7 @@ export async function putPlanOnHold({ projectRoot, plan, uiAPI }: PutPlanOnHoldO
 
     const observed = await observeCheckoutPlan(projectRoot, plan);
     if (isProjectPlan(plan.attrs)) {
-        const children = await planDocumentsForCheckout(projectRoot).children(plan.planName);
+        const children = await checkoutPlanDocuments.open(projectRoot).children(plan.planName);
         const childSummary = children.length > 0 ? `\n\n${formatEpicProgressSummary(children)}` : "";
         const confirmed = await confirmHoldWarning(
             uiAPI,
@@ -191,7 +192,7 @@ export async function putPlanOnHold({ projectRoot, plan, uiAPI }: PutPlanOnHoldO
         holdStalenessBaseline: getHoldStalenessBaseline(plan.attrs),
     });
     plan.attrs = { ...plan.attrs, ...updatedAttrs };
-    const refreshed = await planDocumentsForCheckout(projectRoot).load(plan.planName);
+    const refreshed = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
     if (refreshed) Object.assign(plan, refreshed);
     uiAPI.appendSystemMessage(
         `Plan put on hold. Resume later with: ${CLI_BIN} load-plan ${plan.planName}`,
@@ -477,7 +478,7 @@ export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHe
     const transitionValue = (transition.value || {}) as { value?: PlanFrontMatter };
     const updatedAttrs = transitionValue.value as PlanFrontMatter;
     plan.attrs = { ...plan.attrs, ...updatedAttrs };
-    const refreshed = await planDocumentsForCheckout(projectRoot).load(plan.planName);
+    const refreshed = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
     if (refreshed) Object.assign(plan, refreshed);
     uiAPI.appendSystemMessage(
         action === "reset_delete"
@@ -577,7 +578,7 @@ export async function handleOnHoldPlan({
                     heldFromStatus: restoredStatus,
                 });
                 plan.attrs = { ...plan.attrs, ...updatedAttrs };
-                const refreshed = await planDocumentsForCheckout(projectRoot).load(plan.planName);
+                const refreshed = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
                 if (refreshed) Object.assign(plan, refreshed);
                 uiAPI.appendSystemMessage(
                     `Resumed from hold. Restored status: ${plan.attrs.status}.`,
@@ -585,7 +586,7 @@ export async function handleOnHoldPlan({
                     "RunWield",
                 );
                 if (isProjectPlan(plan.attrs)) {
-                    const children = await planDocumentsForCheckout(projectRoot).children(plan.planName);
+                    const children = await checkoutPlanDocuments.open(projectRoot).children(plan.planName);
                     if (children.length > 0) {
                         uiAPI.appendSystemMessage(formatEpicProgressSummary(children), false, "RunWield");
                     }

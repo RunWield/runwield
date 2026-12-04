@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, holdPlanFixtureCatalogLock } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import type { FileSessionGeneration } from "@runwield/session-runtime/persistence";
@@ -20,8 +21,6 @@ import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -203,7 +202,7 @@ for (const variant of [
                     assert(beforeRestart?.submission && beforeRestart.workspaceSubmission);
                     assert.equal(beforeRestart.handledOperationId, undefined);
                     assert.equal(
-                        (await loadPlan(root, planName))?.attrs.status,
+                        (await checkoutPlanDocuments.open(root).load(planName))?.attrs.status,
                         variant.shape === "Sequence" ? "ready_for_work" : "approved",
                     );
                     assert.equal(
@@ -284,7 +283,9 @@ for (const variant of [
                                 "Engineer input must include the original image bytes",
                             );
                         }
-                        const resultingPlan = await loadPlan(root, variant.shape === "Sequence" ? childName : planName);
+                        const resultingPlan = await checkoutPlanDocuments
+                            .open(root)
+                            .load(variant.shape === "Sequence" ? childName : planName);
                         assert.equal(
                             resultingPlan?.attrs.status,
                             variant.approvalAction === "run" ? "in_progress" : "ready_for_work",
@@ -374,7 +375,7 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                         const interaction = service.getOperation(started.operationId).liveInteraction as
                             PlanReviewInteraction | undefined;
                         assertExists(interaction);
-                        const plan = await loadPlan(root, "saved-plan");
+                        const plan = await checkoutPlanDocuments.open(root).load("saved-plan");
                         assertEquals(plan?.attrs.status, "ready_for_work");
                         assertEquals(interaction.request.planReview.planId, plan?.attrs.planId);
                         assertExists(interaction.request.planReview.expectedRevision);
@@ -433,7 +434,10 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                         assertEquals(finished.status, "completed", JSON.stringify(finished));
                         if (approvalAction === "later") {
                             assertEquals(turns, 0);
-                            assertEquals((await loadPlan(root, "saved-plan"))?.attrs.status, "ready_for_work");
+                            assertEquals(
+                                (await checkoutPlanDocuments.open(root).load("saved-plan"))?.attrs.status,
+                                "ready_for_work",
+                            );
                             const progressResponse = await ownerProjectPlanProgressApi({
                                 req: new Request("http://workspace.local/api/progress"),
                                 params: { projectId: project.projectId, planId: "saved-plan-id" },
@@ -534,7 +538,10 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                             .catch(() => false),
                         false,
                     );
-                    assertEquals((await loadPlan(workflow.executionCwd, "saved-plan"))!.attrs.status, "implemented");
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(workflow.executionCwd).load("saved-plan"))!.attrs.status,
+                        "implemented",
+                    );
                     await service.cancelOperation({ operationId: result.operationId });
                     for (let i = 0; i < 500 && service.getOperation(result.operationId).status === "running"; i++) {
                         const stopped = service.getOperation(result.operationId);

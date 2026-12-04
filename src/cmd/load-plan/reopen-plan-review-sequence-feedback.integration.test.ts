@@ -1,10 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, type TranscriptContext } from "@earendil-works/pi-ai";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
@@ -77,8 +77,11 @@ test("reopened Sequence combines container and child feedback for its planning A
                 });
                 const result = await runtime.reopenPlanReview(sessionId);
                 assertEquals(result.kind, "complete", result.message);
-                assertEquals((await loadPlan(projectRoot, "sequence"))?.attrs.status, "draft");
-                assertEquals((await loadPlan(projectRoot, "sequence/first"))?.attrs.status, "draft");
+                assertEquals((await checkoutPlanDocuments.open(projectRoot).load("sequence"))?.attrs.status, "draft");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("sequence/first"))?.attrs.status,
+                    "draft",
+                );
                 assertEquals(runtime.getSessionSnapshot(sessionId)?.managed?.runwieldSessionId, persistentId);
                 assertEquals(runtime.getSessionSnapshot(sessionId)?.activeAgent, "architect");
                 assert(planningTurn, "The saved planning Agent did not receive the Sequence feedback");

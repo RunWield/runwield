@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments, type ResolvedCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
@@ -14,7 +15,7 @@ import { preparePlanWorkflow } from "./index.ts";
 import { realpath as fsRealpath } from "node:fs/promises";
 import { updatePlanFrontMatter } from "../plan-store.ts";
 import { canonicalizeStoredPlanName, canonicalPlanStatus, getDeclaredPlanStatus } from "@runwield/plans/format";
-import { findPlanEvidenceById, loadPlan, resolvePlan } from "./queries.ts";
+
 import { type MissingExecutionWorktreeRecovery } from "./location.ts";
 import { resolveWorkflowPlanLocation } from "./index.ts";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
@@ -23,14 +24,12 @@ import { prepareWorktreeRegistry } from "./worktree-identities.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
 
-type ResolvedPlan = Awaited<ReturnType<typeof resolvePlan>>;
-
 function isPlanIdArgument(value: string): boolean {
     return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim());
 }
 
 export interface LoadPlanResolution {
-    plan: ResolvedPlan;
+    plan: ResolvedCheckoutPlan;
     recoveredWorktree?: MissingExecutionWorktreeRecovery;
     recoveredStatus?: { from: string; to: string };
 }
@@ -74,7 +73,7 @@ async function normalizePlanArgument(projectRoot: string, planArg: string): Prom
 async function repairRetiredPlanStatus(
     documentRoot: string,
     planName: string,
-    plan: ResolvedPlan,
+    plan: ResolvedCheckoutPlan,
 ): Promise<Pick<LoadPlanResolution, "plan" | "recoveredStatus">> {
     const declaredStatus = getDeclaredPlanStatus(plan.markdown);
     const canonicalStatus = canonicalPlanStatus(declaredStatus);
@@ -89,7 +88,7 @@ async function repairRetiredPlanStatus(
             expectedRevision: plan.revision,
         },
     );
-    const repaired = await loadPlan(documentRoot, planName);
+    const repaired = await checkoutPlanDocuments.open(documentRoot).load(planName);
     if (!repaired) throw new Error(`Plan not found after repairing its retired status: ${planName}`);
     return {
         plan: { ...repaired, planName },
@@ -154,7 +153,7 @@ export async function resolvePlanWithPrimaryRecovery(
             return await withManagedPlan(projectRoot, selected, () =>
                 resolvePlanWithPrimaryRecovery(projectRoot, selected.planName),
             );
-        return { plan: await resolvePlan(projectRoot, selected.planId) };
+        return { plan: await checkoutPlanDocuments.open(projectRoot).resolve(selected.planId) };
     }
     if (!packageSelection && !currentPackageSelection()) {
         await prepareWorktreeRegistry(projectRoot);
@@ -181,11 +180,11 @@ export async function resolvePlanWithPrimaryRecovery(
     }
     await prepareWorktreeRegistry(projectRoot);
     if (isPlanIdArgument(planArg)) {
-        const selected = await findPlanEvidenceById(projectRoot, planArg);
+        const selected = await checkoutPlanDocuments.open(projectRoot).evidenceById(planArg);
         if (!selected) throw new Error("Plan not found.");
         await preparePlanWorkflow(projectRoot, selected.planName);
         return {
-            plan: await findPlanEvidenceById(projectRoot, planArg),
+            plan: await checkoutPlanDocuments.open(projectRoot).evidenceById(planArg),
         };
     }
     planArg = await normalizePlanArgument(projectRoot, planArg);
@@ -193,7 +192,7 @@ export async function resolvePlanWithPrimaryRecovery(
     try {
         name = canonicalizeStoredPlanName(planArg).name;
     } catch {
-        return { plan: await resolvePlan(projectRoot, planArg) };
+        return { plan: await checkoutPlanDocuments.open(projectRoot).resolve(planArg) };
     }
     await preparePlanWorkflow(projectRoot, name);
     const location = await resolveWorkflowPlanLocation(projectRoot, name, {
@@ -203,7 +202,9 @@ export async function resolvePlanWithPrimaryRecovery(
     if (location.archived) {
         throw new Error(`This Plan is archived. Run wld plans archive restore ${name} before continuing it.`);
     }
-    const resolvedPlan = location.plan ? { ...location.plan, planName: name } : await resolvePlan(projectRoot, planArg);
+    const resolvedPlan = location.plan
+        ? { ...location.plan, planName: name }
+        : await checkoutPlanDocuments.open(projectRoot).resolve(planArg);
     if (location.planningNotStarted || location.missingExecutionCheckout) return { plan: resolvedPlan };
     const repaired = await repairRetiredPlanStatus(location.documentRoot, name, resolvedPlan);
     return {
@@ -228,7 +229,7 @@ export async function discoverPlanDocumentRoot(projectRoot: string, planArg: str
         };
 
     if (isPlanIdArgument(planArg)) {
-        const plan = await findPlanEvidenceById(projectRoot, planArg);
+        const plan = await checkoutPlanDocuments.open(projectRoot).evidenceById(planArg);
         return { path: resolve(plan.path, ...plan.relativePath.split("/").map(() => "..")) };
     }
     planArg = await normalizePlanArgument(projectRoot, planArg);
@@ -236,7 +237,7 @@ export async function discoverPlanDocumentRoot(projectRoot: string, planArg: str
     try {
         name = canonicalizeStoredPlanName(planArg).name;
     } catch {
-        const plan = await resolvePlan(projectRoot, planArg);
+        const plan = await checkoutPlanDocuments.open(projectRoot).resolve(planArg);
         return { path: dirname(plan.path) };
     }
     const location = await resolveWorkflowPlanLocation(projectRoot, name, { readOnly: true });

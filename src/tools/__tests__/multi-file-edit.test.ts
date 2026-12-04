@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import type { MultiFileEditParams } from "@runwield/tools";
 import { validateToolArguments, type JsonObject } from "@earendil-works/pi-ai";
@@ -121,7 +122,6 @@ test("multi_file_edit applies legacy edits and rejects incomplete edits without 
     }
 });
 
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 import { packageFixture } from "../../shared/testing/plan-package-fixture.ts";
 
 test("multi_file_edit uses canonical Plan operations and rolls back an earlier edit after a later mismatch", async () => {
@@ -142,8 +142,8 @@ test("multi_file_edit uses canonical Plan operations and rolls back an earlier e
             event: "readiness_passed",
             currentStatus: "approved",
         });
-        const first = (await loadPlan(fixture.root, "first"))!;
-        const second = (await loadPlan(fixture.root, "second"))!;
+        const first = (await checkoutPlanDocuments.open(fixture.root).load("first"))!;
+        const second = (await checkoutPlanDocuments.open(fixture.root).load("second"))!;
         const tool = createMultiFileEditTool(fixture.root);
         const metadata = join(dirname(first.path), "plan.wld.json");
         const record = join(dirname(dirname(dirname(first.path))), "project.wld.json");
@@ -157,7 +157,7 @@ test("multi_file_edit uses canonical Plan operations and rolls back an earlier e
             });
             assertEquals(refused.isError, true);
             assertEquals(await fsReadFile(protectedPath, "utf8"), before);
-            assertEquals((await loadPlan(fixture.root, "first"))!.markdown, first.markdown);
+            assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.markdown, first.markdown);
         }
         const failed = await executeMultiFileEdit(tool, {
             edits: [
@@ -166,9 +166,9 @@ test("multi_file_edit uses canonical Plan operations and rolls back an earlier e
             ],
         });
         assertEquals(failed.isError, true);
-        assertEquals((await loadPlan(fixture.root, "first"))!.markdown, first.markdown);
-        assertEquals((await loadPlan(fixture.root, "first"))!.attrs.status, "ready_for_work");
-        assertEquals((await loadPlan(fixture.root, "first"))!.revision, first.revision);
+        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.markdown, first.markdown);
+        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.attrs.status, "ready_for_work");
+        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.revision, first.revision);
         const succeeded = await executeMultiFileEdit(tool, {
             edits: [
                 { path: first.path, oldText: "original", newText: "changed" },
@@ -176,9 +176,9 @@ test("multi_file_edit uses canonical Plan operations and rolls back an earlier e
             ],
         });
         assertEquals(succeeded.isError, undefined);
-        assertEquals((await loadPlan(fixture.root, "first"))!.markdown, "# First\n\nchanged\n");
-        assertEquals((await loadPlan(fixture.root, "second"))!.attrs.status, "draft");
-        assertEquals((await loadPlan(fixture.root, "first"))!.attrs.status, "draft");
+        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.markdown, "# First\n\nchanged\n");
+        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("second"))!.attrs.status, "draft");
+        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.attrs.status, "draft");
     } finally {
         await fixture.cleanup();
     }

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { projects } from "@runwield/projects";
@@ -18,7 +19,6 @@ import { createGitPort } from "../git-port.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { runLocalCI } from "./validation-local-ci.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 test("session validation resumes the exact non-Git package attempt outside its original scope", async () => {
     const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "package-session-validation-")));
@@ -61,7 +61,7 @@ test("session validation resumes the exact non-Git package attempt outside its o
                 attemptId: workflow.packageAttemptId || workflow.worktreeId,
             })
         ).acceptCompletion({});
-        const implemented = await loadPlan(root, "one");
+        const implemented = await checkoutPlanDocuments.open(root).load("one");
         ok(implemented);
         const args = {
             hostedSession: session,

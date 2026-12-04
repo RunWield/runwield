@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { preparePlanWorkflow } from "./index.ts";
@@ -5,31 +6,31 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { readFile as fsReadFile } from "node:fs/promises";
 /** Child completion combines current definitions with already-published branch history. */
 import { join } from "node:path";
-import { findPlansByParent, loadArchivedPlan, loadPlan } from "./queries.ts";
+
 import { listControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
 
 export async function findCompletionSiblings(cwd: string, parentPlan: string) {
-    if (checkoutPlanAccess.hasCanonicalAccess()) return await findPlansByParent(cwd, parentPlan);
+    if (checkoutPlanAccess.hasCanonicalAccess()) return await checkoutPlanDocuments.open(cwd).children(parentPlan);
     const primaryRoot = projects.checkout.primaryRoot(cwd);
-    const primary = await findPlansByParent(primaryRoot, parentPlan);
+    const primary = await checkoutPlanDocuments.open(primaryRoot).children(parentPlan);
     if (primaryRoot === cwd) return primary;
     const selected = await listControllerDocumentWorktrees(primaryRoot);
     const attempt = selected.find((entry) => entry.path === cwd);
     if (!attempt) return primary;
     const siblings = new Map(primary.map((child) => [child.name, child]));
-    for (const child of await findPlansByParent(cwd, parentPlan)) {
+    for (const child of await checkoutPlanDocuments.open(cwd).children(parentPlan)) {
         // A live or reopened sibling already has an authoritative document in the
         // primary catalog. Never replace it with another branch's copy.
         if (selected.some((entry) => entry.planName === child.name)) continue;
         if (child.attrs.status !== "validated" && child.attrs.status !== "verified") continue;
-        const primaryChild = await loadPlan(primaryRoot, child.name);
+        const primaryChild = await checkoutPlanDocuments.open(primaryRoot).load(child.name);
         if (
             primaryChild &&
             (primaryChild.attrs.planId !== child.attrs.planId ||
                 primaryChild.attrs.parentPlan !== child.attrs.parentPlan)
         )
             continue;
-        if (await loadArchivedPlan(primaryRoot, child.name)) continue;
+        if (await checkoutPlanDocuments.open(primaryRoot).archived(child.name)) continue;
         // The attempt's recorded target snapshot must contain this exact completed
         // document. A status edited into the checkout is not publication evidence.
         const committed = await captureForegroundProcess("git", {
@@ -51,9 +52,9 @@ export async function findCompletionSiblings(cwd: string, parentPlan: string) {
 export async function prepareCompletionSiblings(cwd: string, parentPlan: string) {
     const primaryRoot = projects.checkout.primaryRoot(cwd);
     const definitions = new Map(
-        (await findPlansByParent(primaryRoot, parentPlan)).map((child) => [child.name, primaryRoot]),
+        (await checkoutPlanDocuments.open(primaryRoot).children(parentPlan)).map((child) => [child.name, primaryRoot]),
     );
-    for (const child of await findPlansByParent(cwd, parentPlan)) definitions.set(child.name, cwd);
+    for (const child of await checkoutPlanDocuments.open(cwd).children(parentPlan)) definitions.set(child.name, cwd);
     for (const [name, root] of definitions) await preparePlanWorkflow(root, name);
     return await findCompletionSiblings(cwd, parentPlan);
 }

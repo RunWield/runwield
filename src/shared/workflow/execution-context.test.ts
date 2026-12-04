@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
@@ -17,7 +18,6 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { dirname } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { addEntry, findById, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
@@ -358,7 +358,7 @@ test("resolveValidationExecutionContext recovers missing worktree metadata from 
                 }
                 assertEquals(result.persistedLegacyExecutionMode, false);
             }
-            const persistedPlan = await loadPlan(projectRoot, "p");
+            const persistedPlan = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertEquals(persistedPlan?.attrs.worktreeId, "wt-1", "loaded views join the registry");
             const document = parsePlanFrontMatter(persistedPlan?.markdown || "").attrs;
             assertEquals(document.worktreeId, undefined);
@@ -395,7 +395,7 @@ test("pre-registry recovery uses the saved checkout Plan baseline instead of the
             await git(executionCwd, ["commit", "-m", "Partially implement"]);
             const staleSessionBaseline = await git(executionCwd, ["rev-parse", "HEAD^{tree}"]);
             await fsWriteFile(join(executionCwd, "second.txt"), "Second part of implementation.\n");
-            const retainedPlan = await loadPlan(executionCwd, "p");
+            const retainedPlan = await checkoutPlanDocuments.open(executionCwd).load("p");
             const saved = parsePlanFrontMatter(retainedPlan?.markdown || "").attrs;
             assertEquals(saved.worktreeId, undefined);
             assertEquals(saved.executionBaselineTree, savedBaseline);
@@ -585,7 +585,8 @@ test("resolveValidationExecutionContext recovers committed worktree baseline wit
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
 
-            const canonicalMarkdownBeforeResolution = (await loadPlan(projectRoot, "p"))?.markdown;
+            const canonicalMarkdownBeforeResolution = (await checkoutPlanDocuments.open(projectRoot).load("p"))
+                ?.markdown;
             const result = await resolveValidationExecutionContext({
                 projectRoot,
                 planName: "p",
@@ -606,7 +607,7 @@ test("resolveValidationExecutionContext recovers committed worktree baseline wit
                 await fsReadFile(`${worktreePath}/docs/plans/p.md`, "utf8"),
                 canonicalMarkdownBeforeResolution,
             );
-            const persistedPlan = await loadPlan(projectRoot, "p");
+            const persistedPlan = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertEquals(persistedPlan?.attrs.executionMode, "worktree");
             assertEquals(persistedPlan?.attrs.executionBaselineTree, baselineTree);
             assertEquals(parsePlanFrontMatter(persistedPlan?.markdown || "").attrs.executionMode, undefined);
@@ -670,11 +671,11 @@ test("resolveValidationExecutionContext makes registry identity authoritative ov
 
             // The execution Plan converges on the durable attempt id. The primary
             // checkout remains byte-for-byte outside the recovery transaction.
-            const healed = await loadPlan(worktreePath, "p");
+            const healed = await checkoutPlanDocuments.open(worktreePath).load("p");
             assertEquals(healed?.attrs.planId, "plan-p");
             const entry = await findById(projectRoot, "wt-1");
             assertEquals(entry?.planId, "plan-p");
-            const canonical = await loadPlan(projectRoot, "p");
+            const canonical = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertEquals(
                 canonical?.attrs.planId,
                 "canonical-plan-id",

@@ -1,9 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { test } from "node:test";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { type ReviewCompleteParams } from "@runwield/tools";
 import {
     complete,
@@ -139,14 +140,14 @@ for (const scenario of cases) {
             assertEquals(session.result.kind, scenario.options?.planOnly ? "failed" : "paused");
             assertEquals(await observable(host), await observable(core));
             if (scenario.options?.attrs?.parentPlan) {
-                const coreEpic = await loadPlan(core.cwd, "epic");
-                const hostEpic = await loadPlan(host.cwd, "epic");
+                const coreEpic = await checkoutPlanDocuments.open(core.cwd).load("epic");
+                const hostEpic = await checkoutPlanDocuments.open(host.cwd).load("epic");
                 assertStringIncludes(hostEpic?.body || "", "Check assembled value");
                 assertEquals(hostEpic?.body, coreEpic?.body);
                 for (const fixture of [core, host]) {
-                    const primaryEpic = await loadPlan(fixture.root, "epic");
+                    const primaryEpic = await checkoutPlanDocuments.open(fixture.root).load("epic");
                     assert(primaryEpic);
-                    assertEquals(primaryEpic.body, (await loadPlan(fixture.cwd, "epic"))?.body);
+                    assertEquals(primaryEpic.body, (await checkoutPlanDocuments.open(fixture.cwd).load("epic"))?.body);
                 }
             }
         } finally {

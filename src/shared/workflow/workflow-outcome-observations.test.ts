@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { readFile as fsReadFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -5,7 +6,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { git } from "../git-test-fixture.ts";
 import { setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -42,7 +43,7 @@ for (const completeRepair of [true, false]) {
                     await setCustomSetting("workflowMetrics", true, "project", runtime.projectRoot);
                     await ensureRootAgentSession({ hostedSession, agentName: "engineer", cwd: fixture.executionCwd });
                     setExactProjectCustomSetting("verification_command", "test -f repair-done", fixture.executionCwd);
-                    const plan = await loadPlan(fixture.executionCwd, "demo");
+                    const plan = await checkoutPlanDocuments.open(fixture.executionCwd).load("demo");
                     assert(plan);
                     hostedSession.setActiveExecutionWorkflow({
                         planName: "demo",
@@ -186,7 +187,7 @@ test("a missing validation command records incomplete checks rather than a faile
             try {
                 await setCustomSetting("workflowMetrics", true, "project", runtime.projectRoot);
                 await ensureRootAgentSession({ hostedSession, agentName: "engineer", cwd: fixture.executionCwd });
-                const plan = await loadPlan(fixture.executionCwd, "demo");
+                const plan = await checkoutPlanDocuments.open(fixture.executionCwd).load("demo");
                 assert(plan);
                 hostedSession.setActiveExecutionWorkflow({
                     planName: "demo",

@@ -1,10 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { equal, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { type ExtensionToolContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { createTaskCompletedTool } from "../../tools/task-completed.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { SavedExecutionOriginError } from "@runwield/workflow";
@@ -20,7 +21,7 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
         status: "in_progress",
         executionMode: "non_git_in_place",
     });
-    const before = await loadPlan(projectRoot, "p");
+    const before = await checkoutPlanDocuments.open(projectRoot).load("p");
     ok(before?.attrs.planId);
     const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName: "p", planId: before.attrs.planId });
     const current = (await plan.resumeAttempt()).state;
@@ -76,7 +77,7 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
             plan.resumeSavedAttempt({ workflow: unverified.workflow, hostedSession: session }),
             SavedExecutionOriginError,
         );
-        equal((await loadPlan(projectRoot, "p"))?.revision, before.revision);
+        equal((await checkoutPlanDocuments.open(projectRoot).load("p"))?.revision, before.revision);
         equal(listPendingTaskCompletions(session).length, 1);
 
         session.setActiveExecutionWorkflow({ ...current, executionStarted: true });
@@ -112,8 +113,8 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
         ok(other?.completionId);
         const attempt = await plan.resumeSavedAttempt({ workflow: fresh.workflow, hostedSession: session });
         await attempt.acceptCompletion({ executionReport: fresh.report });
-        equal((await loadPlan(projectRoot, "p"))?.attrs.status, "implemented");
-        equal((await loadPlan(projectRoot, "p"))?.attrs.executionReport, fresh.report);
+        equal((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "implemented");
+        equal((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.executionReport, fresh.report);
         const replay = new HostedSession({
             id: "verified-report-replay",
             cwd: projectRoot,

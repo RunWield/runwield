@@ -1,8 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { getPlanRevisionForText, mergeFrontMatterText, planDocumentMarkdown } from "@runwield/plans/format";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import {
     executionWorktreePathExists,
     readLegacyActiveCheckoutWorktree,
@@ -63,7 +64,7 @@ export async function prepareSessionPlanningWorktree(projectRoot: string, planNa
         if (!["present", "restored", "reconciled"].includes(result.kind)) {
             throw new Error(result.reason || `Cannot prepare the saved child Plan ${planName}.`);
         }
-        const plan = await planDocumentsForCheckout(planning.entry.path).load(planName);
+        const plan = await checkoutPlanDocuments.open(planning.entry.path).load(planName);
         if (expectedRevision) expectedRevision = await getPlanRevisionForText(markdown);
         if (expectedRevision && plan?.revision !== expectedRevision) throw staleApproval();
         if (plan) planning.plan = plan;

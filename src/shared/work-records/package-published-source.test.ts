@@ -1,8 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import type { WorkRecordSource } from "@runwield/plans/work-records";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { renamePlan } from "../../plan-store/index.ts";
-import { findPlanById } from "../testing/plan-query-fixture.ts";
+
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -15,7 +16,7 @@ import { read } from "../testing/plan-package-fixture.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
 async function renameCurrentPlan(cwd: string, planId: string, name: string): Promise<void> {
-    const current = await findPlanById(cwd, planId);
+    const current = await checkoutPlanDocuments.open(cwd).byId(planId);
     await renamePlan(cwd, planId, name, current.revision);
 }
 

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
 import { readLocalArchivedPlan as loadArchivedPlan } from "@runwield/plans/project-plan-catalog";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
@@ -22,7 +23,7 @@ import { rmdir } from "node:fs/promises";
 import { relative } from "node:path";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import { archivePlan, restoreArchivedPlan } from "../plan-store.ts";
-import { loadPlan, listPlans } from "./queries.ts";
+
 import { runArchiveTransition, type TransitionResult } from "./transitions.ts";
 import { type ObservedCheckoutPlan } from "./project-lifecycle.ts";
 
@@ -181,7 +182,7 @@ export async function archiveEpicPlanFamily(
     children: ObservedCheckoutPlan[],
 ) {
     return await withLocalProjectAction(cwd, async () => {
-        const epic = await loadPlan(cwd, observedEpic.planName);
+        const epic = await checkoutPlanDocuments.open(cwd).load(observedEpic.planName);
         if (!epic) throw new Error(`Epic not found: ${observedEpic.planName}`);
         const legacyDirectory =
             currentPackageProject() || managedPlanStoreActive()
@@ -220,8 +221,8 @@ export async function archivePlansByStatus(
 
     if (!managedPlanStoreActive()) await (await import("./worktree-identities.ts")).prepareWorktreeRegistry(cwd);
     const { preparePlanWorkflow } = await import("./preparation.ts");
-    for (const plan of await listPlans(cwd)) await preparePlanWorkflow(cwd, plan.name);
-    const plans = await listPlans(cwd);
+    for (const plan of await checkoutPlanDocuments.open(cwd).list()) await preparePlanWorkflow(cwd, plan.name);
+    const plans = await checkoutPlanDocuments.open(cwd).list();
     const childrenByParent = new Map<string, typeof plans>();
     for (const plan of plans) {
         if (!isChildFeaturePlan(plan)) continue;

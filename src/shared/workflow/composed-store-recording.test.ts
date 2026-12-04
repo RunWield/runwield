@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
@@ -16,7 +17,7 @@ import {
     listOwnedWorkRecords,
 } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import type { HostTurnValidationResult, ValidationHostResume } from "@runwield/workflow/host-contract";
 import { setExactProjectCustomSetting } from "../settings.ts";
@@ -78,7 +79,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
                 event: "readiness_passed",
                 currentStatus: "approved",
             });
-            const plan = await loadPlan(root, "delivery");
+            const plan = await checkoutPlanDocuments.open(root).load("delivery");
             ok(plan);
             const workflow = await startActiveExecutionWorkflow({
                 cwd: root,
@@ -167,7 +168,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
             };
         }
         ok(recordId);
-        equal((await loadPlan(root, "delivery"))?.attrs.status, "verified");
+        equal((await checkoutPlanDocuments.open(root).load("delivery"))?.attrs.status, "verified");
         await rejects(stat(workflow.executionCwd!), { code: "ENOENT" });
         equal((await listOwnedWorkRecords(root)).length, 0);
         equal(await git(remote, ["show", "main:sentinel.ts"]), 'export const delivered = "original";');
@@ -184,7 +185,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         equal(sealed.targetBranch, "main");
         equal(sealed.attemptId, reference.attemptId);
         equal(sealed.planId, reference.planId);
-        const current = await loadPlan(root, "delivery");
+        const current = await checkoutPlanDocuments.open(root).load("delivery");
         ok(current);
         await savePlanProse(root, "delivery", "# Later live prose must not be recorded\n", current.revision);
         const result = await checkoutPlanAccess.withWorkflow(root, "delivery", () =>

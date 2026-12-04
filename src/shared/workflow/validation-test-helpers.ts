@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 import { join } from "node:path";
@@ -197,7 +198,7 @@ export async function makeValidationProjectRoot(
     existingRoot?: string,
 ) {
     const root = existingRoot || (await fsMkdtemp(join(tmpdir(), "runwield-validation-root-")));
-    const { savePlan, ensurePlanIdentity, loadPlan, updatePlanFrontMatter } = await import("../../plan-store.ts");
+    const { savePlan, ensurePlanIdentity, updatePlanFrontMatter } = await import("../../plan-store.ts");
     const { pickControllerState } = await import("@runwield/plans/controller-state");
     await savePlan(root, planName, markdown, {
         classification: "PLANNED_CHANGE",
@@ -216,7 +217,7 @@ export async function makeValidationProjectRoot(
         await checkoutPlanAccess.withWorkflow(root, planName, async () => {
             await recordPlanEvent({ cwd: root, planName, event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd: root, planName, event: "readiness_passed", currentStatus: "approved" });
-            const ready = await loadPlan(root, planName);
+            const ready = await checkoutPlanDocuments.open(root).load(planName);
             if (!ready) throw new Error("Validation fixture Plan was not saved.");
             const attempt = await (
                 await openCheckoutWorkflow({ cwd: root, planName, planId: ready.attrs.planId })
@@ -224,7 +225,7 @@ export async function makeValidationProjectRoot(
             await attempt.acceptCompletion({});
         });
     }
-    const plan = await loadPlan(root, planName);
+    const plan = await checkoutPlanDocuments.open(root).load(planName);
     if (!plan) throw new Error("Validation fixture Plan was not saved.");
     const supplied = parsePlanFrontMatter(injectFrontMatter(plan.markdown, { status: "in_progress", ...attrs })).attrs;
     await updatePlanFrontMatter(

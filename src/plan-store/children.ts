@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
@@ -18,7 +19,7 @@ import {
     isEpicPlan,
     isProjectPlan,
 } from "@runwield/plans/format";
-import { loadPlan, resolveChildPlanNames, type PlanWriteOptions } from "../plan-store.ts";
+import { resolveChildPlanNames, type PlanWriteOptions } from "../plan-store.ts";
 import { authoredPackageDefinition } from "@runwield/plans/project-plan-authoring";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 import {
@@ -53,7 +54,7 @@ export async function authorPackageChildren(
     if (active.issues.length) throw new Error(active.issues[0].message);
     const activeIds = new Set(active.packages.map((plan) => plan.metadata.planId));
     const parent = active.packages.find((plan) => plan.metadata.name === parentName);
-    const parentView = await loadPlan(cwd, parentName);
+    const parentView = await checkoutPlanDocuments.open(cwd).load(parentName);
     if (!parent || !parentView || !isProjectPlan(parentView.attrs) || (finalize && !isEpicPlan(parentView.attrs)))
         throw new Error(`Plan is not a PROJECT Epic: ${parentName}`);
     assertSharedPlanWriteAllowed(parentView.attrs, options);

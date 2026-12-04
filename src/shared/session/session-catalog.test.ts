@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -15,7 +16,6 @@ import {
 
 import { agentRegistry } from "@runwield/agents";
 import { getCustomSetting } from "../settings.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 
@@ -81,8 +81,8 @@ test("two project roots keep local catalogs settings and Plans isolated", async 
         assertEquals(agentRegistry.displayName("local-agent", beta), "beta Agent");
         assertEquals(getCustomSetting("marker", "project", alpha), "alpha");
         assertEquals(getCustomSetting("marker", "project", beta), "beta");
-        assertEquals((await loadPlan(alpha, "same-plan"))?.attrs.summary, "alpha plan");
-        assertEquals((await loadPlan(beta, "same-plan"))?.attrs.summary, "beta plan");
+        assertEquals((await checkoutPlanDocuments.open(alpha).load("same-plan"))?.attrs.summary, "alpha plan");
+        assertEquals((await checkoutPlanDocuments.open(beta).load("same-plan"))?.attrs.summary, "beta plan");
     } finally {
         await fsRm(alpha, { recursive: true });
         await fsRm(beta, { recursive: true });

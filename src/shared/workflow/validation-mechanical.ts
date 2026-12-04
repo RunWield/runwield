@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 /**
  * @module shared/workflow/validation-mechanical
@@ -6,7 +7,7 @@ import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { agentRegistry } from "@runwield/agents";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import type { AgentTurnOutcome, ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
 import type { UserActionPause } from "@runwield/workflow/decisions";
@@ -164,7 +165,7 @@ async function reloadValidationPlanSnapshot(args: ValidationLoopArgs): Promise<V
             : args.executionContext?.executionMode === "worktree" && args.executionContext.executionCwd
               ? args.executionContext.executionCwd
               : projectRoot;
-    const plan = await planDocumentsForCheckout(planCwd).load(args.planName);
+    const plan = await checkoutPlanDocuments.open(planCwd).load(args.planName);
     if (!plan) {
         const message = buildValidationUserMessage({
             kind: "user_action",

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, legacyPlanFixturePath, seedPlanController } from "../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
@@ -14,7 +15,6 @@ import {
     type PlanFrontMatter,
 } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./index.ts";
-import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 
 import {
     addEntry as addRegistryEntry,
@@ -123,7 +123,7 @@ for (const { status, reopenFirst } of [
                         currentStatus: status,
                     });
                 }
-                const reviewed = await loadPlan(executionDir, "plan");
+                const reviewed = await checkoutPlanDocuments.open(executionDir).load("plan");
                 assert(reviewed);
                 const revision = reviewed.markdown.replace(
                     "Do the thing.",
@@ -153,7 +153,7 @@ for (const { status, reopenFirst } of [
                     event: "readiness_passed",
                     currentStatus: "approved",
                 });
-                const approved = await loadPlan(executionDir, "plan");
+                const approved = await checkoutPlanDocuments.open(executionDir).load("plan");
                 assert(approved);
                 const workflow = await startActiveExecutionWorkflow({
                     planName: "plan",
@@ -173,7 +173,7 @@ for (const { status, reopenFirst } of [
                 assertEquals(await fsReadFile(join(executionDir, "pending.ts"), "utf8"), "// untracked repair\n");
                 assertEquals(await git(executionDir, ["diff", "--cached"]), stagedDiff);
                 assertStringIncludes(
-                    (await loadPlan(executionDir, "plan"))?.body || "",
+                    (await checkoutPlanDocuments.open(executionDir).load("plan"))?.body || "",
                     "Continue the existing implementation",
                 );
                 assertEquals(await fsReadFile(fixture.planPath, "utf8"), primaryBytes);
@@ -223,8 +223,8 @@ test("shared Plan review rejects stale revision status and worktree before mutat
             });
 
             assertEquals(result.cancellationReason, "stale_plan_review");
-            assertEquals((await loadPlan(executionDir, "plan"))?.attrs.status, "draft");
-            assertEquals((await loadPlan(executionDir, "plan"))?.attrs.worktreeId, "wt-prior");
+            assertEquals((await checkoutPlanDocuments.open(executionDir).load("plan"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(executionDir).load("plan"))?.attrs.worktreeId, "wt-prior");
             assertEquals(await fsReadFile(executionPlanPath, "utf8"), currentPlan);
             assertEquals(await fsReadFile(fixture.planPath, "utf8"), fixture.markdown);
             assertEquals((await findRegistryEntryById(fixture.dir, "wt-prior"))?.status, "active");
@@ -263,8 +263,8 @@ test("shared Plan review automatically applies an old primary review to the curr
 
             assertEquals(result.approved, true);
             assertEquals(result.cancellationReason, undefined);
-            assertEquals((await loadPlan(executionDir, "plan"))?.attrs.status, "approved");
-            assertEquals((await loadPlan(fixture.dir, "plan"))?.attrs.status, "ready_for_work");
+            assertEquals((await checkoutPlanDocuments.open(executionDir).load("plan"))?.attrs.status, "approved");
+            assertEquals((await checkoutPlanDocuments.open(fixture.dir).load("plan"))?.attrs.status, "ready_for_work");
         } finally {
             await fsRm(fixture.dir, { recursive: true });
         }
@@ -338,7 +338,7 @@ test("shared Plan review approval accepts every execution policy combination", a
                         collaborationRecommendation: combination.collaborationRecommendation,
                     },
                 });
-                const attrs = (await loadPlan(fixture.dir, "plan"))?.attrs;
+                const attrs = (await checkoutPlanDocuments.open(fixture.dir).load("plan"))?.attrs;
 
                 assertEquals(result.approved, true);
                 assertEquals(result.planAttrs?.executionAgent, combination.executionAgent);
@@ -399,7 +399,9 @@ test("shared Plan review commits edited Feedback and approval notes with classif
             }),
         );
         const approvalAttrs = (
-            await withRetainedPlanFixture(approvalFixture.dir, () => loadPlan(approvalFixture.dir, "plan"))
+            await withRetainedPlanFixture(approvalFixture.dir, () =>
+                checkoutPlanDocuments.open(approvalFixture.dir).load("plan"),
+            )
         )?.attrs;
 
         assertEquals(approval.approved, true);
@@ -528,7 +530,7 @@ for (const { name, original, current, matches } of [
         const fixture = await makePlanFile({ status: "approved" }, original);
         return await withRetainedPlanFixture(fixture.dir, async () => {
             try {
-                const before = await loadPlan(fixture.dir, "plan");
+                const before = await checkoutPlanDocuments.open(fixture.dir).load("plan");
                 assert(before);
                 const result = await applySharedPlanReviewDecision({
                     cwd: fixture.dir,
@@ -546,7 +548,7 @@ for (const { name, original, current, matches } of [
                     },
                 });
                 assertEquals(result.cancellationReason, undefined);
-                const after = await loadPlan(fixture.dir, "plan");
+                const after = await checkoutPlanDocuments.open(fixture.dir).load("plan");
                 assertEquals(after?.attrs.status, matches ? "approved" : "draft");
                 assertEquals(after?.body.trimEnd(), current.trimEnd());
                 assertEquals(after?.attrs.planId, before.attrs.planId);
@@ -562,7 +564,7 @@ for (const change of ["meaningful", "timestamp"] as const) {
         const fixture = await makePlanFile({ status: "draft" });
         return await withRetainedPlanFixture(fixture.dir, async () => {
             try {
-                const reviewed = await loadPlan(fixture.dir, "plan");
+                const reviewed = await checkoutPlanDocuments.open(fixture.dir).load("plan");
                 assert(reviewed);
                 const stale = change === "meaningful";
                 await seedPlanController(
@@ -570,7 +572,7 @@ for (const change of ["meaningful", "timestamp"] as const) {
                     { planName: "plan", planId: reviewed.attrs.planId },
                     stale ? { failureReason: "New Core feedback." } : { updatedAt: "2026-11-01T00:00:00.000Z" },
                 );
-                const before = await loadPlan(fixture.dir, "plan");
+                const before = await checkoutPlanDocuments.open(fixture.dir).load("plan");
                 assert(before);
                 assertEquals(
                     before.revision,
@@ -590,8 +592,12 @@ for (const change of ["meaningful", "timestamp"] as const) {
                 });
                 assertEquals(result.approved, !stale);
                 assertEquals(result.cancellationReason, stale ? "stale_plan_review" : undefined);
-                if (stale) assertEquals(await loadPlan(fixture.dir, "plan"), before);
-                else assertEquals((await loadPlan(fixture.dir, "plan"))?.attrs.status, "approved");
+                if (stale) assertEquals(await checkoutPlanDocuments.open(fixture.dir).load("plan"), before);
+                else
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(fixture.dir).load("plan"))?.attrs.status,
+                        "approved",
+                    );
             } finally {
                 await fsRm(fixture.dir, { recursive: true });
             }
@@ -604,7 +610,7 @@ for (const status of ["draft", "approved", "ready_for_work", "ready_for_decompos
         const fixture = await makePlanFile({ status });
         return await withRetainedPlanFixture(fixture.dir, async () => {
             try {
-                const before = await loadPlan(fixture.dir, "plan");
+                const before = await checkoutPlanDocuments.open(fixture.dir).load("plan");
                 assert(before);
                 const result = await applySharedPlanReviewDecision({
                     cwd: fixture.dir,
@@ -622,7 +628,7 @@ for (const status of ["draft", "approved", "ready_for_work", "ready_for_decompos
                     },
                 });
                 assertEquals(result.conversationTurn, true);
-                const after = await loadPlan(fixture.dir, "plan");
+                const after = await checkoutPlanDocuments.open(fixture.dir).load("plan");
                 assertEquals(await fsReadFile(before.path, "utf8"), before.markdown);
                 assertEquals(after?.revision, before.revision);
                 assertEquals(after?.attrs, before.attrs);
@@ -639,7 +645,7 @@ for (const status of ["approved", "ready_for_work", "ready_for_decomposition"] a
             const fixture = await makePlanFile({ status });
             return await withRetainedPlanFixture(fixture.dir, async () => {
                 try {
-                    const before = await loadPlan(fixture.dir, "plan");
+                    const before = await checkoutPlanDocuments.open(fixture.dir).load("plan");
                     assert(before);
                     const edit = before.markdown.replace(
                         "Do the thing.",
@@ -656,7 +662,7 @@ for (const status of ["approved", "ready_for_work", "ready_for_decomposition"] a
                         decision: { approved: false, conversationTurn: true, feedback: "An owner edit.", plan: edit },
                     });
                     assertEquals(result.cancellationReason, undefined);
-                    const after = await loadPlan(fixture.dir, "plan");
+                    const after = await checkoutPlanDocuments.open(fixture.dir).load("plan");
                     assertEquals(after?.attrs.status, meaningful ? "draft" : status);
                     assertEquals(after?.attrs.failureReason, before.attrs.failureReason);
                     assertStringIncludes(after?.body || "", meaningful ? "Change the scope." : "Do the\nthing.");
@@ -694,7 +700,10 @@ for (const reviewText of [
                 });
                 assertEquals(result.approved, true);
                 assertEquals(result.planAttrs?.status, "approved");
-                assertEquals((await loadPlan(fixture.dir, "plan"))?.attrs.planId, "review-plan-id");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(fixture.dir).load("plan"))?.attrs.planId,
+                    "review-plan-id",
+                );
             } finally {
                 await fsRm(fixture.dir, { recursive: true });
             }

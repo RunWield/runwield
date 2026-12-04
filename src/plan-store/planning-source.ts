@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { projects } from "@runwield/projects";
 import {
@@ -7,7 +8,7 @@ import {
 } from "@runwield/plans/project-plan-catalog";
 import { mergeFrontMatterText } from "@runwield/plans/format";
 import { withPlanCatalogLock } from "@runwield/plans/checkout-locks";
-import { loadPlan } from "./queries.ts";
+
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
 import { ensureExecutionPlanFile } from "./index.ts";
@@ -59,7 +60,7 @@ export async function loadPlanningTargetPlan(
     baseRef: string,
 ) {
     return (await isPrimaryTargetCheckout(projectRoot, targetBranch))
-        ? await loadPlan(projectRoot, planName)
+        ? await checkoutPlanDocuments.open(projectRoot).load(planName)
         : await loadTargetPlan(projectRoot, planName, baseRef);
 }
 

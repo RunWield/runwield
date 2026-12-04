@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -5,8 +6,6 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { test } from "node:test";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
-
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -58,7 +57,7 @@ for (const response of [
         const host = new SessionHost();
         const session = attachRecorder(host.createSession({ cwd: projectRoot }), makeUi());
         try {
-            const plan = await loadPlan(projectRoot, "p");
+            const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertExists(plan);
             session.setActiveExecutionWorkflow({
                 planName: "p",
@@ -82,7 +81,7 @@ for (const response of [
                 semanticReviewPort: NO_ISOLATED_AGENT_PORT,
             });
             assertEquals(result.kind, "paused");
-            const saved = await loadPlan(projectRoot, "p");
+            const saved = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertEquals(saved?.attrs.status, "reviewed");
             assertEquals(saved?.attrs.humanReviewDecision, null);
             const evidence = await readDeliveryEvidence(projectRoot, "p", "in-place");
@@ -114,7 +113,7 @@ test("real broker cancellation twice preserves review for a fresh Session and HT
             ownerProcessKind: "test",
             ownerInstanceId: crypto.randomUUID(),
         });
-        const plan = await loadPlan(projectRoot, "p");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertExists(plan);
         session.setActiveExecutionWorkflow({
             planName: "p",
@@ -174,7 +173,7 @@ test("real broker cancellation twice preserves review for a fresh Session and HT
         assertEquals(runtime.getSessionSnapshot(session.id)?.workflowContext?.liveCodeReview, false);
         unsubscribe();
         await runtime.closeSession(session.id);
-        const saved = await loadPlan(projectRoot, "p");
+        const saved = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertExists(saved);
         assertEquals(saved.attrs.status, "reviewed");
         const evidence = await readDeliveryEvidence(projectRoot, "p", "in-place");
@@ -248,7 +247,7 @@ for (const revise of [false, true]) {
                     event: "readiness_passed",
                     currentStatus: "approved",
                 });
-                const ready = await loadPlan(projectRoot, "p");
+                const ready = await checkoutPlanDocuments.open(projectRoot).load("p");
                 assertExists(ready);
                 const active = await startActiveExecutionWorkflow({
                     cwd: projectRoot,
@@ -282,7 +281,7 @@ for (const revise of [false, true]) {
                 return active;
             });
             assertExists(execution.executionCwd);
-            const plan = await loadPlan(projectRoot, "p");
+            const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertExists(plan);
             const host = new SessionHost();
             const session = attachRecorder(host.createSession({ cwd: projectRoot }), makeUi());

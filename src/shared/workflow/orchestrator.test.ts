@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
@@ -14,7 +15,6 @@ import {
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan, listPlans } from "../testing/plan-query-fixture.ts";
 
 import { git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -419,7 +419,7 @@ test("planned work with no Plan declaration stays with the real Planner", async 
         });
 
         assertEquals(fixture.hostedSession.getRootAgentName(), "planner");
-        assertEquals(await listPlans(projectRoot), []);
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).list(), []);
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow(), null);
         assertEquals(ci.calls, []);
         fixture.hostedSession.dispose();
@@ -521,7 +521,10 @@ test("PROJECT approval runs the real readiness transition and Slicer", async () 
             localCI: ci.port,
         });
 
-        assertEquals((await loadPlan(projectRoot, "epic-a"))?.attrs.status, "ready_for_decomposition");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("epic-a"))?.attrs.status,
+            "ready_for_decomposition",
+        );
         assertEquals(fixture.hostedSession.getRootAgentName(), "slicer");
         assertEquals(ci.calls, []);
         fixture.hostedSession.dispose();
@@ -569,7 +572,7 @@ test("approved planned work executes through real lifecycle machinery and pauses
             localCI: ci.port,
         });
 
-        const plan = await loadPlan(projectRoot, "feature-a");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("feature-a");
         assertEquals(plan?.attrs.status, "in_progress");
         assertEquals(plan?.attrs.executionMode, "non_git_in_place");
         assertEquals(fixture.hostedSession.getRootAgentName(), "plan-engineer");
@@ -625,7 +628,7 @@ test("a Pair checkpoint keeps Plan Engineer active while waiting for feedback", 
             localCI: ci.port,
         });
 
-        const plan = await loadPlan(projectRoot, "feature-a");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("feature-a");
         assertEquals(plan?.attrs.status, "in_progress");
         assertEquals(plan?.attrs.executionMode, "non_git_in_place");
         assertEquals(fixture.hostedSession.getRootAgentName(), "plan-engineer");
@@ -697,7 +700,10 @@ test("completed planned work runs the real validation lifecycle around external 
         });
 
         assertEquals(result?.kind, "verified");
-        assertEquals((await loadPlan(projectRoot, "feature-validated"))?.attrs.status, "verified");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("feature-validated"))?.attrs.status,
+            "verified",
+        );
         assertEquals(await fsReadFile(`${projectRoot}/implemented.txt`, "utf8"), "implemented\n");
         assertEquals(ci.calls, [projectRoot]);
         assertEquals(

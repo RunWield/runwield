@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
@@ -24,7 +25,7 @@ import { updatePlanFrontMatter } from "../../plan-store.ts";
 import { type PlanDocumentMetadata } from "@runwield/plans";
 import { injectFrontMatter, mergeFrontMatterText } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { listPlanResources, loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { savePlan } from "../../plan-store.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { addEntry, getWorktreeRegistryPath, pruneEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
@@ -85,22 +86,26 @@ for (const registryState of ["healthy", "unreadable", "ambiguous"]) {
                     duplicate.entries.push({ ...duplicate.entries[0], id: "competing-attempt" });
                     await fsWriteFile(registryPath, JSON.stringify(duplicate));
                 }
-                if (registryState === "unreadable") await assertRejects(() => loadPlan(root, "legacy"), Error, "JSON");
-                else await loadPlan(root, "legacy");
+                if (registryState === "unreadable")
+                    await assertRejects(() => checkoutPlanDocuments.open(root).load("legacy"), Error, "JSON");
+                else await checkoutPlanDocuments.open(root).load("legacy");
                 await fsWriteFile(registryPath, originalRegistry);
                 assertEquals(await readControllerRecord(root, { planName: "legacy", planId: "legacy-plan" }), null);
                 const alias = join(temporary, "alias");
                 await fsSymlink(tree, alias);
-                assertEquals((await loadPlan(alias, "legacy"))?.readAvailability?.kind, "pending");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(alias).load("legacy"))?.readAvailability?.kind,
+                    "pending",
+                );
                 await prepareControllerView(
                     tree,
                     { planId: "legacy-plan", planName: "legacy" },
                     { validationCiAttempts: 2 },
                 );
-                const loaded = await loadPlan(alias, "legacy");
+                const loaded = await checkoutPlanDocuments.open(alias).load("legacy");
                 assertEquals(loaded?.attrs.validationCiAttempts, 2);
                 assertEquals(loaded?.attrs.worktreeId, "legacy-attempt");
-                assertEquals((await loadPlan(root, "legacy"))?.attrs.validationCiAttempts, 2);
+                assertEquals((await checkoutPlanDocuments.open(root).load("legacy"))?.attrs.validationCiAttempts, 2);
             });
         } finally {
             await fsRm(temporary, { recursive: true });
@@ -140,7 +145,7 @@ test("execution Plan and controller survive stale primary metadata, a fresh read
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
             });
-            const plan = await loadPlan(tree, "demo");
+            const plan = await checkoutPlanDocuments.open(tree).load("demo");
             assertExists(plan);
             await updatePlanFrontMatter(
                 tree,
@@ -182,7 +187,7 @@ test("execution Plan and controller survive stale primary metadata, a fresh read
                     validationCheckpoint: null,
                 }),
             );
-            const reopened = await loadPlan(tree, "demo");
+            const reopened = await checkoutPlanDocuments.open(tree).load("demo");
             assertExists(reopened);
             assertEquals(reopened.attrs.worktreeId, "attempt-demo");
             assertEquals(reopened.attrs.worktreeStatus, "completed");
@@ -192,7 +197,7 @@ test("execution Plan and controller survive stale primary metadata, a fresh read
             assertEquals(reopened.attrs.validationCheckpoint?.repairGeneration, "repair-demo");
             assertEquals(reopened.attrs.humanReviewMode, "always");
             assertEquals(reopened.attrs.summary, "Make the app ready.");
-            const listed = await listPlanResources(root);
+            const listed = await checkoutPlanDocuments.open(root).resources();
             assertEquals(listed.find((item) => item.planId === "controller-demo")?.attrs.status, "implemented");
             const process = await captureForegroundProcess(nodeProcess.execPath, {
                 args: runtimeSourceArgs([
@@ -225,7 +230,10 @@ test("execution Plan and controller survive stale primary metadata, a fresh read
                     expectedRevision: reopened.revision,
                 },
             );
-            assertEquals((await loadPlan(tree, "demo"))?.attrs.validationCheckpoint?.repairGeneration, "repair-demo");
+            assertEquals(
+                (await checkoutPlanDocuments.open(tree).load("demo"))?.attrs.validationCheckpoint?.repairGeneration,
+                "repair-demo",
+            );
             assertEquals((await loadPlanActionEvidence(root, "controller-demo")).kind, "success");
             const controllerPath = controllerRecordPath(root, { planName: "demo", planId: "controller-demo" });
             assertEquals(controllerPath, controllerRecordPath(tree, { planName: "demo", planId: "controller-demo" }));
@@ -248,7 +256,7 @@ test("execution Plan and controller survive stale primary metadata, a fresh read
                 "ENOENT",
             );
             await updateEntry(root, "attempt-demo", { status: "active" });
-            assertEquals((await loadPlan(tree, "demo"))?.attrs.worktreeStatus, "active");
+            assertEquals((await checkoutPlanDocuments.open(tree).load("demo"))?.attrs.worktreeStatus, "active");
             assertEquals(await fsReadFile(join(root, "docs/plans/demo.md"), "utf8"), primaryBefore);
             assertStringIncludes(await fsReadFile(join(tree, "app.ts"), "utf8"), "true");
         });
@@ -270,7 +278,7 @@ test("failed lifecycle transition restores its controller state and imported rec
                 worktreePath: `${root}/lost-tree`,
                 validationCiAttempts: 2,
             });
-            const before = await loadPlan(root, "demo");
+            const before = await checkoutPlanDocuments.open(root).load("demo");
             assertExists(before);
             const result = await runValidationOutcomeTransition({
                 projectRoot: root,
@@ -292,7 +300,7 @@ test("failed lifecycle transition restores its controller state and imported rec
                 },
             });
             assertEquals(result.status, "rolled_back");
-            const after = await loadPlan(root, "demo");
+            const after = await checkoutPlanDocuments.open(root).load("demo");
             assertEquals(after?.attrs.worktreeId, "legacy-attempt");
             assertEquals(after?.attrs.validationCiAttempts, 2);
             assertEquals(after?.attrs.executionMode, "worktree");
@@ -317,7 +325,7 @@ test("onboarding binds controller state to Plan identity, not a reusable documen
             assertEquals(await readControllerRecord(root, { planName: "demo" }), null);
             await fsRename(path, join(root, "previous-plan.md"));
             await savePlan(root, "demo", "# New Plan\n", { status: "draft" });
-            assertEquals((await loadPlan(root, "demo"))?.attrs.validationCiAttempts, undefined);
+            assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.attrs.validationCiAttempts, undefined);
             assertEquals((await readControllerRecord(root, identified))?.state.validationCiAttempts, 2);
         });
     } finally {
@@ -349,13 +357,16 @@ test("recovered registry authority retires legacy hints so cleanup cannot resurr
                 createdAt: "2026-08-25T00:00:00Z",
                 updatedAt: "2026-08-25T00:00:00Z",
             });
-            assertEquals((await loadPlan(root, "legacy"))?.readAvailability?.kind, "pending");
+            assertEquals((await checkoutPlanDocuments.open(root).load("legacy"))?.readAvailability?.kind, "pending");
             assertExists((await readControllerRecord(root, identity))?.recovery);
             await prepareControllerView(root, identity, {});
-            assertEquals((await loadPlan(root, "legacy"))?.attrs.worktreeId, "recovered-attempt");
+            assertEquals(
+                (await checkoutPlanDocuments.open(root).load("legacy"))?.attrs.worktreeId,
+                "recovered-attempt",
+            );
             assertEquals((await readControllerRecord(root, identity))?.recovery, undefined);
             await pruneEntry(root, "recovered-attempt");
-            assertEquals((await loadPlan(root, "legacy"))?.attrs.worktreeId, undefined);
+            assertEquals((await checkoutPlanDocuments.open(root).load("legacy"))?.attrs.worktreeId, undefined);
         });
     } finally {
         await fsRm(root, { recursive: true });
@@ -372,7 +383,7 @@ test("checkpoint-only updates leave Plan bytes unchanged and reject a second sta
                 executionMode: "non_git_in_place",
                 updatedAt: "2026-01-01T00:00:00Z",
             });
-            const before = await loadPlan(root, "demo");
+            const before = await checkoutPlanDocuments.open(root).load("demo");
             assertExists(before);
             const checkpoint = makeValidationCheckpoint({
                 attemptId: "in-place",

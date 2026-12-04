@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -15,7 +16,6 @@ import { join } from "node:path";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createGitPort } from "../git-port.ts";
 import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
@@ -130,7 +130,7 @@ test("confirmed Pair Plan Deviation survives restart, review, and Work Record ba
                 worktreeBaseCommit: baselineCommit,
                 baselineTree,
             });
-            const loadedForValidation = await loadPlan(executionRoot, "navigation");
+            const loadedForValidation = await checkoutPlanDocuments.open(executionRoot).load("navigation");
             if (!loadedForValidation) throw new Error("Plan disappeared before validation.");
 
             const phase = await runValidationPhase({
@@ -163,7 +163,7 @@ test("confirmed Pair Plan Deviation survives restart, review, and Work Record ba
             assertStringIncludes(reviewPrompts[0], "Replacement requirement: Keep the existing navigation.");
             validationSession.dispose();
 
-            const readyForRecord = await loadPlan(executionRoot, "navigation");
+            const readyForRecord = await checkoutPlanDocuments.open(executionRoot).load("navigation");
             if (!readyForRecord) throw new Error("Plan disappeared before record generation.");
             await seedPlan(
                 executionRoot,

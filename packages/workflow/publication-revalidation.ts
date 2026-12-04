@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
 /** Recover a changed, unpublished source without reusing stale validation evidence. */
 import {
@@ -12,7 +13,6 @@ import { basename, join } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import {
-    planDocumentsForCheckout,
     readRetainedExecutionPlan,
     recoverSealedPlanFormatting,
     restartPlanValidation,
@@ -40,7 +40,7 @@ export async function prepareReviewedCandidateRevalidation(projectRoot: string, 
     return await withPlanPublication(projectRoot, planName, async (entry) => {
         if (!entry || entry.publication) return false;
         return await (async () => {
-            const plan = await planDocumentsForCheckout(entry.path).load(planName);
+            const plan = await checkoutPlanDocuments.open(entry.path).load(planName);
             const identity = plan?.attrs.validationCheckpoint?.candidateIdentity;
             if (plan?.attrs.status !== "reviewed" || !identity) return false;
             if (plan.attrs.planId !== entry.planId) throw new Error("Publication Plan identity changed.");

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "./shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
 import { preparePlanWorkflow } from "./plan-store/index.ts";
@@ -7,7 +8,6 @@ import { join } from "node:path";
 import { assertEquals, assertRejects } from "./testing/assertions.ts";
 import { injectFrontMatter, mergeFrontMatterText } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./plan-store/index.ts";
-import { listPlans, listPlanResources, loadPlan } from "./shared/testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "./shared/git-test-fixture.ts";
 import { addEntry, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
@@ -112,7 +112,8 @@ for (const status of ["completed", "planning"] as const) {
                 );
                 const expectedStatus = status === "completed" ? "implemented" : "draft";
                 assertEquals(
-                    (await listPlanResources(f.root)).find((plan) => plan.name === planName)?.attrs.status,
+                    (await checkoutPlanDocuments.open(f.root).resources()).find((plan) => plan.name === planName)?.attrs
+                        .status,
                     expectedStatus,
                 );
                 const opened = await resolveWorkflowPlanLocation(f.root, planName);
@@ -138,9 +139,9 @@ test("explicit identity preparation reuses the registered ID for an anonymous do
         try {
             await ensurePlanIdentity(f.root, planName);
             await ensurePlanIdentity(f.tree, planName);
-            const plans = await listPlanResources(f.root);
+            const plans = await checkoutPlanDocuments.open(f.root).resources();
             assertEquals(plans.find((plan) => plan.name === planName)?.planId, planId);
-            assertEquals((await loadPlan(f.root, planName))?.attrs.planId, planId);
+            assertEquals((await checkoutPlanDocuments.open(f.root).load(planName))?.attrs.planId, planId);
             assertEquals(await readFile(f.primaryPath, "utf8"), mergeFrontMatterText(f.primary, { planId }));
         } finally {
             await f.cleanup();
@@ -158,7 +159,7 @@ test("explicit identity preparation reserves registered IDs for unrelated new Pl
             await seedPlan(f.root, "new", "# New\n", { status: "draft" });
             const ids = [planId, "unique-new-id"];
             await ensurePlanIdentity(f.root, "new", { idGenerator: () => ids.shift() || "unexpected" });
-            const plans = await listPlanResources(f.root);
+            const plans = await checkoutPlanDocuments.open(f.root).resources();
             assertEquals(plans.find((plan) => plan.name === "new")?.planId, "unique-new-id");
         } finally {
             await f.cleanup();
@@ -223,7 +224,7 @@ for (const collisionOrder of ["before", "after"] as const) {
             try {
                 const otherPath = f.otherPath;
                 const otherBefore = await readFile(otherPath, "utf8");
-                const plans = await listPlans(f.root);
+                const plans = await checkoutPlanDocuments.open(f.root).list();
                 assertEquals(
                     plans
                         .filter((plan) => plan.attrs.planId === planId)
@@ -259,7 +260,7 @@ for (const collisionOrder of ["before", "after"] as const) {
                         await mkdir(archive, { recursive: true });
                         await rename(authorityPath, join(archive, "child.md"));
                     }
-                    const plans = await listPlans(f.root);
+                    const plans = await checkoutPlanDocuments.open(f.root).list();
                     assertEquals(plans.map((plan) => plan.name).sort(), ["epic", f.otherName].sort());
                     assertEquals(plans.find((plan) => plan.name === f.otherName)?.attrs.planId, planId);
                     assertEquals(await readFile(f.primaryPath, "utf8"), f.primary);

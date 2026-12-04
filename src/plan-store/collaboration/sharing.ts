@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { LegacySharePreferences, PlanShareIntent } from "@runwield/plans/sharing";
 import { plans, type PlanId } from "@runwield/plans";
 import { normalizePlanServerUrl } from "@runwield/plans/format";
@@ -11,7 +12,7 @@ import { CLI_BIN, getCwd } from "../../constants.ts";
 import { prepareWorktreeRegistry } from "../worktree-identities.ts";
 import { admitManagedPlanCheckout, shareManagedPlan } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
-import { ensurePlanIdentity, listPlans } from "../queries.ts";
+import { ensurePlanIdentity } from "../checkout-mutations.ts";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
 import { assertOwnedPlanPullResult, bindPlanPull, type OwnedPlanPullResult } from "./pull.ts";
 import { assertOwnedPlanPushResult, bindPlanPush } from "./push.ts";
@@ -177,7 +178,7 @@ export function assertOwnedPlanShareResult(
 }
 
 async function nameForPlanId(cwd: string, planId: PlanId): Promise<string> {
-    const matches = (await listPlans(cwd)).filter((plan) => plan.attrs.planId === planId);
+    const matches = (await checkoutPlanDocuments.open(cwd).list()).filter((plan) => plan.attrs.planId === planId);
     if (matches.length > 1)
         throw new Error(`Duplicate planId values found for ${planId}; repair plan front matter before continuing.`);
     if (!matches.length) throw new PlanNotFoundError(planId);
@@ -197,7 +198,9 @@ export async function resolveActivePlanName(cwd: string, target: string): Promis
             );
         }
     }
-    const matches = (await listPlans(cwd)).filter((plan) => plan.attrs.planId === target || plan.name === target);
+    const matches = (await checkoutPlanDocuments.open(cwd).list()).filter(
+        (plan) => plan.attrs.planId === target || plan.name === target,
+    );
     if (matches.length > 1) {
         throw new Error(`Duplicate planId values found for ${target}; repair plan front matter before continuing.`);
     }

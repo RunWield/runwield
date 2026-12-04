@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
 import { isAbsolute, join } from "node:path";
@@ -9,7 +10,6 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -134,7 +134,7 @@ test("executePlan recovers a genuinely missing Plan through the HostedSession in
             );
             assertEquals(result.intentionalComplete, true);
             assertEquals(result.intentionalCompleteReason, "plan_not_found");
-            assertEquals(await loadPlan(projectRoot, "missing"), null);
+            assertEquals(await checkoutPlanDocuments.open(projectRoot).load("missing"), null);
         } finally {
             fixture.hostedSession.dispose();
         }
@@ -184,7 +184,7 @@ test("executePlan records readiness for a recovered approval that supplies only 
                 ["approval", "plan_review"],
             );
             assertEquals(result.intentionalCompleteReason, "saved_for_later");
-            const ready = await loadPlan(projectRoot, planName);
+            const ready = await checkoutPlanDocuments.open(projectRoot).load(planName);
             assertEquals(ready?.attrs.planId, planId);
             assertEquals(ready?.attrs.status, "ready_for_work");
         } finally {
@@ -221,7 +221,7 @@ test("recovered Approve and Run cannot execute a newer approval after execution 
                 return { outcome: "accepted", _meta: { ...approval } };
             }
             if (request.type === "select" && request.prompt.startsWith("Git is not available")) {
-                const saved = await loadPlan(projectRoot, planName);
+                const saved = await checkoutPlanDocuments.open(projectRoot).load(planName);
                 const store = openPlanStoreForCheckout(projectRoot);
                 assert(saved && store);
                 assertEquals(saved.attrs.status, "ready_for_work");
@@ -250,7 +250,7 @@ test("recovered Approve and Run cannot execute a newer approval after execution 
             );
             assertEquals(result.executionComplete, false);
             assertStringIncludes(result.error || "", "Plan revision changed after approval.");
-            const current = await loadPlan(projectRoot, planName);
+            const current = await checkoutPlanDocuments.open(projectRoot).load(planName);
             assertEquals(current?.body, newerBody);
             assertEquals(current?.attrs.status, "ready_for_work");
             assertEquals(fixture.hostedSession.getActiveExecutionWorkflow(), null);
@@ -265,7 +265,7 @@ test("execution reservation rejects a newer approved generation after handoff", 
         await initializeGitProject(projectRoot);
         const planName = "bound-approval";
         await saveExecutablePlan(projectRoot, planName, { status: "ready_for_work" });
-        const ready = await loadPlan(projectRoot, planName);
+        const ready = await checkoutPlanDocuments.open(projectRoot).load(planName);
         assert(ready?.attrs.planId);
         const evidence = await loadPlanActionEvidence(projectRoot, ready.attrs.planId);
         assert(evidence.kind === "success");
@@ -370,7 +370,7 @@ for (const { change, expectedStatus, replacePlan } of [
                     });
                     assertEquals(changed.planId, displayedVersion.planId);
                 }
-                const current = await loadPlan(projectRoot, planName);
+                const current = await checkoutPlanDocuments.open(projectRoot).load(planName);
                 assertEquals(current?.attrs.planId, changed.planId);
                 assert(current);
                 const { displayedVersion: changedVersion } = await preparePlanReviewVersion(
@@ -468,7 +468,7 @@ test("executePlan runs preparation, Engineer, checkpoint, lifecycle, and registr
                     .catch(() => false),
                 false,
             );
-            const persisted = await loadPlan(result.executionContext.executionCwd, "feature");
+            const persisted = await checkoutPlanDocuments.open(result.executionContext.executionCwd).load("feature");
             assertEquals(persisted?.attrs.status, "implemented");
             assertEquals(persisted?.attrs.executionReport, report);
             const registryEntries = await listWorktreeRegistryEntries(projectRoot);
@@ -563,7 +563,8 @@ test("executePlan leaves real execution state resumable when Engineer omits task
             assertEquals(result.executionContext?.executionMode, "worktree");
             assert(result.executionContext?.executionCwd);
             assertEquals(
-                (await loadPlan(result.executionContext.executionCwd, "paused-feature"))?.attrs.status,
+                (await checkoutPlanDocuments.open(result.executionContext.executionCwd).load("paused-feature"))?.attrs
+                    .status,
                 "in_progress",
             );
             assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.planName, "paused-feature");

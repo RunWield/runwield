@@ -9,7 +9,7 @@ import {
     inspectCheckoutWorktreeRegistry,
 } from "@runwield/project-runtime/retained-worktrees";
 import { atomicWriteTextFile } from "@runwield/resources/fs";
-import { bindCheckoutPlanRead, readWorkflowPlanStrict } from "./project-plan-read-access.ts";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import { isRetainedSequenceJournal, reconcileRetainedSequenceJournal } from "./retained-sequence-journal.ts";
 import {
     activeTransitionIds,
@@ -129,12 +129,7 @@ function sequencePlanRevision(value: JsonValue): SequencePlanRevision | undefine
 type ReadPlan = ReturnType<typeof planReader>;
 
 function planReader(root: string) {
-    try {
-        const read = bindCheckoutPlanRead(root);
-        return (name: string) => read((cwd) => readWorkflowPlanStrict(cwd, name));
-    } catch (error) {
-        return () => Promise.reject(error);
-    }
+    return checkoutPlanDocuments.open(root).strict;
 }
 
 async function proveSequence(value: JsonValue | undefined, readPlan: ReadPlan): Promise<EffectVerdict> {

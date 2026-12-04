@@ -1,9 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { savePlanValidationCheckpoint } from "../../plan-store/index.ts";
 /** Engine-owned persistence and identity for host waits. No alternate validation loop. */
 import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
 import { buildDiffInspectionSection } from "@runwield/workflow/review";
 import { readSemanticRound, recordLifecycleEvent } from "./validation-context.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { semanticReviewMode } from "@runwield/workflow/decisions";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
 import { type ValidationCheckpoint } from "@runwield/plans/controller-state";
@@ -23,7 +24,7 @@ export async function saveHostCheckpoint(
     expectedPlanContent?: string,
 ): Promise<void> {
     const cwd = args.session.getActiveWorkflow()?.executionCwd || args.session.cwd;
-    const plan = await planDocumentsForCheckout(cwd).load(args.planName);
+    const plan = await checkoutPlanDocuments.open(cwd).load(args.planName);
     const saved = plan?.attrs.validationCheckpoint;
     if (!plan || !saved) throw new Error("Validation checkpoint is missing.");
     const expected = args.validationCheckpoint;

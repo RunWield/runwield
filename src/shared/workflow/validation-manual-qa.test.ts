@@ -1,10 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { test } from "node:test";
 import { ok as assert, match as assertMatch, partialDeepStrictEqual as assertObjectMatch } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { HostedSession } from "@runwield/session-runtime/host";
 import { runManualQaChecklistPrompt } from "./validation.ts";
 
@@ -106,7 +107,7 @@ test("Epic child Manual QA failure does not block verified delivery or continuat
     });
 
     assertEquals(result.kind, "verified");
-    assertEquals((await loadPlan(projectRoot, "epic/01-one"))?.attrs.status, "verified");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic/01-one"))?.attrs.status, "verified");
     assert(
         uiAPI.systemCalls.some(
             (call: { level: string; message: string }) =>

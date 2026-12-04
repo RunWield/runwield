@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { savePlanDefinition } from "../../plan-store/index.ts";
 import { tmpdir } from "node:os";
@@ -17,7 +18,7 @@ import { rm as fsRm } from "node:fs/promises";
 
 import { join, relative } from "node:path";
 import { parsePlanFrontMatter, isPlannedChangeClassification } from "@runwield/plans/format";
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchRef, resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
@@ -98,7 +99,7 @@ async function adoptDefaultEpicBranch(
     branch: string,
     children: Array<{ name: string; attrs: PlanFrontMatter }>,
 ): Promise<void> {
-    const epic = await planDocumentsForCheckout(documentRoot).load(epicPlanName);
+    const epic = await checkoutPlanDocuments.open(documentRoot).load(epicPlanName);
     if (!epic) throw new Error(`Epic not found: ${epicPlanName}`);
     if (!epicTargetBranch(epic.attrs)) {
         await savePlanDefinition(
@@ -122,7 +123,7 @@ async function inheritEpicBranch(
     for (const child of children) {
         if (!UNSTARTED_CHILD_STATUSES.has(child.attrs.status)) continue;
         if (epicTargetBranch(child.attrs)) continue;
-        const current = await planDocumentsForCheckout(documentRoot).load(child.name);
+        const current = await checkoutPlanDocuments.open(documentRoot).load(child.name);
         if (!current || epicTargetBranch(current.attrs)) continue;
         await savePlanDefinition(
             documentRoot,
@@ -216,7 +217,7 @@ async function seedEpicChildren(
         const relativePath = relative(documentRoot, child.path).replaceAll("\\", "/");
         return !onBranch.has(relativePath) && epicTargetBranch(child.attrs) === branch;
     });
-    const epic = await planDocumentsForCheckout(documentRoot).load(epicPlanName);
+    const epic = await checkoutPlanDocuments.open(documentRoot).load(epicPlanName);
     if (!epic) throw new Error(`Epic document is missing: ${epicPlanName}`);
     const epicPath = relative(documentRoot, epic.path).replaceAll("\\", "/");
     const epicOnBranch = await runGit(primaryRoot, ["ls-tree", "--name-only", head, "--", epicPath]);
@@ -271,11 +272,11 @@ async function seedEpicChildren(
 async function localEpicChildren(primaryRoot: string, documentRoot: string, epicPlanName: string) {
     const registered = new Set((await listPlanExecutionDocuments(primaryRoot)).map((entry) => entry.planName));
     const children = [];
-    for (const child of await planDocumentsForCheckout(documentRoot).children(epicPlanName)) {
+    for (const child of await checkoutPlanDocuments.open(documentRoot).children(epicPlanName)) {
         if (!isPlannedChangeClassification(child.attrs.classification) || registered.has(child.name)) continue;
         // The catalog can report a branch copy; the Epic's own draft is the local document.
         const local = child.path.includes(":docs/plans/")
-            ? await planDocumentsForCheckout(documentRoot).load(child.name)
+            ? await checkoutPlanDocuments.open(documentRoot).load(child.name)
             : child;
         if (local && !local.path.includes(":docs/plans/")) {
             children.push({ name: child.name, path: local.path, attrs: local.attrs });
@@ -289,7 +290,7 @@ export async function resolveChildEpicExecutionBranch(
     projectRoot: string,
     parentName: string,
 ): Promise<string | undefined> {
-    const plans = await planDocumentsForCheckout(projectRoot).listSaved();
+    const plans = await checkoutPlanDocuments.open(projectRoot).listSaved();
     const parent = plans.find((plan) => plan.name === parentName);
     if (!parent || !isProjectEpic(parent.attrs)) return;
     const namedBranch = epicTargetBranch(parent.attrs);
@@ -362,7 +363,7 @@ export async function ensureEpicBranch(
     }
     if (created) {
         const baseCommit = await refCommit(primaryRoot, `refs/heads/${branch}`);
-        const current = await planDocumentsForCheckout(documentRoot).load(epicPlanName);
+        const current = await checkoutPlanDocuments.open(documentRoot).load(epicPlanName);
         if (baseCommit && current && !current.attrs.epicBaseCommit) {
             await savePlanDefinition(
                 documentRoot,

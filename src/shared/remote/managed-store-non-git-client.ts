@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { ProjectStoreClient, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
@@ -18,7 +19,6 @@ import {
     openPlanStoreForCheckout,
     readPlanRecordingContext,
     readRecordingPublication,
-    planDocumentsForCheckout,
 } from "../../plan-store/index.ts";
 import {
     checkoutPlanAccess,
@@ -65,7 +65,7 @@ try {
             {} as ExtensionToolContext,
         );
         ok(reviewedPlanId, JSON.stringify(submitted));
-        const authored = await planDocumentsForCheckout(input.cwd).byId(reviewedPlanId);
+        const authored = await checkoutPlanDocuments.open(input.cwd).byId(reviewedPlanId);
         equal(authored.body, body);
         equal(authored.attrs.status, "draft");
     } finally {
@@ -80,7 +80,7 @@ try {
             ["readiness_passed", "approved"],
         ] as const)
             await recordPlanEvent({ cwd: input.cwd, planName: "in-place", event, currentStatus });
-        const ready = await planDocumentsForCheckout(input.cwd).load("in-place");
+        const ready = await checkoutPlanDocuments.open(input.cwd).load("in-place");
         ok(ready);
         const workflow = await openCheckoutWorkflow({
             cwd: input.cwd,
@@ -116,7 +116,7 @@ try {
         });
         equal(reconnect.code, 0, new TextDecoder().decode(reconnect.stderr));
         if (input.foreignAttempt) {
-            const before = await planDocumentsForCheckout(input.cwd).load("in-place");
+            const before = await checkoutPlanDocuments.open(input.cwd).load("in-place");
             let entered = false;
             await rejects(
                 checkoutPlanAccess.resumeAttempt(
@@ -132,7 +132,7 @@ try {
                 (error) => error instanceof PlanAccessMismatchError && /different owner/.test(error.message),
             );
             equal(entered, false);
-            equal((await planDocumentsForCheckout(input.cwd).load("in-place"))?.revision, before?.revision);
+            equal((await checkoutPlanDocuments.open(input.cwd).load("in-place"))?.revision, before?.revision);
         }
         let result = await runValidationAttempt({
             projectRoot: input.cwd,
@@ -149,7 +149,7 @@ try {
                 ).catch(() => "")),
         );
         ok(result.hostRequest?.kind === "recorder", JSON.stringify(result));
-        const reviewed = await planDocumentsForCheckout(input.cwd).load("in-place");
+        const reviewed = await checkoutPlanDocuments.open(input.cwd).load("in-place");
         ok(reviewed?.attrs.planId);
         const endpoint = `http://127.0.0.1:${input.connection.port}`;
         const admission = await fetch(`${endpoint}/project-store/admit`, {
@@ -183,7 +183,7 @@ try {
             }),
             /409/,
         );
-        equal((await planDocumentsForCheckout(input.cwd).load("in-place"))?.revision, reviewed.revision);
+        equal((await checkoutPlanDocuments.open(input.cwd).load("in-place"))?.revision, reviewed.revision);
         result = await runValidationAttempt({
             projectRoot: input.cwd,
             planName: "in-place",
@@ -203,7 +203,7 @@ try {
                     "utf8",
                 ).catch(() => "")),
         );
-        const completed = await planDocumentsForCheckout(input.cwd).load("in-place");
+        const completed = await checkoutPlanDocuments.open(input.cwd).load("in-place");
         equal(completed?.attrs.status, "verified");
         equal(completed?.attrs.executionMode, "non_git_in_place");
         equal(completed?.attrs.deliveryEvidence?.mode, "non_git_in_place");
@@ -224,7 +224,7 @@ try {
         });
         ok("status" in settledAgain.result && settledAgain.result.status === "completed");
         equal(
-            (await planDocumentsForCheckout(input.cwd).load("in-place"))?.attrs.verifiedAt,
+            (await checkoutPlanDocuments.open(input.cwd).load("in-place"))?.attrs.verifiedAt,
             completed?.attrs.verifiedAt,
         );
         const source = await preparePublishedWorkRecordSource(input.cwd, "in-place");

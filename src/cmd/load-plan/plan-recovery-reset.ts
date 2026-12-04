@@ -1,7 +1,8 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { createHash } from "node:crypto";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { resetPlanExecutionMetadata, restoreRecreatedPlanExecution } from "../../plan-store/index.ts";
-import { planDocumentsForCheckout, resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
 import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
@@ -197,7 +198,7 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
         uiAPI.appendSystemMessage(buildPlanRecoveryUserMessage({ kind: "recreate_base_missing" }), true, "RunWield");
         return null;
     }
-    const primaryPlan = await planDocumentsForCheckout(projectRoot).load(plan.planName);
+    const primaryPlan = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
     if (!primaryPlan || primaryPlan.attrs.planId !== plan.attrs.planId) {
         uiAPI.appendSystemMessage(
             buildPlanRecoveryUserMessage({
@@ -313,7 +314,7 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
             throw new Error(`Recovery recreate transaction returned no worktree for ${plan.planName}.`);
         }
         if (!recreated.path) throw new Error(`Recreated worktree has no path for ${plan.planName}.`);
-        const refreshedPlan = await planDocumentsForCheckout(recreated.path).load(plan.planName);
+        const refreshedPlan = await checkoutPlanDocuments.open(recreated.path).load(plan.planName);
         if (refreshedPlan?.revision) {
             plan.attrs = refreshedPlan.attrs;
             plan.revision = refreshedPlan.revision;

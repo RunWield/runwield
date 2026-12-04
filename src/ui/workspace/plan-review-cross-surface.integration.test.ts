@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan, seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
@@ -11,7 +12,6 @@ import { test } from "node:test";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
@@ -150,14 +150,14 @@ async function unchanged() {}
 test("Workspace approves the original Plan from a live TUI review", async () => {
     await withRemoteReview(unchanged, async (answer, root) => {
         assertEquals((await answer()).status, "accepted");
-        assertEquals((await loadPlan(root, "saved"))?.attrs.status, "approved");
+        assertEquals((await checkoutPlanDocuments.open(root).load("saved"))?.attrs.status, "approved");
     });
 });
 
 test("Workspace rejects a stale tab and approves its refreshed Plan for a live TUI review", async () => {
     await withRemoteReview(
         async (root) => {
-            const current = await loadPlan(root, "saved");
+            const current = await checkoutPlanDocuments.open(root).load("saved");
             await seedPlan(root, "saved", "# Saved\n\n## Context\n\nChanged after review opened.\n", current.attrs, {
                 expectedRevision: current.revision,
             });
@@ -170,13 +170,16 @@ test("Workspace rejects a stale tab and approves its refreshed Plan for a live T
                 error = cause;
             }
             assert(error, "The changed Plan must not be approved");
-            assertEquals((await loadPlan(root, "saved"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(root).load("saved"))?.attrs.status, "draft");
             const refreshed = (await readReview())?.request.planReview;
             assert(refreshed?.documentRevision);
             assertStringIncludes(refreshed.plan, "Changed after review opened.");
             assertEquals((await answer(refreshed.documentRevision, "refreshed-review")).status, "accepted");
-            assertEquals((await loadPlan(root, "saved"))?.attrs.status, "approved");
-            assertStringIncludes((await loadPlan(root, "saved")).body, "Changed after review opened.");
+            assertEquals((await checkoutPlanDocuments.open(root).load("saved"))?.attrs.status, "approved");
+            assertStringIncludes(
+                (await checkoutPlanDocuments.open(root).load("saved")).body,
+                "Changed after review opened.",
+            );
         },
     );
 });
@@ -184,7 +187,6 @@ test("Workspace rejects a stale tab and approves its refreshed Plan for a live T
 test("ordinary Core browser review rejects a concurrent package edit and reloads the admitted input", async () => {
     const { packageFixture, create, read } = await import("../../shared/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-    const { loadPlan } = await import("../../shared/testing/plan-query-fixture.ts");
     const { submitPlanForReview } = await import("../review/plan-review.ts");
     const { savePlanDocument } = await import("../../plan-store/index.ts");
     const { equal } = await import("node:assert/strict");
@@ -245,7 +247,7 @@ test("ordinary Core browser review rejects a concurrent package edit and reloads
         const first = await checkoutPlanAccess.withAccess(
             f.root,
             (await checkoutPlanAccess.select(f.root, "plan-one"))!,
-            async () => (await loadPlan(f.root, "one"))!,
+            async () => (await checkoutPlanDocuments.open(f.root).load("one"))!,
         );
         await checkoutPlanAccess.withAccess(f.root, (await checkoutPlanAccess.select(f.root, "plan-one"))!, () =>
             savePlanDocument("plan-one", "validation.md", first.revision, "# Changed validation\n"),

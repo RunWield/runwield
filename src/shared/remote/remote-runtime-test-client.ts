@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /** Separate remote process: all Session, tool and save behavior is production code. */
 import { writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -43,7 +44,7 @@ import { requestLocalReviewInteraction } from "../session/local-review-interacti
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { openPublication } from "@runwield/workflow/publication-runtime";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
 import { continueWorkflowValidation } from "../workflow/validation.ts";
 import { createGitPort } from "../git-port.ts";
@@ -304,7 +305,7 @@ async function runCommands() {
                             run: () => Promise.resolve({ kind: "canceled", output: "Local recovery comparison" }),
                         },
                     });
-                    const recovered = await planDocumentsForCheckout(location.documentRoot).load("remote-delivery");
+                    const recovered = await checkoutPlanDocuments.open(location.documentRoot).load("remote-delivery");
                     console.log(
                         JSON.stringify({
                             kind: command.kind,

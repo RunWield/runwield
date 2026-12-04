@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
@@ -69,8 +70,8 @@ export async function readPlanResource(cwd: string, identity: PlanDocumentIdenti
         async () => {
             if (currentPackageProject()) return await readPlanDocuments(identity.planId, resource);
             if (resource !== "context.md") throw new Error("This Plan has no separate document.");
-            const { loadPlan } = await import("../plan-store.ts");
-            const plan = await loadPlan(cwd, identity.planName);
+
+            const plan = await checkoutPlanDocuments.open(cwd).load(identity.planName);
             if (!plan || plan.attrs.planId !== identity.planId) throw new Error("The selected Plan is unavailable.");
             return {
                 planId: identity.planId,
@@ -91,7 +92,7 @@ export async function readPlanResource(cwd: string, identity: PlanDocumentIdenti
 /** Replace prose against an observed revision while preserving all owner metadata. */
 export async function savePlanProse(cwd: string, name: string, body: string, expectedRevision: string) {
     if (managedPlanStoreActive()) return await saveManagedProse(cwd, name, body, expectedRevision);
-    const { loadPlan, writePlanMarkdownWithRevisionLocked } = await import("../plan-store.ts");
+    const { writePlanMarkdownWithRevisionLocked } = await import("../plan-store.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { splitPlanMarkdownBody } = await import("@runwield/plans/format");
     return await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
@@ -107,7 +108,7 @@ export async function savePlanProse(cwd: string, name: string, body: string, exp
                 },
             );
         }
-        const current = await loadPlan(cwd, name);
+        const current = await checkoutPlanDocuments.open(cwd).load(name);
         if (!current || current.revision !== expectedRevision)
             throw new StalePlanWriteError(expectedRevision, current?.revision || "missing");
         assertSharedPlanWriteAllowed(current.attrs);
@@ -121,7 +122,7 @@ export async function savePlanProse(cwd: string, name: string, body: string, exp
 export async function preparePlanRepairDraft(cwd: string, name: string) {
     const { resolveWorkflowPlanLocation } = await import("./location.ts");
     const { prepareSessionPlanningWorktree } = await import("../shared/workflow/session-planning-worktree.ts");
-    const { writePlanMarkdownWithRevisionLocked, loadPlan } = await import("../plan-store.ts");
+    const { writePlanMarkdownWithRevisionLocked } = await import("../plan-store.ts");
     const source = await resolveWorkflowPlanLocation(cwd, name, { readOnly: true });
     if (!source.planningNotStarted) return source;
     const writable = await prepareSessionPlanningWorktree(cwd, name);
@@ -133,7 +134,7 @@ export async function preparePlanRepairDraft(cwd: string, name: string) {
             source.plan.markdown,
             writable.plan.revision,
         );
-        writable.plan = await loadPlan(writable.documentRoot, name);
+        writable.plan = await checkoutPlanDocuments.open(writable.documentRoot).load(name);
     }
     return writable;
 }

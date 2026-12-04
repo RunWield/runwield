@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import {
@@ -13,7 +14,6 @@ import { assertEquals, assertExists, assertStringIncludes } from "../../testing/
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
@@ -54,7 +54,7 @@ test("a dispatched semantic repair retries its exact report while a newer report
                 "# Repair retry\n",
                 projectRoot,
             );
-            const plan = await loadPlan(projectRoot, planName);
+            const plan = await checkoutPlanDocuments.open(projectRoot).load(planName);
             assertExists(plan?.attrs.planId);
             const planId = plan.attrs.planId;
             const attempt = await (await openCheckoutWorkflow({ cwd: projectRoot, planName, planId })).resumeAttempt();
@@ -162,7 +162,7 @@ test("a dispatched semantic repair retries its exact report while a newer report
                 );
                 assertExists(original?.completionId);
                 assertEquals(pending.length, 2);
-                const stillOwned = await loadPlan(projectRoot, planName);
+                const stillOwned = await checkoutPlanDocuments.open(projectRoot).load(planName);
                 assertExists(stillOwned);
                 assertEquals(stillOwned.attrs.validationCheckpoint, checkpoint);
                 await seedPlanState(
@@ -227,7 +227,7 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
                         worktreeRoot,
                     });
                     await fsWriteFile(join(tree.path, "implementation.txt"), "implemented\n");
-                    const plan = await loadPlan(tree.path, name);
+                    const plan = await checkoutPlanDocuments.open(tree.path).load(name);
                     assertExists(plan);
                     assertEquals(plan.attrs.status, "implemented");
                     assertEquals(plan.attrs.validationPhase, "semantic");
@@ -246,7 +246,7 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
                         },
                         { expectedRevision: plan.revision },
                     );
-                    const ready = await loadPlan(tree.path, name);
+                    const ready = await checkoutPlanDocuments.open(tree.path).load(name);
                     assertExists(ready);
                     assertEquals(ready.attrs.status, "implemented");
                     assertEquals(ready.attrs.validationPhase, "semantic");
@@ -422,7 +422,7 @@ test("paused AI review keeps Reviewer active and accepts new directions in the s
                     worktreeRoot,
                 });
                 await fsWriteFile(join(tree.path, "implementation.txt"), "review-continuity-sentinel\n");
-                const plan = await loadPlan(tree.path, name);
+                const plan = await checkoutPlanDocuments.open(tree.path).load(name);
                 assertExists(plan);
                 await seedPlan(
                     tree.path,
@@ -435,7 +435,7 @@ test("paused AI review keeps Reviewer active and accepts new directions in the s
                     },
                     { expectedRevision: plan.revision },
                 );
-                const ready = await loadPlan(tree.path, name);
+                const ready = await checkoutPlanDocuments.open(tree.path).load(name);
                 assertExists(ready);
                 const { sessionId: id } = await runtime.createSession({ cwd: root, agentName: "engineer" });
                 const interrupted = () =>
@@ -457,7 +457,7 @@ test("paused AI review keeps Reviewer active and accepts new directions in the s
                     triageMeta: { ...ready.attrs, revision: ready.revision },
                 });
                 assertEquals(result?.kind, "paused");
-                const paused = await loadPlan(tree.path, name);
+                const paused = await checkoutPlanDocuments.open(tree.path).load(name);
                 assertEquals(paused?.attrs.validationCheckpoint?.state, "paused");
                 assertEquals(paused?.attrs.validationCheckpoint?.nextPhase, "semantic");
                 const pausedSession = runtime.getSessionSnapshot(id);
@@ -574,7 +574,7 @@ for (const entrypoint of ["prompt", "validation"] as const) {
                         worktreeRoot,
                     });
                     await fsWriteFile(join(tree.path, "implementation.txt"), "implemented\n");
-                    const plan = await loadPlan(tree.path, name);
+                    const plan = await checkoutPlanDocuments.open(tree.path).load(name);
                     assertExists(plan);
                     await seedPlan(
                         tree.path,
@@ -668,7 +668,7 @@ for (const entrypoint of ["prompt", "validation"] as const) {
                     assertEquals(replacements.length, 1);
                     assertEquals(runtime.getSessionSnapshot(id), null);
                     assertExists(runtime.getSessionSnapshot(replacements[0]));
-                    assertEquals((await loadPlan(root, name))?.attrs.status, "verified");
+                    assertEquals((await checkoutPlanDocuments.open(root).load(name))?.attrs.status, "verified");
                 });
             } finally {
                 await runtime.closeAllSessionsWhenIdle();

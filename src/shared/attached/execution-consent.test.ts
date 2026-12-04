@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PendingHostDecision } from "@runwield/plans/controller-state";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { seedPlanState } from "../testing/plan-state-fixture.ts";
@@ -18,7 +19,7 @@ import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { hasNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 
 import { EVIDENCE, readRecordBytes, runOperation, spawnAttachedCli, withProject } from "./attached-test-fixture.ts";
@@ -60,7 +61,10 @@ for (const consent of ["proceed", "decline"] as const) {
             if (consent === "decline") {
                 assertEquals(answer.result.workflow.state, "plan_ready");
                 assertEquals(current.workflow.execution, null);
-                assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "ready_for_work");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
+                    "ready_for_work",
+                );
             } else {
                 assertEquals(answer.result.workflow.state, "implementing");
                 assertEquals(current.workflow.execution?.executionMode, "non_git_in_place");
@@ -78,7 +82,7 @@ for (const consent of ["proceed", "decline"] as const) {
                     }),
                 );
                 const oldRecord = await readRecordBytes(root, ready.workflowId);
-                const before = (await loadPlan(root, "dark-mode-toggle"))?.revision;
+                const before = (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.revision;
                 const unverifiable = await runOperation(
                     "task_completed",
                     root,
@@ -87,12 +91,15 @@ for (const consent of ["proceed", "decline"] as const) {
                 assert(!unverifiable.ok && unverifiable.rejection.code === "invalid_outcome");
                 assertStringIncludes(unverifiable.rejection.message, "original execution");
                 assertEquals(await readRecordBytes(root, ready.workflowId), oldRecord);
-                assertEquals((await loadPlan(root, "dark-mode-toggle"))?.revision, before);
+                assertEquals((await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.revision, before);
 
                 await fsWriteFile(recordPath, original);
                 const completed = await runOperation("task_completed", root, completionInput(answer.result.workflow));
                 assert(completed.ok, JSON.stringify(completed));
-                assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "implemented");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
+                    "implemented",
+                );
             }
         } finally {
             await fsRm(root, { recursive: true });
@@ -119,7 +126,7 @@ test("old retained Attached in-place state keeps its exact pending Code Review",
             const completed = await runOperation("task_completed", root, completionInput(answer.workflow));
             assert(completed.ok, JSON.stringify(completed));
 
-            const plan = await loadPlan(root, "dark-mode-toggle");
+            const plan = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
             assert(plan);
             const location = locateAttachedWorkflows(root);
             const recordPath = join(location.workflowsDir, `${ready.workflowId}.json`);
@@ -253,7 +260,7 @@ test("non-Git preparation retries after a lost Attached write without repeating 
         assert(current.ok);
         assertEquals(current.workflow.execution?.executionMode, "non_git_in_place");
         assertEquals((await transitionRecovery.list(root)).length, 0);
-        assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "in_progress");
+        assertEquals((await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status, "in_progress");
     } finally {
         await fsRm(root, { recursive: true });
     }

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { join } from "node:path";
@@ -11,7 +12,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
-import { archivePlan, loadPlan } from "../testing/plan-query-fixture.ts";
+import { archivePlan } from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -75,7 +76,7 @@ for (const autoMerge of [false, true]) {
                     assert(cwd);
                     const landing = autoMerge ? "main" : "plan/full-delivery-name";
                     assertEquals((await listEntries(root))[0].baseBranch, landing);
-                    const plan = await loadPlan(cwd, "Full Delivery Name");
+                    const plan = await checkoutPlanDocuments.open(cwd).load("Full Delivery Name");
                     assert(plan);
                     assertEquals(plan.attrs.targetBranch, "main");
                     assertEquals(plan.attrs.deliveryBranch, landing);

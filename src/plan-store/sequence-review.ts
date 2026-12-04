@@ -1,3 +1,5 @@
+import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { managedReviewSourceStillMatches } from "@runwield/plans/managed-plan-client";
 import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import type {
@@ -38,7 +40,7 @@ import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { join, relative } from "node:path";
 import { savePlanDefinition } from "./definition.ts";
 import { resolvePlanExecutionPolicy, isSequencePlan } from "@runwield/plans/format";
-import { findPlansByParent, loadPlan } from "./queries.ts";
+
 import {
     loadPlanActionEvidence,
     readApprovedExecutionEvidence,
@@ -50,10 +52,10 @@ import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/
 
 export type SequenceDocumentDecision = PlanSequenceDocumentDecision;
 
-type StoredPlan = NonNullable<Awaited<ReturnType<typeof loadPlan>>> & { name: string };
+type StoredPlan = LoadedPlan & { name: string };
 
 async function requirePlan(cwd: string, name: string): Promise<StoredPlan> {
-    const plan = await loadPlan(cwd, name);
+    const plan = await checkoutPlanDocuments.open(cwd).load(name);
     if (!plan) throw new Error(`Plan not found: ${name}. Write every child before submitting the Sequence.`);
     assertSequenceMemberAvailable({ name, attrs: plan.attrs });
     return {
@@ -68,7 +70,7 @@ async function sequenceMembers(cwd: string, planName: string): Promise<StoredPla
     return await withProjectRuntimeReadScope(async () => {
         const parent = await requirePlan(cwd, planName);
         if (!isSequencePlan(parent.attrs)) throw new Error("Grouped review requires PROJECT type: sequence.");
-        const children = await findPlansByParent(cwd, planName);
+        const children = await checkoutPlanDocuments.open(cwd).children(planName);
         const members: StoredPlan[] = [];
         for (const child of children) members.push(await requirePlan(cwd, child.name));
         assertSequenceMembers(planName, parent, members);
@@ -132,7 +134,8 @@ export async function snapshotSequenceReview(cwd: string, planName: string): Pro
 
 function retainedSequenceEvidence(cwd: string) {
     return {
-        childNames: async (parent: string) => (await findPlansByParent(cwd, parent)).map(({ name }) => name),
+        childNames: async (parent: string) =>
+            (await checkoutPlanDocuments.open(cwd).children(parent)).map(({ name }) => name),
         reviewEvidence: async (planId: string) => {
             const result = await loadPlanActionEvidence(cwd, planId);
             if (result.kind !== "success") throw new Error(result.message);

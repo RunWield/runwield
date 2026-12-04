@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import {
     acknowledgeTaskCompletion,
     releaseTaskCompletion,
@@ -23,7 +24,7 @@ import { preparePlanValidationInput } from "../../plan-store/index.ts";
 import { preparePlanController } from "../../plan-store/index.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import type { OutcomeSession } from "@runwield/workflow/host-contract";
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { runPlansDoctor } from "../../cmd/plans/doctor.ts";
 import { isRecordedProcessAlive, readProcessIdentity } from "../process-identity.ts";
@@ -128,10 +129,10 @@ async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimRes
     const projectRoot = args.projectRoot;
     await preparePlanController(projectRoot, args.planName);
     const planCwd = await validationPlanCwd(args);
-    const selected = await planDocumentsForCheckout(planCwd).load(args.planName);
+    const selected = await checkoutPlanDocuments.open(planCwd).load(args.planName);
     if (selected && !selected.attrs.planId) await ensurePlanIdentity(planCwd, args.planName);
     for (let attempt = 0; attempt < 3; attempt += 1) {
-        const plan = await planDocumentsForCheckout(planCwd).load(args.planName);
+        const plan = await checkoutPlanDocuments.open(planCwd).load(args.planName);
         if (!plan) throw new ValidationStateError("plan_missing");
         if (
             (args.expectedPlanId && plan.attrs.planId !== args.expectedPlanId) ||
@@ -222,7 +223,7 @@ async function settleValidation(
               }
             : undefined;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-        const plan = await planDocumentsForCheckout(planCwd).load(args.planName);
+        const plan = await checkoutPlanDocuments.open(planCwd).load(args.planName);
         if (!plan) return;
         const current = checkpointRecord(plan.attrs.validationCheckpoint);
         if (
@@ -310,7 +311,7 @@ type ValidationRepairCompletionArgs = {
  */
 export async function recordValidationRepairCompletion(args: ValidationRepairCompletionArgs): Promise<void> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
-        const plan = await planDocumentsForCheckout(args.projectRoot).load(args.planName);
+        const plan = await checkoutPlanDocuments.open(args.projectRoot).load(args.planName);
         if (!plan) throw new Error(`Plan not found: ${args.planName}`);
         const checkpoint = checkpointRecord(plan.attrs.validationCheckpoint);
         if (!checkpoint || checkpoint.repairGeneration !== args.repairGeneration) {
@@ -528,7 +529,7 @@ async function continueValidationAttempt(
     try {
         const projectRoot = args.projectRoot;
         if (args.hostResume?.kind === "decision") {
-            const plan = await planDocumentsForCheckout(await validationPlanCwd(args)).load(args.planName);
+            const plan = await checkoutPlanDocuments.open(await validationPlanCwd(args)).load(args.planName);
             const pending = plan?.attrs.validationCheckpoint?.pendingHostDecision;
             if (!pending || !sameHostIdentity(pending.identity, args.hostResume.identity)) {
                 return {
@@ -541,7 +542,7 @@ async function continueValidationAttempt(
         }
         if (args.hostResume?.kind === "task_completed") {
             const cwd = await validationPlanCwd(args);
-            const plan = await planDocumentsForCheckout(cwd).load(args.planName);
+            const plan = await checkoutPlanDocuments.open(cwd).load(args.planName);
             const checkpoint = plan?.attrs.validationCheckpoint;
             const resume = args.hostResume;
             if (

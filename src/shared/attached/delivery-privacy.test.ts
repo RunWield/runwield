@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
@@ -15,7 +16,7 @@ import { CLI_PATH, EVIDENCE, readRecordBytes } from "./attached-test-fixture.ts"
 import { listWorkRecords } from "../work-records/store.js";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { conversation, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 import type {
@@ -267,11 +268,11 @@ plugin({ name: "count-core-model-sessions", setup(build) {
             records[0].markdown,
             await readRecordBytes(fixture.root, fixture.workflowId),
             await readRecordBytes(fixture.root, planWorkflowId),
-            (await loadPlan(fixture.root, "chat-plan"))?.markdown || "",
+            (await checkoutPlanDocuments.open(fixture.root).load("chat-plan"))?.markdown || "",
             indexText,
             JSON.stringify(await fixture.evidence()),
             await fixture.metrics(),
-            (await loadPlan(fixture.root, "p"))?.markdown || "",
+            (await checkoutPlanDocuments.open(fixture.root).load("p"))?.markdown || "",
         ])
             assertEquals(artifact.includes(privateHostConversation), false);
     } finally {

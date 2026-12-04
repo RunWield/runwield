@@ -1,23 +1,8 @@
 export { archiveSavedPlan, restoreSavedPlan, archivePlansByStatus } from "../../plan-store/archiving.ts";
 import { plans } from "@runwield/plans";
 
-/** Historical checkout queries for fixtures that assert on retained and managed Plan state. */
-export {
-    archivePlan,
-    deleteArchivedPlanUnit,
-    findPlanById,
-    findPlanEvidenceById,
-    findPlansByParent,
-    listArchivedPlans,
-    listPlanResources,
-    listPlans,
-    loadArchivedPlan,
-    loadPlan,
-    loadPlanBodyById,
-    readPlanResourceCatalog,
-    resolvePlan,
-    restoreArchivedPlan,
-} from "../../plan-store/queries.ts";
+/** Checkout mutations used by retained and managed integration fixtures. */
+export { archivePlan, deleteArchivedPlanUnit, restoreArchivedPlan } from "../../plan-store/checkout-mutations.ts";
 
 export {
     applyPlanReviewForExecution,

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { strictEqual as assertStrictEquals } from "node:assert/strict";
@@ -5,7 +6,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { runLocalCI } from "./validation-local-ci.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -85,7 +86,7 @@ async function runCiRepair({ reportCompletion, readLog = false }: RepairRunOptio
             },
         });
 
-        const plan = await loadPlan(projectRoot, "p");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
         const logPath = failureOutput.match(/Full validation output saved to (.+)\./)?.[1];
         if (!logPath) throw new Error("Repair output must include a log path");
         const fullLog = await readFile(logPath, "utf8");
@@ -173,7 +174,8 @@ test("validation repair runs independently and returns structured completion", a
             assertEquals(outcome.report, "- Repair complete.");
             assertEquals(hostedSession.getRootAgentSession(), null);
             assertEquals(
-                typeof (await loadPlan(projectRoot, "p"))?.attrs.validationCheckpoint?.repairGeneration,
+                typeof (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.validationCheckpoint
+                    ?.repairGeneration,
                 "string",
             );
             hostedSession.dispose();

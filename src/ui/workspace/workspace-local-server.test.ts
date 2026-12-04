@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import {
     mkdir as fsMkdir,
@@ -15,7 +16,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { archivePlan, loadPlanBodyById, loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+import { archivePlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { PLAN_UI_TOKEN_HEADER } from "../../constants.ts";
 import { loadBoard, loadWorkspaceDetail, workspaceMetadata as _workspaceMetadata } from "./server/plan-adapter.ts";
@@ -180,7 +181,7 @@ test("Workspace page routes require Astro handler instead of static React fallba
             classification: "PLANNED_CHANGE",
             summary: "Two",
         });
-        const second = await loadPlan(cwd, "two");
+        const second = await checkoutPlanDocuments.open(cwd).load("two");
         const metadataPath = second!.path.replace(/context\.md$/, "plan.wld.json");
         const metadata = JSON.parse(await fsReadFile(metadataPath, "utf8"));
         metadata.planId = "duplicate-id";
@@ -388,7 +389,7 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
         });
         const metadataPath = canonicalPath.replace(/context\.md$/, "plan.wld.json");
         const beforeMetadata = await fsReadFile(metadataPath, "utf8");
-        const loaded = await loadPlanBodyById(cwd, "api-id");
+        const loaded = await checkoutPlanDocuments.open(cwd).bodyById("api-id");
         const app = createWorkspaceApp({
             cwd,
             token: "secret",
@@ -471,8 +472,8 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
             }),
         );
         assertEquals(epicRejected.status, 200);
-        assertEquals((await loadPlan(cwd, "epic"))?.markdown, "# Edited Epic\n");
-        assertEquals((await loadPlan(cwd, "epic"))?.attrs.status, "draft");
+        assertEquals((await checkoutPlanDocuments.open(cwd).load("epic"))?.markdown, "# Edited Epic\n");
+        assertEquals((await checkoutPlanDocuments.open(cwd).load("epic"))?.attrs.status, "draft");
     } finally {
         await fsRm(cwd, { recursive: true });
     }

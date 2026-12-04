@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { applyIndividualReview, type IndividualReviewDecisionOptions } from "@runwield/plans/individual-review";
@@ -5,7 +6,7 @@ import { applyManagedReview } from "@runwield/plans/managed-plan-review";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { checkoutPlanAccess, type PlanAccess } from "@runwield/plans/checkout-access";
 import { preparePlanWorkflow, resolveWorkflowPlanLocation } from "./index.ts";
-import { loadPlan } from "./queries.ts";
+
 import { recordPlanEvent } from "./events.ts";
 import { recordReviewTransitionOutcome } from "./transitions.ts";
 import type { SharedPlanReviewActionResult } from "@runwield/plans/operation-receipts";
@@ -67,7 +68,8 @@ export async function applyPlanReviewForExecution(options: SharedPlanReviewActio
         });
         return {
             ...applied,
-            approvalControllerRevision: (await loadPlan(options.cwd, options.planName))?.controllerRevision,
+            approvalControllerRevision: (await checkoutPlanDocuments.open(options.cwd).load(options.planName))
+                ?.controllerRevision,
         };
     }
     return await withOrderedTransitionResources(
@@ -85,7 +87,7 @@ export async function applyPlanReviewForExecution(options: SharedPlanReviewActio
                 currentStatus: "approved",
                 expectedRevision: applied.revision,
             });
-            const ready = await loadPlan(options.cwd, options.planName);
+            const ready = await checkoutPlanDocuments.open(options.cwd).load(options.planName);
             if (!ready) throw new Error(`Plan not found: ${options.planName}`);
             return { ...applied, approvalControllerRevision: ready.controllerRevision };
         },

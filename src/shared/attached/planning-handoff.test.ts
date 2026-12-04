@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { ok as assert, strictEqual as equal, deepStrictEqual } from "node:assert/strict";
@@ -8,7 +9,7 @@ import { readAttachedAction } from "./coordinator.ts";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { importPlans } from "../../plan-store/index.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import {
     activateInput,
     EVIDENCE,
@@ -102,13 +103,13 @@ test("native existing-child planning hands off an isolated authoritative documen
     const action = prepared.workflow.nextAction;
     equal(action.planningRequired, false);
     assert(action.planningCwd && action.planningCwd !== root);
-    equal(action.planPath, (await loadPlan(root, child.planName))?.path);
+    equal(action.planPath, (await checkoutPlanDocuments.open(root).load(child.planName))?.path);
     equal(handoff.context.planningCwd, action.planningCwd);
     equal(handoff.context.planPath, action.planPath);
     equal(handoff.context.planId, child.planId);
     equal(handoff.context.planningRequired, false);
     equal(await readFile(join(action.planningCwd, "target-only.txt"), "utf8"), "published sibling implementation\n");
-    equal((await loadPlan(action.planningCwd, child.planName))?.attrs.planId, child.planId);
+    equal((await checkoutPlanDocuments.open(action.planningCwd).load(child.planName))?.attrs.planId, child.planId);
     equal(await git(root, ["branch", "--show-current"]), "main");
     equal(await readFile(join(root, "README.md"), "utf8"), "dirty invoking checkout\n");
     equal(await readFile(join(root, "untracked.txt"), "utf8"), "preserve this too\n");
@@ -116,7 +117,7 @@ test("native existing-child planning hands off an isolated authoritative documen
     const entries = await listEntries(root);
     equal(entries.length, 1);
     equal(entries[0].planName, child.planName);
-    equal((await loadPlan(action.planningCwd, "epic/03-later"))?.attrs.status, "draft");
+    equal((await checkoutPlanDocuments.open(action.planningCwd).load("epic/03-later"))?.attrs.status, "draft");
     deepStrictEqual(await runOperation("start_planning", root, prepareInput), prepared);
     deepStrictEqual(await readAttachedAction(handoffInput), handoff);
     const retried = await runOperation("start_planning", root, {

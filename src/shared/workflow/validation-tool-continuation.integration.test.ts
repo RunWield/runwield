@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import process from "node:process";
@@ -17,7 +18,6 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
@@ -77,7 +77,7 @@ test("publication repair completion never creates a validation checkpoint in eit
             });
             assertEquals(outcome, { completed: true, report: "Conflicts staged." });
             for (const cwd of [projectRoot, repairRoot]) {
-                const plan = await withRetainedPlanFixture(cwd, () => loadPlan(cwd, "p"));
+                const plan = await withRetainedPlanFixture(cwd, () => checkoutPlanDocuments.open(cwd).load("p"));
                 assertEquals(plan?.attrs.status, "reviewed");
                 assertEquals(plan?.attrs.validationCheckpoint ?? null, null);
             }
@@ -121,7 +121,7 @@ for (const outcome of ["canceled", "blocked"] as const) {
         assertEquals(result.kind, "paused");
         assertEquals(result.continueValidation, undefined);
         assertEquals(prompts, 1);
-        const plan = await loadPlan(projectRoot, "p");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertEquals(plan?.attrs.status, "reviewed");
         assertEquals(plan?.attrs.humanReviewDecision, null);
         hostedSession.dispose();
@@ -178,7 +178,7 @@ test("verified Epic-child publication leaves the removed worktree before continu
                     worktreeRoot,
                     attemptId: "attempt-1",
                 });
-                const worktreePlan = await loadPlan(worktree.path, planName);
+                const worktreePlan = await checkoutPlanDocuments.open(worktree.path).load(planName);
                 if (!worktreePlan) throw new Error("worktree Plan fixture disappeared");
                 await seedPlan(
                     worktree.path,
@@ -336,7 +336,7 @@ test("paused validation keeps the execution Agent and worktree cwd", async () =>
                 worktreeRoot,
                 attemptId: "paused-attempt",
             });
-            const worktreePlan = await loadPlan(worktree.path, planName);
+            const worktreePlan = await checkoutPlanDocuments.open(worktree.path).load(planName);
             if (!worktreePlan) throw new Error("worktree Plan fixture disappeared");
             await seedPlan(
                 worktree.path,
@@ -460,7 +460,10 @@ for (const repaired of [true, false]) {
             assertEquals(repairs, 3);
             assertEquals(checks, 4);
             assertEquals(result.kind, repaired ? "verified" : "paused");
-            assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, repaired ? "verified" : "implemented");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status,
+                repaired ? "verified" : "implemented",
+            );
             hostedSession.dispose();
         });
     });
@@ -531,7 +534,7 @@ for (const foreign of [false, true]) {
             "task_completed",
         );
         assertEquals(result.event, null);
-        assertEquals((await loadPlan(cwd, "p"))?.attrs.status, "implemented");
+        assertEquals((await checkoutPlanDocuments.open(cwd).load("p"))?.attrs.status, "implemented");
         hostedSession.dispose();
     });
 }
@@ -569,7 +572,7 @@ test("canceling the CI follow-up prompt does not send the default feedback to an
     });
     assertEquals(result.kind, "paused");
     assertEquals(repairs, 0);
-    assertEquals((await loadPlan(cwd, "p"))?.attrs.validationCiAttempts, 3);
+    assertEquals((await checkoutPlanDocuments.open(cwd).load("p"))?.attrs.validationCiAttempts, 3);
     hostedSession.dispose();
 });
 

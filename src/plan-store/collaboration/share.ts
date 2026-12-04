@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanResource } from "@runwield/plans/project-plan-catalog";
 import type { LegacySharePreferences } from "@runwield/plans/sharing";
 import { plans } from "@runwield/plans";
@@ -35,7 +36,6 @@ import {
     retainCollaborationOperationResult,
     retainGoneShareOperationResult,
 } from "@runwield/plans/collaboration-operation-receipts";
-import { loadPlan } from "../queries.ts";
 
 export type SharedPlanReviewLink = Awaited<ReturnType<typeof sharePreparedPlan>>;
 
@@ -133,7 +133,7 @@ export async function sharePreparedPlan(
     return await openShareAttemptJournal(project).withAttempt(
         selected.planId,
         async ({ current: pendingAttempt, save, finish }) => {
-            const latest = await loadPlan(cwd, selected.name);
+            const latest = await checkoutPlanDocuments.open(cwd).load(selected.name);
             if (!latest || latest.attrs.planId !== selected.planId)
                 throw new Error("Plan changed before it could be shared.");
             const resource = { ...selected, attrs: latest.attrs, body: latest.body };

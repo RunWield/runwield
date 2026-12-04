@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { FileSessionManifest } from "@runwield/session-runtime/persistence";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 import type { InterviewResultDetails } from "@runwield/tools";
@@ -42,7 +43,6 @@ import { registerApiProvider, unregisterApiProviders } from "@earendil-works/pi-
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
@@ -3469,7 +3469,7 @@ async function saveChatMenuPlans(projectRoot: string) {
 test("ACP no-form load-plan rejects invalid replies and continues through sequential menus", async () => {
     await withRuntimeCommandFixture("acp-load-plan-chat-", async (fixture) => {
         await saveChatMenuPlans(fixture.projectRoot);
-        const beta = await loadPlan(fixture.projectRoot, "beta");
+        const beta = await checkoutPlanDocuments.open(fixture.projectRoot).load("beta");
         assert(beta);
         const before = await fsReadFile(beta.path, "utf8");
         const handle = startTestServer();

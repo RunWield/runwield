@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readPublishedDeliverySources, readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
 import { retainPublishedWorkRecordSource } from "@runwield/plans/published-recording-source";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
@@ -43,7 +44,7 @@ import { isPlannedChangeClassification } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
 import { logValidationFailure } from "./validation-state-errors.ts";
 import { withPlanPublication } from "../../plan-store/index.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { resolveTargetedWorkRecordSource } from "../work-records/auto-generation.ts";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
@@ -161,13 +162,15 @@ async function prepareEpicChildManualQaArtifact(
 ): Promise<ManualQaPreparationResult> {
     if (args.hostTurn) return { kind: "ready" };
     await preparePlanGeneratedArtifacts(args.planName);
-    const plan = await planDocumentsForCheckout(cwd)
+    const plan = await checkoutPlanDocuments
+        .open(cwd)
         .load(args.planName)
         .catch(() => null);
     const parentPlan =
         typeof plan?.attrs.parentPlan === "string" && plan.attrs.parentPlan.trim() ? plan.attrs.parentPlan.trim() : "";
     if (!parentPlan) return { kind: "ready" };
-    const parent = await planDocumentsForCheckout(cwd)
+    const parent = await checkoutPlanDocuments
+        .open(cwd)
         .load(parentPlan)
         .catch(() => null);
     if (parent?.attrs.classification !== "PROJECT") return { kind: "ready" };
@@ -376,7 +379,7 @@ async function runLockedPublicationPhase(
     // Review and artifact generation can outlive the phase's initial Plan read.
     // Reload the execution document under the publication lock before selecting
     // a target or sealing commits.
-    const executionPlan = await planDocumentsForCheckout(context.executionCwd).load(args.planName);
+    const executionPlan = await checkoutPlanDocuments.open(context.executionCwd).load(args.planName);
     const requestedTarget = executionPlan ? effectiveDeliveryBranch(executionPlan.attrs) : undefined;
     const worktreeBaseBranch = requestedTarget
         ? await resolveTargetBranchName(context.projectRoot, requestedTarget)
@@ -1011,7 +1014,7 @@ export async function buildVerifiedResult(
     // sees is a merge still "running", on a run that finished successfully.
     const current = args.session.getCurrentProgress();
     const sealed = publication ? await readPublishedDeliverySources(projectRoot, publication) : undefined;
-    const local = sealed ? undefined : await planDocumentsForCheckout(projectRoot).load(args.planName);
+    const local = sealed ? undefined : await checkoutPlanDocuments.open(projectRoot).load(args.planName);
     const recordingOwner =
         sealed?.workRecordOwner ||
         (!publication ? (await resolveTargetedWorkRecordSource(projectRoot, args.planName)).source : undefined);

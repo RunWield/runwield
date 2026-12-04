@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import {
     executionWorktreePathExists,
@@ -20,7 +21,7 @@ import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
 
 import { isPlannedChangeClassification, normalizeExecutionMode, parsePlanFrontMatter } from "@runwield/plans/format";
 
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { describeRegistryAmbiguity } from "@runwield/project-runtime/retained-registry";
 import { restoreRetainedCheckout, type RetainedWorktreeReference } from "@runwield/project-runtime/retained-recovery";
 import { prepareExecutionPlanFile } from "../../plan-store/index.ts";
@@ -271,7 +272,7 @@ export async function resolveValidationExecutionContext(
         throw error;
     }
     const documentRoot = await preparePlanController(options.projectRoot, options.planName);
-    const document = await planDocumentsForCheckout(documentRoot).load(options.planName);
+    const document = await checkoutPlanDocuments.open(documentRoot).load(options.planName);
     if (document && !document.attrs.planId) await ensurePlanIdentity(documentRoot, options.planName);
     return await withProjectRuntimeReadScope(() => resolveValidationExecutionContextInScope(options));
 }
@@ -293,14 +294,15 @@ async function resolveValidationExecutionContextInScope({
         const recorded = await readLegacyActiveCheckoutWorktree(projectRoot, planName);
         plan =
             (recorded && (await executionWorktreePathExists(recorded.path))
-                ? await planDocumentsForCheckout(recorded.path).load(planName)
+                ? await checkoutPlanDocuments.open(recorded.path).load(planName)
                 : null) ||
             (!recorded && selectedExecutionCwd
-                ? await planDocumentsForCheckout(selectedExecutionCwd)
+                ? await checkoutPlanDocuments
+                      .open(selectedExecutionCwd)
                       .load(planName)
                       .catch(() => null)
                 : null) ||
-            (await planDocumentsForCheckout(projectRoot).load(planName));
+            (await checkoutPlanDocuments.open(projectRoot).load(planName));
     } catch (error) {
         const described = describeRegistryAmbiguity(error);
         if (!described) throw error;
@@ -464,7 +466,8 @@ async function resolveValidationExecutionContextInScope({
             "Recovery cannot use the primary checkout as an execution worktree. Its branch and files were left unchanged.",
         );
     }
-    const authoritativePlan = await planDocumentsForCheckout(worktreePath)
+    const authoritativePlan = await checkoutPlanDocuments
+        .open(worktreePath)
         .load(planName)
         .catch(() => null);
     if (authoritativePlan) {

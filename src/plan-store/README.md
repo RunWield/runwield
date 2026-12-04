@@ -14,7 +14,7 @@ The TUI picker carries the selected Project and Plan IDs into the load operation
 and enter the selected workflow for review or submission. The selected workflow can submit definition changes
 and reopen review in its verified retained checkout. A request already admitted to that checkout requires
 the canonical owner to author prose. Core workflows read richer execution documents through
-`planDocumentsForCheckout`, which preserves the selected Plan and its admitted source.
+`checkoutPlanDocuments.open(cwd)` from `@runwield/plans/checkout-plan-documents`, which preserves the selected Plan and its admitted source.
 Other hosts can open the same store with an identity admitted by Projects. The checkout adapter handles command workflow entry and managed admission.
 The runtime selects the owner and the `@runwield/plans/file-snapshots` driver stores retained workflow inputs.
 
@@ -62,17 +62,17 @@ Use `store.artifacts` to read and save Epic documents, check a child's Manual QA
 
 ## Supported operations
 
-| Intent                      | Interface examples                                                                            | Invariants owned here                                                                       |
-| --------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Author and edit             | `store.create`, `store.revise`, `store.editBody`, `operatePlanFile`                   | Complete authoring generations, protected fields, identity and stale-write refusal          |
-| Browse                      | `store.list`, `store.read`, `store.readArchived`, `planDocumentsForCheckout`                           | Admitted live source, passive reads, authorized resource resolution                         |
-| Review                      | `preparePlanReviewVersion`, `prepareSequenceReviewVersion`, `lifecycle.applyEvent` | Required input capture, complete Sequence membership, one guarded decision                  |
-| Execute                     | `reservePlanExecution`, `checkoutPlanAccess.captureExecutionContext`, `readFrozenPlanExecutionDocuments`     | Target binding and reservation under the same lock; exact recorded input and attempt        |
-| Persist events and evidence | `lifecycle.applyEvent`, `applyWorkflowPlanEvent`, `recordPlanHumanReview`, `savePlanValidationCheckpoint`                    | Central lifecycle policy, named fields and revision/attempt preconditions                   |
-| Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`       | Revalidated identity, original continuation, fixed recovery writes and compensation         |
-| Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                           | Explicit import, provenance, complete durable units and recoverable changes                 |
-| Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `settlePackagePublication`            | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
-| Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `retainedPublicationCopiesForCheckout(root).preserve`                              | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
+| Intent                      | Interface examples                                                                                        | Invariants owned here                                                                       |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Author and edit             | `store.create`, `store.revise`, `store.editBody`, `operatePlanFile`                                       | Complete authoring generations, protected fields, identity and stale-write refusal          |
+| Browse                      | `store.list`, `store.read`, `store.readArchived`, `checkoutPlanDocuments.open(cwd)`                       | Admitted live source, passive reads, authorized resource resolution                         |
+| Review                      | `preparePlanReviewVersion`, `prepareSequenceReviewVersion`, `lifecycle.applyEvent`                        | Required input capture, complete Sequence membership, one guarded decision                  |
+| Execute                     | `reservePlanExecution`, `checkoutPlanAccess.captureExecutionContext`, `readFrozenPlanExecutionDocuments`  | Target binding and reservation under the same lock; exact recorded input and attempt        |
+| Persist events and evidence | `lifecycle.applyEvent`, `applyWorkflowPlanEvent`, `recordPlanHumanReview`, `savePlanValidationCheckpoint` | Central lifecycle policy, named fields and revision/attempt preconditions                   |
+| Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`                   | Revalidated identity, original continuation, fixed recovery writes and compensation         |
+| Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                                     | Explicit import, provenance, complete durable units and recoverable changes                 |
+| Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `settlePackagePublication`                | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
+| Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `retainedPublicationCopiesForCheckout(root).preserve`                    | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
 
 `openRegisteredPlanDocuments` binds Workspace document, progress, search, and review operations to a Project registration.
 The checkout query signatures used to arrange and inspect historical fixtures live in `src/shared/testing/plan-query-fixture.ts`.

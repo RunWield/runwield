@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
@@ -5,7 +6,6 @@ import { rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -49,7 +49,7 @@ for (const autoMerge of [false, true]) {
                     });
                     const landing = autoMerge ? "trunk" : "plan/legacy";
                     assertEquals(started.worktreeBaseBranch, landing);
-                    const source = await loadPlan(root, "legacy");
+                    const source = await checkoutPlanDocuments.open(root).load("legacy");
                     assertEquals(source?.attrs.targetBranch, "trunk");
                     assertEquals(source?.attrs.deliveryBranch, landing);
                     await setCustomSetting("plans", { autoMergeIntoTargetBranch: !autoMerge }, "project", root);
@@ -63,7 +63,10 @@ for (const autoMerge of [false, true]) {
                     assertEquals(continued.worktreeId, started.worktreeId);
                     assertEquals(continued.worktreeBaseBranch, landing);
                     assert(continued.executionCwd);
-                    assertEquals((await loadPlan(continued.executionCwd, "legacy"))?.attrs.targetBranch, "trunk");
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(continued.executionCwd).load("legacy"))?.attrs.targetBranch,
+                        "trunk",
+                    );
                 } finally {
                     first.dispose();
                     resumed.dispose();
@@ -112,7 +115,7 @@ for (const scenario of ["authored", "child", "quick-fix"] as const) {
                     });
                     assertEquals(workflow.worktreeBaseBranch, target);
                     assert(workflow.executionCwd);
-                    const execution = await loadPlan(workflow.executionCwd, "p");
+                    const execution = await checkoutPlanDocuments.open(workflow.executionCwd).load("p");
                     assert(execution);
                     assertEquals(execution.attrs.targetBranch, target);
                     if (scenario !== "authored") assertEquals(execution.attrs.deliveryBranch, undefined);

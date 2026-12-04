@@ -1,35 +1,8 @@
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 
-export function missingHomePlan(path: string) {
-    return { kind: "not_found" as const, path };
-}
-
 import { join } from "node:path";
 import { listPlanPackages } from "@runwield/plans/package-storage";
-import { canonicalizeStoredPlanName } from "@runwield/plans/format";
-import { getStoredPlanPath } from "../plan-store.ts";
-
-/** A diagnostic/edit reference follows the selected storage owner even when loading the document failed. */
-export async function planDocumentReference(cwd: string, reference: string): Promise<string> {
-    const { name } = canonicalizeStoredPlanName(reference);
-    const owner = inspectLocalHomeStore(cwd);
-    if (owner.kind === "empty") return name;
-    if (owner.kind !== "local") return getStoredPlanPath(cwd, name);
-    const catalog = await listPlanPackages(owner.identity, true);
-    const plan = catalog.packages.find((entry) => entry.metadata.name === name || entry.metadata.planId === reference);
-    return plan
-        ? join(plan.path, "context.md")
-        : join(
-              owner.identity.executionAccountHome,
-              ".wld",
-              "projects",
-              owner.identity.projectId,
-              "plans",
-              name,
-              "context.md",
-          );
-}
 
 import { resolve } from "node:path";
 import { stat, realpath } from "node:fs/promises";

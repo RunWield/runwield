@@ -1,4 +1,5 @@
 import { claimPendingValidationRepairCompletion } from "@runwield/workflow/completion-outbox";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { updateValidationProgress } from "@runwield/workflow/state";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
@@ -209,7 +210,6 @@ export class RuntimeWorkflows {
             await import("../../../src/shared/workflow/plan-actions.ts");
         const {
             recoverAcceptedPlanReview,
-            planDocumentsForCheckout,
             finishAcceptedRetainedExecutionStart,
             retainedApprovedExecutionStillCurrent,
         } = await import("../../../src/plan-store/index.ts");
@@ -307,7 +307,7 @@ export class RuntimeWorkflows {
                     !observedAttempt &&
                     current.kind === "success" &&
                     current.evidence.status === "in_progress"
-                        ? await planDocumentsForCheckout(session.cwd).load(planName)
+                        ? await checkoutPlanDocuments.open(session.cwd).load(planName)
                         : undefined;
                 const admittedHere =
                     admission &&
@@ -351,7 +351,7 @@ export class RuntimeWorkflows {
                 }
                 if (!evidence || (result.approvalAction !== "run" && result.approvalAction !== "decompose"))
                     return { result };
-                const plan = await planDocumentsForCheckout(session.cwd).evidenceById(planId);
+                const plan = await checkoutPlanDocuments.open(session.cwd).evidenceById(planId);
                 if (!plan || plan.revision !== evidence.revision) return { result };
                 return {
                     result,
@@ -633,18 +633,17 @@ export class RuntimeWorkflows {
     async reviewSavedPlan(sessionId: string, planId: string): Promise<RuntimeValidationResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("Session not found.");
-        const { planDocumentsForCheckout } = await import("../../../src/plan-store/index.ts");
         const { loadPlanActionEvidence, readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } =
             await import("../../../src/shared/workflow/plan-actions.ts");
         const { createPlanWrittenTool } = await import("../../../src/tools/plan-written.ts");
         const { workflowEvents } = await import("@runwield/workflow/events");
-        const plan = await planDocumentsForCheckout(session.cwd).evidenceById(planId);
+        const plan = await checkoutPlanDocuments.open(session.cwd).evidenceById(planId);
         const agentName = plan.attrs.classification === "PROJECT" ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
         const reviewed = await this.managedOperations.runManagedStandaloneMutation(
             sessionId,
             "workflow_operation",
             async (activeSession) => {
-                const selected = await planDocumentsForCheckout(activeSession.cwd).evidenceById(planId);
+                const selected = await checkoutPlanDocuments.open(activeSession.cwd).evidenceById(planId);
                 const prepared = await prepareSessionPlanningWorktree(activeSession.cwd, selected.planName);
                 const current = prepared.plan;
                 if (!current || !["approved", "ready_for_work"].includes(current.attrs.status || "")) {
@@ -723,7 +722,8 @@ ${outcome.feedback || ""}`,
             return { kind: "repair_required" as const };
         }
         const approvedPlanId = approval?.planId || outcome.triageMeta?.planId || planId;
-        const approved = await planDocumentsForCheckout(session.cwd)
+        const approved = await checkoutPlanDocuments
+            .open(session.cwd)
             .evidenceById(approvedPlanId)
             .catch((error) => {
                 if (approval) return null;
@@ -1255,10 +1255,9 @@ ${outcome.feedback || ""}`,
                 ? await this.runWorkflowOperation(session, "semanticRepairSegment", options, runRepair)
                 : await runRepair();
         if (repairResult?.kind === "semantic_repair_completed") {
-            const { planDocumentsForCheckout } = await import("../../../src/plan-store/index.ts");
-            const completedPlan = await planDocumentsForCheckout(executionCwd).load(
-                continuation.plan.planName || options.planName,
-            );
+            const completedPlan = await checkoutPlanDocuments
+                .open(executionCwd)
+                .load(continuation.plan.planName || options.planName);
             if (!completedPlan) throw new Error("Completed semantic repair Plan is unavailable.");
             const refreshedWorkflow = {
                 ...(session.getActiveExecutionWorkflow?.() || continuation.activeWorkflow),

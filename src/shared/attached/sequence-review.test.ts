@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { ok as assert, deepStrictEqual as equal, rejects } from "node:assert/strict";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -13,7 +14,7 @@ import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { create, packageFixture, read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { seedPlan, seedPlanController } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { EVIDENCE, readRecordBytes, runOperation, spawnAttachedCli, withProject } from "./attached-test-fixture.ts";
@@ -177,7 +178,7 @@ test("grouped chat keeps the same review and final feedback persists child edits
             ),
         });
         assert(feedback.kind === "feedback" && feedback.feedback?.includes("Describe the input."));
-        assert((await loadPlan(root, "a-later"))?.body.includes("Clarify the dependency."));
+        assert((await checkoutPlanDocuments.open(root).load("a-later"))?.body.includes("Clarify the dependency."));
         const status = await runOperation("status", root, { workflowId: workflow.workflowId });
         assert(status.ok && status.workflow.nextAction.kind === "return_to_host");
         equal(status.workflow.review?.chat, undefined);
@@ -241,7 +242,7 @@ test("browser Approve & Run binds execution to the edited first child and leaves
 
         const record = await loadAttachedWorkflowRecord(locateAttachedWorkflows(root), ready.workflowId);
         assert(record.status === "found" && record.record.review?.approvalOperationId);
-        const current = await loadPlan(root, "z-first");
+        const current = await checkoutPlanDocuments.open(root).load("z-first");
         assert(current && current.body.includes("Reviewed browser edit."));
         equal(record.record.review.approvalRevision, current.revision);
         const approvedSibling = await read(identity, "a-later");
@@ -265,13 +266,13 @@ test("browser Approve & Run rejects execution after the authorized child changes
     try {
         const { root, identity } = fixture;
         const ready = await approveSequenceInBrowser(fixture);
-        const current = await loadPlan(root, "z-first");
+        const current = await checkoutPlanDocuments.open(root).load("z-first");
         assert(current);
         const worktrees = await git(root, ["worktree", "list", "--porcelain"]);
         await checkoutPlanAccess.withWorkflow(root, "z-first", () =>
             savePlanDocument("z-first", "context.md", current.revision, "# Edited after approval\n"),
         );
-        const edited = await loadPlan(root, "z-first");
+        const edited = await checkoutPlanDocuments.open(root).load("z-first");
         assert(edited?.body.includes("Edited after approval") && edited.revision !== current.revision);
         const started = await fixture.call("start_execution", ready);
         assert(!started.ok, JSON.stringify(started));
@@ -368,7 +369,7 @@ test("retained Sequence approval recovery distinguishes controller bookkeeping f
                     accepted.approved && accepted.sequence?.approval && accepted.sequence.planAttrs,
                     JSON.stringify(accepted),
                 );
-                const before = await loadPlan(root, identity.planName);
+                const before = await checkoutPlanDocuments.open(root).load(identity.planName);
                 assert(before);
                 const syncAt = "2026-12-02T10:00:00.000Z";
                 await seedPlanController(
@@ -376,7 +377,7 @@ test("retained Sequence approval recovery distinguishes controller bookkeeping f
                     identity,
                     changed ? { collaborationRevision: 42 } : { collaborationSyncedAt: syncAt },
                 );
-                const after = await loadPlan(root, identity.planName);
+                const after = await checkoutPlanDocuments.open(root).load(identity.planName);
                 assert(after && after.controllerRevision !== before.controllerRevision);
                 equal(after.revision, accepted.sequence.approval.revision);
                 equal(after.attrs.status, "ready_for_work");

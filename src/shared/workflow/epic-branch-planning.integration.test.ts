@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -21,7 +22,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 import { updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
-import { listPlans, loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { runLoadPlanCommand } from "../../cmd/load-plan/index.ts";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
@@ -246,7 +247,7 @@ test("Starting an anonymous Epic child session creates a durable identity and re
                 assertEquals(second.plan?.path, first.plan.path);
                 assertEquals((await listEntries(repo)).length, 1);
                 assertEquals(await git(repo, ["rev-parse", "epic-target"]), branchHead);
-                assertEquals(await loadPlan(repo, "epic/02-next"), null);
+                assertEquals(await checkoutPlanDocuments.open(repo).load("epic/02-next"), null);
             } finally {
                 runtime.closeAllSessions();
             }
@@ -402,7 +403,7 @@ test("Epic branch collaboration uses the session-started child document", async 
             COLLABORATION_LOCK_BYPASS.pull,
         );
         const loaded = await resolveWorkflowPlanLocation(repo, "epic/02-next");
-        const primary = await loadPlan(repo, "epic/02-next");
+        const primary = await checkoutPlanDocuments.open(repo).load("epic/02-next");
 
         assertEquals(primary, null);
         assertEquals(updated.planId, "plan-child-02");
@@ -469,7 +470,7 @@ test("Epic branch manual load and cancel creates no child worktree", async () =>
 test("Epic branch manual load uses target child documents and saved planning edits", async () => {
     const repo = await journeyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        const plansBefore = await listPlans(repo);
+        const plansBefore = await checkoutPlanDocuments.open(repo).list();
         assert(plansBefore.some((plan) => plan.name === "epic/02-next"));
 
         const planning = await preparePlanningWorktreeForPlan(repo, "epic/02-next", {
@@ -483,7 +484,7 @@ test("Epic branch manual load uses target child documents and saved planning edi
         );
 
         const loaded = await resolveWorkflowPlanLocation(repo, "epic/02-next");
-        const catalog = await listPlans(repo);
+        const catalog = await checkoutPlanDocuments.open(repo).list();
         const listed = catalog.find((plan) => plan.name === "epic/02-next");
 
         assertEquals(loaded.documentRoot, planning.entry.path);
@@ -504,7 +505,7 @@ test("Epic branch execution promotion rollback restores planning state", async (
             planPath,
             (await fsReadFile(planPath, "utf8")).replace('status: "ready_for_work"', 'status: "feedback"'),
         );
-        const plan = await loadPlan(planning.entry.path, "epic/02-next");
+        const plan = await checkoutPlanDocuments.open(planning.entry.path).load("epic/02-next");
         assert(plan);
         const hostedSession = new HostedSession({
             id: "epic-branch-promotion-rollback",
@@ -535,7 +536,7 @@ test("Epic branch execution promotes the saved planning worktree", async () => {
             planId: "plan-child-02",
             targetBranch: "epic-target",
         });
-        const plan = await loadPlan(planning.entry.path, "epic/02-next");
+        const plan = await checkoutPlanDocuments.open(planning.entry.path).load("epic/02-next");
         assert(plan);
         const hostedSession = new HostedSession({ id: "epic-branch-promotion", cwd: repo, sessionManager: null });
 
@@ -606,7 +607,7 @@ test("A published sequence keeps its parent open while a target-only child remai
                 },
             },
         });
-        assertEquals((await loadPlan(repo, "epic"))?.attrs.status, "ready_for_work");
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.status, "ready_for_work");
         const result = await resolveEpicContinuation({ cwd: repo, completedPlanName: "epic/01-done" });
         assertEquals(result.kind, "execute");
         assertEquals(result.childPlanName, "epic/02-next");
@@ -616,7 +617,7 @@ test("A published sequence keeps its parent open while a target-only child remai
 test("Sequence continuation follows the ready target parent when the primary copy is stale", async () => {
     const repo = await journeyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        const parent = await loadPlan(repo, "epic");
+        const parent = await checkoutPlanDocuments.open(repo).load("epic");
         assert(parent);
         await writePlan(
             repo,
@@ -715,7 +716,10 @@ test("Epic continuation refreshes a preplanned child before execution promotion"
                 await fsReadFile(join(first.entry.path, "first-child.js"), "utf8"),
                 "published implementation\n",
             );
-            assertEquals((await loadPlan(first.entry.path, "epic/02-next"))?.attrs.status, "in_progress");
+            assertEquals(
+                (await checkoutPlanDocuments.open(first.entry.path).load("epic/02-next"))?.attrs.status,
+                "in_progress",
+            );
         });
     });
 });
@@ -813,7 +817,7 @@ test("Epic child lookups and session-less writes leave all Git documents and wor
                 PlanningNotStartedError,
             );
             assertEquals(await git(repo, ["show", `epic-target:docs/plans/${planName}.md`]), bytes);
-            assertEquals(await loadPlan(repo, planName), null);
+            assertEquals(await checkoutPlanDocuments.open(repo).load(planName), null);
         }
         assertEquals(await listEntries(repo), []);
         assertEquals(await git(repo, ["worktree", "list", "--porcelain"]), worktrees);
@@ -916,7 +920,10 @@ for (const action of ["resume", "planner_re_review", "review", "proceed"]) {
                         "latest published code\n",
                     );
                     if (action === "planner_re_review")
-                        assertEquals((await loadPlan(entries[0].path, "epic/02-next"))?.attrs.status, "draft");
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(entries[0].path).load("epic/02-next"))?.attrs.status,
+                            "draft",
+                        );
                 } finally {
                     await runtime.closeAllSessionsWhenIdle();
                 }
@@ -943,7 +950,10 @@ for (const status of ["approved", "ready_for_work"] as const) {
             assertEquals(entries[0].baseCommit, head);
             assertEquals(entries[0].status, "active");
             assertEquals(hostedSession.getActiveExecutionWorkflow()?.executionCwd, entries[0].path);
-            assertEquals((await loadPlan(entries[0].path, "epic/02-next"))?.attrs.status, "in_progress");
+            assertEquals(
+                (await checkoutPlanDocuments.open(entries[0].path).load("epic/02-next"))?.attrs.status,
+                "in_progress",
+            );
         });
     });
 }
@@ -998,7 +1008,7 @@ test("Workspace saved review starts an unstarted target-only child session", asy
                     const entries = await listEntries(repo);
                     assertEquals(entries.length, 1);
                     reviewRoot = entries[0].path;
-                    const plan = await loadPlan(reviewRoot, "epic/02-next");
+                    const plan = await checkoutPlanDocuments.open(reviewRoot).load("epic/02-next");
                     assert(plan);
                     return { outcome: "canceled" };
                 },
@@ -1007,7 +1017,7 @@ test("Workspace saved review starts an unstarted target-only child session", asy
                 await runtime.reviewSavedPlan(sessionId, "plan-child-02");
                 assert(reviewRoot && reviewRoot !== repo);
                 assertEquals(runtime.getSessionSnapshot(sessionId)?.cwd, reviewRoot);
-                assertEquals(await loadPlan(repo, "epic/02-next"), null);
+                assertEquals(await checkoutPlanDocuments.open(repo).load("epic/02-next"), null);
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
             }
@@ -1172,7 +1182,10 @@ test("load-plan can cancel missing checkout recovery then continue from the save
                     true,
                 );
                 assertEquals((await listEntries(repo))[0].id, workflow.worktreeId);
-                assertEquals((await loadPlan(workflow.executionCwd, "epic/02-next"))?.attrs.status, "in_progress");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(workflow.executionCwd).load("epic/02-next"))?.attrs.status,
+                    "in_progress",
+                );
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
                 hostedSession.dispose();

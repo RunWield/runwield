@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
@@ -14,7 +15,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
  */
 
 import { canonicalPlanStatus, getDeclaredPlanStatus, PlanFrontMatterParseError } from "@runwield/plans/format";
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { VALIDATION_PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { getProjectRoot, resolvePhaseContext } from "./validation-context.ts";
 import { emitStatus } from "./validation-emit.ts";
@@ -60,7 +61,7 @@ export async function runValidationPhase(args: ValidationLoopArgs): Promise<Vali
     let documentRoot: string;
     try {
         documentRoot = await preparePlanController(getProjectRoot(args), args.planName);
-        let selected = await planDocumentsForCheckout(documentRoot).load(args.planName);
+        let selected = await checkoutPlanDocuments.open(documentRoot).load(args.planName);
         const candidate = args.executionContext || args.session.getActiveWorkflow();
         if (
             !selected ||
@@ -73,7 +74,7 @@ export async function runValidationPhase(args: ValidationLoopArgs): Promise<Vali
             const recovered = await resolvePhaseContext(args);
             if (recovered.kind === "blocked") return recovered.result;
             documentRoot = await preparePlanController(recovered.context.executionCwd, args.planName);
-            selected = await planDocumentsForCheckout(documentRoot).load(args.planName);
+            selected = await checkoutPlanDocuments.open(documentRoot).load(args.planName);
         }
         if (selected && !selected.attrs.planId) await ensurePlanIdentity(documentRoot, args.planName);
     } catch (error) {
@@ -195,7 +196,7 @@ export async function runValidationLoop(args: ValidationLoopArgs): Promise<Workf
         // stopped without a word.
         phaseArgs = { ...phaseArgs, executionContext: undefined, continuationPhase: undefined };
     }
-    const plan = await planDocumentsForCheckout(validationPlanCwd(phaseArgs, projectRoot)).load(args.planName);
+    const plan = await checkoutPlanDocuments.open(validationPlanCwd(phaseArgs, projectRoot)).load(args.planName);
     const phase = validationPhaseForStatus(plan?.attrs.status, plan?.attrs.validationPhase);
     emitStatus(args, validationUserMessage("retry_pause"), "warning");
     return {
@@ -243,7 +244,7 @@ export async function loadCanonicalValidationPlan(
     const projectRoot = getProjectRoot(args);
     let plan;
     try {
-        plan = await planDocumentsForCheckout(documentRoot).load(args.planName);
+        plan = await checkoutPlanDocuments.open(documentRoot).load(args.planName);
     } catch (error) {
         if (!(error instanceof PlanFrontMatterParseError)) throw error;
         return {

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import { seedPlan } from "./testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
@@ -13,11 +14,14 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes } from "../testing/assertions.ts";
-import { loadPlan } from "./testing/plan-query-fixture.ts";
+
 import type { PlanFrontMatterInput } from "@runwield/plans/format";
 
 async function savePlanForTest(cwd: string, planName: string, content: string, attrs: PlanFrontMatterInput) {
-    const existing = await loadPlan(cwd, planName).catch(() => null);
+    const existing = await checkoutPlanDocuments
+        .open(cwd)
+        .load(planName)
+        .catch(() => null);
     return await seedPlan(cwd, planName, content, attrs, existing ? { expectedRevision: existing.revision } : {});
 }
 import { GitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";

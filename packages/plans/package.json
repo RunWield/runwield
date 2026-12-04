@@ -40,6 +40,8 @@
         "./local-plan-owner": "./local-plan-owner.ts",
         "./epic-branch": "./epic-branch.ts",
         "./managed-retained-execution-files": "./managed-retained-execution-files.ts",
+        "./checkout-plan-document-files": "./checkout-plan-document-files.ts",
+        "./checkout-plan-documents": "./checkout-plan-documents.ts",
         "./checkout-access": "./checkout-access.ts",
         "./checkout-access-host": "./checkout-access-host.ts",
         "./project-workflow-access": "./project-workflow-access.ts",

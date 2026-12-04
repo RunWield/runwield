@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { HostRecorderState } from "@runwield/plans/controller-state";
 import { workRecords } from "@runwield/plans/work-records";
 import {
@@ -15,7 +16,7 @@ import { basename, join } from "node:path";
 import { packageFixture, create, read } from "../testing/plan-package-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { runWorkRecordBackfill } from "./generation.ts";
-import { loadArchivedPlan } from "../testing/plan-query-fixture.ts";
+
 import {
     restoreWorkRecordDocument,
     listWorkRecords,
@@ -122,7 +123,10 @@ Untrusted archive prose.
             equal(legacy.outcomes[0].status, "generated", JSON.stringify(legacy.outcomes));
             const record = (await listWorkRecords(f.root))[0];
             ok(record.path.startsWith(join(f.root, "docs/work-records/")));
-            equal((await loadArchivedPlan(f.root, "legacy"))?.attrs.workRecord?.recordId, record.attrs.recordId);
+            equal(
+                (await checkoutPlanDocuments.open(f.root).archived("legacy"))?.attrs.workRecord?.recordId,
+                record.attrs.recordId,
+            );
         });
         await withWorkRecordOwner(f.root, f.identity, async () => {
             equal((await listWorkRecords(f.root, { createDir: false })).length, 0);

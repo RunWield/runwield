@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { ok } from "node:assert/strict";
 import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { getCommandDefinition } from "../../cmd/registry.ts";
@@ -7,7 +8,6 @@ import { createSilentUiApi } from "../../ui/tui/api.ts";
 import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import type { RemoteInteractiveConfig } from "./entry.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 
 /** Drive Load Plan recovery with scripted user input and stop at the Agent boundary. */
 export async function recreateManagedFixturePlan(
@@ -54,7 +54,7 @@ export async function recreateManagedFixturePlan(
         return { confirmations, executions, errors };
     }
 
-    const loaded = await planDocumentsForCheckout(cwd).load(planName);
+    const loaded = await checkoutPlanDocuments.open(cwd).load(planName);
     ok(loaded?.revision, "Recovery Plan is unavailable.");
     const unavailable = () => {
         throw new Error("Unexpected Session action during managed recovery.");

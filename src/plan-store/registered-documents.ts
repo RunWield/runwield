@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
@@ -5,7 +6,7 @@ import { readPlanRecordingContinuation } from "./continuation.ts";
 import { readPlanDocumentLink, readPlanDocuments, savePlanDocument } from "./documents.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
-import { findPlanById, findPlanEvidenceById, listPlanResources, readPlanResourceCatalog } from "./queries.ts";
+
 import { assertReadablePlanResource, loadPlanDetail, readLocalPlanEditor } from "./resources.ts";
 import { requirePlanId } from "./project-plans.ts";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
@@ -39,12 +40,12 @@ export function openRegisteredPlanDocuments(reference: string, registry: Project
     if (!projectId) throw new Error("Project not found.");
     const run = bindProjectPlanStore(projectId, { registry });
     return {
-        byId: (planId: string) => run((cwd) => findPlanById(cwd, planId), "read"),
-        evidenceById: (planId: string) => run((cwd) => findPlanEvidenceById(cwd, planId), "read"),
+        byId: (planId: string) => run((cwd) => checkoutPlanDocuments.open(cwd).byId(planId), "read"),
+        evidenceById: (planId: string) => run((cwd) => checkoutPlanDocuments.open(cwd).evidenceById(planId), "read"),
         actionEvidence: (planId: string) => run((cwd) => loadPlanActionEvidence(cwd, planId), "read"),
         unidentifiedDocument: (name: string) =>
             run(async (cwd) => {
-                const resource = (await listPlanResources(cwd)).find(
+                const resource = (await checkoutPlanDocuments.open(cwd).resources()).find(
                     (candidate) => !candidate.planId && candidate.planName === name,
                 );
                 if (!resource) throw new Error("Plan document not found.");
@@ -55,7 +56,7 @@ export function openRegisteredPlanDocuments(reference: string, registry: Project
             run(
                 async (cwd) => ({
                     ...(await loadPlanDetail(cwd, planId, reviewOnly)),
-                    resources: reviewOnly ? [] : await listPlanResources(cwd),
+                    resources: reviewOnly ? [] : await checkoutPlanDocuments.open(cwd).resources(),
                 }),
                 "read",
             ),
@@ -67,7 +68,7 @@ export function openRegisteredPlanDocuments(reference: string, registry: Project
         recordingContinuation: (planId: string) => run((cwd) => readPlanRecordingContinuation(cwd, planId), "read"),
         workflowContinuation: (planId: string) =>
             run(async (cwd) => {
-                const primary = await findPlanEvidenceById(cwd, planId);
+                const primary = await checkoutPlanDocuments.open(cwd).evidenceById(planId);
                 const { plan } = await resolveWorkflowPlanLocation(cwd, primary.planName, { readOnly: true });
                 if (!plan || plan.attrs.planId !== primary.planId)
                     throw new Error("Plan evidence is unavailable. Refresh and try again.");
@@ -80,7 +81,7 @@ export function openRegisteredPlanDocuments(reference: string, registry: Project
             }, "read"),
         searchResources: () =>
             run(async (cwd) => {
-                const resources = (await listPlanResources(cwd)).filter((plan) => plan.planId);
+                const resources = (await checkoutPlanDocuments.open(cwd).resources()).filter((plan) => plan.planId);
                 for (const plan of resources) {
                     if (plan.readAvailability?.kind === "pending") throw new Error(plan.readAvailability.message);
                     await assertReadablePlanResource(cwd, plan);
@@ -88,7 +89,7 @@ export function openRegisteredPlanDocuments(reference: string, registry: Project
                 return resources;
             }, "read"),
         openSearchCatalog: async () => {
-            const catalog = await run(readPlanResourceCatalog, "read");
+            const catalog = await run((cwd) => checkoutPlanDocuments.open(cwd).catalog(), "read");
             return {
                 hasDiagnostics: catalog.diagnostics.length > 0,
                 read: (planId: string) =>

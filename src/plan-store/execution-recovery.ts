@@ -1,8 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { readManagedPlan } from "@runwield/plans/managed-plan-client";
 import { recoverManagedExecution } from "./managed.ts";
 /** Repairs bind execution evidence through the same Plan owner that persists normal transitions. */
-import { loadPlan, updatePlanFrontMatter } from "../plan-store.ts";
+import { updatePlanFrontMatter } from "../plan-store.ts";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
@@ -35,7 +36,7 @@ export async function reconcilePlanExecutionBinding(cwd: string, planName: strin
     }
     return await checkoutPlanAccess.withWorkflow(cwd, planName, () =>
         withPlanLock(cwd, planName, async () => {
-            const plan = await loadPlan(cwd, planName);
+            const plan = await checkoutPlanDocuments.open(cwd).load(planName);
             if (!plan) return { identityRepaired: false, legacyExecutionMode: false };
             const attempt = await readCheckoutWorktree(cwd, worktreeId);
             if (!attempt || attempt.planName !== planName) throw new Error("Recorded execution identity changed.");

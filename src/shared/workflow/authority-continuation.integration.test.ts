@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { makeReadOnlyDirectoryFixture } from "../../testing/read-only-directory-fixture.ts";
@@ -17,13 +18,7 @@ import { join } from "node:path";
 
 import { savePlanBodyById } from "../../plan-store/index.ts";
 
-import {
-    archivePlan,
-    listPlans,
-    loadPlan,
-    loadPlanBodyById,
-    restoreArchivedPlan,
-} from "../testing/plan-query-fixture.ts";
+import { archivePlan, restoreArchivedPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { addEntry, findById, updateEntry } from "@runwield/project-runtime/test-fixtures";
@@ -85,7 +80,7 @@ async function createPlan(root: string) {
 }
 
 async function setStatus(root: string, status: "implemented" | "verified" | "in_progress" | "draft") {
-    const plan = await loadPlan(root, "demo");
+    const plan = await checkoutPlanDocuments.open(root).load("demo");
     assert(plan);
     await seedPlanState(root, "demo", { status }, {}, { expectedRevision: plan.revision });
 }
@@ -94,11 +89,11 @@ test("missing execution document cannot redirect a lifecycle write into primary"
     await withProject(async (root, directory) => {
         await createPlan(root);
         const tree = await addTree(root, directory, "current");
-        const primary = await loadPlan(root, "demo");
+        const primary = await checkoutPlanDocuments.open(root).load("demo");
         assert(primary);
-        const body = await loadPlanBodyById(root, "demo");
+        const body = await checkoutPlanDocuments.open(root).bodyById("demo");
         await fsRm(join(tree, "docs/plans/demo.md"));
-        await assertRejects(() => loadPlanBodyById(root, "demo"));
+        await assertRejects(() => checkoutPlanDocuments.open(root).bodyById("demo"));
         await assertRejects(() =>
             savePlanBodyById(root, "demo", "# Must not overwrite primary\n", body.bodyHash, {
                 expectedRevision: body.revision,
@@ -121,9 +116,9 @@ test("missing execution worktree is rebuilt before lifecycle writes continue", a
     await withProject(async (root, directory) => {
         await createPlan(root);
         const tree = await addTree(root, directory, "current");
-        const primary = await loadPlan(root, "demo");
+        const primary = await checkoutPlanDocuments.open(root).load("demo");
         assert(primary);
-        const body = await loadPlanBodyById(root, "demo");
+        const body = await checkoutPlanDocuments.open(root).bodyById("demo");
         await fsRm(tree, { recursive: true });
 
         const snapshot = await resolvePlanWithPrimaryRecovery(root, "demo");
@@ -131,7 +126,7 @@ test("missing execution worktree is rebuilt before lifecycle writes continue", a
         assertEquals(await fsReaddir(directory), []);
         await prepareSessionPlanningWorktree(root, "demo");
         assertEquals((await resolvePlanWithPrimaryRecovery(root, "demo")).plan.path, join(tree, "docs/plans/demo.md"));
-        assertEquals((await loadPlanBodyById(root, "demo")).body, body.body);
+        assertEquals((await checkoutPlanDocuments.open(root).bodyById("demo")).body, body.body);
         await savePlanBodyById(root, "demo", "# Recovered execution copy\n", body.bodyHash, {
             expectedRevision: body.revision,
         });
@@ -143,7 +138,7 @@ test("missing execution worktree is rebuilt before lifecycle writes continue", a
         });
 
         assertEquals((await resolvePlanWithPrimaryRecovery(root, "demo")).plan.attrs.status, "on_hold");
-        assertEquals((await loadPlan(tree, "demo"))?.body, "# Recovered execution copy\n");
+        assertEquals((await checkoutPlanDocuments.open(tree).load("demo"))?.body, "# Recovered execution copy\n");
         assertEquals(await fsReadFile(primary.path, "utf8"), primary.markdown);
     });
 });
@@ -154,7 +149,7 @@ test("explicit loading cannot revive the stale primary copy of an archived execu
         const tree = await addTree(root, directory, "current");
         await setStatus(tree, "verified");
         await archivePlan(root, "demo");
-        assertEquals((await listPlans(root)).length, 0);
+        assertEquals((await checkoutPlanDocuments.open(root).list()).length, 0);
         await assertRejects(() => resolvePlanWithPrimaryRecovery(root, "demo"), Error, "archived");
     });
 });
@@ -189,7 +184,7 @@ for (const retired of [false, true]) {
             const tree = await addTree(root, directory, "current");
             if (retired) {
                 await updateEntry(root, "current", { status: "abandoned" });
-                const plan = await loadPlan(tree, "demo");
+                const plan = await checkoutPlanDocuments.open(tree).load("demo");
                 assert(plan);
                 await seedPlanState(
                     tree,
@@ -201,13 +196,13 @@ for (const retired of [false, true]) {
                     },
                 );
             }
-            const primary = await loadPlan(root, "demo");
+            const primary = await checkoutPlanDocuments.open(root).load("demo");
             assert(primary);
             await setStatus(tree, "verified");
             await archivePlan(root, "demo");
             await restoreArchivedPlan(root, "demo");
             assertEquals(
-                (await listPlans(root)).map((plan) => plan.name),
+                (await checkoutPlanDocuments.open(root).list()).map((plan) => plan.name),
                 ["demo"],
             );
             const selected = await resolveWorkflowPlanLocation(root, "demo");
@@ -279,7 +274,7 @@ for (const event of ["manual_user_verified", "validation_passed"] as const) {
                     },
                 },
             });
-            assertEquals((await loadPlan(tree, "epic"))?.attrs.status, "ready_for_work");
+            assertEquals((await checkoutPlanDocuments.open(tree).load("epic"))?.attrs.status, "ready_for_work");
         });
     });
 }
@@ -302,7 +297,7 @@ test("Epic completion reads published siblings without a permanent controller re
         await git(root, ["add", "docs"]);
         await git(root, ["commit", "-m", "Initial sibling"]);
         await git(root, ["switch", "-c", "published-target-snapshot"]);
-        const before = await loadPlan(root, "epic/b");
+        const before = await checkoutPlanDocuments.open(root).load("epic/b");
         assert(before);
         await seedPlanState(
             root,
@@ -355,7 +350,7 @@ for (const change of ["reparented", "archived", "uncommitted_completion"] as con
             if (change === "archived") await archivePlan(root, "epic/b");
             else {
                 const documentRoot = change === "reparented" ? root : tree;
-                const before = await loadPlan(documentRoot, "epic/b");
+                const before = await checkoutPlanDocuments.open(documentRoot).load("epic/b");
                 assert(before);
                 await seedPlanState(
                     documentRoot,
@@ -382,7 +377,7 @@ test("execution startup uses the live successor despite a cached retired Session
         const current = await addTree(root, directory, "current");
         await setStatus(old, "draft");
         await setStatus(current, "in_progress");
-        const plan = await loadPlan(current, "demo");
+        const plan = await checkoutPlanDocuments.open(current).load("demo");
         assert(plan);
         const session = new HostedSession({ id: "cached", cwd: root, eventSink: () => {} });
         try {

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { test } from "node:test";
 import { deepEqual, equal, notEqual, ok, rejects } from "node:assert/strict";
 import { plans } from "@runwield/plans";
@@ -25,7 +26,7 @@ import { openProjectPlanStore } from "@runwield/plans/store";
 import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
 import { hashPlanBody } from "@runwield/plans/format";
 import { addEntry, findById, updateEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
-import { loadPlan, loadPlanBodyById } from "../testing/plan-query-fixture.ts";
+
 import { seedPlanController } from "../testing/plan-state-fixture.ts";
 
 async function retainedFixture(epicId?: string) {
@@ -206,7 +207,7 @@ test("project body edits and resumed workflow share the original imported Plan",
             }),
             StalePlanBodyError,
         );
-        const raw = await loadPlanBodyById(root, planId);
+        const raw = await checkoutPlanDocuments.open(root).bodyById(planId);
         await rejects(savePlanBodyById(root, planId, body, liveHash, { expectedRevision: raw.revision }), {
             name: "StalePlanWriteError",
             expectedRevision: raw.revision,
@@ -309,7 +310,7 @@ test("the Project editor preserves original delimiters and exact body whitespace
         equal((await store.read(planId)).body, secondBody);
         await checkoutPlanAccess.withWorkflow(root, observed.name, async () => {
             equal((await loadPlanDetail(root, planId)).resource.body, secondBody);
-            equal((await loadPlan(fixture.execution, observed.name))?.body, secondBody);
+            equal((await checkoutPlanDocuments.open(fixture.execution).load(observed.name))?.body, secondBody);
         });
     } finally {
         await fixture.cleanup();
@@ -574,7 +575,7 @@ test("imported active attempt continues its recorded owner and abandoned settlem
     try {
         await checkoutPlanAccess.withWorkflow(fixture.root, "active", async () => {
             equal(checkoutPlanAccess.capture(), undefined);
-            const plan = await loadPlan(fixture.root, "active");
+            const plan = await checkoutPlanDocuments.open(fixture.root).load("active");
             equal(plan?.attrs.worktreeId, "original-attempt");
             await updateEntry(fixture.root, "original-attempt", { status: "abandoned" });
         });
@@ -586,7 +587,7 @@ test("imported active attempt continues its recorded owner and abandoned settlem
         equal((await fixture.store.read(fixture.planId)).body, "# Original attempt\n");
         await checkoutPlanAccess.withWorkflow(fixture.root, "active", async () => {
             ok(checkoutPlanAccess.capture());
-            equal((await loadPlan(fixture.root, "active"))?.body, "# Original attempt\n");
+            equal((await checkoutPlanDocuments.open(fixture.root).load("active"))?.body, "# Original attempt\n");
         });
         const lifecycle = openProjectPlanLifecycle(fixture.identity.projectId, { admitted: fixture.identity });
         const current = await fixture.store.read(fixture.planId);
@@ -801,7 +802,7 @@ test("publication settlement requires target evidence and remains canonical afte
         equal(canonical.attrs.status, "verified");
         await checkoutPlanAccess.withWorkflow(fixture.root, "active", async () => {
             ok(checkoutPlanAccess.capture());
-            equal((await loadPlan(fixture.root, "active"))?.attrs.status, "verified");
+            equal((await checkoutPlanDocuments.open(fixture.root).load("active"))?.attrs.status, "verified");
         });
     } finally {
         await fixture.cleanup();

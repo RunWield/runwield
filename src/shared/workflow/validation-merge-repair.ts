@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import type { MergeRepairError } from "@runwield/project-runtime/retained-worktree-git";
 /**
@@ -8,7 +9,7 @@ import type { MergeRepairError } from "@runwield/project-runtime/retained-worktr
 
 import { agentRegistry } from "@runwield/agents";
 import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { requestHostRepair } from "./validation-host-state.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
@@ -277,7 +278,7 @@ export async function dispatchMergeRepair(
             "After all conflict resolutions are staged and no unmerged paths remain, call task_completed. Do not create a commit. If a conflict cannot be resolved here, leave the rest staged and end your turn in plain text naming the file and what stopped you, rather than calling task_completed.",
     });
     if (args.hostTurn) {
-        const plan = await planDocumentsForCheckout(context.executionCwd).load(args.planName);
+        const plan = await checkoutPlanDocuments.open(context.executionCwd).load(args.planName);
         if (!plan) throw new Error(`Plan not found: ${args.planName}`);
         await requestHostRepair(args, context, prompt, "publication", undefined, {
             cwd: repairCwd,

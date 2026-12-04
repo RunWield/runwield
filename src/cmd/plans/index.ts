@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { PlanListEntry as PlanEntry } from "@runwield/plans/project-plan-catalog";
 
@@ -13,7 +14,7 @@ import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-en
 import { parseArgs } from "../../shared/cli-args.ts";
 import { getCwd } from "../../constants.ts";
 import { countChildPlanProgress, groupPlanHierarchy } from "@runwield/plans/format";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { printCommandHelp } from "../help/index.ts";
 import { runPlansArchiveCommand } from "./archive.ts";
 import { runPlansDoctorCommand } from "./doctor.ts";
@@ -149,7 +150,7 @@ async function runPlansCommandInStore(argv: string[]): Promise<void> {
         return;
     }
 
-    const plans = await planDocumentsForCheckout(getCwd()).list();
+    const plans = await checkoutPlanDocuments.open(getCwd()).list();
     if (plans.length === 0) {
         console.log("[RunWield] No saved plans found. Use wld plans import <file-or-folder> to import existing Plans.");
         return;

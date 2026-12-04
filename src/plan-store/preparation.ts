@@ -1,3 +1,5 @@
+import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
@@ -11,7 +13,7 @@ import { LegacyPackageContinuation, releaseSettledPackageAttempt } from "./workf
 /** Action-owned runtime preparation. Passive lookups must not call this module. */
 import { isProjectPlan, parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./index.ts";
-import { findPlansByParent, loadPlan } from "./queries.ts";
+
 import { prepareWorktreeRegistry } from "./worktree-identities.ts";
 import {
     executionWorktreePathExists,
@@ -32,10 +34,12 @@ import { needsSessionPlanningWorktree, resolveWorkflowPlanLocation } from "./loc
 
 /** Prepare legacy controller state from the document, never from its read projection. */
 async function prepareDocument(cwd: string, planName: string, prepareIdentity = false) {
-    const plan = await loadPlan(cwd, planName);
+    const plan = await checkoutPlanDocuments.open(cwd).load(planName);
     if (!plan) return;
     if (prepareIdentity && !plan.attrs.planId && plan.hasFrontMatter) await ensurePlanIdentity(cwd, planName);
-    const attrs = parsePlanFrontMatter((await loadPlan(cwd, planName))?.markdown || plan.markdown).attrs;
+    const attrs = parsePlanFrontMatter(
+        (await checkoutPlanDocuments.open(cwd).load(planName))?.markdown || plan.markdown,
+    ).attrs;
     await prepareControllerView(cwd, { planId: attrs.planId, planName }, attrs);
 }
 
@@ -129,11 +133,7 @@ async function preparePlanWorkflowInScope(projectRoot: string, planName: string)
 }
 
 /** Fresh publication proof belongs to actions, including target-only documents. */
-export async function preparePlanPublication(
-    projectRoot: string,
-    planName: string,
-    plan: NonNullable<Awaited<ReturnType<typeof loadPlan>>>,
-) {
+export async function preparePlanPublication(projectRoot: string, planName: string, plan: LoadedPlan) {
     const raw = parsePlanFrontMatter(plan.markdown).attrs;
     if (raw.status !== "validated" || plan.attrs.verifiedAt || plan.attrs.worktreeId) return;
     if (isProjectPlan(plan.attrs) && plan.attrs.targetBranch) return;
@@ -163,7 +163,7 @@ export async function preparePlanPublication(
 
 /** Prepare sibling workflow facts before a selected child's dependency decision. */
 export async function preparePlanDependencies(projectRoot: string, parentPlan: string) {
-    for (const child of await findPlansByParent(projectRoot, parentPlan)) {
+    for (const child of await checkoutPlanDocuments.open(projectRoot).children(parentPlan)) {
         await preparePlanWorkflow(projectRoot, child.name);
     }
 }

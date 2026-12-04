@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { savePlanValidationCheckpoint } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
@@ -21,7 +22,7 @@ import { clearValidationPosition, rememberValidationPosition } from "./validatio
 import { runFeaturePostVerificationHandoffs } from "./validation-helpers.ts";
 import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { getLockHostname } from "@runwield/resources/locks";
 import { makeValidationCheckpoint, renderOpenItems, type ReviewInspection } from "@runwield/workflow/state";
@@ -489,7 +490,7 @@ async function prepareRepairInvocation(hostedSession: HostedSession, cwd: string
     const workflow = hostedSession.getActiveExecutionWorkflow();
     if (!workflow?.planName) return;
     await preparePlanWorkflow(cwd, workflow.planName);
-    const plan = await planDocumentsForCheckout(cwd).load(workflow.planName);
+    const plan = await checkoutPlanDocuments.open(cwd).load(workflow.planName);
     if (!plan) return;
     const prior = plan.attrs.validationCheckpoint;
     const repairGeneration =
@@ -657,7 +658,7 @@ export function createValidationSessionPort(
             let prompt = userRequest;
             if (!repair) {
                 const cwd = workflow?.executionCwd || hostedSession.cwd;
-                const plan = workflow?.planName ? await planDocumentsForCheckout(cwd).load(workflow.planName) : null;
+                const plan = workflow?.planName ? await checkoutPlanDocuments.open(cwd).load(workflow.planName) : null;
                 const review = plan?.attrs.validationCheckpoint?.reviewState;
                 prompt = [
                     "Continue the interrupted validation repair in this checkout. Inspect the current files before editing.",

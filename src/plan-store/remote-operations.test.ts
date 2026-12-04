@@ -1,3 +1,5 @@
+import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { authenticatedProjectStoreRequest } from "../shared/remote/project-store-request.ts";
@@ -48,7 +50,7 @@ import { PlanNotFoundError, StalePlanWriteError, type ProjectPlanDocument } from
 import type { composedRemoteFixture } from "../shared/remote/composed-store-fixture.ts";
 import { withCollaborationServer } from "../cmd/plans/collaboration-command-test-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
-import { loadPlan, prepareSequenceReview } from "../shared/testing/plan-query-fixture.ts";
+import { prepareSequenceReview } from "../shared/testing/plan-query-fixture.ts";
 import { packageFixture, startDriver, tree } from "../shared/testing/plan-package-fixture.ts";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -69,7 +71,7 @@ test("a lost receipt is reconciled before a later local edit and original retrie
     const fixture = await packageFixture();
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const service = new PreparedProjectStore(fixture.root);
         const command = {
             kind: "save-prose" as const,
@@ -106,12 +108,12 @@ test("a lost receipt is reconciled before a later local edit and original retrie
                 afterHash: hash("# First\n"),
             }),
         );
-        const afterFirst = (await loadPlan(fixture.root, "proposal"))!;
+        const afterFirst = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         await savePlanProse(fixture.root, "proposal", "# Later\n", afterFirst.revision!);
         deepEqual(await service.execute(command), first);
-        equal((await loadPlan(fixture.root, "proposal"))!.body, "# Later\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.body, "# Later\n");
         await rejects(service.execute({ ...command, body: "# Different\n" }), /different request/);
-        equal((await loadPlan(fixture.root, "proposal"))!.body, "# Later\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.body, "# Later\n");
     } finally {
         await fixture.cleanup();
     }
@@ -203,7 +205,7 @@ test("child authoring replays its saved result after a lost reply and later chil
             contextMarkdown: "# Family\n",
             definition: { classification: "PROJECT", type: "epic" },
         });
-        const parent = await loadPlan(fixture.root, "family");
+        const parent = await checkoutPlanDocuments.open(fixture.root).load("family");
         ok(parent?.attrs.planId && parent.revision);
         const child = {
             title: "Child",
@@ -232,7 +234,7 @@ test("child authoring replays its saved result after a lost reply and later chil
         const saved = original.children[0];
         equal(original.children.length, 1);
         equal(saved.name, "family/child");
-        equal(saved.path, (await loadPlan(fixture.root, saved.name))?.path);
+        equal(saved.path, (await checkoutPlanDocuments.open(fixture.root).load(saved.name))?.path);
         equal(saved.action, "created");
         equal(saved.metadata.summary, child.summary);
         const sidecar = join(
@@ -243,7 +245,7 @@ test("child authoring replays its saved result after a lost reply and later chil
         deepEqual(JSON.parse(await readFile(sidecar, "utf8")), original.children);
         await rejects(client.execute({ ...read, planId: randomUUID() }));
 
-        const afterFirst = await loadPlan(fixture.root, "family");
+        const afterFirst = await checkoutPlanDocuments.open(fixture.root).load("family");
         ok(afterFirst?.revision && afterFirst.revision !== first.expectedRevision);
         const laterChild = { ...child, summary: "New child summary", content: "# New child\n" };
         const later = await client.execute({
@@ -258,7 +260,7 @@ test("child authoring replays its saved result after a lost reply and later chil
         ok("status" in replay && replay.status === "completed");
         equal(replay.revision, afterFirst.revision);
         deepEqual((await reconnected.execute(read)).result, original);
-        equal((await loadPlan(fixture.root, saved.name))?.body, laterChild.content);
+        equal((await checkoutPlanDocuments.open(fixture.root).load(saved.name))?.body, laterChild.content);
 
         const historical = [
             {
@@ -305,7 +307,7 @@ for (const wire of ["current", "legacy", "no worktree", "prepare execution", "le
                 contextMarkdown: "# Before\n",
                 ...(summary && { definition: { summary } }),
             });
-            const before = await loadPlan(fixture.root, "proposal");
+            const before = await checkoutPlanDocuments.open(fixture.root).load("proposal");
             ok(before?.attrs.planId);
             const owner = new PreparedProjectStore(fixture.root);
             const client = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
@@ -406,7 +408,7 @@ for (const wire of ["current", "legacy", "no worktree", "prepare execution", "le
             ok("reviewResult" in first.result && first.result.reviewResult?.approved);
             equal(first.result.reviewResult.planId, command.planId);
             deepEqual(first.result.reviewResult.planAttrs, { status: "approved", classification: "PLANNED_CHANGE" });
-            equal((await loadPlan(fixture.root, "proposal"))?.body, "# Reviewed\n");
+            equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))?.body, "# Reviewed\n");
             await savePlanProse(fixture.root, "proposal", "# External later edit\n", first.result.revision);
             const restarted = new LaptopProjectStoreService(fixture.root);
             const reconnected = new ProjectStoreClient(
@@ -506,7 +508,7 @@ for (const wire of ["current", "legacy", "no worktree", "prepare execution", "le
                 await writeFile(receiptPath, committed);
             }
             await rejects(owner.execute({ ...command, operationId: randomUUID() }), /changed|review/i);
-            equal((await loadPlan(fixture.root, "proposal"))?.body, "# External later edit\n");
+            equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))?.body, "# External later edit\n");
         } finally {
             await fixture.cleanup();
         }
@@ -672,7 +674,7 @@ test("a managed Sequence lookup confirms only a completed decision for the full 
             ).result,
             { reviewCommitted: false },
         );
-        equal((await loadPlan(fixture.root, "sequence/first"))?.attrs.status, "ready_for_work");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("sequence/first"))?.attrs.status, "ready_for_work");
     } finally {
         await fixture.cleanup();
     }
@@ -686,7 +688,7 @@ test("an ordinary managed review approves its unchanged displayed source", async
         try {
             ok(await fixture.run("managed-author"));
             deepEqual(JSON.parse(await fixture.run("managed-live-review")), { approved: true });
-            equal((await loadPlan(fixture.root, "repeatable"))?.attrs.status, "approved");
+            equal((await checkoutPlanDocuments.open(fixture.root).load("repeatable"))?.attrs.status, "approved");
         } finally {
             await fixture.cleanup();
         }
@@ -701,7 +703,7 @@ test("managed review checks the original retained generation, and can commit aft
     const fixture = await packageFixture();
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Reviewed Plan\n" });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const planId = before.attrs.planId!;
         const client = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
         const { result } = await client.execute({ kind: "capture-review", planId, expectedRevision: before.revision });
@@ -722,7 +724,7 @@ test("managed review checks the original retained generation, and can commit aft
             references: { ...references, sessionIds: [randomUUID()] },
             definition: { status, ...details, classification },
         });
-        const current = (await loadPlan(fixture.root, "proposal"))!;
+        const current = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const command = {
             kind: "review-decision",
             operationId: randomUUID(),
@@ -751,7 +753,7 @@ test("managed review checks the original retained generation, and can commit aft
             }),
             /evidence changed/,
         );
-        deepEqual(await loadPlan(fixture.root, "proposal"), current);
+        deepEqual(await checkoutPlanDocuments.open(fixture.root).load("proposal"), current);
         const committed = await client.execute(command);
         ok("reviewResult" in committed.result && committed.result.reviewResult?.approved);
         deepEqual(await client.execute(command), committed);
@@ -780,7 +782,7 @@ test("old managed captures accept only owner-proven bookkeeping generations", as
     try {
         for (const planName of ["unchanged", "bookkeeping", "staged", "substantive", "unproven"] as const) {
             await authorCheckoutPlan(fixture.root, { planName, contextMarkdown: "# Original\n" });
-            const before = (await loadPlan(fixture.root, planName))!;
+            const before = (await checkoutPlanDocuments.open(fixture.root).load(planName))!;
             // A local package capture has the historic input manifest without managed review evidence.
             const input = await capturePlanReviewInput(fixture.root, planName, before.revision);
             ok(input);
@@ -820,7 +822,7 @@ test("old managed captures accept only owner-proven bookkeeping generations", as
             }
             if (planName === "substantive" || planName === "unproven") {
                 await rejects(client.execute(command), /evidence changed/);
-                equal((await loadPlan(fixture.root, planName))?.attrs.status, "draft");
+                equal((await checkoutPlanDocuments.open(fixture.root).load(planName))?.attrs.status, "draft");
             } else {
                 const committed = await client.execute(command);
                 ok("reviewResult" in committed.result && committed.result.reviewResult?.approved);
@@ -848,7 +850,7 @@ test("a legacy managed family digest survives key reorder requests for the child
             contextMarkdown: "# Child\n",
             definition: { title: "Child work", tickets },
         });
-        const displayed = (await loadPlan(fixture.root, "family/child"))!;
+        const displayed = (await checkoutPlanDocuments.open(fixture.root).load("family/child"))!;
         const captured = await capturePlanReviewInput(fixture.root, "family/child", displayed.revision);
         ok(captured);
         equal(captured.inputs.length, 2);
@@ -929,7 +931,7 @@ test("managed review rejects changed policy and workflow documents before record
                 contextMarkdown: "# Proposal\n",
                 validationMarkdown: "Run the original check.\n",
             });
-            const displayed = (await loadPlan(fixture.root, planName))!;
+            const displayed = (await checkoutPlanDocuments.open(fixture.root).load(planName))!;
             const planId = displayed.attrs.planId!;
             const raw = { planId, expectedRevision: displayed.revision };
             const { result } = await client.execute({ ...raw, kind: "capture-review" });
@@ -949,7 +951,7 @@ test("managed review rejects changed policy and workflow documents before record
                     body: "Run a different check.\n",
                 });
             }
-            const afterWrite = await loadPlan(fixture.root, planName);
+            const afterWrite = await checkoutPlanDocuments.open(fixture.root).load(planName);
             await rejects(
                 client.execute({
                     ...raw,
@@ -966,7 +968,7 @@ test("managed review rejects changed policy and workflow documents before record
                 }),
                 /evidence changed/,
             );
-            deepEqual(await loadPlan(fixture.root, planName), afterWrite);
+            deepEqual(await checkoutPlanDocuments.open(fixture.root).load(planName), afterWrite);
         }
     } finally {
         await fixture.cleanup();
@@ -1022,7 +1024,7 @@ test("public managed review replays a legacy revision-only reply with the origin
         try {
             const planId = await fixture.run("managed-author");
             const reviewed = JSON.parse(await fixture.run("managed-live-review-retry", proxy.port));
-            const latest = await loadPlan(fixture.root, "repeatable");
+            const latest = await checkoutPlanDocuments.open(fixture.root).load("repeatable");
             ok(committedRevision && latest && latest.revision !== committedRevision);
             equal(latest.attrs.executionAgent, "engineer");
             equal(latest.attrs.collaborationRecommendation, "autonomous");
@@ -1052,7 +1054,7 @@ for (const scenario of [
         const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         await withProcessGlobalTestLock(async () => {
             const fixture = await composedRemoteFixture();
-            let changedPlan: Awaited<ReturnType<typeof loadPlan>> = null;
+            let changedPlan: LoadedPlan | null = null;
             const proxy = Bun.serve({
                 port: 0,
                 hostname: "127.0.0.1",
@@ -1062,7 +1064,7 @@ for (const scenario of [
                         const payload: ProjectStoreRequest = await request.clone().json();
                         const { command } = payload;
                         if (command.kind === "review-decision") {
-                            const displayed = await loadPlan(fixture.root, "repeatable");
+                            const displayed = await checkoutPlanDocuments.open(fixture.root).load("repeatable");
                             ok(displayed);
                             equal(command.controllerRevision, displayed.controllerRevision);
                             equal(command.expectedRevision, displayed.revision);
@@ -1074,7 +1076,7 @@ for (const scenario of [
                             await checkoutPlanAccess.withWorkflow(fixture.root, "repeatable", () =>
                                 seedPlanController(fixture.root, { planName: "repeatable" }, updates),
                             );
-                            changedPlan = await loadPlan(fixture.root, "repeatable");
+                            changedPlan = await checkoutPlanDocuments.open(fixture.root).load("repeatable");
                             ok(changedPlan && changedPlan.controllerRevision !== command.controllerRevision);
                             equal(changedPlan.body, displayed.body);
                             equal(changedPlan.attrs.status, "draft");
@@ -1104,10 +1106,10 @@ for (const scenario of [
                 });
                 ok(changedPlan);
                 if (!scenario.approved) {
-                    deepEqual(await loadPlan(fixture.root, "repeatable"), changedPlan);
+                    deepEqual(await checkoutPlanDocuments.open(fixture.root).load("repeatable"), changedPlan);
                     deepEqual(JSON.parse(await fixture.run("managed-live-review")), { approved: true });
                 }
-                equal((await loadPlan(fixture.root, "repeatable"))?.attrs.status, "approved");
+                equal((await checkoutPlanDocuments.open(fixture.root).load("repeatable"))?.attrs.status, "approved");
             } finally {
                 proxy.stop(true);
                 await fixture.cleanup();
@@ -1124,7 +1126,7 @@ test("concurrent duplicates have one outcome while a stale competing write is re
             contextMarkdown: "# Before\n",
             validationMarkdown: "# Initial validation\n",
         });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const service = new PreparedProjectStore(fixture.root);
         const command = {
             kind: "save-document" as const,
@@ -1142,7 +1144,7 @@ test("concurrent duplicates have one outcome while a stale competing write is re
         ok("body" in result);
         equal(result.body, "# First\n");
         equal(first.result.revision, result.revision);
-        equal((await loadPlan(fixture.root, "proposal"))!.body, "# Before\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.body, "# Before\n");
         const later = await savePlanProse(fixture.root, "proposal", "# Later\n", first.result.revision);
         ok(later !== first.result.revision);
         deepEqual(await service.execute(command), first);
@@ -1156,7 +1158,7 @@ test("service mutation waits for another process holding the native Plan lock", 
     let held: ReturnType<typeof startDriver> | undefined;
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         held = startDriver({ identity: fixture.identity, command: "hold", planId: before.attrs.planId! });
         await held.ready();
         let settled = false;
@@ -1179,7 +1181,7 @@ test("service mutation waits for another process holding the native Plan lock", 
         held = undefined;
         const outcome = (await mutation).result;
         equal("status" in outcome && outcome.status, "completed");
-        equal((await loadPlan(fixture.root, "proposal"))!.body, "# After\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.body, "# After\n");
     } finally {
         if (held) {
             held.child.kill("SIGKILL");
@@ -1194,7 +1196,7 @@ test("definition and lifecycle commands preserve owner policy and reject protect
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
         const service = new PreparedProjectStore(fixture.root);
-        let plan = (await loadPlan(fixture.root, "proposal"))!;
+        let plan = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         await service.execute({
             kind: "save-definition",
             operationId: randomUUID(),
@@ -1202,7 +1204,7 @@ test("definition and lifecycle commands preserve owner policy and reject protect
             expectedRevision: plan.revision!,
             changes: { summary: "Edited through owner" },
         });
-        plan = (await loadPlan(fixture.root, "proposal"))!;
+        plan = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         equal(plan.attrs.summary, "Edited through owner");
         const changes = { summary: "Forbidden", status: "verified" };
         await rejects(
@@ -1215,7 +1217,7 @@ test("definition and lifecycle commands preserve owner policy and reject protect
             }),
             /protected field/,
         );
-        equal((await loadPlan(fixture.root, "proposal"))!.revision, plan.revision);
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.revision, plan.revision);
         const event = {
             kind: "record-event" as const,
             operationId: randomUUID(),
@@ -1224,9 +1226,9 @@ test("definition and lifecycle commands preserve owner policy and reject protect
             event: "review_approved" as const,
         };
         const outcome = await service.execute(event);
-        equal((await loadPlan(fixture.root, "proposal"))!.attrs.status, "approved");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.attrs.status, "approved");
         deepEqual(await service.execute(event), outcome);
-        const approved = (await loadPlan(fixture.root, "proposal"))!;
+        const approved = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         await rejects(
             service.execute({
                 ...event,
@@ -1236,7 +1238,7 @@ test("definition and lifecycle commands preserve owner policy and reject protect
             }),
             /hold|transition|event/i,
         );
-        equal((await loadPlan(fixture.root, "proposal"))!.attrs.status, "approved");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.attrs.status, "approved");
     } finally {
         await fixture.cleanup();
     }
@@ -1264,7 +1266,7 @@ test("large Plans archive, restore, and replay over the unchanged managed reply 
         const committedEvent = await client.execute(event);
         ok("status" in committedEvent.result && committedEvent.result.revision);
         deepEqual(Object.keys(committedEvent.result).sort(), ["operationId", "planId", "revision", "status"]);
-        const approved = (await loadPlan(fixture.root, "proposal"))!;
+        const approved = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         equal(approved.attrs.status, "approved");
         equal(approved.revision, committedEvent.result.revision);
         const archive = {
@@ -1326,7 +1328,7 @@ test("large Plans archive, restore, and replay over the unchanged managed reply 
         const committedRestore = await client.execute(restore);
         ok("status" in committedRestore.result && committedRestore.result.revision);
         deepEqual(Object.keys(committedRestore.result).sort(), ["operationId", "planId", "revision", "status"]);
-        const restored = (await loadPlan(fixture.root, rename.name))!;
+        const restored = (await checkoutPlanDocuments.open(fixture.root).load(rename.name))!;
         equal(restored.body, body);
         equal(restored.revision, committedRestore.result.revision);
         ok(restored.attrs.restoredAt);
@@ -1338,7 +1340,7 @@ test("large Plans archive, restore, and replay over the unchanged managed reply 
         await rejects(reopened.execute({ ...archive, reason: "Different intent" }), /refused \(409\)/);
         deepEqual(await reopened.execute(rename), committedRename);
         deepEqual(await reopened.execute(restore), committedRestore);
-        equal((await loadPlan(fixture.root, rename.name))!.body, "# Later Plan\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).load(rename.name))!.body, "# Later Plan\n");
     } finally {
         await fixture.cleanup();
     }
@@ -1359,7 +1361,10 @@ test("a legacy lifecycle effect verifies its retained document before recovery a
             expectedRevision: revision,
             event: "review_approved" as const,
         };
-        const metadataPath = join(dirname((await loadPlan(fixture.root, "proposal"))!.path), "plan.wld.json");
+        const metadataPath = join(
+            dirname((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.path),
+            "plan.wld.json",
+        );
         const before = await readFile(metadataPath, "utf8");
         const reply = await service.execute(command);
         ok("status" in reply.result && reply.result.revision);
@@ -1408,7 +1413,7 @@ test("missing or corrupt receipts never turn a reserved identity into a new muta
     const fixture = await packageFixture();
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Before\n" });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const service = new PreparedProjectStore(fixture.root);
         const command = {
             kind: "save-prose" as const,
@@ -1431,10 +1436,10 @@ test("missing or corrupt receipts never turn a reserved identity into a new muta
         const saved = await readFile(path, "utf8");
         await writeFile(path, "broken JSON");
         await rejects(service.execute(command));
-        equal((await loadPlan(fixture.root, "proposal"))!.body, "# First\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.body, "# First\n");
         await unlink(path);
         await rejects(service.execute(command), /evidence is unavailable/);
-        equal((await loadPlan(fixture.root, "proposal"))!.body, "# First\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.body, "# First\n");
         await writeFile(path, saved);
         deepEqual(await service.execute(command), first);
     } finally {
@@ -1861,8 +1866,8 @@ test("family QA retries recover the child effect and finish the exact parent art
         await checkoutPlanAccess.withWorkflow(fixture.root, "family/child", () =>
             reservePlanExecution("family/child", { targetBranch: "main" }),
         );
-        const parent = (await loadPlan(fixture.root, "family"))!;
-        const child = (await loadPlan(fixture.root, "family/child"))!;
+        const parent = (await checkoutPlanDocuments.open(fixture.root).load("family"))!;
+        const child = (await checkoutPlanDocuments.open(fixture.root).load("family/child"))!;
         const service = new PreparedProjectStore(fixture.root);
         const command = {
             kind: "append-epic-qa" as const,
@@ -1893,7 +1898,7 @@ test("family QA retries recover the child effect and finish the exact parent art
         const pending = { ...receipt, outcome: { operationId: command.operationId, status: "pending" } };
         const childMetadataPath = join(child.path, "..", "plan.wld.json");
         const childMetadata = await readFile(childMetadataPath, "utf8");
-        const childRevision = (await loadPlan(fixture.root, "family/child"))!.controllerRevision;
+        const childRevision = (await checkoutPlanDocuments.open(fixture.root).load("family/child"))!.controllerRevision;
         await unlink(join(parent.path, "..", "manual-qa.md"));
         await writeFile(receiptPath, JSON.stringify(pending));
         await writeFile(
@@ -1916,7 +1921,7 @@ test("family QA retries recover the child effect and finish the exact parent art
                 .body,
             document.body,
         );
-        equal((await loadPlan(fixture.root, "family/child"))!.controllerRevision, childRevision);
+        equal((await checkoutPlanDocuments.open(fixture.root).load("family/child"))!.controllerRevision, childRevision);
     } finally {
         await fixture.cleanup();
     }
@@ -2021,7 +2026,7 @@ test("managed milestone replay returns the first committed revision after later 
     const fixture = await packageFixture();
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Approved\n" });
-        const plan = (await loadPlan(fixture.root, "proposal"))!;
+        const plan = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const service = new PreparedProjectStore(fixture.root);
         const planId = plan.attrs.planId!;
         await service.execute({
@@ -2052,7 +2057,7 @@ test("managed milestone replay returns the first committed revision after later 
         if (!("revision" in restored.result) || !restored.result.revision) throw new Error("Missing restore outcome.");
         await savePlanProse(fixture.root, "proposal", "# Next\n", restored.result.revision);
         deepEqual(await service.execute(command), restored);
-        equal((await loadPlan(fixture.root, "proposal"))!.body, "# Next\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))!.body, "# Next\n");
     } finally {
         await fixture.cleanup();
     }
@@ -2141,7 +2146,7 @@ for (const interruptedAt of ["before-metadata", "before-receipt"] as const) {
                 }),
             );
             ok(plans.identity.isValid(planId));
-            const active = await loadPlan(fixture.root, planName);
+            const active = await checkoutPlanDocuments.open(fixture.root).load(planName);
             ok(active);
             const metadataPath = join(dirname(active.path), "plan.wld.json");
             const validationPath = join(dirname(active.path), "validation.md");
@@ -2197,7 +2202,7 @@ for (const interruptedAt of ["before-metadata", "before-receipt"] as const) {
             equal(await readFile(metadataPath, "utf8"), committedMetadata);
             equal(await readFile(validationPath, "utf8"), command.input.validationMarkdown);
             deepEqual(await restarted.execute(query), committed);
-            const current = await loadPlan(fixture.root, planName);
+            const current = await checkoutPlanDocuments.open(fixture.root).load(planName);
             if (interruptedAt === "before-metadata") {
                 equal(current?.body, document.body);
                 equal(current?.revision, document.revision);
@@ -2309,8 +2314,8 @@ test("an unstarted authoring request rechecks its original checkout alias after 
 
             await outcomes.denied;
             deepEqual(await outcomes.replayed, completed);
-            equal(await loadPlan(fixture.root, create.input.planName), null);
-            equal(await loadPlan(other.root, create.input.planName), null);
+            equal(await checkoutPlanDocuments.open(fixture.root).load(create.input.planName), null);
+            equal(await checkoutPlanDocuments.open(other.root).load(create.input.planName), null);
             if (!target) await symlink(subdirectory, alias, "junction");
         }
     } finally {
@@ -2359,7 +2364,7 @@ test("owner creation restores a missing guard for an unstarted receipt with the 
 
         const completed = await new PreparedProjectStore(fixture.root).execute(command);
         equal(completedAuthoring(completed).planId, planId);
-        equal((await loadPlan(fixture.root, "interrupted"))?.attrs.planId, planId);
+        equal((await checkoutPlanDocuments.open(fixture.root).load("interrupted"))?.attrs.planId, planId);
         const guard = await readFile(guardPath, "utf8");
         deepEqual(JSON.parse(guard), { digest });
         await unlink(guardPath);
@@ -2371,7 +2376,10 @@ test("owner creation restores a missing guard for an unstarted receipt with the 
         await rejects(owner.execute(command), /operation evidence is unavailable/);
         await writeFile(receiptPath, receipt);
         deepEqual(await owner.execute(command), completed);
-        equal((await loadPlan(fixture.root, "interrupted"))?.body, command.input.contextMarkdown);
+        equal(
+            (await checkoutPlanDocuments.open(fixture.root).load("interrupted"))?.body,
+            command.input.contextMarkdown,
+        );
     } finally {
         await fixture.cleanup();
     }
