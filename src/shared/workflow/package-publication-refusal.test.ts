@@ -43,7 +43,6 @@ test("corrupt retained input refuses publication, then exact restoration resumes
 for (const interrupted of [false, true]) {
     test(`changed code retires unpublished copies with interrupted receipt ${interrupted}`, async () => {
         const { openPublication } = await import("@runwield/workflow/publication-runtime");
-        const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
         const f = await publicationFixture(true);
         try {
             equal((await f.drive(interrupted ? "artifact_effect" : "artifact_receipt")).code, 86);
@@ -55,21 +54,8 @@ for (const interrupted of [false, true]) {
             await f.scope(async () => {
                 ok(await openPublication(f.root).revalidate("one"));
                 equal((await read(f.identity)).metadata.definition.status, "implemented");
-                await recordPlanEvent({
-                    cwd: f.root,
-                    planName: "one",
-                    event: "mechanical_validation_passed",
-                    currentStatus: "implemented",
-                });
-                await recordPlanEvent({
-                    cwd: f.root,
-                    planName: "one",
-                    event: "semantic_review_passed",
-                    currentStatus: "implemented",
-                });
             });
-            const resumed = await f.drive();
-            equal(resumed.code, 0, resumed.text);
+            await f.reviewAndPublish("revised code\n");
             equal(await git(f.remote, ["show", "main:code.txt"]), "revised code");
             equal(
                 (await git(f.remote, ["log", "--format=%B", "main"])).split("RunWield-Publication-Attempt:").length - 1,
@@ -132,7 +118,6 @@ for (const issue of ["missing-manifest", "foreign-reference", "missing-registry"
 
 for (const boundary of ["revalidation_intent", "revalidation_reset"]) {
     test(`rewritten source resumes interrupted ${boundary} without duplicating copies`, async () => {
-        const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
         const f = await publicationFixture(true);
         try {
             equal((await f.drive("artifact_receipt")).code, 86);
@@ -143,22 +128,7 @@ for (const boundary of ["revalidation_intent", "revalidation_reset"]) {
             const reset = await f.drive(undefined, "revalidate");
             equal(reset.code, 0, reset.text);
             equal((await read(f.identity)).metadata.definition.status, "implemented");
-            await f.scope(async () => {
-                await recordPlanEvent({
-                    cwd: f.root,
-                    planName: "one",
-                    event: "mechanical_validation_passed",
-                    currentStatus: "implemented",
-                });
-                await recordPlanEvent({
-                    cwd: f.root,
-                    planName: "one",
-                    event: "semantic_review_passed",
-                    currentStatus: "implemented",
-                });
-            });
-            const result = await f.drive();
-            equal(result.code, 0, result.text);
+            await f.reviewAndPublish("rewritten code\n");
             equal(await git(f.remote, ["show", "main:code.txt"]), "rewritten code");
             equal(
                 (await git(f.remote, ["log", "--format=%B", "main"])).split("RunWield-Publication-Attempt:").length - 1,
@@ -446,7 +416,6 @@ test("edited publication copies refuse before push and exact restoration complet
 });
 
 test("rewritten copyless code requires new validation and seals the new commit", async () => {
-    const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
     const f = await publicationFixture(false);
     try {
         equal((await f.drive("artifact_receipt")).code, 86);
@@ -457,22 +426,7 @@ test("rewritten copyless code requires new validation and seals the new commit",
         equal((await f.drive(undefined, "revalidate")).code, 0);
         equal((await read(f.identity)).metadata.definition.status, "implemented");
         ok((await f.drive()).code !== 0);
-        await f.scope(async () => {
-            await recordPlanEvent({
-                cwd: f.root,
-                planName: "one",
-                event: "mechanical_validation_passed",
-                currentStatus: "implemented",
-            });
-            await recordPlanEvent({
-                cwd: f.root,
-                planName: "one",
-                event: "semantic_review_passed",
-                currentStatus: "implemented",
-            });
-        });
-        const completed = await f.drive();
-        equal(completed.code, 0, completed.text);
+        await f.reviewAndPublish("amended implementation\n");
         equal(await git(f.remote, ["show", "main:code.txt"]), "amended implementation");
         ok((await read(f.identity)).metadata.workflow?.delivery?.source.inputId !== previous.inputId);
         equal(

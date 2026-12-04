@@ -4,6 +4,7 @@ import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-
 import { recordPlanEvent } from "../../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import fs from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { packageFixture, create, read } from "../../testing/plan-package-fixture.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
@@ -14,6 +15,7 @@ import { git } from "../../git-test-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import type { PackageDocuments } from "@runwield/plans/history";
 import type { DeliveryCopy } from "@runwield/plans/publication-copies";
+import { setExactProjectCustomSetting } from "../../settings.ts";
 
 export async function publicationFixture(
     plans = false,
@@ -221,7 +223,28 @@ export async function publicationFixture(
                 run,
             );
         },
-        async drive(crashAfter?: string, operation?: "revalidate" | "validate") {
+        async reviewAndPublish(expectedCode: string) {
+            const evidenceDir = await fs.mkdtemp(join(tmpdir(), "rw-verified-code-"));
+            try {
+                const checkedCode = join(evidenceDir, "code.txt");
+                const captureCode =
+                    process.platform === "win32"
+                        ? `copy /b code.txt "${checkedCode}"`
+                        : `cp code.txt '${checkedCode.replaceAll("'", "'\\''")}'`;
+                setExactProjectCustomSetting("verification_command", captureCode, workflow.executionCwd!);
+                setExactProjectCustomSetting("codereview", "none", f.root);
+                const result = await this.drive(undefined, "review-and-publish");
+                equal(result.code, 0, result.text);
+                equal(
+                    await fs.readFile(checkedCode, "utf8"),
+                    expectedCode,
+                    "Mechanical validation checked the new code",
+                );
+            } finally {
+                await fs.rm(evidenceDir, { recursive: true, force: true });
+            }
+        },
+        async drive(crashAfter?: string, operation?: "revalidate" | "validate" | "review-and-publish") {
             await fs.mkdir(join(f.root, ".wld"), { recursive: true });
             await fs.writeFile(configPath, JSON.stringify({ ...config, crashAfter, operation }));
             const result = await captureForegroundProcess(process.execPath, {
