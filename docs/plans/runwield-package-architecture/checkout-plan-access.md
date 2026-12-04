@@ -99,3 +99,9 @@ The checkout command uses the discovery result for directory consent. Other host
 retain their restricted low-level calls where they already hold an explicit package binding.
 [Access implementation](../../../packages/plans/checkout-workflow-access.ts) · [Host adapter](../../../packages/plans/checkout-access-host.ts) ·
 [Storage and recovery](../../../packages/plans/project-workflow-access.ts)
+
+### Missing retained checkouts
+
+A missing or no-longer-admitted original checkout leaves its retained receipt available for retry. A missing path
+reports source unavailability with the original filesystem cause. RunWield reports an ownership mismatch when
+a reachable checkout proves a different Project, repository, or personal owner.
