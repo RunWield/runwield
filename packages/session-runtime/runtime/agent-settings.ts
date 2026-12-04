@@ -7,12 +7,11 @@ import { switchActiveAgent } from "../../../src/shared/session/agent-switching.t
 import { drainSessionCompactionMetrics, getRootSessionRebuildOptions } from "../../../src/shared/session/session.ts";
 import { runIsolatedAgentSession } from "./isolated-agent.ts";
 import { emitSystemStatus } from "../event-publication.ts";
-import { RuntimeEventTypes } from "../events.ts";
+import { RuntimeEventTypes, type RuntimeKeyboardHelpItem } from "../events.ts";
 import { assertModelExecutionBackendSupported, getModelRegistry, parseProviderModel } from "@runwield/pi-ai";
 import { clearMascotEnabledCache } from "../../../src/shared/settings.ts";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getSettingsDir, getSettingsManager, setGlobalCompactionSetting } from "@runwield/pi-ai/settings";
-import { getSessionKeyboardHelp } from "../../../src/shared/session/session-help.ts";
 import { type McpRequestServer, resolveMcpConfig } from "../mcp/host.ts";
 import { type McpIntegration, startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "../pair-checkpoints.ts";
@@ -28,6 +27,24 @@ import type { RuntimeLifecycle } from "./lifecycle.ts";
 import type { RuntimeManagedOperations } from "./managed-operations.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
+
+const KEYBOARD_HELP_ITEMS: readonly Readonly<RuntimeKeyboardHelpItem>[] = [
+    { key: "esc", description: "to interrupt" },
+    { key: "ctrl+c", description: "to clear input" },
+    { key: "ctrl+c twice", description: "to exit" },
+    { key: "ctrl+l", description: "to redraw the terminal" },
+    { key: "shift+tab", description: "to cycle thinking level" },
+    { key: "ctrl+o", description: "to expand/collapse tool groups" },
+    { key: "ctrl+]", description: "to switch Session sidebar tabs" },
+    { key: "alt+]", description: "to open a Session artifact in the Markdown reader" },
+    { key: "ctrl+t", description: "to toggle thinking block visibility" },
+    { key: "ctrl+g", description: "for external editor (not-implemented)" },
+    { key: "ctrl+v", description: "to paste image" },
+    { key: "shift+enter", description: "to insert newline" },
+    { key: "/", description: "for commands" },
+    { key: "!", description: "to run bash" },
+    { key: "!!", description: "to run bash (no context)" },
+];
 
 interface RuntimeMutationResult {
     ok: boolean;
@@ -369,11 +386,10 @@ export class RuntimeAgentSettings {
     requestSessionHelp(sessionId: string) {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return { ok: false, error: "not_found" };
-        const help = getSessionKeyboardHelp();
         this.events.emitSessionEvent(sessionId, {
             type: RuntimeEventTypes.KEYBOARD_HELP,
-            title: help.title,
-            items: help.items,
+            title: "Keyboard shortcuts",
+            items: KEYBOARD_HELP_ITEMS.map((item) => ({ ...item })),
         });
         return { ok: true };
     }

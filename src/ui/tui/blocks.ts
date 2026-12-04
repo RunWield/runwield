@@ -20,8 +20,11 @@ import {
 } from "../../shared/workflow/validation-progress-presentation.ts";
 import { MermaidMarkdown } from "./mermaid-markdown.ts";
 import stripAnsi from "strip-ansi";
-import type { RuntimeKeyboardHelpItem, RuntimeValidationProgress } from "@runwield/session-runtime/events";
-import type { SessionHelpPayload } from "../../shared/session/session-help.ts";
+import type {
+    RuntimeKeyboardHelpItem,
+    RuntimeKeyboardHelpPayload,
+    RuntimeValidationProgress,
+} from "@runwield/session-runtime/events";
 import type { DocumentLinkHost } from "../review/document-link-host.ts";
 import type { ManagedSyncStatus, RunningTask, UiAPI } from "./api.ts";
 
@@ -613,11 +616,11 @@ export class ManagedSyncStatusBlock {
 }
 
 export class KeyboardHelpBlock {
-    declare help: SessionHelpPayload;
+    declare help: RuntimeKeyboardHelpPayload;
     declare content: Required<StyledBlockContent>;
     declare block: StyledBlock;
 
-    constructor(help: SessionHelpPayload) {
+    constructor(help: RuntimeKeyboardHelpPayload) {
         this.help = {
             title: help.title,
             items: help.items.map((item) => ({ ...item })),
