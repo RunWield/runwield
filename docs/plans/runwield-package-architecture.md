@@ -873,6 +873,10 @@ Session Runtime owns [request attempts and Pair checkpoints](runwield-package-ar
 
 Session Runtime owns [MCP configuration and admission](runwield-package-architecture/session-mcp-admission.md).
 Session Runtime also owns [native command discovery and named invocation](runwield-package-architecture/session-native-commands.md).
+
+Session Runtime owns [native Plan Review conversations](runwield-package-architecture/session-plan-review-conversations.md).
+A Session keeps one live conversation per reviewed Plan. The terminal review launcher owns the browser server and
+binds its close operation to that conversation. Plans retains document revision and review decision authority.
 Native hosts supply an authenticated laptop connection for managed SSH. Pi-AI installs and manages the tools for the
 effective server selection.
 

@@ -3,7 +3,7 @@ import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { planSessionArtifactAlias } from "../plan-store/index.ts";
 import { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOptions } from "../plan-store/index.ts";
-import { buildPlanConversationRequest } from "../shared/workflow/plan-review-conversation.ts";
+import { buildPlanConversationRequest } from "@runwield/session-runtime/plan-review";
 import { reviewSourceStillMatches } from "@runwield/plans/review-markdown";
 import {
     isSequencePlan,

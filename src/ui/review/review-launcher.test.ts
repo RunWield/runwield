@@ -1,6 +1,7 @@
 import { rmdir as fsRmdir } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
+import { rejects } from "node:assert/strict";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -246,26 +247,98 @@ reviewLauncherTest("standalone Plan conversation reuses one token page across ag
     assertEquals(await revisedDecision, { approved: false, feedback: "", exit: true, canceled: true });
 });
 
-reviewLauncherTest("disposing a Session closes its retained standalone Plan review", async (projectRoot) => {
+reviewLauncherTest("disposing one Session closes only its own Plan review after reuse", async (projectRoot) => {
     const session = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot });
-    const first = await startPlanReviewSurface<PlanDecision>({
+    const other = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot });
+    const lookup = { planId: "epic-id", planningAgentName: "architect" };
+    const browser = recordingBrowser(false);
+    try {
+        const reviewConversation = session.getPlanReviewConversation(lookup);
+        const first = await startPlanReviewSurface<PlanDecision>({
+            cwd: projectRoot,
+            plan: "# Epic\n",
+            reviewConversation,
+            browser,
+        });
+        const another = await startPlanReviewSurface<PlanDecision>({
+            cwd: projectRoot,
+            plan: "# Same Epic in another Session\n",
+            reviewConversation: other.getPlanReviewConversation(lookup),
+            browser,
+        });
+        const endpoint = new URL(first.url);
+        endpoint.pathname = "/api/review/deny";
+        const decision = first.waitForDecision();
+        const response = await fetch(endpoint, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ approved: false, conversationTurn: true, feedback: "Revise this Epic." }),
+        });
+        assertEquals(response.status, 200);
+        await decision;
+        const revised = await startPlanReviewSurface<PlanDecision>({
+            cwd: projectRoot,
+            plan: "# Revised Epic\n",
+            reviewConversation: session.getPlanReviewConversation(lookup),
+            browser,
+        });
+        assertEquals(revised.url, first.url);
+        assertEquals(browser.urls, [first.url, another.url]);
+        const pending = revised.waitForDecision();
+        await Promise.all([session.dispose(), session.dispose()]);
+        assertEquals(await pending, { approved: false, feedback: "", exit: true, canceled: true });
+        assertEquals((await fetch(first.url)).ok, false);
+        assertStringIncludes(await (await fetch(another.url)).text(), "Same Epic in another Session");
+        await other.dispose();
+        assertEquals(
+            await fetch(another.url).then(
+                (page) => page.ok,
+                () => false,
+            ),
+            false,
+        );
+    } finally {
+        await Promise.all([session.dispose(), other.dispose()]);
+    }
+});
+
+reviewLauncherTest("Session disposal closes a Plan review while the browser is still opening", async (projectRoot) => {
+    const session = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot });
+    const openingUrl = Promise.withResolvers<string>();
+    const opened = Promise.withResolvers<boolean>();
+    const launching = startPlanReviewSurface<PlanDecision>({
         cwd: projectRoot,
-        plan: "# Epic\n",
+        plan: "# Epic",
         reviewConversation: session.getPlanReviewConversation({ planId: "epic-id", planningAgentName: "architect" }),
-        browser: recordingBrowser(false),
+        browser: {
+            open(url) {
+                openingUrl.resolve(url);
+                return opened.promise;
+            },
+        },
     });
-    const token = new URL(first.url).searchParams.get("token") || "";
-    const decision = first.waitForDecision();
-    const response = await fetch(`${new URL(first.url).origin}/api/review/deny?token=${encodeURIComponent(token)}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-runwield-review-token": token },
-        body: JSON.stringify({ approved: false, conversationTurn: true, feedback: "Revise this Epic." }),
-    });
-    assertEquals(response.status, 200);
-    await decision;
-    await session.dispose();
-    const closed = await fetch(first.url).catch(() => null);
-    assertEquals(closed?.ok, undefined);
+    const canceled = rejects(launching, { name: "AbortError" });
+    try {
+        const url = await Promise.race([
+            openingUrl.promise,
+            launching.then(() => {
+                throw new Error("The browser opener did not start");
+            }),
+        ]);
+        assertEquals((await fetch(url)).ok, true);
+        await session.dispose();
+        assertEquals(
+            await fetch(url).then(
+                (page) => page.ok,
+                () => false,
+            ),
+            false,
+        );
+    } finally {
+        opened.resolve(true);
+        await session.dispose();
+        await canceled;
+    }
 });
 
 reviewLauncherTest(

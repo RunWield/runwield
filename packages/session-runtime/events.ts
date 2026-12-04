@@ -31,6 +31,14 @@ export type { RuntimeToolDescriptor, RuntimeToolTitleArgs } from "./tool-event-t
 import type { ImageAttachment } from "./image-attachment.ts";
 export type { ImageAttachment } from "./image-attachment.ts";
 
+/** Event fields used by in-process observers and Plan Review capture. */
+export interface HostedRuntimeEventObservation {
+    type: string;
+    delta?: string;
+    messageId?: string;
+    agentName?: string;
+}
+
 /** Image data or a persisted reference displayed with a user message. */
 export interface RuntimeMessageImage {
     base64?: string;

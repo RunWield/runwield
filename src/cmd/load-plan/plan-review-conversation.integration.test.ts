@@ -15,6 +15,7 @@ import { openOwnerCoordinationStore } from "../../shared/owner-coordination/inde
 import { requestLocalReviewInteraction } from "../../shared/session/local-review-interactions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import type { ReviewConversation } from "@runwield/session-runtime/interactions";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 interface ReviewAnswer {
     approved: boolean;
@@ -687,9 +688,27 @@ test("direct conversation revision defers Approve and Run until the review write
                 void running.catch(() => {});
                 await waitForReview(surfaces[0].promise, running);
                 assertEquals(rounds, 1);
+                const firstUrl = url;
+                const firstTab = await readReviewPagePayload(url);
                 await answer(url, { approved: false, conversationTurn: true, feedback: "Change the scope." });
                 await waitForReview(surfaces[1].promise, running);
                 assertEquals(rounds, 2);
+                assertEquals(url, firstUrl);
+                const staleApproval = new URL(firstUrl);
+                staleApproval.pathname = "/api/review/decision";
+                const rejected = await fetch(staleApproval, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({
+                        approved: true,
+                        approvalAction: "later",
+                        documentRevision: firstTab.documentRevision,
+                    }),
+                });
+                assertEquals(rejected.status, 409, await rejected.text());
+                const secondTab = await readReviewPagePayload(url);
+                assert(secondTab.documentRevision !== firstTab.documentRevision);
+                assertStringIncludes(secondTab.plan, "The revised scope.");
                 assertEquals((await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status, "draft");
                 await answer(url, {
                     approved: true,
@@ -699,6 +718,13 @@ test("direct conversation revision defers Approve and Run until the review write
                 });
                 const result = await running;
                 assertEquals(result.kind, "complete");
+                assertEquals(
+                    await fetch(firstUrl).then(
+                        (page) => page.ok,
+                        () => false,
+                    ),
+                    false,
+                );
                 assertEquals(
                     (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.executionMode,
                     "non_git_in_place",

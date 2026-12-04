@@ -21,6 +21,7 @@
         "./persistence/host": "./persistence/host.ts",
         "./persistence/jsonl": "./persistence/session-jsonl.ts",
         "./persistence/testing": "./persistence/testing.ts",
+        "./plan-review": "./plan-review.ts",
         "./remote": "./remote.ts",
         "./remote/host": "./remote-session-records.ts",
         "./remote/save": "./remote/save.ts",

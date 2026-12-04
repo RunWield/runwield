@@ -5,7 +5,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordedExecutionAttemptId, updateValidationProgress } from "@runwield/workflow/state";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
-import { buildPlanConversationRequest } from "../../../src/shared/workflow/plan-review-conversation.ts";
+import { buildPlanConversationRequest } from "../plan-review.ts";
 import { agentRegistry } from "@runwield/agents";
 import { runActiveAgentTurn } from "../../../src/shared/session/agent-switching.ts";
 import { emitSystemStatus } from "../event-publication.ts";

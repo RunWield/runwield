@@ -1,5 +1,18 @@
+/**
+ * @module @runwield/session-runtime/plan-review
+ * Planning turn instructions and in-process surface lifetime for Session Plan reviews.
+ */
+
+export { attachPlanReviewSurface } from "./plan-review-conversation.ts";
+
+/** Plan title and optional user feedback for a planning Agent's review turn. */
+export interface PlanConversationRequest {
+    planName: string;
+    feedback?: string;
+}
+
 /** Instructions shared by tool reviews and direct saved-Plan reviews. */
-export function buildPlanConversationRequest({ planName, feedback }: { planName: string; feedback?: string }): string {
+export function buildPlanConversationRequest({ planName, feedback }: PlanConversationRequest): string {
     return [
         `## Plan review conversation: ${planName}`,
         "",
