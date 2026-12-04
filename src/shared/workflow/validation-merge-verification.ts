@@ -1,6 +1,4 @@
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { lstat as fsLstat } from "node:fs/promises";
-import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
 /**
  * @module shared/workflow/validation-merge-verification
  *
@@ -9,27 +7,6 @@ import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
  * moves; this runs after it moved and answers whether everything that had to
  * reach the target branch actually did.
  */
-
-import { type PlanFrontMatter } from "@runwield/plans";
-import { getDeclaredPlanStatus, planDocumentMarkdown } from "@runwield/plans/format";
-import { isCommitPublishedToTarget } from "../isolated-publication.ts";
-import { dirname, join, resolve } from "node:path";
-
-/** Detect Git on disk so a missing/broken Git executable cannot imply non-Git completion. */
-async function hasGitDirectory(projectRoot: string): Promise<boolean> {
-    let directory = resolve(projectRoot);
-    while (true) {
-        try {
-            await fsLstat(join(directory, ".git"));
-            return true;
-        } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-        }
-        const parent = dirname(directory);
-        if (parent === directory) return false;
-        directory = parent;
-    }
-}
 
 /**
  * @param {string} cwd
@@ -45,69 +22,6 @@ async function runGitForMergeVerification(cwd: string, args: string[]) {
         stdout: decoder.decode(output.stdout),
         stderr: decoder.decode(output.stderr),
     };
-}
-
-export interface RecordedPublicationResult {
-    published: boolean;
-    targetBranch?: string;
-    unavailable?: boolean;
-}
-
-interface PublicationPlanDocument {
-    planName: string;
-    markdown: string;
-}
-
-/**
- * Prove the terminal publication state that intentionally has no worktree record.
- *
- * Once Direct Delivery succeeds, RunWield removes the attempt from the worktree
- * registry. A verified Plan or a legacy validated document can retain publication
- * proof after controller removal; an effective reviewed state may still need Git reconciliation.
- */
-export async function verifyRecordedPublication(
-    projectRoot: string,
-    attrs: PlanFrontMatter,
-    document?: PublicationPlanDocument,
-): Promise<RecordedPublicationResult> {
-    if (!["reviewed", "validated", "verified", "user_verified"].includes(attrs.status || "")) {
-        return { published: false };
-    }
-    if (!(await hasGitDirectory(projectRoot))) return { published: attrs.status !== "reviewed" };
-    const evidence = attrs.deliveryEvidence;
-    const legacy = evidence?.mode === "worktree_merge" ? evidence : undefined;
-    const targetBranch = effectiveDeliveryBranch(attrs) || legacy?.targetBranch;
-    if (!targetBranch) return { published: false };
-    const commit = attrs.validatedCommit || legacy?.executionCommit;
-    let unavailable = false;
-    if (commit) {
-        if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit)) return { published: false, targetBranch };
-        try {
-            const published = await isCommitPublishedToTarget({ projectRoot, targetBranch, commit });
-            if (published || attrs.validatedCommit) return { published, targetBranch };
-        } catch {
-            // An unavailable Git remote must not crash load-plan or masquerade
-            // as successful publication. Keep the ordinary continuation available.
-            if (attrs.validatedCommit) return { published: false, targetBranch, unavailable: true };
-            unavailable = true;
-        }
-    }
-    // Older published Plans predate the stamp. Exact committed document equality
-    // proves their completion without inventing evidence or rewriting the Plan.
-    if (
-        document &&
-        ["validated", "verified", "user_verified"].includes(getDeclaredPlanStatus(document.markdown) || "")
-    ) {
-        const saved = await runGitForMergeVerification(projectRoot, [
-            "show",
-            `refs/heads/${targetBranch}:docs/plans/${document.planName}.md`,
-        ]).catch(() => null);
-        if (!saved) return { published: false, targetBranch, unavailable: true };
-        if (saved.exitCode === 0 && planDocumentMarkdown(saved.stdout) === planDocumentMarkdown(document.markdown)) {
-            return { published: true, targetBranch };
-        }
-    }
-    return { published: false, targetBranch, ...(unavailable ? { unavailable: true } : {}) };
 }
 
 export interface RepairedMergeCandidate {

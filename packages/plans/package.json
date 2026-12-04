@@ -49,6 +49,7 @@
         "./local-history": "./local-history.ts",
         "./review-markdown": "./review-markdown.ts",
         "./publication-copies": "./publication-copies.ts",
+        "./publication-recovery": "./publication-recovery.ts",
         "./publication-files": "./publication-files.ts",
         "./history-files": "./history-files.ts",
         "./artifact-files": "./artifact-files.ts",

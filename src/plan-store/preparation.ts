@@ -12,7 +12,10 @@ import { isProjectPlan, parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./index.ts";
 import { findPlansByParent, loadPlan } from "./queries.ts";
 import { prepareWorktreeRegistry } from "./worktree-identities.ts";
-import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import {
+    executionWorktreePathExists,
+    readLegacyActiveCheckoutWorktree,
+} from "@runwield/project-runtime/retained-worktrees";
 import {
     assertControllerDocumentAvailable,
     listControllerDocumentWorktrees,
@@ -20,10 +23,10 @@ import {
     readControllerRecord,
     writeControllerState,
 } from "@runwield/plans/workflow-controller";
-import { verifyRecordedPublication } from "../shared/workflow/validation-merge-verification.ts";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
 import { findTargetBranchPlan } from "../shared/workflow/planning-worktree.ts";
-import { executionWorktreePathExists } from "../shared/workflow/execution-worktree-rescue.ts";
+
 import { needsSessionPlanningWorktree, resolveWorkflowPlanLocation } from "./location.ts";
 
 /** Prepare legacy controller state from the document, never from its read projection. */
@@ -138,14 +141,16 @@ export async function preparePlanPublication(
     if (await readLegacyActiveCheckoutWorktree(projectRoot, planName)) return;
     const identity = { planId: raw.planId, planName };
     const before = await readControllerRecord(projectRoot, identity);
-    const proof = await verifyRecordedPublication(
-        projectRoot,
-        { ...raw, ...plan.attrs, status: raw.status },
-        {
-            planName,
-            markdown: plan.markdown,
-        },
-    ).catch(() => ({ published: false }));
+    const proof = await planPublicationRecovery
+        .inspectRecorded(
+            projectRoot,
+            { ...raw, ...plan.attrs, status: raw.status },
+            {
+                planName,
+                markdown: plan.markdown,
+            },
+        )
+        .catch(() => ({ published: false }));
     if (!proof.published) return;
     await writeControllerState(
         projectRoot,

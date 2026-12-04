@@ -501,6 +501,38 @@ test("changed retained execution identity cannot silently start canonical work",
     }
 });
 
+test("an imported continuation cannot settle an abandoned attempt that changed its base", async () => {
+    const fixture = await retainedFixture();
+    try {
+        const before = await read(fixture.identity, fixture.planId);
+        await rejects(
+            withLocalPlanWorkflow(fixture.root, "active", async () => {
+                await fs.appendFile(fixture.checkoutPath, "\nUnsettled execution edit.\n");
+                const head = await git(fixture.execution, ["rev-parse", "HEAD^{tree}"]);
+                const baseCommit = await git(fixture.execution, ["commit-tree", head, "-m", "Different recorded base"]);
+                // Normal registry updates protect the base; model a replacement of the persisted registry.
+                await updateEntry(fixture.root, "original-attempt", { status: "abandoned" });
+                const previous = await findById(fixture.root, "original-attempt");
+                ok(previous);
+                const path = getWorktreeRegistryPath(fixture.root);
+                const registry = await fs.readFile(path, "utf8");
+                const changed = registry.replace(
+                    `"baseCommit": "${previous.baseCommit}"`,
+                    `"baseCommit": "${baseCommit}"`,
+                );
+                notEqual(changed, registry);
+                await atomicWriteTextFile(path, changed);
+            }),
+            /Imported execution owner changed/,
+        );
+        const after = await read(fixture.identity, fixture.planId);
+        deepEqual(after.metadata, before.metadata);
+        deepEqual(after.documents, before.documents);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 test("Project Plan reads reject replacements for an imported attempt or its Plan document", async () => {
     const fixture = await retainedFixture();
     try {

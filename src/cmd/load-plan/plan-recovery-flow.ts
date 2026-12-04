@@ -1,3 +1,4 @@
+import { executionWorktreePathExists } from "@runwield/project-runtime/retained-worktrees";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { basename, dirname, join, normalize } from "node:path";
 import { realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
@@ -8,10 +9,7 @@ import { realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
 
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
-import {
-    executionWorktreePathExists,
-    readMissingExecutionPlan,
-} from "../../shared/workflow/execution-worktree-rescue.ts";
+import { readMissingExecutionPlan } from "../../shared/workflow/execution-worktree-rescue.ts";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { createGitPort } from "../../shared/git-port.ts";
@@ -23,7 +21,7 @@ import {
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
 import { healSettledTransitionRecords } from "../../shared/workflow/transition-recovery.ts";
-import { verifyRecordedPublication } from "../../shared/workflow/validation-merge-verification.ts";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { isUserVerifiableStatus } from "./plan-hold.ts";
 import {
     confirmWorktreeAction,
@@ -250,7 +248,7 @@ export async function handlePlanRecovery(
         }
     }
     if (!context.worktreeContext) {
-        const publication = await verifyRecordedPublication(projectRoot, plan.attrs, plan);
+        const publication = await planPublicationRecovery.inspectRecorded(projectRoot, plan.attrs, plan);
         if (publication.published) {
             uiAPI.appendSystemMessage(
                 buildValidationUserMessage({

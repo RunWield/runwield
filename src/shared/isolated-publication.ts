@@ -104,19 +104,6 @@ export interface RemotePublicationResult extends PublicationResultBase {
 
 export type IsolatedPublicationResult = LocalPublicationResult | RemotePublicationResult;
 
-export interface UpstreamPublicationInspectionArgs {
-    projectRoot: string;
-    executionBranch: string;
-    targetBranch: string;
-    executionCommit: string;
-}
-
-export interface TargetPublicationInspectionArgs {
-    projectRoot: string;
-    targetBranch: string;
-    commit: string;
-}
-
 export class IsolatedPublicationError extends Error {
     repairCwd?: string;
     mergeWorktreePath?: string;
@@ -257,66 +244,6 @@ async function commitPublicationMetadata(
         ]);
     }
     return await runGit(publicationRoot, ["rev-parse", "HEAD"]);
-}
-
-/**
- * Check upstream reachability without fetching into or moving refs in the user's
- * primary checkout.
- */
-export async function isExecutionCommitPublishedUpstream(args: UpstreamPublicationInspectionArgs): Promise<boolean> {
-    return await isCommitPublishedToTarget({
-        projectRoot: args.projectRoot,
-        targetBranch: args.targetBranch,
-        commit: args.executionCommit,
-    });
-}
-
-/**
- * Prove a commit against the configured publication authority. A configured
- * upstream is authoritative even when the user's local target branch is
- * intentionally behind it.
- */
-export async function isCommitPublishedToTarget(args: TargetPublicationInspectionArgs): Promise<boolean> {
-    const upstream = await resolveUpstream(args.projectRoot, args.targetBranch);
-    if (!upstream) {
-        const localResult = await runGitResult(args.projectRoot, [
-            "merge-base",
-            "--is-ancestor",
-            args.commit,
-            `refs/heads/${args.targetBranch}`,
-        ]);
-        return localResult.code === 0;
-    }
-    const inspectionRoot = await mkdtemp(join(tmpdir(), `runwield-inspect-${basename(args.projectRoot)}-`));
-    try {
-        // Reachability uses Git objects only; an inspection never needs checked-out files.
-        await runGit(args.projectRoot, [
-            "clone",
-            "--no-hardlinks",
-            "--no-checkout",
-            "--origin",
-            "runwield-source",
-            args.projectRoot,
-            inspectionRoot,
-        ]);
-        await runGit(inspectionRoot, ["remote", "add", "publication", upstream.url]);
-        const targetHead = await remoteHead(inspectionRoot, "publication", upstream.branch);
-        if (!targetHead) return false;
-        await runGit(inspectionRoot, [
-            "fetch",
-            "publication",
-            `+refs/heads/${upstream.branch}:refs/remotes/publication/${upstream.branch}`,
-        ]);
-        const result = await runGitResult(inspectionRoot, [
-            "merge-base",
-            "--is-ancestor",
-            args.commit,
-            `refs/remotes/publication/${upstream.branch}`,
-        ]);
-        return result.code === 0;
-    } finally {
-        await fsRm(inspectionRoot, { recursive: true }).catch(() => {});
-    }
 }
 
 /** Publish through an isolated clone for a remote, or merge into the local target. */

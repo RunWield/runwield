@@ -17,11 +17,8 @@ import type { WorkRecordMnemotecaPort } from "../shared/work-records/mnemoteca-p
 import { getDeliveryCopyPolicy, shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../shared/settings.ts";
 import { preparedPackageRecordCopy, settlePreparedPackageRecord } from "../shared/work-records/package-recording.ts";
 /** Package input and settlement at the existing publication state-machine boundary. */
-import {
-    retainPublishedWorkRecordSource,
-    readPublishedDeliverySources,
-    verifyPackageRecordingDelivery,
-} from "./published-source.ts";
+import { retainPublishedWorkRecordSource, readPublishedDeliverySources } from "./published-source.ts";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import {
     capturePlanPackageInput,
     listPlanPackages,
@@ -372,7 +369,10 @@ export async function settlePackageInPlace(planName: string, mnemotecaPort: Work
     const verifiedAt =
         completed?.source.attemptId === source.attemptId ? completed.verifiedAt : new Date().toISOString();
     if (!attemptId)
-        await verifyPackageRecordingDelivery(projects.home.storeLocation(currentPackageSelection()!.identity), source);
+        await planPublicationRecovery.verifyRecordingDelivery(
+            projects.home.storeLocation(currentPackageSelection()!.identity),
+            source,
+        );
     await settlePackageParent(
         await readPlanPackagePublication(currentPackageSelection()!.identity, source),
         verifiedAt,

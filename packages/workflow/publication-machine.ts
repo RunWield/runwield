@@ -29,6 +29,7 @@ import {
 } from "../../src/plan-store/index.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { getDeliveryCopyPolicy, shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../../src/shared/settings.ts";
+import { inspectCommitAtRef, inspectRemoteBranch } from "@runwield/project-runtime/publication-git";
 import { resolvePublicationUpstream as resolveRemoteTarget } from "@runwield/project-runtime/git-upstream";
 import {
     SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
@@ -202,22 +203,31 @@ async function integratedEvidence(
     return { targetBaseCommit: remoteHead, integrationCommit: head.stdout };
 }
 
-async function publishedEvidence(
+type PublicationEvidenceObservation =
+    | { kind: "confirmed"; evidence: PublicationPhaseEvidence }
+    | { kind: "unproven" }
+    | { kind: "unavailable"; reason: string };
+
+async function observePublishedEvidence(
     projectRoot: string,
     attempt: PublicationAttempt,
     retainedManifest?: PackagePublicationManifest,
     retainedExecution = false,
-): Promise<PublicationPhaseEvidence | null> {
+): Promise<PublicationEvidenceObservation> {
     const integrationCommit = attempt.integrationCommit;
     const targetBaseCommit = attempt.targetBaseCommit;
-    if (!integrationCommit || !targetBaseCommit) return null;
+    if (!integrationCommit || !targetBaseCommit) return { kind: "unproven" };
     let remote;
     if (attempt.publicationMode === "remote") {
         // Once published, changed branch configuration must not change which
         // upstream supplies the proof, or silently fall back to local history.
-        if (!attempt.upstreamRemote || !attempt.upstreamBranch) return null;
+        const unavailable = {
+            kind: "unavailable",
+            reason: "The recorded publication upstream is unavailable.",
+        } as const;
+        if (!attempt.upstreamRemote || !attempt.upstreamBranch) return unavailable;
         const url = await git(projectRoot, ["remote", "get-url", attempt.upstreamRemote]);
-        if (url.code !== 0 || !url.stdout) return null;
+        if (url.code !== 0 || !url.stdout) return unavailable;
         remote = { remote: attempt.upstreamRemote, branch: attempt.upstreamBranch, url: url.stdout };
     } else {
         remote =
@@ -225,9 +235,11 @@ async function publishedEvidence(
     }
     if (!remote) {
         const target = `refs/heads/${attempt.targetBranch}`;
-        if (!(await gitAncestor(projectRoot, integrationCommit, target))) return null;
+        const ancestry = await inspectCommitAtRef(projectRoot, target, integrationCommit);
+        if (ancestry.kind === "unavailable") return ancestry;
+        if (ancestry.kind !== "contained") return { kind: "unproven" };
         if (retainedExecution && !(await retainedCandidateEvidence(projectRoot, attempt, integrationCommit)))
-            return null;
+            return { kind: "unproven" };
         if (
             attempt.deliveryMetadataVersion &&
             !(await retainedPublicationCopiesForCheckout(projectRoot).isFinalized(
@@ -239,7 +251,7 @@ async function publishedEvidence(
                 attempt.targetBranch,
             ))
         )
-            return null;
+            return { kind: "unproven" };
         if (
             attempt.packageInput &&
             !(await publicationCopiesForCheckout(projectRoot).verifyTarget(
@@ -249,38 +261,49 @@ async function publishedEvidence(
                 retainedManifest,
             ))
         )
-            return null;
+            return { kind: "unproven" };
         return {
-            targetBaseCommit,
-            integrationCommit,
-            publicationMode: "local",
-            publishedCommit: integrationCommit,
+            kind: "confirmed",
+            evidence: {
+                targetBaseCommit,
+                integrationCommit,
+                publicationMode: "local",
+                publishedCommit: integrationCommit,
+            },
         };
     }
-    const remoteHead = await git(projectRoot, ["ls-remote", "--heads", remote.url, `refs/heads/${remote.branch}`]);
-    if (remoteHead.code !== 0) return null;
-    const head = remoteHead.stdout.split(/\s+/)[0] || "";
-    if (!head) return null;
-    if (head !== integrationCommit || attempt.deliveryMetadataVersion || attempt.packageInput || retainedExecution) {
+    const head = await inspectRemoteBranch(projectRoot, remote.url, remote.branch);
+    if (head.kind === "unavailable") return head;
+    if (head.kind === "absent") return { kind: "unproven" };
+    if (
+        head.commit !== integrationCommit ||
+        attempt.deliveryMetadataVersion ||
+        attempt.packageInput ||
+        retainedExecution
+    ) {
         // The publication clone may already have been cleaned up. Fetch into an
         // independent bare repository, never the user's checkout or its refs.
         const inspectionRoot = await mkdtemp(join(tmpdir(), "runwield-publication-proof-"));
         try {
-            if ((await git(projectRoot, ["init", "--bare", inspectionRoot])).code !== 0) return null;
+            if ((await git(projectRoot, ["init", "--bare", inspectionRoot])).code !== 0)
+                return { kind: "unavailable", reason: "Git could not open an isolated publication inspection." };
             const fetched = await git(projectRoot, [
                 "--git-dir",
                 inspectionRoot,
                 "fetch",
                 "--no-auto-maintenance",
                 "--no-tags",
+                "--",
                 remote.url,
                 `refs/heads/${remote.branch}`,
             ]);
-            if (fetched.code !== 0 || !(await gitAncestor(inspectionRoot, integrationCommit, "FETCH_HEAD"))) {
-                return null;
-            }
+            if (fetched.code !== 0)
+                return { kind: "unavailable", reason: "Git could not fetch the recorded publication target." };
+            const ancestry = await inspectCommitAtRef(inspectionRoot, "FETCH_HEAD", integrationCommit);
+            if (ancestry.kind === "unavailable") return ancestry;
+            if (ancestry.kind !== "contained") return { kind: "unproven" };
             if (retainedExecution && !(await retainedCandidateEvidence(inspectionRoot, attempt, integrationCommit)))
-                return null;
+                return { kind: "unproven" };
             if (
                 attempt.packageInput &&
                 !(await publicationCopiesForCheckout(projectRoot).verifyTarget(
@@ -290,7 +313,7 @@ async function publishedEvidence(
                     retainedManifest,
                 ))
             )
-                return null;
+                return { kind: "unproven" };
             if (
                 attempt.deliveryMetadataVersion &&
                 !(await retainedPublicationCopiesForCheckout(projectRoot).isFinalized(
@@ -303,19 +326,32 @@ async function publishedEvidence(
                     inspectionRoot,
                 ))
             )
-                return null;
+                return { kind: "unproven" };
         } finally {
             await fsRm(inspectionRoot, { recursive: true, force: true });
         }
     }
     return {
-        targetBaseCommit,
-        integrationCommit,
-        publicationMode: "remote",
-        publishedCommit: integrationCommit,
-        upstreamRemote: remote.remote,
-        upstreamBranch: remote.branch,
+        kind: "confirmed",
+        evidence: {
+            targetBaseCommit,
+            integrationCommit,
+            publicationMode: "remote",
+            publishedCommit: integrationCommit,
+            upstreamRemote: remote.remote,
+            upstreamBranch: remote.branch,
+        },
     };
+}
+
+async function publishedEvidence(
+    projectRoot: string,
+    attempt: PublicationAttempt,
+    retainedManifest?: PackagePublicationManifest,
+    retainedExecution = false,
+): Promise<PublicationPhaseEvidence | null> {
+    const result = await observePublishedEvidence(projectRoot, attempt, retainedManifest, retainedExecution);
+    return result.kind === "confirmed" ? result.evidence : null;
 }
 
 async function retainedCandidateEvidence(
@@ -835,6 +871,29 @@ async function observeConfirmedPublication(
     } finally {
         clearTimeout(timer);
     }
+}
+
+type ConfirmedPublicationCleanup =
+    | { kind: "cleanup"; result: PublicationCleanupResult }
+    | { kind: "unproven" }
+    | { kind: "unavailable"; reason: string };
+
+/** Resume the saved attempt only after its recorded target and delivery artifacts still prove publication. */
+export async function tryCleanupConfirmedPublication(
+    projectRoot: string,
+    snapshot: PublicationAttempt,
+    port: WorkRecordMnemotecaPort,
+): Promise<ConfirmedPublicationCleanup> {
+    const { record, registered } = await readPublicationForResume(projectRoot, snapshot, true);
+    if (record.phase !== "publication_verified" && record.phase !== "cleanup_complete") return { kind: "unproven" };
+    const observation = await observePublishedEvidence(projectRoot, record);
+    if (observation.kind !== "confirmed") return observation;
+    if (
+        observation.evidence.publishedCommit !== record.publishedCommit ||
+        observation.evidence.publicationMode !== record.publicationMode
+    )
+        return { kind: "unproven" };
+    return { kind: "cleanup", result: await cleanupStoredPublication(projectRoot, record, port, registered) };
 }
 
 /**

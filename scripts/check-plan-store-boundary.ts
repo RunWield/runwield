@@ -11,6 +11,7 @@ const configuration = ts.readConfigFile(resolve(root, "tsconfig.bun.json"), ts.s
 const compilerOptions = ts.parseJsonConfigFileContent(configuration.config, ts.sys, root).options;
 const projectStoreSurface = "packages/plans/store.ts";
 const publicationCopiesSurface = "packages/plans/publication-copies.ts";
+const publicationRecovery = "packages/plans/publication-recovery.ts";
 const publicationInput = "packages/plans/publication-input.ts";
 const projectStoreBinding = "packages/plans/project-store-binding.ts";
 const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
@@ -308,6 +309,10 @@ const privateMembers = new Set([
     publicationCopiesSurface,
     publicationInput,
     "packages/plans/publication-files.ts",
+    publicationRecovery,
+    "packages/plans/imported-publication.ts",
+    "packages/plans/publication-retry.ts",
+    "packages/plans/recorded-publication.ts",
     "packages/plans/package-files.ts",
     packageStorage,
     ...receiptDrivers,
@@ -1122,6 +1127,19 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                 message: "Only named Plan adapters can prepare or clear the package workflow scope.",
             });
+            return;
+        }
+        if (target === publicationRecovery) {
+            if (
+                specifier !== "@runwield/plans/publication-recovery" ||
+                (!ownerMember(file) && !isTestCaller(file) && file !== "src/cmd/load-plan/plan-recovery-flow.ts") ||
+                !isAllowedNamedImport(node, ["planPublicationRecovery"])
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Only Plan recovery hosts can import the Plan publication recovery operations.",
+                });
             return;
         }
         if (target === workRecordFiles && !isWorkRecordFilesImport(file, node)) {

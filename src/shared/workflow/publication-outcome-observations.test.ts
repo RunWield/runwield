@@ -2,11 +2,18 @@ import { inspectPlanFixtureController, seedPlanController } from "../testing/pla
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import lockfile from "proper-lockfile";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
+import { openWorkflow } from "@runwield/workflow/legacy-checkout";
 import { getCwd } from "../../constants.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
-import { readFile as fsReadFile, mkdir as fsMkdir, writeFile as fsWriteFile, rm as fsRm } from "node:fs/promises";
+import {
+    readFile as fsReadFile,
+    mkdir as fsMkdir,
+    writeFile as fsWriteFile,
+    rename as fsRename,
+    rm as fsRm,
+} from "node:fs/promises";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
@@ -108,6 +115,96 @@ for (const tampered of [false, true]) {
         });
     });
 }
+
+async function configureRecordedDeliveryRemote(projectRoot: string): Promise<string> {
+    await git(projectRoot, ["remote", "rename", "origin", "delivery"]);
+    const delivery = await git(projectRoot, ["remote", "get-url", "delivery"]);
+    const origin = join(dirname(delivery), "divergent-origin.git");
+    await git(projectRoot, ["clone", "--bare", ".", origin]);
+    await git(projectRoot, ["remote", "add", "origin", origin]);
+    await git(projectRoot, ["config", "branch.main.remote", "delivery"]);
+    return delivery;
+}
+
+test("a resumed host turn uses its recorded upstream after the target branch configuration changes", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot }) => {
+        const fixture = await makePublicationOutcomeFixture(projectRoot, true);
+        return await withRetainedPlanFixture(projectRoot, async () => {
+            try {
+                const originalRemote = await configureRecordedDeliveryRemote(projectRoot);
+                const published = await fixture.confirm();
+                assert(published.publishedCommit);
+                assertEquals(published.phase, "publication_verified");
+                assertEquals(published.upstreamRemote, "delivery");
+                const localHead = await git(projectRoot, ["rev-parse", "main"]);
+                await git(projectRoot, ["config", "branch.main.remote", "origin"]);
+                const origin = await git(projectRoot, ["remote", "get-url", "origin"]);
+                const host = openWorkflow({ cwd: projectRoot, planId: published.planId, planName: published.planName });
+                await assertRejects(
+                    () => host.resumeAttempt({ attemptId: "different-attempt" }),
+                    Error,
+                    "durable execution context is missing",
+                );
+                const resumed = await host.resumeAttempt({ attemptId: published.attemptId });
+                assertEquals(await resumed.advanceHostValidation(), {
+                    kind: "verified",
+                    planName: published.planName,
+                    completionMode: "publication",
+                    workRecord: undefined,
+                });
+                assertEquals(await findById(projectRoot, published.attemptId), null);
+                assertEquals(await git(projectRoot, ["rev-parse", "main"]), localHead);
+                assertEquals(await git(originalRemote, ["rev-parse", "main"]), published.publishedCommit);
+                assertEquals(await git(origin, ["rev-parse", "main"]), localHead);
+                assertEquals(await git(projectRoot, ["config", "--get", "branch.main.remote"]), "origin");
+            } finally {
+                await fixture.dispose();
+            }
+        });
+    });
+});
+
+test("a resumed host turn keeps its confirmed attempt while the recorded upstream is offline", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot }) => {
+        const fixture = await makePublicationOutcomeFixture(projectRoot, true);
+        return await withRetainedPlanFixture(projectRoot, async () => {
+            try {
+                const originalRemote = await configureRecordedDeliveryRemote(projectRoot);
+                const published = await fixture.confirm();
+                assertEquals(published.upstreamRemote, "delivery");
+                await git(projectRoot, ["config", "branch.main.remote", "origin"]);
+                const parkedRemote = `${originalRemote}-offline`;
+                const before = await findById(projectRoot, published.attemptId);
+                const executionHead = await git(fixture.executionCwd, ["rev-parse", "HEAD"]);
+                const beforePlan = await fsReadFile(join(fixture.executionCwd, "docs/plans/demo.md"), "utf8");
+                const host = openWorkflow({ cwd: projectRoot, planId: published.planId, planName: published.planName });
+                await fsRename(originalRemote, parkedRemote);
+                try {
+                    const resumed = await host.resumeAttempt({ attemptId: published.attemptId });
+                    const result = await resumed.advanceHostValidation();
+                    assert(result.kind === "paused", JSON.stringify(result));
+                    assertEquals(result.recovery?.kind, "retry_later");
+                    assertEquals(result.recovery?.code, "remote_unavailable");
+                    assertEquals(result.recovery?.nextPhase, "delivery");
+                    assertEquals(await findById(projectRoot, published.attemptId), before);
+                    assertEquals(await git(fixture.executionCwd, ["rev-parse", "HEAD"]), executionHead);
+                    assertEquals(
+                        await fsReadFile(join(fixture.executionCwd, "docs/plans/demo.md"), "utf8"),
+                        beforePlan,
+                    );
+                } finally {
+                    await fsRename(parkedRemote, originalRemote);
+                }
+                const retry = await host.resumeAttempt({ attemptId: published.attemptId });
+                assertEquals((await retry.advanceHostValidation()).kind, "verified");
+                assertEquals(await findById(projectRoot, published.attemptId), null);
+                assertEquals(await git(originalRemote, ["rev-parse", "main"]), published.publishedCommit);
+            } finally {
+                await fixture.dispose();
+            }
+        });
+    });
+});
 
 for (const early of [false, true]) {
     test(`confirmed publication is counted once through ${early ? "early" : "full"} cleanup`, async () => {

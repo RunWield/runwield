@@ -61,7 +61,6 @@ export {
     loadPublishedWorkRecordSource,
     readPublishedDeliverySources,
     readPublishedRecordMarkdown,
-    verifyPackageRecordingDelivery,
 } from "./published-source.ts";
 
 export {

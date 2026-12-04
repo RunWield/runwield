@@ -1,6 +1,6 @@
 import type { PlanFrontMatter } from "@runwield/plans";
 import { readPublishedDeliverySources } from "../../src/plan-store/index.ts";
-import { isCommitPublishedToTarget } from "../../src/shared/isolated-publication.ts";
+import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
 import { hasApplicablePublicationReceipt } from "./publication-receipt.ts";
 import type { VerifiedHostValidationResult } from "./host-contract.ts";
 import type { PublicationAttempt } from "./publication-format/index.ts";
@@ -14,14 +14,8 @@ export async function readSettledHostPublication(
 ): Promise<VerifiedHostValidationResult | undefined> {
     const receipt = attrs?.publicationReceipt;
     if (!attrs?.planId || attrs.status !== "verified" || !receipt || !hasApplicablePublicationReceipt(attrs)) return;
-    if (
-        !(await isCommitPublishedToTarget({
-            projectRoot,
-            targetBranch: receipt.targetBranch,
-            commit: receipt.publishedCommit,
-        }).catch(() => false))
-    )
-        return;
+    const target = await inspectTargetCommit(projectRoot, receipt.targetBranch, receipt.publishedCommit);
+    if (target.kind !== "contained") return;
 
     const delivered = await readPublishedDeliverySources(projectRoot, {
         artifactCommit: receipt.publishedCommit,

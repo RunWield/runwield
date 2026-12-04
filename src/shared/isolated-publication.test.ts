@@ -1,3 +1,4 @@
+import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { spawnSync } from "node:child_process";
@@ -22,7 +23,6 @@ import { normalizePublicationFailure } from "./workflow/validation-merge-repair.
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../testing/assertions.ts";
 import {
-    isExecutionCommitPublishedUpstream,
     IsolatedPublicationError,
     type IsolatedPublicationProgress,
     publishExecutionWorktreeIsolated,
@@ -144,15 +144,7 @@ test("publication without a remote safely advances the local target branch", asy
             await fsReadFile(`${projectRoot}/.gitignore`, "utf8"),
             `node_modules\n${RUNWIELD_GITIGNORE_BLOCK}`,
         );
-        assertEquals(
-            await isExecutionCommitPublishedUpstream({
-                projectRoot,
-                executionBranch: worktree.branch,
-                targetBranch: "main",
-                executionCommit: sealedCommit,
-            }),
-            true,
-        );
+        assertEquals((await inspectTargetCommit(projectRoot, "main", sealedCommit)).kind, "contained");
     } finally {
         if (worktree) {
             await removeWorktreeGitArtifacts({ projectRoot, path: worktree.path, force: true }).catch(() => {});
@@ -198,15 +190,7 @@ test("isolated publication pushes the target upstream without touching the prima
         await fsWriteFile(`${projectRoot}/untracked.txt`, "leave me alone\n");
         const primaryHead = await git(projectRoot, ["rev-parse", "main"]);
         const primaryStatus = await git(projectRoot, ["status", "--porcelain", "--untracked-files=all"]);
-        assertEquals(
-            await isExecutionCommitPublishedUpstream({
-                projectRoot,
-                executionBranch: worktree.branch,
-                targetBranch: "main",
-                executionCommit: sealedCommit,
-            }),
-            false,
-        );
+        assertEquals((await inspectTargetCommit(projectRoot, "main", sealedCommit)).kind, "not_contained");
 
         const progress: IsolatedPublicationProgress[] = [];
         const published = await publishExecutionWorktreeIsolated({
@@ -237,15 +221,7 @@ test("isolated publication pushes the target upstream without touching the prima
         assertEquals(await git(projectRoot, ["show", "origin/main:.wld/skills/local/SKILL.md"]), "skill");
         assertEquals(await git(projectRoot, ["show", "origin/main:.wld/prompts/local.md"]), "prompt");
         await assertRejects(() => git(projectRoot, ["show", "origin/main:.wld/internal/state.json"]));
-        assertEquals(
-            await isExecutionCommitPublishedUpstream({
-                projectRoot,
-                executionBranch: worktree.branch,
-                targetBranch: "main",
-                executionCommit: sealedCommit,
-            }),
-            true,
-        );
+        assertEquals((await inspectTargetCommit(projectRoot, "main", sealedCommit)).kind, "contained");
     } finally {
         if (worktree) {
             await removeWorktreeGitArtifacts({ projectRoot, path: worktree.path, force: true }).catch(() => {});

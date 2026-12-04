@@ -1,5 +1,6 @@
 import { projects } from "@runwield/projects";
 import {
+    executionWorktreePathExists,
     openHostCheckoutWorktrees,
     readCheckoutWorktree,
     readCheckoutWorktreeForPlan,
@@ -7,7 +8,7 @@ import {
     requireWorktreePlanId,
 } from "@runwield/project-runtime/retained-worktrees";
 import { restoreNonGitPlanExecution, reconcilePlanExecutionBinding } from "../../plan-store/index.ts";
-import { executionWorktreePathExists, recoverMissingExecutionWorktree } from "./execution-worktree-rescue.ts";
+import { recoverMissingExecutionWorktree } from "./execution-worktree-rescue.ts";
 import { preparePlanController } from "../../plan-store/index.ts";
 import { resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";

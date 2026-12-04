@@ -3,8 +3,11 @@ import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { getPlanRevisionForText, mergeFrontMatterText, planDocumentMarkdown } from "@runwield/plans/format";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
-import { executionWorktreePathExists, recoverMissingExecutionWorktree } from "./execution-worktree-rescue.ts";
+import {
+    executionWorktreePathExists,
+    readLegacyActiveCheckoutWorktree,
+} from "@runwield/project-runtime/retained-worktrees";
+import { recoverMissingExecutionWorktree } from "./execution-worktree-rescue.ts";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { ensureExecutionPlanFile } from "../../plan-store/index.ts";

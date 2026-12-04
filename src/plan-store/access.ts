@@ -3,7 +3,7 @@ import { currentPackageSelection, type PackageWorkflowSelection } from "@runwiel
 import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
 import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
-import { withMissingImportedExecutionRecovery } from "./legacy.ts";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 
 /** Whether this request still needs an admitted Plan workflow, without exposing storage selection. */
 export function requiresPlanWorkflow(cwd: string): boolean {
@@ -110,7 +110,11 @@ export async function continueMissingPlanExecution(
     const selection = await selectLocalPlanWorkflow(cwd, reference);
     const plan = await readPlanPackage(owner.identity, { planId: selection!.planId });
     if (plan.kind !== "loaded") throw new Error(plan.message);
-    return await withMissingImportedExecutionRecovery(projects.home.requireCheckout(owner.identity), plan, run);
+    return await planPublicationRecovery.withMissingImportedExecution(
+        projects.home.requireCheckout(owner.identity),
+        plan,
+        run,
+    );
 }
 
 import { resolve } from "node:path";
