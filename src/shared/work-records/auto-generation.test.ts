@@ -431,6 +431,40 @@ test("Recorder corrects a text-only response once using the original source cont
     });
 });
 
+test("Recorder continues after a rejected completion tool and persists only the accepted sections", async () => {
+    await withRuntimeCommandFixture(
+        "work-record-tool-rejection-",
+        async ({ projectRoot, setModelResponseFactories }) => {
+            process.chdir(projectRoot);
+            await saveStandalonePlan(projectRoot);
+            setModelResponseFactories([
+                () =>
+                    fauxAssistantMessage(fauxToolCall("work_record_completed", { title: "  ", summary: "Rejected." })),
+                (context) => {
+                    const history = JSON.stringify(context);
+                    assertStringIncludes(history, "Provide a non-empty title and summary.");
+                    assertEquals(history.includes("No work_record_completed submission was accepted"), false);
+                    return fauxAssistantMessage(
+                        fauxToolCall("work_record_completed", { title: "Accepted Outcome", summary: "Accepted." }),
+                    );
+                },
+            ]);
+
+            const result = await autoGenerateWorkRecordForCompletedPlan({
+                cwd: projectRoot,
+                planName: "standalone",
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            });
+            assertEquals(result.status, "generated");
+            const records = await listWorkRecords(projectRoot);
+            assertEquals(
+                records.map((record) => [record.title, record.summary]),
+                [["Accepted Outcome", "Accepted."]],
+            );
+        },
+    );
+});
+
 for (const stopReason of ["error", "aborted"] as const) {
     test(`Recorder does not retry a ${stopReason} turn as a missing-tool correction`, async () => {
         await withRuntimeCommandFixture("work-record-stop-", async ({ projectRoot, setModelResponseFactories }) => {

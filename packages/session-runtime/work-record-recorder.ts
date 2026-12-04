@@ -1,0 +1,88 @@
+import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
+import { agentRegistry } from "@runwield/agents";
+import { normalizeRecorderOutput, type GeneratedWorkRecordSections } from "@runwield/plans/work-records";
+import { toolRegistry } from "@runwield/tools";
+import { workflowEvents } from "@runwield/workflow/events";
+import { runAgentUntilWorkflowEvent, type IsolatedAgentSessionPort } from "./agent-workflow-step.ts";
+import { HostedSession } from "./hosted-session.ts";
+
+const workRecordCompleted = toolRegistry.get("work_record_completed");
+
+function createWorkRecordCompletedTool(hostedSession: HostedSession) {
+    return defineTool({
+        ...workRecordCompleted.definition,
+
+        execute(toolCallId, sections) {
+            const problem = workRecordCompleted.validateSections(sections);
+            if (problem) {
+                return Promise.resolve({
+                    content: [{ type: "text", text: problem }],
+                    details: { accepted: false },
+                    terminate: false,
+                });
+            }
+            workflowEvents(hostedSession).publish({ toolCallId, kind: "work_record_completed", payload: sections });
+            return Promise.resolve({
+                content: [{ type: "text", text: "Work Record sections accepted." }],
+                details: { accepted: true, ...sections },
+                terminate: true,
+            });
+        },
+    });
+}
+
+/** Prepared evidence for a native Recorder turn. Plans owns the Work Record ID and saved output. */
+export interface NativeWorkRecordRecorderRequest {
+    cwd: string;
+    prompt: string;
+    signal?: AbortSignal;
+}
+
+/** Run the Recorder in an isolated Session and return the sections accepted by its completion tool. */
+export async function runNativeWorkRecordRecorder(
+    { cwd, prompt, signal }: NativeWorkRecordRecorderRequest,
+    isolatedSessions: IsolatedAgentSessionPort,
+): Promise<GeneratedWorkRecordSections> {
+    const hostedSession = new HostedSession({ id: crypto.randomUUID(), cwd });
+    try {
+        const sessionManager = SessionManager.inMemory(cwd);
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            const { event, messages } = await runAgentUntilWorkflowEvent(
+                isolatedSessions,
+                {
+                    hostedSession,
+                    signal,
+                    cwd,
+                    agentName: agentRegistry.ids.primary.RECORDER,
+                    userRequest:
+                        attempt === 1
+                            ? prompt
+                            : "No work_record_completed submission was accepted. Use the source already provided to call " +
+                              "work_record_completed now. Correct any rejected arguments; do not return JSON as text.",
+                    sessionManager,
+                    customTools: [createWorkRecordCompletedTool(hostedSession)],
+                    includeEditFallback: false,
+                },
+                "work_record_completed",
+            );
+            if (event) {
+                const sections = normalizeRecorderOutput(event.payload);
+                workflowEvents(hostedSession).settle(event);
+                return sections;
+            }
+            const lastAssistant = messages.findLast((message) => message.role === "assistant");
+            // Keep only protocol metadata, never provider text or private reasoning.
+            const stopped = lastAssistant?.stopReason;
+            const diagnostic =
+                stopped === "error" || stopped === "aborted" || stopped === "length"
+                    ? `turn ended with ${stopped}`
+                    : "turn ended without an accepted work_record_completed call";
+            if (attempt === 2 || stopped === "error" || stopped === "aborted") {
+                throw new Error(`Recorder submission failed after ${attempt} attempt(s): ${diagnostic}`);
+            }
+        }
+        throw new Error("Recorder submission attempts exhausted.");
+    } finally {
+        await hostedSession.dispose();
+    }
+}

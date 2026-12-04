@@ -633,9 +633,10 @@ settlement repairs a saved outcome. Explicit retry can start a Recorder for a mi
    proof. Explicit retry bypasses disabled automation and uses delivered prose, the delivered child's checkpoint and original
    terminal Epic where applicable, its reserved record ID, and the current checked backlink revision. Reject missing proof,
    conflicting identity or backlink, and same-path replacement. [Workflow](../../packages/workflow/index.ts)
-3. Move the native Recorder turn into Session Runtime with the Tools schema, one correction for missing accepted output, and
-   the existing busy, capability, progress, cancellation and cleanup behavior. Connect retains its Recorder callback and
-   checkpoint identity. Host wait and rejection remain resumable. [Session Runtime](../../packages/session-runtime/index.ts)
+3. Session Runtime runs the native Recorder in an isolated in-memory Session. It waits for the accepted Tools submission,
+   reuses the same Session for one corrective turn, and stops the Agent before returning accepted sections. The native host
+   supplies its existing Agent backend and provider execution. Connect still uses its authenticated Recorder callback and
+   retains its checkpoint identity across host waits and rejections. [Native Recorder](../../packages/session-runtime/work-record-recorder.ts)
 
 Qualify TUI completion, Workspace completion and Session continuation, ACP validation and slash commands, CLI retry and
 backfill, Plan hold and Epic completion, publication and recovery, and managed Git, non-Git and composed-owner flows.

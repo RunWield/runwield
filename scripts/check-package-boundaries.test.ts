@@ -1153,3 +1153,42 @@ test("Mechanical Validation entries are native-only and the Workflow command rem
     );
     assert(diagnostics.some(({ message }) => message.includes(`${command} -> src/validation.ts`)));
 });
+
+test("native Recorder owns its tool gate outside the root application and Workspace browser", async (context) => {
+    const runtime = "packages/session-runtime";
+    const recorderEntry = "@runwield/session-runtime/work-record-recorder";
+    const stepEntry = "@runwield/session-runtime/agent-workflow-step";
+    const recorder = `${runtime}/work-record-recorder.ts`;
+    const step = `${runtime}/agent-workflow-step.ts`;
+    const helper = `${runtime}/recorder-helper.ts`;
+    const browser = "src/ui/workspace/browser/recorder.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: {
+                "./work-record-recorder": "./work-record-recorder.ts",
+                "./agent-workflow-step": "./agent-workflow-step.ts",
+            },
+        }),
+        [recorder]: 'import "./recorder-helper.ts"; import "./hosted-session.ts"; export interface Request {}',
+        [step]: 'import "../../src/turn.ts";',
+        [helper]: 'import "../../src/agent.ts";',
+        [`${runtime}/hosted-session.ts`]: 'import "../../src/session.ts";',
+        "src/session.ts": "export {};",
+        "src/agent.ts": "export {};",
+        "src/turn.ts": "export {};",
+        [browser]: `import type { Request } from "${recorderEntry}";\nimport "${recorderEntry}";\nimport "${stepEntry}";`,
+    });
+    const diagnostics = lintRepository();
+    const message = "Native Recorder turns and isolated Workflow tool reports are available only to native hosts.";
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser),
+        [
+            { file: browser, line: 2, message },
+            { file: browser, line: 3, message },
+        ],
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${recorder} -> ${helper} -> src/agent.ts`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${step} -> src/turn.ts`)));
+    assert(diagnostics.every(({ message }) => !message.includes("src/session.ts")));
+});

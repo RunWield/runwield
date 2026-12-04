@@ -304,7 +304,7 @@ The third repair receives a fresh CI run. There is no automatic fourth repair if
 CI repair counter. Repairing `.wld/settings.json` can change the command the next CI invocation runs: settings are
 reloaded.
 
-In live isolated repairs, `runValidationAgentUntilEvent` registers before dispatch, excludes earlier events, scopes by
+In live isolated repairs, `runAgentUntilWorkflowEvent` registers before dispatch, excludes earlier events, scopes by
 invocation/session, then aborts and waits for the producer after the accepted completion. That is stronger than merely
 returning a message with a tool name. Normal no-tool returns settle paused. Abrupt loss while the adapter has written
 `awaiting_repair` has the separate recovery defect in V0.
@@ -313,7 +313,7 @@ Sources: [mechanical phase](../src/shared/workflow/validation-mechanical.ts),
 [Workflow CI command](../packages/workflow/validation-command.ts),
 [Session CI host](../packages/session-runtime/mechanical-validation.ts),
 [validation composition](../src/shared/workflow/validation.ts),
-[isolated event runner](../src/shared/session/agent-workflow-step.ts),
+[isolated event runner](../packages/session-runtime/agent-workflow-step.ts),
 [repair adapter](../src/shared/workflow/validation-session-adapter.ts).
 
 ## V2 — Semantic review, corrections, repair, and round limit

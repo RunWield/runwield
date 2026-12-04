@@ -24,7 +24,7 @@ import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/
 import { findWorkRecordById } from "@runwield/plans/work-record-store";
 import { generateWorkRecordForSource, previewWorkRecordBackfill } from "../work-records/index.ts";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
-import type { IsolatedAgentSessionOptions } from "./validation-session-adapter.ts";
+import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
 
 const FIXTURE = defineCommittedGitFixture({
     "README.md": "# Fixture\n",
