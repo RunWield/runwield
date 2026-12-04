@@ -4,7 +4,7 @@ import { emitSystemStatus } from "../event-publication.ts";
 /** Retry a delivered Plan's Work Record within the current managed capability. */
 export async function retrySessionWorkRecord(session: HostedSession, planName: string) {
     const { retryWorkRecordForPlan } = await import("../../../src/shared/work-records/auto-generation.ts");
-    const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../../../src/shared/work-records/mnemoteca-port.ts");
+    const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
     const controller = new AbortController();
     const interactionId = `work-record-retry:${crypto.randomUUID()}`;
     const capabilitySignal = session.getManagedOperationCapability()?.signal;

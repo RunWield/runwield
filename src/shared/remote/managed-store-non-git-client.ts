@@ -25,7 +25,7 @@ import { runValidationAttempt } from "../workflow/validation-supervisor.ts";
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
 const lines = processLines(stdinStream());
 const input: Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> = JSON.parse(

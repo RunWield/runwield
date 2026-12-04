@@ -2551,6 +2551,10 @@ paths. Linked clones share records while retaining distinct repository destinati
   Same-ID changed content and symbolic-link destinations refuse without overwriting existing records.
 - Given a Project move, accepted linked clone or lost index, rebuild uses canonical Markdown with unchanged identity;
   stale index tags and edited repository copies cannot make pending or archived records current.
+- Given an index collection that is absent or empty, search can bootstrap it from canonical Work Records. If the
+  canonical catalog is also empty, search returns no matches without creating a database or collection. Existing
+  stale candidates are reported when the index has them. If the index cannot be inspected or cleared, the attempt
+  stops before adding entries and can rebuild from the same canonical records after recovery.
 
 **Package source acceptance scenarios:**
 

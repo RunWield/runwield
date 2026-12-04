@@ -1,3 +1,4 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { attachEpicChildren, buildActiveWorkRecordSource } from "@runwield/plans/work-records";
 import type { WorkRecordSource } from "@runwield/plans/work-records";
 import { workRecordFiles, currentWorkRecordOwner } from "@runwield/plans/work-record-files";
@@ -10,7 +11,7 @@ import { capturePlanAccess } from "../../plan-store/index.ts";
  * Generate canonical internal Work Records from completed Plans.
  */
 
-import type { WorkRecordMnemotecaPort } from "./mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import type {
     GeneratedWorkRecordSections,
     WorkRecordCompletionMode,
@@ -45,7 +46,6 @@ import {
     readWorkRecordCreation,
     resumePreparedWorkRecordCreation,
 } from "./store.ts";
-import { syncWorkRecordToIndex } from "./index-adapter.ts";
 import { applyWorkRecordSupersession, WorkRecordSupersessionRollbackError } from "./supersession.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -608,7 +608,7 @@ async function bestEffortSyncGeneratedRecord(
     options: WorkRecordGenerationOptions,
 ) {
     try {
-        await syncWorkRecordToIndex(cwd, record, {
+        await workRecordIndex.sync(cwd, record, {
             mnemotecaPort: options.mnemotecaPort,
         });
         return "";

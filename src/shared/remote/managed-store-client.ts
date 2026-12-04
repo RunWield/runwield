@@ -1,3 +1,5 @@
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
@@ -376,7 +378,7 @@ async function executeManagedFixture() {
                 const { autoGenerateWorkRecordForCompletedPlan: recordRetained } =
                     await import("../work-records/auto-generation.ts");
                 const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT: retainedIndex } =
-                    await import("../work-records/mnemoteca-port.ts");
+                    await import("@runwield/plans/work-record-mnemoteca");
                 const existingRecordId = input.recordParent ? crypto.randomUUID() : undefined;
                 if (existingRecordId) {
                     const { savePlanValidationCheckpoint } = await import("../../plan-store/index.ts");
@@ -450,7 +452,7 @@ async function executeManagedFixture() {
             "retained",
         );
         const { retryWorkRecordForPlan } = await import("../work-records/auto-generation.ts");
-        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT: retryIndex } = await import("../work-records/mnemoteca-port.ts");
+        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT: retryIndex } = await import("@runwield/plans/work-record-mnemoteca");
         const retriedRetained = await retryWorkRecordForPlan({
             cwd: input.cwd,
             planName: "retained",
@@ -622,7 +624,7 @@ async function executeManagedFixture() {
                 true,
             );
             const { autoGenerateWorkRecordForCompletedPlan } = await import("../work-records/auto-generation.ts");
-            const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
+            const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
             const recorded = await autoGenerateWorkRecordForCompletedPlan({
                 cwd: input.cwd,
                 planName: "public-tool",
@@ -690,18 +692,16 @@ async function executeManagedFixture() {
             if ((await loadPlan(input.cwd, "public-tool"))?.attrs.status !== "verified")
                 throw new Error("Laptop Plan did not receive confirmed remote Git publication.");
         });
-        const { readWorkRecordById, searchWorkRecords } = await import("../work-records/search.ts");
         const { readWorkRecord } = await import("../work-records/store.ts");
-        const { workRecordsForCheckout } = await import("../../plan-store/index.ts");
         const { basename } = await import("node:path");
-        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
+        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
         const recordId = (await loadPlan(input.cwd, "public-tool"))?.attrs.workRecord?.recordId;
         if (!recordId) throw new Error("Completed Plan lost its record backlink.");
-        const canonical = workRecordsForCheckout(input.cwd);
+        const canonical = workRecordCollections.forCheckout(input.cwd);
         if (!(await canonical.list()).some((entry) => entry.attrs.recordId === recordId))
             throw new Error("Public record catalog lost its canonical owner.");
         const record = await canonical.read(recordId);
-        const displayed = await readWorkRecordById(input.cwd, recordId, { accessMode: "current" });
+        const displayed = await workRecordIndex.read(input.cwd, recordId, { accessMode: "current" });
         if (
             record?.attrs.status !== "approved" ||
             displayed.status !== "approved" ||
@@ -709,7 +709,7 @@ async function executeManagedFixture() {
             (await readWorkRecord(input.cwd, basename(displayed.path))).attrs.recordId !== recordId
         )
             throw new Error("Public record retrieval lost approved delivery.");
-        const searched = await searchWorkRecords(input.cwd, "Managed delivery", {
+        const searched = await workRecordIndex.search(input.cwd, "Managed delivery", {
             mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
         });
         if (!searched.records.some((entry) => entry.recordId === recordId))

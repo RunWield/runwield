@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative } from "node:path";
 import type { PlanId } from "@runwield/plan-storage-format";
 import { projects, type ProjectIdentity } from "@runwield/projects";
-import { personalGlobalRoot } from "@runwield/resources/personal";
+import { mountedPersonalGlobalRoot, personalGlobalRoot } from "@runwield/resources/personal";
 import type { WorkflowIdentity } from "./checkout-controller.ts";
 import type { ControllerRecord, ControllerWriteOptions, WorkflowControllerState } from "./controller-state.ts";
 import { currentManagedRetainedExecution, type RetainedManagedExecution } from "./managed-retained-execution.ts";
@@ -46,6 +46,13 @@ export function managedPlanClient(cwd: string, admit: true): Promise<ProjectStor
 export function managedPlanClient(cwd: string, admit?: false): Promise<ProjectStoreClient | undefined>;
 export async function managedPlanClient(cwd: string, admit = false): Promise<ProjectStoreClient | undefined> {
     return (await managedPlanClientAccess(cwd, admit))?.owner;
+}
+
+/** Locate the admitted Project’s Plan documents on the execution host. */
+export function managedDocumentRoot(cwd: string): string {
+    const inspected = projects.checkout.inspect(cwd);
+    if (inspected.kind !== "existing") throw new Error("Managed document requires admitted identity.");
+    return join(mountedPersonalGlobalRoot() ?? personalGlobalRoot(), "projects", inspected.identity.projectId, "plans");
 }
 
 export function managedLocator(cwd: string, path: string, toOwner = false): string {

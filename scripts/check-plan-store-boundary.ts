@@ -17,6 +17,9 @@ const projectStoreBinding = "packages/plans/project-store-binding.ts";
 const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
 const projectStoreCollections = "packages/plans/project-store-collections.ts";
+const workRecordIndex = "packages/plans/work-record-index.ts";
+const workRecordIndexStorage = "packages/plans/work-records/index-storage.ts";
+const workRecordSearch = "packages/plans/work-records/search.ts";
 const projectPlanCatalog = "packages/plans/project-plan-catalog.ts";
 const publishedSources = "packages/plans/published-sources.ts";
 const publishedRecordingSource = "packages/plans/published-recording-source.ts";
@@ -68,12 +71,16 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     "src/cmd/wr/index.ts": ["workRecordOwnerLayout", "WorkRecordReadError"],
     "src/plan-store/project-service.ts": ["workRecordFiles"],
     "src/plan-store/project-work-records.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
-    [projectStoreCollections]: ["ownedWorkRecordFiles", "requireOwnedWorkRecordFiles", "workRecordFiles"],
+    [projectStoreCollections]: [
+        "ownedWorkRecordFiles",
+        "requireOwnedWorkRecordFiles",
+        "workRecordFiles",
+        "workRecordOwnerLayout",
+    ],
     "src/plan-store/prune-effects.ts": ["workRecordOwnerLayout"],
     "src/plan-store/remote-operations.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
     "src/plan-store/retained-recording.ts": ["withWorkRecordMutation"],
     "src/plan-store/retention.ts": ["withWorkRecordMutation"],
-    "src/plan-store/work-record-readers.ts": ["workRecordOwnerLayout"],
     "src/shared/publication-lifecycle.test.ts": ["withWorkRecordOwner"],
     "src/shared/work-records/generation.ts": ["currentWorkRecordOwner", "workRecordFiles"],
     "src/shared/work-records/import.ts": [
@@ -81,7 +88,7 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
         "requireOwnedWorkRecordFiles",
         "withWorkRecordMutation",
     ],
-    "src/shared/work-records/index-adapter.ts": ["workRecordOwnerLayout"],
+    [workRecordIndexStorage]: ["workRecordOwnerLayout"],
     "src/shared/work-records/package-import.test.ts": ["withWorkRecordOwner", "workRecordOwnerLayout"],
     "src/shared/work-records/package-index.test.ts": ["withWorkRecordOwner"],
     "src/shared/work-records/package-recording.ts": [
@@ -344,7 +351,8 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [targetPlanRead]: ["readManagedPlan"],
         [projectPlanAuthoring]: ["readManagedActivePlanDocument"],
         [planQueriesAdapter]: ["readManagedPlan", "readManagedPlanResource"],
-        "src/plan-store/agent-files.ts": ["readManagedPlan"],
+        [projectStoreCollections]: ["managedDocumentRoot"],
+        "src/plan-store/agent-files.ts": ["managedDocumentRoot", "readManagedPlan"],
         [projectPlanArtifacts]: ["mutateManagedPlan", "readManagedActivePlanById"],
         [workflowEpicArtifacts]: ["readManagedPlan"],
         "src/plan-store/continuation.ts": ["readManagedPlan", "readManagedPlanResource"],
@@ -399,11 +407,23 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     [managedWorkRecords]: {
         [projectStoreCollections]: ["createManagedProjectWorkRecord", "listManagedWorkRecords"],
         [managedPlanAdapter]: ["listManagedWorkRecords"],
-        "src/plan-store/recording.ts": ["listManagedWorkRecords", "searchManagedWorkRecords"],
+        [workRecordSearch]: ["searchManagedWorkRecords"],
+        "src/plan-store/recording.ts": ["listManagedWorkRecords"],
     },
     [projectStoreCollections]: {
         [projectPlanAuthoring]: ["bindProjectPlanStoreCollections"],
-        "src/plan-store/work-record-readers.ts": ["retainedCheckoutWorkRecords"],
+        [workRecordIndexStorage]: ["workRecordCollections"],
+        [workRecordSearch]: ["workRecordCollections"],
+        "packages/workflow/publication-revalidation.ts": ["workRecordCollections"],
+        "src/cmd/wr/index.ts": ["workRecordCollections"],
+        "src/plan-store/project-work-records.test.ts": ["workRecordCollections"],
+        "src/shared/remote/composed-store-process.ts": ["workRecordCollections"],
+        "src/shared/remote/managed-store-client.ts": ["workRecordCollections"],
+        "src/shared/work-records/supersession.ts": ["workRecordCollections"],
+        "src/ui/tui/tutorial-guidance.ts": ["workRecordCollections"],
+        "src/ui/workspace/package-surface-qa.ts": ["workRecordCollections"],
+        "src/ui/workspace/server/project-artifacts.ts": ["workRecordCollections"],
+        "src/ui/workspace/server/workspace-search.ts": ["workRecordCollections"],
     },
     [publishedRecordingSource]: {
         "src/plan-store/project-service.ts": ["retainPublishedWorkRecordSource"],
@@ -525,6 +545,9 @@ const privateMembers = new Set([
     "packages/plans/collaboration-pull.ts",
     projectStoreBinding,
     projectWorkflowScope,
+    workRecordIndex,
+    workRecordIndexStorage,
+    workRecordSearch,
     "packages/plans/managed-project-binding.ts",
     "packages/plans/managed-project-connection.ts",
     "packages/plans/managed-project-connection-state.ts",
@@ -663,9 +686,9 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/resources.ts": ["readLocalHomeStore"],
     "src/plan-store/retention.ts": ["readLocalHomeStore"],
     "src/plan-store/session-artifacts.ts": ["readLocalHomeStore"],
-    "src/plan-store/work-record-readers.ts": ["readLocalHomeStore"],
-    "src/shared/work-records/index-adapter.ts": ["readLocalHomeStore"],
-    "src/shared/work-records/search.ts": ["readLocalHomeStore"],
+    [projectStoreCollections]: ["readLocalHomeStore"],
+    [workRecordIndexStorage]: ["readLocalHomeStore"],
+    [workRecordSearch]: ["readLocalHomeStore"],
 };
 const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
     "packages/plans/individual-review.ts": ["projectPlanDocuments"],
@@ -1391,6 +1414,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             !(ownerMember(file) && !isTestCaller(file)) &&
             target !== publicSurface &&
             target !== projectStoreSurface &&
+            !(target === workRecordIndex && specifier === "@runwield/plans/work-record-index") &&
             target !== publicationCopiesSurface &&
             target !== workflowObservations &&
             target !== publishedSources &&

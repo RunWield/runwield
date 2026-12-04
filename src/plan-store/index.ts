@@ -203,12 +203,7 @@ export { PreparedProjectStore } from "./project-service.ts";
 
 export { receiveManagedRuntimeTransfer, acknowledgeManagedRuntimeRetirement } from "./runtime-adoption.ts";
 
-export {
-    readOwnedWorkRecord,
-    readOwnedWorkRecordById,
-    listOwnedWorkRecords,
-    searchOwnedWorkRecords,
-} from "./recording.ts";
+export { readOwnedWorkRecord, listOwnedWorkRecords } from "./recording.ts";
 
 export { savePlanBodyById } from "./queries.ts";
 
@@ -287,12 +282,6 @@ export {
     retainedApprovedExecutionStillCurrent,
 } from "./approval-readiness.ts";
 export { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOptions } from "./authoring.ts";
-export {
-    registeredWorkRecords,
-    withWorkRecordReadScope,
-    workRecordDisplayPath,
-    workRecordsForCheckout,
-} from "./work-record-readers.ts";
 export { openRegisteredPlanDocuments } from "./registered-documents.ts";
 export { editCheckoutPlanBody, readCheckoutPlanDisplayCatalog } from "./checkout-presentation.ts";
 

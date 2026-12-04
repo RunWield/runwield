@@ -1,31 +1,27 @@
-import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import type { WorkRecordIndexFailure, WorkRecordIndexRebuildResult } from "@runwield/plans/work-records";
+import { readLocalHomeStore } from "../local-plan-owner.ts";
+import type { WorkRecordIndexFailure, WorkRecordIndexRebuildResult } from "../work-records.ts";
 import { projects } from "@runwield/projects";
-import { workRecordsForCheckout } from "../../plan-store/index.ts";
-import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
+import { workRecordCollections } from "../project-store-collections.ts";
+import { workRecordOwnerLayout } from "../work-record-files.ts";
 import { assertContainedPath } from "@runwield/resources/fs";
-import { mkdir as fsMkdir } from "node:fs/promises";
+import { lstat, mkdir as fsMkdir } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
-/**
- * @module shared/work-records/index-adapter
- * Derived Mnemoteca index for canonical Work Records.
- */
-
 import { checkedProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { remoteProjectOwner } from "../remote/personal-resources.ts";
+import { remoteProjectOwner } from "@runwield/resources/personal";
 import { basename, dirname } from "node:path";
-import type { WorkRecordMnemotecaPort } from "./mnemoteca-port.ts";
-import type { ProjectWorkRecord } from "@runwield/plans/store";
+import type { MnemotecaCommandResult, WorkRecordMnemotecaPort } from "../work-record-mnemoteca.ts";
+import type { ProjectWorkRecord } from "../store.ts";
 
+/** External process dependency supplied by the caller. */
 export interface WorkRecordIndexOptions {
     mnemotecaPort: WorkRecordMnemotecaPort;
 }
 
 interface PlainListOptions {
     recordId?: string;
-    tolerateMalformed?: boolean;
 }
 
+/** The change applied to the derived entry for a stable Work Record ID. */
 export interface WorkRecordIndexSyncResult {
     action: "added" | "updated";
     recordId: string;
@@ -34,6 +30,24 @@ export interface WorkRecordIndexSyncResult {
 
 const LOCATOR_PREFIX = "work-record:";
 const REBUILD_GUIDANCE = "Run `wld wr index rebuild` to repair the derived Work Record index.";
+
+class MnemotecaExitError extends Error {
+    constructor(
+        readonly code: number,
+        message: string,
+    ) {
+        super(message);
+    }
+}
+
+export function isMissingWorkRecordIndexCollection(error: Error, collection: string): boolean {
+    return (
+        error instanceof MnemotecaExitError &&
+        error.code === 1 &&
+        error.message ===
+            `Error: collection ${JSON.stringify(collection)} does not exist; run 'mnemoteca init --name ${collection}' first`
+    );
+}
 
 async function resolveGitCommonDir(cwd: string) {
     try {
@@ -62,11 +76,12 @@ export async function getWorkRecordIndexCollectionName(cwd: string): Promise<str
 }
 
 async function getWorkRecordIndexCollectionNameInScope(cwd: string) {
-    if (workRecordOwnerLayout()) return workRecordOwnerLayout()!.collection;
+    const owner = workRecordOwnerLayout();
+    if (owner) return owner.collection;
     return `${resolveWorkRecordIndexProjectName(cwd, await resolveGitCommonDir(cwd))}:work-records`;
 }
 
-export function getWorkRecordLocatorTag(record: ProjectWorkRecord) {
+function getWorkRecordLocatorTag(record: ProjectWorkRecord) {
     return `${LOCATOR_PREFIX}${record.attrs.recordId}`;
 }
 
@@ -75,7 +90,7 @@ export function recordIdFromTags(tags: string[]) {
     return tag ? tag.slice(LOCATOR_PREFIX.length) : "";
 }
 
-export function buildWorkRecordIndexTags(record: ProjectWorkRecord) {
+function buildWorkRecordIndexTags(record: ProjectWorkRecord) {
     const tags = [
         `status:${record.attrs.status}`,
         `scope:${record.attrs.scope}`,
@@ -89,7 +104,7 @@ export function buildWorkRecordIndexTags(record: ProjectWorkRecord) {
     return [...new Set(tags)];
 }
 
-export function buildWorkRecordIndexDocument(record: ProjectWorkRecord) {
+function buildWorkRecordIndexDocument(record: ProjectWorkRecord) {
     const sourcePlans = record.attrs.provenance?.sourcePlans || [];
     const ticketUrls = (record.attrs.tickets || []).map((ticket) => ticket.url).filter(Boolean);
     return [
@@ -132,28 +147,41 @@ export async function runMnemotecaWorkRecordCommand(
     );
 }
 
-async function runMnemotecaWorkRecordCommandInScope(cwd: string, args: string[], options: WorkRecordIndexOptions) {
-    const mnemotecaPort = options.mnemotecaPort;
-    let result;
+async function indexDatabasePath(cwd: string): Promise<string | undefined> {
+    const admitted = workRecordOwnerLayout();
+    if (admitted) {
+        await assertContainedPath(admitted.identity.executionAccountHome, admitted.database);
+        return admitted.database;
+    }
+    const layout = (await checkedProjectRuntimeLayout(cwd)).primary;
+    if (remoteProjectOwner()?.kind === "managed-remote" || projects.checkout.inspect(cwd).kind === "existing")
+        return layout.workRecordIndexDatabasePath;
+    // An identity-free Project retains its existing derived collection until deliberate admission.
+    return undefined;
+}
+
+/** Check the selected database without letting Mnemoteca create one for an empty catalog. */
+export async function workRecordIndexDatabaseExists(cwd: string): Promise<boolean> {
+    const database = await indexDatabasePath(cwd);
+    if (!database) return true; // The process resolves the legacy database location.
     try {
-        const admitted = workRecordOwnerLayout();
-        if (admitted) {
-            await assertContainedPath(admitted.identity.executionAccountHome, admitted.database);
-            await fsMkdir(dirname(admitted.database), { recursive: true, mode: 0o700 });
-            result = await mnemotecaPort.run(args, { cwd, env: { MNEMOTECA_DB_PATH: admitted.database } });
-        } else {
-            const layout = (await checkedProjectRuntimeLayout(cwd)).primary;
-            if (remoteProjectOwner()?.kind === "managed-remote" || projects.checkout.inspect(cwd).kind === "existing") {
-                await fsMkdir(dirname(layout.workRecordIndexDatabasePath), { recursive: true, mode: 0o700 });
-                result = await mnemotecaPort.run(args, {
-                    cwd,
-                    env: { MNEMOTECA_DB_PATH: layout.workRecordIndexDatabasePath },
-                });
-            } else {
-                // An identity-free Project retains its existing derived collection until deliberate admission.
-                result = await mnemotecaPort.run(args, { cwd });
-            }
-        }
+        await lstat(database);
+        return true;
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+        throw error;
+    }
+}
+
+async function runMnemotecaWorkRecordCommandInScope(cwd: string, args: string[], options: WorkRecordIndexOptions) {
+    let result: MnemotecaCommandResult;
+    try {
+        const database = await indexDatabasePath(cwd);
+        if (database) await fsMkdir(dirname(database), { recursive: true, mode: 0o700 });
+        result = await options.mnemotecaPort.run(
+            args,
+            database ? { cwd, env: { MNEMOTECA_DB_PATH: database } } : { cwd },
+        );
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(`mnemoteca ${args[0] || ""} failed: ${message}`);
@@ -161,21 +189,23 @@ async function runMnemotecaWorkRecordCommandInScope(cwd: string, args: string[],
     if (!result.success) {
         const stderr = decode(result.stderr);
         const stdout = decode(result.stdout);
-        throw new Error(stderr || stdout || `mnemoteca ${args[0] || ""} failed with exit code ${result.code}`);
+        throw new MnemotecaExitError(
+            result.code,
+            stderr || stdout || `mnemoteca ${args[0] || ""} failed with exit code ${result.code}`,
+        );
     }
     return decode(result.stdout) || decode(result.stderr);
 }
 
-export async function verifyMnemotecaUpdateAvailable(cwd: string, options: WorkRecordIndexOptions) {
+async function verifyMnemotecaUpdateAvailable(cwd: string, options: WorkRecordIndexOptions) {
     const help = await runMnemotecaWorkRecordCommand(cwd, ["update", "--help"], options);
     if (!help.includes("update <id>") || !help.includes("--replace-tags")) {
         throw new Error("mnemoteca update prerequisite is unavailable or missing strict --replace-tags support.");
     }
-    return true;
 }
 
-export async function initializeWorkRecordIndex(cwd: string, options: WorkRecordIndexOptions) {
-    await runMnemotecaWorkRecordCommand(cwd, ["init", "--name", await getWorkRecordIndexCollectionName(cwd)], options);
+async function initializeWorkRecordIndex(cwd: string, collection: string, options: WorkRecordIndexOptions) {
+    await runMnemotecaWorkRecordCommand(cwd, ["init", "--name", collection], options);
 }
 
 function isEmptyPlainListOutput(output: string) {
@@ -195,7 +225,7 @@ function parsePlainListDocumentIds(output: string, options: PlainListOptions = {
         const match = line.match(/^\s*\[(\d+)\]/);
         if (match) ids.push(Number(match[1]));
     }
-    if (!options.tolerateMalformed && ids.length === 0) {
+    if (ids.length === 0) {
         const target = options.recordId ? ` for ${options.recordId}` : "";
         throw new Error(
             `Work Record index locator listing${target} did not include a parseable Mnemoteca numeric document ID. ${REBUILD_GUIDANCE}`,
@@ -229,8 +259,8 @@ export async function syncWorkRecordToIndex(
     options: WorkRecordIndexOptions,
 ): Promise<WorkRecordIndexSyncResult> {
     await verifyMnemotecaUpdateAvailable(cwd, options);
-    await initializeWorkRecordIndex(cwd, options);
     const collection = await getWorkRecordIndexCollectionName(cwd);
+    await initializeWorkRecordIndex(cwd, collection, options);
     const tags = buildWorkRecordIndexTags(record);
     const content = buildWorkRecordIndexDocument(record);
     const ids = await findIndexedDocumentIdsByRecordId(cwd, record.attrs.recordId, options);
@@ -252,16 +282,21 @@ export async function syncWorkRecordToIndex(
     return { action: "updated", recordId: record.attrs.recordId, documentId: id };
 }
 
-export async function isWorkRecordIndexEmpty(cwd: string, options: WorkRecordIndexOptions) {
+export async function inspectWorkRecordIndexCollection(
+    cwd: string,
+    collection: string,
+    options: WorkRecordIndexOptions,
+) {
     try {
         const out = await runMnemotecaWorkRecordCommand(
             cwd,
-            ["list", "--name", await getWorkRecordIndexCollectionName(cwd), "--format", "plain", "--limit", "1"],
+            ["list", "--name", collection, "--format", "plain", "--limit", "1"],
             options,
         );
-        return parsePlainListDocumentIds(out).length === 0;
-    } catch {
-        return true;
+        return parsePlainListDocumentIds(out).length === 0 ? "empty" : "populated";
+    } catch (error) {
+        if (error instanceof Error && isMissingWorkRecordIndexCollection(error, collection)) return "absent";
+        throw error;
     }
 }
 
@@ -269,7 +304,7 @@ export async function rebuildWorkRecordIndex(
     cwd: string,
     options: WorkRecordIndexOptions,
 ): Promise<WorkRecordIndexRebuildResult> {
-    return await rebuildWorkRecordIndexForRecords(cwd, options, await workRecordsForCheckout(cwd).list());
+    return await rebuildWorkRecordIndexForRecords(cwd, options, await workRecordCollections.forCheckout(cwd).list());
 }
 
 export async function rebuildWorkRecordIndexForRecords(
@@ -281,10 +316,10 @@ export async function rebuildWorkRecordIndexForRecords(
     const collection = await getWorkRecordIndexCollectionName(cwd);
     try {
         await runMnemotecaWorkRecordCommand(cwd, ["forget", "--name", collection, "--yes"], options);
-    } catch {
-        // Collection may not exist yet; init below is authoritative for rebuild bootstrap.
+    } catch (error) {
+        if (!(error instanceof Error && isMissingWorkRecordIndexCollection(error, collection))) throw error;
     }
-    await initializeWorkRecordIndex(cwd, options);
+    await initializeWorkRecordIndex(cwd, collection, options);
     const failures: WorkRecordIndexFailure[] = [];
     let added = 0;
     for (const record of records) {

@@ -11,7 +11,7 @@ import {
     currentWorkRecordOwner,
     withWorkRecordMutation,
 } from "@runwield/plans/work-record-files";
-import { syncWorkRecordToIndex, type WorkRecordIndexOptions } from "./index-adapter.ts";
+import { workRecordIndex, type WorkRecordIndexOptions } from "@runwield/plans/work-record-index";
 
 export function workRecordDigest(markdown: string): string {
     return createHash("sha256").update(markdown).digest("hex");
@@ -59,7 +59,10 @@ export async function importWorkRecords(cwd: string, selection: string, options:
                     );
                 const record =
                     existing[0] ||
-                    (await restoreWorkRecordDocument(cwd, parsed.attrs, parsed.body, { fileName: basename(path), markdown }));
+                    (await restoreWorkRecordDocument(cwd, parsed.attrs, parsed.body, {
+                        fileName: basename(path),
+                        markdown,
+                    }));
                 const repoPath = relative(projects.home.requireCheckout(owner).checkoutRoot, path).replaceAll(
                     "\\",
                     "/",
@@ -75,7 +78,7 @@ export async function importWorkRecords(cwd: string, selection: string, options:
             });
             let indexWarning: string | undefined;
             try {
-                await syncWorkRecordToIndex(cwd, record, options);
+                await workRecordIndex.sync(cwd, record, options);
             } catch (error) {
                 indexWarning = error instanceof Error ? error.message : String(error);
             }

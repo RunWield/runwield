@@ -1,10 +1,10 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { workRecords } from "@runwield/plans/work-records";
 /** Approve a prepared record after Core establishes non-Git in-place completion. */
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { findWorkRecordById, replaceWorkRecord } from "./store.js";
 import { approveWorkRecord } from "./lifecycle.ts";
-import { syncWorkRecordToIndex } from "./index-adapter.ts";
-import type { WorkRecordMnemotecaPort } from "./mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 
 export async function completeInPlaceWorkRecord(
     cwd: string,
@@ -24,5 +24,5 @@ export async function completeInPlaceWorkRecord(
             workRecords.documents.format(approveWorkRecord(record.attrs), record.body),
         );
     }
-    await syncWorkRecordToIndex(cwd, record, { mnemotecaPort });
+    await workRecordIndex.sync(cwd, record, { mnemotecaPort });
 }

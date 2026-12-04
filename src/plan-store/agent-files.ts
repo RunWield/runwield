@@ -16,7 +16,7 @@ import {
     saveManagedDocument,
     saveManagedDocumentBatch,
 } from "@runwield/plans/managed-plan-documents";
-import { managedDocumentRoot } from "./managed.ts";
+import { managedDocumentRoot } from "@runwield/plans/managed-plan-client";
 import { mkdir, readFile, stat, realpath, lstat } from "node:fs/promises";
 import { dirname, basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readPlanPackage } from "@runwield/plans/package-storage";

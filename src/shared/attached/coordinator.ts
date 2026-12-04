@@ -1,3 +1,4 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions } from "@runwield/workflow";
 import { PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
@@ -25,8 +26,8 @@ import { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOpt
 
 import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 
-import { readWorkRecordById, searchWorkRecords, formatWorkRecordReadResult } from "../work-records/search.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
+import { formatWorkRecordReadResult } from "../work-records/result-format.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
 /**
  * @module shared/attached/coordinator
@@ -2761,11 +2762,11 @@ export async function readAttachedAction(envelope: AttachedActionReadEnvelope) {
                 text = document.body;
                 planRevision = document.revision;
             } else if (envelope.content === "work_record_read") {
-                const record = await readWorkRecordById(cwd, envelope.recordId!, { accessMode });
+                const record = await workRecordIndex.read(cwd, envelope.recordId!, { accessMode });
                 text = formatWorkRecordReadResult(record);
                 canonicalMarkdown = record.markdown;
             } else {
-                const result = await searchWorkRecords(cwd, envelope.query!, {
+                const result = await workRecordIndex.search(cwd, envelope.query!, {
                     accessMode,
                     mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                 });

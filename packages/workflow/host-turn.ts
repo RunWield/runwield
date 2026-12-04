@@ -8,7 +8,7 @@ import {
 } from "../../src/plan-store/index.ts";
 import { createGitPort } from "../../src/shared/git-port.ts";
 import { completeInPlaceWorkRecord } from "../../src/shared/work-records/in-place-completion.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../src/shared/work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { createHostTurnPort } from "../../src/shared/workflow/validation-host-composition.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";

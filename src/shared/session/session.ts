@@ -1976,7 +1976,7 @@ export async function buildAgentSession({
         agentName === primaryAgentIds.GUIDE || agentName === primaryAgentIds.RECORDER ? "all" : "current";
     if (tools.includes("work_record_search") && !finalCustomTools.find((t) => t.name === "work_record_search")) {
         const { createWorkRecordSearchTool } = await import("../../tools/work-record-search.ts");
-        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
+        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
         finalCustomTools.push(
             createWorkRecordSearchTool({
                 cwd: sessionCwd,
@@ -2396,7 +2396,7 @@ export async function composeClaudeCliBridgedTools({
         agentName === primaryAgentIds.GUIDE || agentName === primaryAgentIds.RECORDER ? "all" : "current";
     if (declared.has("work_record_search") && !hasTool("work_record_search")) {
         const { createWorkRecordSearchTool } = await import("../../tools/work-record-search.ts");
-        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
+        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
         finalCustomTools.push(
             createWorkRecordSearchTool({
                 cwd,

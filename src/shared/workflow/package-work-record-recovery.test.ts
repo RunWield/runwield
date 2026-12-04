@@ -1,3 +1,4 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { workRecords } from "@runwield/plans/work-records";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
@@ -52,12 +53,14 @@ test("pending records require proof and no-copy recovery survives execution clea
             const records = await listWorkRecords(f.root);
             equal(records.length, 1);
             equal(records[0].attrs.status, "pending_verification");
-            const { searchWorkRecords } = await import("../work-records/search.ts");
             const { createWorkRecordMnemotecaFixture } =
                 await import("../work-records/test-fixtures/mnemoteca-port.ts");
             equal(
-                (await searchWorkRecords(f.root, "Recorded", { mnemotecaPort: createWorkRecordMnemotecaFixture() }))
-                    .records.length,
+                (
+                    await workRecordIndex.search(f.root, "Recorded", {
+                        mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                    })
+                ).records.length,
                 0,
             );
         });

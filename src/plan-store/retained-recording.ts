@@ -23,7 +23,7 @@ import {
     generatePreparedPackageRecord,
     settlePreparedRecord,
 } from "../shared/work-records/package-recording.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../shared/work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 interface RetainedRecordingOwner {
     owner: HomeProjectOwner;
     execution: RetainedManagedExecution;

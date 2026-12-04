@@ -2,7 +2,7 @@ import { readManagedRecordingContext, settleManagedPublication } from "@runwield
 import { readLocalArchivedPlan } from "@runwield/plans/project-plan-catalog";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type { PlanRecordingContext } from "@runwield/plans/work-records";
-import { listManagedWorkRecords, searchManagedWorkRecords } from "@runwield/plans/managed-work-records";
+import { listManagedWorkRecords } from "@runwield/plans/managed-work-records";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
@@ -175,17 +175,6 @@ export async function listOwnedWorkRecords(
     const { listLocalWorkRecords } = await import("../shared/work-records/store.ts");
     return managedPersonalStoreActive() ? await listManagedWorkRecords(cwd) : await listLocalWorkRecords(cwd, options);
 }
-export async function searchOwnedWorkRecords(
-    cwd: string,
-    query: string,
-    options: import("../shared/work-records/search.ts").WorkRecordSearchOptions,
-) {
-    const { searchLocalWorkRecords } = await import("../shared/work-records/search.ts");
-    return managedPersonalStoreActive()
-        ? await searchManagedWorkRecords(cwd, query, options)
-        : await searchLocalWorkRecords(cwd, query, options);
-}
-
 export async function readOwnedWorkRecord(
     cwd: string,
     fileName: string,
@@ -199,4 +188,3 @@ export async function readOwnedWorkRecord(
     if (!record) throw new Error(`Work Record not found: ${fileName}`);
     return record;
 }
-export { readWorkRecordById as readOwnedWorkRecordById } from "../shared/work-records/search.ts";

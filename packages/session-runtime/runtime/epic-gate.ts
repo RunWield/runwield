@@ -25,7 +25,7 @@ export async function runEpicGateInSession(
     const { runEpicIntegrationGate } = await import("../../../src/shared/workflow/epic-integration.ts");
     const { SYSTEM_SEMANTIC_REVIEW_PORT } = await import("../../../src/shared/workflow/validation.ts");
     const { systemLocalCIPort } = await import("../../../src/shared/workflow/validation-local-ci.ts");
-    const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../../../src/shared/work-records/mnemoteca-port.ts");
+    const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
     const gate = await runEpicIntegrationGate({
         hostedSession: session,
         projectRoot,

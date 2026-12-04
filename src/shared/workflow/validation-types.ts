@@ -17,7 +17,7 @@ import type { ValidationRecoveryResult } from "@runwield/plans/controller-state"
 
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
 type GitPort = import("../git-port.ts").GitPort;
-type WorkRecordMnemotecaPort = import("../work-records/mnemoteca-port.ts").WorkRecordMnemotecaPort;
+type WorkRecordMnemotecaPort = import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort;
 type RecordPlanEventArgs = Parameters<typeof import("../../plan-store/project-lifecycle.ts").applyWorkflowPlanEvent>[0];
 type RecordPlanEventResult = Awaited<
     ReturnType<typeof import("../../plan-store/project-lifecycle.ts").applyWorkflowPlanEvent>

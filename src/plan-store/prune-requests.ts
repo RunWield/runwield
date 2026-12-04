@@ -65,7 +65,7 @@ export async function confirmPruneRequest(
     cwd: string,
     kind: RetentionKind,
     approved: ApprovedPrune[],
-    mnemotecaPort?: import("../shared/work-records/mnemoteca-port.ts").WorkRecordMnemotecaPort,
+    mnemotecaPort?: import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort,
 ) {
     const run = () => applyPruneRequest(cwd, kind, approved, mnemotecaPort);
     return await (managedPersonalStoreActive() ? withManagedProjectConnection(run) : run());
@@ -75,7 +75,7 @@ async function applyPruneRequest(
     cwd: string,
     kind: RetentionKind,
     approved: ApprovedPrune[],
-    mnemotecaPort?: import("../shared/work-records/mnemoteca-port.ts").WorkRecordMnemotecaPort,
+    mnemotecaPort?: import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort,
 ) {
     const managed = managedPersonalStoreActive();
     const location = await requestLocation(cwd, kind);

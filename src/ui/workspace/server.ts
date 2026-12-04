@@ -1,6 +1,6 @@
 import { workRecords } from "@runwield/plans/work-records";
 import { parseProjectId } from "@runwield/projects";
-import type { WorkRecordMnemotecaPort } from "../../shared/work-records/mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import type { OwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import type { RemoteWorkspaceAdapter } from "./server/remote-adapter.ts";
 import type {
@@ -27,7 +27,6 @@ import { readWorkspaceStyles } from "./workspace-styles.ts";
 import { sessionArtifactKindLabel } from "../../shared/session/session-sidebar.ts";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { pathToFileURL as toFileUrl } from "node:url";
-import { workRecordNotices } from "../../shared/work-records/list.ts";
 import { isEpicArtifactPlanName } from "@runwield/plans/format";
 import { RUNWIELD_ROOT, RUNWIELD_SOURCE_ROOT } from "../../../runtime-root.ts";
 import { getCwd, PLAN_UI_TOKEN_HEADER, PLAN_UI_TOKEN_QUERY } from "../../constants.ts";
@@ -52,7 +51,7 @@ import {
 import { openRemoteWorkspaceAdapter } from "./server/remote-adapter.ts";
 import { escapeReviewPayloadJson } from "./server/review-payload-json.ts";
 import { withAccessLogger } from "./server-access-logger.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../shared/work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { renderRunWieldThemeCss } from "../design-system/theme-bridge.ts";
 import { reviewImageApi, reviewImageUploadApi } from "./routes/api/review-image-handlers.ts";
 import {
@@ -634,7 +633,7 @@ export function createDocumentReadWorkspaceApp({ cwd, token }: DocumentReadWorks
                     if (artifactKind === "work-record" && dirname(file.path) === "docs/work-records") {
                         try {
                             const record = workRecords.documents.parse(markdown, { relativePath: file.path });
-                            notices = workRecordNotices(record);
+                            notices = workRecords.views.notices(record);
                         } catch {
                             notices = ["WARNING: Work Record metadata could not be read."];
                         }

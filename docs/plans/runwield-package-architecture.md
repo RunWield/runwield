@@ -584,12 +584,51 @@ Opening the Plan Store binds its `workRecords` collection to the same Project ID
 
 A document includes its typed front matter, title, summary, sections, body, original Markdown, and a relative document path. Absolute owner locations stay in the filesystem driver. Workspace applies its own visibility rules when displaying and indexing records. The agent memory tools retain their current-only policy and Mnemoteca search behavior.
 
-Plans implements the bound Work Record collection and its retained checkout reads. Its filesystem driver and
-managed client share the Markdown format and ID lookup. Plans stores creation receipts and replays interrupted
-managed creation with the original identity and result. Plans maps managed search results to execution-host
-paths. The application admits the Project, carries managed requests, runs the local search index, and
-coordinates recording and publication.
-[Collection](../../packages/plans/project-store-collections.ts) · [Filesystem driver](../../packages/plans/work-record-files.ts) · [Managed client](../../packages/plans/managed-work-records.ts)
+Plans implements the bound collection, its passive checkout and registration adapters, and its retained checkout reads.
+Local and managed collections share the Markdown format and case-insensitive ID lookup. Plans stores creation receipts
+and replays interrupted managed creation with the original identity and result. [Collection](../../packages/plans/project-store-collections.ts) · [Filesystem driver](../../packages/plans/work-record-files.ts) · [Managed client](../../packages/plans/managed-work-records.ts)
+
+#### Derived Work Record index
+
+Plans owns the index format, Mnemoteca command arguments and result parsing, and hydration from the canonical
+collection. Workflow and recording callers supply canonical documents or confirmed Git publication evidence. CLI
+and agent tools use the hydrated results. The managed host serves the owner query using the existing SSH protocol,
+and Plans maps returned paths to the execution host. Workspace keeps its separate cross-artifact search and uses the
+same Work Record collection and visibility rules. [Index interface](../../packages/plans/work-record-index.ts)
+
+| Operation | Authority and result |
+| --- | --- |
+| `sync(cwd, record, options)` | Derives one entry from a canonical Work Record. Adds a missing entry or updates the one matching its stable locator tag with strict tag replacement. Returns the action and record ID, with the derived numeric ID on update. |
+| `syncPublished(projectRoot, gitRoot, commit, planPaths, options, sourcePlanCommit?)` | Reads the selected published copies from Git. Uses the supplied confirmed delivery commit for the source links when replay indexes a newer proven target. Returns the associated Plan classifications. Workflow owns proof, receipts and retry. |
+| `rebuild(cwd, options)` | Rebuilds the selected collection from its canonical catalog and returns the collection, counts and per-record failures. The explicit CLI command admits the Project before running this operation. |
+| `prune(cwd, recordId, options)` | Removes the derived entries for the stable ID after approved retention prunes the canonical record. Returns a repair warning if index deletion fails. |
+| `search(cwd, query, options)` | Returns ranked canonical titles, summaries, metadata, notices and paths. Defaults to approved, unarchived and unsuperseded records. Returns stale candidate IDs and any bootstrap report. |
+| `read(cwd, recordId, options?)` | Returns one canonical record with body and original Markdown by stable ID, with an optional current-only policy. Uses the collection directly. |
+| `searchEvidence(cwd, query, options)` | Returns stable IDs and current canonical Markdown to the selected managed-owner protocol. |
+
+Canonical Markdown supplies the stable ID, title, summary, status, work scope, origin, completion mode, source Plan
+references and ticket URLs. Derived text also preserves the existing historical pre-publication notes section for
+search. Tags include the stable `work-record:<record-id>` locator and the canonical classification and visibility flags.
+The index parses existing Mnemoteca JSON with either `metadata.tags` or legacy top-level tags. Canonical records supply
+visibility and output fields at query time.
+
+The admitted personal owner uses `~/.wld/projects/<project-id>/internal/work-records/index.sqlite3` and the
+`<project-id>:<personal-owner-hash>:work-records` collection. Explicit retained checkouts keep their project-internal
+database and legacy collection name. The legacy name derives from the Git common directory, or the checkout name
+when Git is unavailable. Passive search without identity returns empty before opening Mnemoteca. Managed queries use the
+laptop's admitted owner. The host provides the existing `WorkRecordMnemotecaPort` for command execution only, and
+Plans supplies an explicit checkout for every command and the database override selected by the owner rules. [Process port](../../packages/plans/work-record-mnemoteca.ts) · [Index storage](../../packages/plans/work-records/index-storage.ts)
+
+Search can bootstrap a collection that Mnemoteca confirms is empty or absent when canonical records exist. An empty
+catalog with no database returns no matches without opening Mnemoteca. If the database exists, search checks the selected
+collection and still reports stale candidates from an existing index. If a populated collection disappears between
+listing and search, a second listing checks the collection even when there are canonical records. Search returns no
+matches if the collection is still absent or empty, or retries once if it is populated again. This recheck leaves the
+index unchanged. Other database failures remain visible. Duplicate locator matches fail with rebuild guidance. Rebuild
+initializes and writes the selected collection only after Mnemoteca clears it or confirms it is absent. A failed clear stops the rebuild before any records are added.
+A rebuild that reaches indexing reports per-record failures and continues with the remaining Markdown. The Markdown,
+storage identity and publication receipts remain the evidence for retry.
+[Search and hydration](../../packages/plans/work-records/search.ts)
 
 ### Plan milestone history
 

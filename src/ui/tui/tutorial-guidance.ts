@@ -1,9 +1,9 @@
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { toolRegistry } from "@runwield/tools";
 import { hasPlanDeliveryEvidence } from "../../plan-store/index.ts";
 
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { workRecordsForCheckout } from "../../plan-store/index.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 
 import { getCustomSetting } from "../../shared/settings.ts";
@@ -153,7 +153,7 @@ async function buildRecap(
     const lines: string[] = [];
     lines.push(`Plan: ${verifiedPlan.planPath}`);
     try {
-        const records = await workRecordsForCheckout(projectRoot).list();
+        const records = await workRecordCollections.forCheckout(projectRoot).list();
         const workRecord = records.find((record) => record.attrs.provenance?.sourcePlans?.includes(planId));
         if (workRecord) lines.push(`Work Record: ${workRecord.relativePath}`);
     } catch {

@@ -73,7 +73,7 @@ import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
 import { type ValidationSessionPort } from "./validation-types.ts";
 import type { EpicContinuationResolution } from "./epic-continuation.ts";
 
-import type { WorkRecordMnemotecaPort } from "../work-records/mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 
 /** Child statuses that end a child's own workflow. */
 const FINISHED_CHILD_STATUSES = new Set(["validated", "verified", "user_verified", "closed_without_verification"]);

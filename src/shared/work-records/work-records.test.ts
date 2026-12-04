@@ -1,3 +1,5 @@
+import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { projects } from "@runwield/projects";
 import { workRecordFiles } from "@runwield/plans/work-record-files";
 import { readdir, readFile } from "node:fs/promises";
@@ -14,29 +16,21 @@ import { archivePlan, loadArchivedPlan, loadPlan } from "../testing/plan-query-f
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdtemp as fsMkdtemp, rm as fsRm, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../testing/assertions.ts";
 import {
-    buildWorkRecordIndexDocument,
     deleteWorkRecord,
     findWorkRecordById,
-    formatHydratedWorkRecord,
     formatWorkRecordList,
     generateWorkRecordForSource,
-    getWorkRecordIndexCollectionName,
-    isWorkRecordIndexEmpty,
     parseRecorderSections,
     previewWorkRecordBackfill,
-    readWorkRecordById,
-    rebuildWorkRecordIndex,
     runWorkRecordBackfill,
-    searchWorkRecords,
-    syncWorkRecordToIndex,
     restoreWorkRecordDocument,
 } from "./index.ts";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
-import { type WorkRecordMnemotecaPort } from "./mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 
 const INTERNAL_ATTRS: WorkRecordFrontMatter = {
     kind: "work_record",
@@ -56,12 +50,15 @@ function ok(stdout: string) {
     return { success: true, code: 0, stdout: new TextEncoder().encode(stdout), stderr: new Uint8Array() };
 }
 
+function commandFailed(stderr: string) {
+    return { success: false, code: 1, stdout: new Uint8Array(), stderr: new TextEncoder().encode(stderr) };
+}
+
 type MnemotecaCommand = (
     command: string,
     ...args: Parameters<WorkRecordMnemotecaPort["run"]>
 ) => ReturnType<WorkRecordMnemotecaPort["run"]>;
 
-/** @param {(command: string, args: string[], options?: { cwd?: string }) => Promise<ReturnType<typeof ok>>} commandOutput */
 function createCommandMnemotecaPort(commandOutput: MnemotecaCommand): WorkRecordMnemotecaPort {
     return {
         run: (args, options) => commandOutput("mnemoteca", args, options),
@@ -156,7 +153,7 @@ test("Work Record documentation Work Kind normalizes and displays", () => {
     );
 
     assertEquals(record.attrs.workKind, "DOCUMENTATION");
-    assertEquals(formatHydratedWorkRecord(record).workKind, "DOCUMENTATION");
+    assertEquals(workRecords.views.hydrate(record).workKind, "DOCUMENTATION");
     assertStringIncludes(formatWorkRecordList([record]), "Planned documentation");
 });
 
@@ -755,9 +752,9 @@ test("Work Record generation preserves User Verification attribution and note", 
         assertStringIncludes(record?.summary || "", "The user attested verification");
         assertStringIncludes(record?.summary || "", "Checked in staging with Alice.");
         assertEquals(
-            formatHydratedWorkRecord(record!).notices.includes(
-                "NOTICE: verification was attested by the user, not RunWield Workflow Validation.",
-            ),
+            workRecords.views
+                .hydrate(record!)
+                .notices.includes("NOTICE: verification was attested by the user, not RunWield Workflow Validation."),
             true,
         );
     } finally {
@@ -962,19 +959,16 @@ test("Work Record backfill ignores non-linkable existing records and generates a
 test("Work Record index emptiness ignores Mnemoteca plain-list footer", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "work-record-index-project-"));
     try {
-        assertEquals(
-            await isWorkRecordIndexEmpty(cwd, {
-                mnemotecaPort: createCommandMnemotecaPort(
-                    (/** @type {string} */ _command, /** @type {string[]} */ args) => {
-                        assertEquals(args[0], "list");
-                        return Promise.resolve(
-                            ok("[42] indexed\n\nShowing 1 of 90 documents. Use --limit to see more."),
-                        );
-                    },
-                ),
+        await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, BODY, { fileName: "2026-07-14-example.md" });
+        const result = await workRecordIndex.search(cwd, "example", {
+            mnemotecaPort: createCommandMnemotecaPort((_command, args) => {
+                if (args[0] === "list")
+                    return Promise.resolve(ok("[42] indexed\n\nShowing 1 of 90 documents. Use --limit to see more."));
+                assertEquals(args[0], "search");
+                return Promise.resolve(ok('{"results":[]}'));
             }),
-            false,
-        );
+        });
+        assertEquals(result.bootstrapped, false);
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -984,6 +978,7 @@ test("Work Record index collection name is stable across linked git worktrees", 
     const primary = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     const worktreeParent = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     const worktree = `${worktreeParent}/linked-worktree`;
+    const unrelated = join(worktreeParent, "unrelated");
     try {
         await git(primary, ["init"]);
         await git(primary, ["config", "user.email", "test@example.com"]);
@@ -993,7 +988,11 @@ test("Work Record index collection name is stable across linked git worktrees", 
         await git(primary, ["commit", "-m", "init"]);
         await git(primary, ["worktree", "add", worktree, "HEAD"]);
 
-        assertEquals(await getWorkRecordIndexCollectionName(worktree), await getWorkRecordIndexCollectionName(primary));
+        await git(worktreeParent, ["init", unrelated]);
+        const collection = `${basename(primary)}:work-records`;
+        assertEquals(await inspectWorkRecordIndex.collectionName(primary), collection);
+        assertEquals(await inspectWorkRecordIndex.collectionName(worktree), collection);
+        assertEquals(await inspectWorkRecordIndex.collectionName(unrelated), "unrelated:work-records");
     } finally {
         await fsRm(worktreeParent, { recursive: true }).catch(() => {});
         await fsRm(primary, { recursive: true }).catch(() => {});
@@ -1024,8 +1023,15 @@ test("Work Record index sync adds absent records and strictly updates existing r
         };
 
         const mnemotecaPort = createCommandMnemotecaPort(commandOutput);
-        await syncWorkRecordToIndex(cwd, record, { mnemotecaPort });
-        await syncWorkRecordToIndex(cwd, record, { mnemotecaPort });
+        assertEquals(await workRecordIndex.sync(cwd, record, { mnemotecaPort }), {
+            action: "added",
+            recordId: record.attrs.recordId,
+        });
+        assertEquals(await workRecordIndex.sync(cwd, record, { mnemotecaPort }), {
+            action: "updated",
+            recordId: record.attrs.recordId,
+            documentId: 42,
+        });
 
         assertEquals(
             calls.some((args) => args[0] === "add" && args.includes(`work-record:${INTERNAL_ATTRS.recordId}`)),
@@ -1048,7 +1054,7 @@ test("Work Record index sync rejects duplicate locator matches with rebuild guid
         });
         await assertRejects(
             () =>
-                syncWorkRecordToIndex(cwd, record, {
+                workRecordIndex.sync(cwd, record, {
                     mnemotecaPort: createCommandMnemotecaPort(
                         (/** @type {string} */ _command, /** @type {string[]} */ args) => {
                             if (args[0] === "update" && args[1] === "--help") {
@@ -1074,7 +1080,7 @@ test("Work Record search rejects duplicate indexed locator candidates", async ()
         await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, BODY, { fileName: "2026-07-14-example.md" });
         await assertRejects(
             () =>
-                searchWorkRecords(cwd, "durable", {
+                workRecordIndex.search(cwd, "durable", {
                     mnemotecaPort: createCommandMnemotecaPort((_command, args) => {
                         if (args[0] === "list") return Promise.resolve(ok("[1] indexed"));
                         if (args[0] === "search") {
@@ -1131,7 +1137,7 @@ test("Work Record search hydrates indexed candidates from a single canonical sca
             { fileName: "2026-07-16-third.md" },
         );
 
-        const result = await searchWorkRecords(cwd, "durable", {
+        const result = await workRecordIndex.search(cwd, "durable", {
             mnemotecaPort: createCommandMnemotecaPort(
                 async (/** @type {string} */ _command, /** @type {string[]} */ args) => {
                     if (args[0] === "list") return Promise.resolve(ok("[1] indexed"));
@@ -1165,7 +1171,7 @@ test("Work Record search hydrates indexed candidates from a single canonical sca
     }
 });
 
-test("Work Record search bootstraps empty index, filters current records, and omits body from results", async () => {
+test("Work Record search bootstraps an absent index, filters current records, and omits body from results", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
         const currentRecord = await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, BODY, {
@@ -1179,21 +1185,28 @@ test("Work Record search bootstraps empty index, filters current records, and om
         const draftRecord = await restoreWorkRecordDocument(cwd, draftAttrs, BODY.replace("Example", "Draft"), {
             fileName: "2026-07-15-draft.md",
         });
+        const collection = await inspectWorkRecordIndex.collectionName(cwd);
+        const missing = `Error: collection "${collection}" does not exist; run 'mnemoteca init --name ${collection}' first`;
         const calls: string[][] = [];
         const commandOutput: MnemotecaCommand = (_command, args) => {
             calls.push(args);
             if (args[0] === "update" && args[1] === "--help") {
                 return Promise.resolve(ok("Usage: mnemoteca update <id> [text] --replace-tags"));
             }
-            if (args[0] === "list") return Promise.resolve(ok(""));
-            if (["forget", "init", "add"].includes(args[0])) return Promise.resolve(ok(""));
+            if (args[0] === "list" || args[0] === "forget") return Promise.resolve(commandFailed(missing));
+            if (args[0] === "init" || args[0] === "add") return Promise.resolve(ok(""));
             if (args[0] === "search") {
                 return Promise.resolve(
                     ok(
                         JSON.stringify({
                             results: [
-                                { document_id: 1, metadata: { tags: [`work-record:${currentRecord.attrs.recordId}`] } },
-                                { document_id: 2, metadata: { tags: [`work-record:${draftRecord.attrs.recordId}`] } },
+                                null,
+                                { document_id: 1, tags: [42, `work-record:${currentRecord.attrs.recordId}`] },
+                                {
+                                    document_id: 2,
+                                    metadata: { tags: [`work-record:${draftRecord.attrs.recordId}`] },
+                                    tags: [`work-record:${currentRecord.attrs.recordId}`],
+                                },
                             ],
                         }),
                     ),
@@ -1202,7 +1215,7 @@ test("Work Record search bootstraps empty index, filters current records, and om
             return Promise.resolve(ok(""));
         };
 
-        const result = await searchWorkRecords(cwd, "durable", {
+        const result = await workRecordIndex.search(cwd, "durable", {
             mnemotecaPort: createCommandMnemotecaPort(commandOutput),
         });
 
@@ -1216,7 +1229,7 @@ test("Work Record search bootstraps empty index, filters current records, and om
             [currentRecord.attrs.recordId],
         );
         assertEquals(Object.hasOwn(result.records[0], "record"), false);
-        assertEquals(Object.hasOwn(formatHydratedWorkRecord(currentRecord), "body"), false);
+        assertEquals(Object.hasOwn(result.records[0], "body"), false);
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -1234,38 +1247,133 @@ test("Work Record read current-only rejects non-current body while all mode retu
             fileName: "2026-07-15-draft.md",
         });
         await assertRejects(
-            () => readWorkRecordById(cwd, draft.attrs.recordId, { accessMode: "current" }),
+            () => workRecordIndex.read(cwd, draft.attrs.recordId, { accessMode: "current" }),
             Error,
             "current-only mode",
         );
-        const result = await readWorkRecordById(cwd, draft.attrs.recordId, { accessMode: "all" });
+        const result = await workRecordIndex.read(cwd, draft.attrs.recordId, { accessMode: "all" });
         assertStringIncludes(result.body, "## Summary");
     } finally {
         await cleanupTempProject(cwd);
     }
 });
 
-test("Work Record index rebuild forgets only the dedicated collection and reports partial failures", async () => {
-    const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
-    try {
-        await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, BODY, { fileName: "2026-07-14-example.md" });
-        const mnemotecaPort = createWorkRecordMnemotecaFixture();
-
-        const result = await rebuildWorkRecordIndex(cwd, { mnemotecaPort });
-        const collection = await getWorkRecordIndexCollectionName(cwd);
-        const calls = mnemotecaPort.commands();
-
+function assertRebuildCommands(calls: string[][], collection: string, recordIds: string[]) {
+    assertEquals(calls.slice(0, 3), [
+        ["update", "--help"],
+        ["forget", "--name", collection, "--yes"],
+        ["init", "--name", collection],
+    ]);
+    const additions = calls.slice(3);
+    assertEquals(additions.length, recordIds.length);
+    for (const [index, recordId] of recordIds.entries()) {
+        const args = additions[index];
+        assertEquals(args.slice(0, 3), ["add", "--name", collection]);
         assertEquals(
-            calls.some((args) => args[0] === "forget" && args.includes(collection)),
+            args.some((arg, position) => arg === "--tag" && args[position + 1] === `work-record:${recordId}`),
             true,
         );
-        assertEquals(
-            calls.some((args) => args[0] === "forget" && !args.includes(collection)),
-            false,
+    }
+}
+
+test("Work Record index rebuild replaces the dedicated collection and reports partial failures", async () => {
+    const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
+    try {
+        const rejected = await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, BODY, {
+            fileName: "2026-07-14-rejected.md",
+        });
+        const accepted = await restoreWorkRecordDocument(
+            cwd,
+            { ...INTERNAL_ATTRS, recordId: "33333333-3333-4333-8333-333333333333" },
+            BODY.replace("Example", "Second"),
+            { fileName: "2026-07-15-accepted.md" },
         );
-        assertEquals(mnemotecaPort.snapshot().length, 1);
-        assertEquals(result.added, 1);
-        assertEquals(result.failed, 0);
+        const fixture = createWorkRecordMnemotecaFixture();
+        await workRecordIndex.sync(cwd, rejected, { mnemotecaPort: fixture });
+        const rejection = "Error: adding document: embedding failed";
+        const calls: string[][] = [];
+        const mnemotecaPort = createCommandMnemotecaPort((_command, args, options) => {
+            calls.push(args);
+            if (args[0] === "add" && args.includes(`work-record:${rejected.attrs.recordId}`))
+                return Promise.resolve(commandFailed(rejection));
+            return fixture.run(args, options);
+        });
+
+        const result = await workRecordIndex.rebuild(cwd, { mnemotecaPort });
+        const collection = await inspectWorkRecordIndex.collectionName(cwd);
+        assertRebuildCommands(calls, collection, [rejected.attrs.recordId, accepted.attrs.recordId]);
+        assertEquals(result, {
+            collection,
+            total: 2,
+            added: 1,
+            failed: 1,
+            failures: [{ recordId: rejected.attrs.recordId, path: rejected.relativePath, error: rejection }],
+        });
+        assertEquals(
+            fixture.snapshot().map((entry) => entry.tags.at(-1)),
+            [`work-record:${accepted.attrs.recordId}`],
+        );
+    } finally {
+        await cleanupTempProject(cwd);
+    }
+});
+
+test("Work Record index rebuild initializes a confirmed absent collection", async () => {
+    const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
+    try {
+        const record = await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, BODY);
+        const collection = await inspectWorkRecordIndex.collectionName(cwd);
+        const fixture = createWorkRecordMnemotecaFixture();
+        const calls: string[][] = [];
+        const mnemotecaPort = createCommandMnemotecaPort((_command, args, options) => {
+            calls.push(args);
+            if (args[0] !== "forget") return fixture.run(args, options);
+            return Promise.resolve(
+                commandFailed(
+                    `Error: collection "${collection}" does not exist; run 'mnemoteca init --name ${collection}' first`,
+                ),
+            );
+        });
+
+        const result = await workRecordIndex.rebuild(cwd, { mnemotecaPort });
+        assertEquals(result, { collection, total: 1, added: 1, failed: 0, failures: [] });
+        assertRebuildCommands(calls, collection, [record.attrs.recordId]);
+        assertEquals(
+            fixture.snapshot().map((entry) => entry.tags.at(-1)),
+            [`work-record:${record.attrs.recordId}`],
+        );
+    } finally {
+        await cleanupTempProject(cwd);
+    }
+});
+
+test("Work Record index keeps existing entries when Mnemoteca cannot clear or inspect the collection", async () => {
+    const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
+    try {
+        const record = await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, BODY);
+        const fixture = createWorkRecordMnemotecaFixture();
+        await workRecordIndex.sync(cwd, record, { mnemotecaPort: fixture });
+        const existing = fixture.snapshot();
+        const collection = await inspectWorkRecordIndex.collectionName(cwd);
+        const failure = `Error: deleting collection: deleting collection "${collection}": database is locked`;
+        const calls: string[] = [];
+        const mnemotecaPort = createCommandMnemotecaPort((_command, args, options) => {
+            calls.push(args[0]);
+            if (args[0] === "forget") return Promise.resolve(commandFailed(failure));
+            if (args[0] === "list")
+                return Promise.resolve(commandFailed("Error: looking up collection: database is locked"));
+            return fixture.run(args, options);
+        });
+
+        await assertRejects(() => workRecordIndex.rebuild(cwd, { mnemotecaPort }), Error, failure);
+        assertEquals(calls.splice(0), ["update", "forget"]);
+        await assertRejects(
+            () => workRecordIndex.search(cwd, "durable", { mnemotecaPort }),
+            Error,
+            "looking up collection: database is locked",
+        );
+        assertEquals(calls, ["list"]);
+        assertEquals(fixture.snapshot(), existing);
     } finally {
         await cleanupTempProject(cwd);
     }
@@ -1281,7 +1389,7 @@ test("Work Record index sync rejects locator listing without numeric document ID
         const calls: string[][] = [];
         await assertRejects(
             () =>
-                syncWorkRecordToIndex(cwd, record, {
+                workRecordIndex.sync(cwd, record, {
                     mnemotecaPort: createCommandMnemotecaPort(
                         (/** @type {string} */ _command, /** @type {string[]} */ args) => {
                             calls.push(args);
@@ -1307,7 +1415,7 @@ test("Work Record index sync rejects locator listing without numeric document ID
     }
 });
 
-test("Work Record markdown round-trips Ticket References and index/search surfaces include URLs", () => {
+test("Work Record markdown round-trips Ticket References and index/search surfaces include URLs", async () => {
     const markdown = workRecords.documents.format(
         {
             ...INTERNAL_ATTRS,
@@ -1318,8 +1426,15 @@ test("Work Record markdown round-trips Ticket References and index/search surfac
     const record = workRecords.documents.parse(markdown);
     assertEquals(record.attrs.tickets, [{ url: "https://example.com/tickets/ABC-123", label: "Primary" }]);
     assertStringIncludes(markdown, 'tickets:\n    - url: "https://example.com/tickets/ABC-123"');
-    assertStringIncludes(buildWorkRecordIndexDocument(record), "ticketUrls: https://example.com/tickets/ABC-123");
-    assertEquals(formatHydratedWorkRecord(record).tickets, [
+    const cwd = await fsMkdtemp(join(tmpdir(), "work-record-index-project-"));
+    try {
+        const mnemotecaPort = createWorkRecordMnemotecaFixture();
+        await workRecordIndex.sync(cwd, record, { mnemotecaPort });
+        assertStringIncludes(mnemotecaPort.snapshot()[0].content, "ticketUrls: https://example.com/tickets/ABC-123");
+    } finally {
+        await cleanupTempProject(cwd);
+    }
+    assertEquals(workRecords.views.hydrate(record).tickets, [
         {
             url: "https://example.com/tickets/ABC-123",
             label: "Primary",
@@ -1432,9 +1547,9 @@ test("legacy publication notes remain searchable after index rebuild", async () 
             "# Search cache\n\n## Summary\n\nDelivery metadata has been finalized.\n\n## Historical pre-publication notes\n\n> Search now uses a local cache.";
         await restoreWorkRecordDocument(cwd, INTERNAL_ATTRS, body, { fileName: "cache.md" });
         const mnemotecaPort = createWorkRecordMnemotecaFixture();
-        const result = await rebuildWorkRecordIndex(cwd, { mnemotecaPort });
+        const result = await workRecordIndex.rebuild(cwd, { mnemotecaPort });
         assertEquals(result.failed, 0);
-        const records = await searchWorkRecords(cwd, "local cache", { mnemotecaPort });
+        const records = await workRecordIndex.search(cwd, "local cache", { mnemotecaPort });
         assertEquals(records.records.length, 1);
     } finally {
         await cleanupTempProject(cwd);

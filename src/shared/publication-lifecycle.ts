@@ -6,9 +6,6 @@ import { rm as fsRm } from "node:fs/promises";
 /** Finalize only the Plan and Work Record documents owned by a sealed delivery. */
 import { join } from "node:path";
 
-import { syncWorkRecordToIndex } from "./work-records/index-adapter.ts";
-import type { WorkRecordMnemotecaPort } from "./work-records/mnemoteca-port.ts";
-
 async function git(cwd: string, args: string[]): Promise<string> {
     const result = await captureForegroundProcess("git", { cwd, args });
     if (!result.success) throw new Error(new TextDecoder().decode(result.stderr));
@@ -82,23 +79,4 @@ export async function finalizeLocalPublicationLifecycle(
         if (attached) await git(cwd, ["worktree", "remove", "--force", temporary]);
         else await fsRm(temporary, { recursive: true });
     }
-}
-
-/** Derive the index and observed Plan classifications from the same confirmed published bytes. */
-export async function indexPublishedWorkRecords(
-    projectRoot: string,
-    gitRoot: string,
-    commit: string,
-    planPaths: string[],
-    mnemotecaPort: WorkRecordMnemotecaPort,
-    sourcePlanCommit = commit,
-): Promise<Map<string, string>> {
-    const { planKinds, records } = await retainedPublicationCopiesForCheckout(projectRoot).readWorkRecordIndex(
-        gitRoot,
-        commit,
-        planPaths,
-        sourcePlanCommit,
-    );
-    for (const record of records) await syncWorkRecordToIndex(projectRoot, record, { mnemotecaPort });
-    return planKinds;
 }
