@@ -223,7 +223,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
                 JSON.stringify(await packageController(await selectedPackage("p"))),
             );
         },
-        async evidence() {
+        evidence() {
             return readDeliveryEvidence(root, "p", id);
         },
         async ciCount() {
