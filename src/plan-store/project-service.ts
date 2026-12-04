@@ -90,7 +90,7 @@ import {
     withPlanPackageCatalogRead,
     type LoadedPlanPackage,
 } from "@runwield/plans/package-storage";
-import { withLocalPlanWorkflow } from "./access.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { packageWorkflowLocks, selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { recoverOwnerReviewAnswer } from "@runwield/plans/transition-journal";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
@@ -250,7 +250,7 @@ export class PreparedProjectStore {
     async author(input: PlanAuthoringInput): Promise<ProjectStoreDocument> {
         const author = async () => {
             await authorCheckoutPlan(this.cwd, input);
-            return await withLocalPlanWorkflow(this.cwd, input.planName, async () => {
+            return await checkoutPlanAccess.withWorkflow(this.cwd, input.planName, async () => {
                 const plan = await selectedPackage(input.planName);
                 const document = await readPlanDocuments(plan.metadata.planId);
                 return {
@@ -1057,7 +1057,7 @@ export class PreparedProjectStore {
                                 const target = { planId: command.planId };
                                 const name = (await selectedPackage(target)).metadata.name;
                                 const { applySharedPlanReviewDecision } = await import("./review.ts");
-                                const reviewed = await withLocalPlanWorkflow(this.cwd, name, () =>
+                                const reviewed = await checkoutPlanAccess.withWorkflow(this.cwd, name, () =>
                                     packageWorkflowLocks([target], async () => {
                                         const plan = await selectedPackage(target);
                                         const currentWorktree = await this.reviewWorktree(plan);
@@ -1150,7 +1150,7 @@ export class PreparedProjectStore {
                                                 this.signal,
                                             );
                                         }
-                                        return await withLocalPlanWorkflow(this.cwd, planName, () =>
+                                        return await checkoutPlanAccess.withWorkflow(this.cwd, planName, () =>
                                             recordManagedExecutionCheckpoint(
                                                 this.cwd,
                                                 planName,
@@ -1213,7 +1213,7 @@ export class PreparedProjectStore {
                                                 command.expectedRevision
                                             )
                                                 throw new Error("Sequence changed before preparation.");
-                                            await withLocalPlanWorkflow(this.cwd, planName, () =>
+                                            await checkoutPlanAccess.withWorkflow(this.cwd, planName, () =>
                                                 sequence.prepareSequenceReview(
                                                     this.cwd,
                                                     planName,
@@ -1232,7 +1232,7 @@ export class PreparedProjectStore {
                                         );
                                         const { commitPackageSequenceReview } =
                                             await import("@runwield/plans/sequence-review");
-                                        const { review: result, commit } = await withLocalPlanWorkflow(
+                                        const { review: result, commit } = await checkoutPlanAccess.withWorkflow(
                                             this.cwd,
                                             planName,
                                             () =>
@@ -1279,7 +1279,7 @@ export class PreparedProjectStore {
                 }
                 if (command.kind === "capture-review") {
                     const target = { planId: command.planId };
-                    const reviewInput = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                    const reviewInput = await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                         packageWorkflowLocks([target], async () =>
                             projectPlanFiles
                                 .forOwner(owner)
@@ -1301,7 +1301,7 @@ export class PreparedProjectStore {
                 if (command.kind === "check-publication-owner") {
                     if (command.claim.planId !== command.planId || command.claim.planName !== plan.metadata.name)
                         throw new Error("Publication Plan mismatch.");
-                    await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                    await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                         assertPackagePublicationOwner(command.claim),
                     );
                     return { plan: await loadPlan(this.cwd, plan.metadata.name) };
@@ -1317,7 +1317,7 @@ export class PreparedProjectStore {
                     return { execution: attempt ? { attemptId: attempt.attemptId, input: attempt.input } : null };
                 }
                 if (command.kind === "read-execution-documents") {
-                    const documents = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                    const documents = await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                         readFrozenPlanExecutionDocuments(plan.metadata.name, command.input),
                     );
                     if (!documents) throw new Error("Reserved execution input is unavailable.");
@@ -1356,7 +1356,7 @@ export class PreparedProjectStore {
                         throw new Error("Recording proof requires its trusted owner.");
                     const retained = await readPlanPackagePublication(owner, command.reference);
                     if (!retained.validatedCommit && !retained.targetBranch) {
-                        await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                        await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                             planPublicationRecovery.verifyRecordingDelivery(this.cwd, command.reference),
                         );
                         return { manifest: retained };
@@ -1367,7 +1367,7 @@ export class PreparedProjectStore {
                         command.reference,
                         this.signal,
                     );
-                    await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                    await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                         planPublicationRecovery.withConfirmedDelivery(proof, () =>
                             planPublicationRecovery.verifyRecordingDelivery(this.cwd, command.reference),
                         ),
@@ -1377,7 +1377,7 @@ export class PreparedProjectStore {
                 if (command.kind === "read-recording-context") {
                     return {
                         recording:
-                            (await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                            (await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                 readPlanRecordingContext(
                                     plan.metadata.name,
                                     command.automatic,
@@ -1458,7 +1458,7 @@ export class PreparedProjectStore {
                                         recovering &&
                                         child.metadata.workflow?.generatedArtifact?.operationId === command.operationId
                                     ) {
-                                        await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                                        await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                             import("@runwield/plans/artifact-files").then(
                                                 ({ recoverGeneratedManualQaArtifact }) =>
                                                     recoverGeneratedManualQaArtifact({ planId: childId }),
@@ -1477,11 +1477,14 @@ export class PreparedProjectStore {
                                         throw new StalePlanWriteError(command.expectedRevision, parentRevision);
                                     if (childRevision !== command.childRevision || !child.metadata.workflow?.attempt)
                                         throw new StalePlanWriteError(command.childRevision, childRevision);
-                                    const result = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                                        artifacts.appendManualQaSection(epicId, childId, {
-                                            childHeading: command.childHeading,
-                                            checklistMarkdown: command.checklistMarkdown,
-                                        }),
+                                    const result = await checkoutPlanAccess.withWorkflow(
+                                        this.cwd,
+                                        plan.metadata.name,
+                                        () =>
+                                            artifacts.appendManualQaSection(epicId, childId, {
+                                                childHeading: command.childHeading,
+                                                checklistMarkdown: command.checklistMarkdown,
+                                            }),
                                     );
                                     return {
                                         revision: (await readPlanDocuments(command.planId)).revision,
@@ -1512,7 +1515,7 @@ export class PreparedProjectStore {
                                         throw new Error("Projection names another Epic family.");
                                     const { syncEpicChildPlanDeviations, recordIntegrationNotes } =
                                         await import("./epic-context.ts");
-                                    await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                                    await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                         command.projection === "deviations"
                                             ? syncEpicChildPlanDeviations(this.cwd, childPlan.metadata.name)
                                             : recordIntegrationNotes(
@@ -1528,7 +1531,7 @@ export class PreparedProjectStore {
                     );
                 if (command.kind === "sequence-snapshot")
                     return {
-                        sequenceDocuments: await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                        sequenceDocuments: await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                             import("./sequence-review.ts").then(({ snapshotSequenceReview }) =>
                                 snapshotSequenceReview(this.cwd, plan.metadata.name),
                             ),
@@ -1544,7 +1547,7 @@ export class PreparedProjectStore {
                             async () => {
                                 if ((await readPlanDocuments(command.planId)).revision !== command.expectedRevision)
                                     throw new Error("Parent Plan changed before child authoring.");
-                                await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                                await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                     import("./children.ts").then(({ authorPackageChildren }) =>
                                         authorPackageChildren(
                                             this.cwd,
@@ -1603,7 +1606,7 @@ export class PreparedProjectStore {
                             return await apply();
                         const { proveManagedExecutionRecovery } =
                             await import("../shared/remote/project-store-launch.ts");
-                        return await withLocalPlanWorkflow(
+                        return await checkoutPlanAccess.withWorkflow(
                             this.cwd,
                             name,
                             () =>
@@ -1631,7 +1634,7 @@ export class PreparedProjectStore {
                         command.planId,
                         async (recovering) => {
                             if (command.kind === "record-deviation") {
-                                await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                                await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                     import("./definition.ts").then(({ recordPlanDeviation }) =>
                                         recordPlanDeviation(
                                             this.cwd,
@@ -1657,7 +1660,7 @@ export class PreparedProjectStore {
                                         command.name,
                                     );
                                 } else
-                                    await withLocalPlanWorkflow(
+                                    await checkoutPlanAccess.withWorkflow(
                                         this.cwd,
                                         plan.metadata.name,
                                         async () =>
@@ -1773,11 +1776,16 @@ export class PreparedProjectStore {
                                         },
                                     );
                                 };
-                                await withLocalPlanWorkflow(this.cwd, plan.metadata.name, recover, command.planId);
+                                await checkoutPlanAccess.withWorkflow(
+                                    this.cwd,
+                                    plan.metadata.name,
+                                    recover,
+                                    command.planId,
+                                );
                             } else if (command.kind === "reopen-review") {
                                 if (plan.metadata.workflow?.attempt?.attemptId !== command.attemptId)
                                     throw new Error("Review recovery belongs to another execution attempt.");
-                                await withLocalPlanWorkflow(this.cwd, plan.metadata.name, async () => {
+                                await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, async () => {
                                     const current = await loadPlan(this.cwd, plan.metadata.name);
                                     if (!current || current.revision !== command.expectedRevision)
                                         throw new Error("Review recovery Plan changed.");
@@ -1796,7 +1804,7 @@ export class PreparedProjectStore {
                                     throw new Error("Plan review revision changed.");
                                 const { recordPlanHumanReview, saveEpicIntegrationReview } =
                                     await import("./definition.ts");
-                                await withLocalPlanWorkflow(this.cwd, plan.metadata.name, async () => {
+                                await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, async () => {
                                     if (command.kind === "record-human-review")
                                         await recordPlanHumanReview(this.cwd, plan.metadata.name, command.metadata);
                                     else
@@ -1807,7 +1815,7 @@ export class PreparedProjectStore {
                             } else if (command.kind === "save-epic-artifact") {
                                 const resource = command.resource;
                                 if (!isEpicArtifactName(resource)) throw new Error("Unsupported Epic artifact.");
-                                const saved = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                                const saved = await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                     openPlanStoreForCheckout(this.cwd)!.artifacts.save(
                                         plans.identity.parse(command.planId)!,
                                         resource,
@@ -1881,11 +1889,14 @@ export class PreparedProjectStore {
                                         preparation: { attemptId: prepared.attemptId, recordId: prepared.recordId },
                                         pendingPublication: !delivery.metadata.workflow?.delivery,
                                     };
-                                    const saved = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                                        generatePreparedPackageRecord(this.cwd, source, command.attemptId, {
-                                            mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-                                            runRecorderStep: () => Promise.resolve(command.sections),
-                                        }),
+                                    const saved = await checkoutPlanAccess.withWorkflow(
+                                        this.cwd,
+                                        plan.metadata.name,
+                                        () =>
+                                            generatePreparedPackageRecord(this.cwd, source, command.attemptId, {
+                                                mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                                                runRecorderStep: () => Promise.resolve(command.sections),
+                                            }),
                                     );
                                     if (saved.status !== "generated" && saved.status !== "linked")
                                         throw new Error("Canonical Work Record remains pending.");
@@ -1937,7 +1948,7 @@ export class PreparedProjectStore {
                                 const sources = await readOwnerDeliverySources(owner, reference, true);
                                 if (sources.workRecordOwner?.planId !== command.planId)
                                     throw new Error("Work Record belongs to a different recording owner.");
-                                const saved = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                                const saved = await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                     generatePreparedPackageRecord(
                                         this.cwd,
                                         sources.workRecordOwner!,
@@ -2000,7 +2011,7 @@ export class PreparedProjectStore {
                                     },
                                     this.signal,
                                 );
-                                await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                                await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                     settlePackageInPlace(plan.metadata.name, SYSTEM_WORK_RECORD_MNEMOTECA_PORT),
                                 );
                             } else if (command.kind === "settle-publication") {
@@ -2009,7 +2020,7 @@ export class PreparedProjectStore {
                                 if (!this.homeOwner) throw new Error("Managed publication requires a personal owner.");
                                 const retained = await readPlanPackagePublication(owner, command.reference);
                                 if (!retained.validatedCommit && !retained.targetBranch) {
-                                    await withLocalPlanWorkflow(this.cwd, plan.metadata.name, async () => {
+                                    await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, async () => {
                                         await planPublicationRecovery.verifyRecordingDelivery(
                                             this.cwd,
                                             command.reference,
@@ -2035,7 +2046,7 @@ export class PreparedProjectStore {
                                     command.reference,
                                     this.signal,
                                 );
-                                await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                                await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                     planPublicationRecovery.withConfirmedDelivery(proof, async () => {
                                         await settlePackagePublication(this.cwd, proof);
                                         await retainPublishedWorkRecordSource(this.cwd, {
@@ -2061,17 +2072,20 @@ export class PreparedProjectStore {
                                 }
                                 if ((await readPlanDocuments(command.planId)).revision !== command.expectedRevision)
                                     throw new Error("Plan revision changed.");
-                                const attemptId = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                                    reservePlanExecution(plan.metadata.name, {
-                                        ...command.reservation,
-                                        expectedRevision: command.expectedRevision,
-                                    }),
+                                const attemptId = await checkoutPlanAccess.withWorkflow(
+                                    this.cwd,
+                                    plan.metadata.name,
+                                    () =>
+                                        reservePlanExecution(plan.metadata.name, {
+                                            ...command.reservation,
+                                            expectedRevision: command.expectedRevision,
+                                        }),
                                 );
                                 return { revision: (await readPlanDocuments(command.planId)).revision, attemptId };
                             } else if (command.kind === "freeze-publication-policy") {
                                 if ((await readPlanDocuments(command.planId)).revision !== command.expectedRevision)
                                     throw new Error("Plan revision changed.");
-                                await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
+                                await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                     freezePlanPublicationPolicy(plan.metadata.name, command.attemptId, command.policy),
                                 );
                             } else if (command.kind === "seal-publication") {
@@ -2087,14 +2101,17 @@ export class PreparedProjectStore {
                                     throw new Error(
                                         "Publication requires Git evidence or its reserved non-Git execution.",
                                     );
-                                const snapshot = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                                    sealPackagePublication(
-                                        plan.metadata.name,
-                                        command.attemptId,
-                                        command.validatedCommit,
-                                        command.targetBranch,
-                                        command.preparation,
-                                    ),
+                                const snapshot = await checkoutPlanAccess.withWorkflow(
+                                    this.cwd,
+                                    plan.metadata.name,
+                                    () =>
+                                        sealPackagePublication(
+                                            plan.metadata.name,
+                                            command.attemptId,
+                                            command.validatedCommit,
+                                            command.targetBranch,
+                                            command.preparation,
+                                        ),
                                 );
                                 return {
                                     revision: (await readPlanDocuments(command.planId)).revision,

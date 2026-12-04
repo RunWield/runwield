@@ -205,6 +205,7 @@ Workspace database. Opening registrations takes no arguments. Close the registry
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `projects.checkout.inspect(path)`               | Read existing identity, report a fresh checkout, return candidates that require a clone decision, or explain invalid evidence. Inspection leaves the checkout and account home untouched.                          |
 | `await projects.checkout.admit(path, options?)` | Establish or recover Core identity. An existing result includes the stable project, repository and checkout IDs. A clone can require an explicit choice before admission completes.                                |
+| `await projects.checkout.admitRegisteredGitCheckout(path, owner)` | Admit a checkout found in Git’s inventory. Projects checks the exact root, Project, and repository before and under the identity lock. It can assign a checkout ID to an attached worktree without binding a fresh or foreign Project. |
 | `projects.registrations.open()`                 | Open the current owner's existing SQLite registration database. The registry exposes `register`, `list`, `get`, `relink`, `getHealth`, `setStatus`, `requireActiveRoot`, `listRootEvidence`, `remove` and `close`. |
 | `projects.home` and `projects.launch`           | Resolve an owner from project and repository IDs, open an existing project without a local checkout, and scope operations to the verified execution account or remote owner.                                       |
 | `projects.storage` and `projects.directory`     | Resolve established Session storage and checkout history, guard against reusing another project's root, and apply existing directory confirmation rules.                                                           |
@@ -433,10 +434,9 @@ Display keeps healthy Plans beside document diagnostics. Direct lookup requires 
 older IDs that carry a Sequence prefix. The reads leave checkout files, controller state, and Git refs untouched.
 Workflow preparation owns remote refresh and resumption of unfinished imported execution. [Active catalog](../../packages/plans/active-plan-catalog.ts)
 
-Plans resolves the saved evidence and execution roots used by Workflow progress, Workspace activity, and the SSH owner batch. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)
+Plans owns checkout selection, workflow admission, saved attempt continuation, and request read scope. [Checkout Plan access](runwield-package-architecture/checkout-plan-access.md)
 
-The proposed Plans interface for checkout selection and continuation leaves one decision open about resuming older
-non-Git completion reports. [Checkout Plan access](runwield-package-architecture/checkout-plan-access.md)
+Plans resolves the saved evidence and execution roots used by Workflow progress, Workspace activity, and the SSH owner batch. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)
 
 Plans resolves the frozen delivery evidence used by Workflow, the managed owner, and Work Record retry.
 [Published Plan and Work Record sources](runwield-package-architecture/published-delivery-sources.md)

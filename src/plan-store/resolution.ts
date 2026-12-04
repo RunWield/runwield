@@ -1,4 +1,3 @@
-import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
@@ -6,10 +5,8 @@ import { readManagedPlan } from "@runwield/plans/managed-plan-client";
 import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
 import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
 import { importPlans } from "./imports.ts";
-import { retainPlanAccess, withPlanAccess, type PlanAccess } from "./handles.ts";
-import { readPlanPackage, readPlanImportEvidence, listPlanPackages } from "@runwield/plans/package-storage";
+import { checkoutPlanAccess, type PlanAccess, type PlanDocumentTarget } from "@runwield/plans/checkout-access";
 import { importLocalPlanReference } from "./access.ts";
-import { selectLocalPlanWorkflow } from "./access.ts";
 import { LegacyPackageContinuation } from "./workflows.ts";
 
 import { listControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
@@ -162,12 +159,11 @@ export async function resolvePlanWithPrimaryRecovery(
     if (!packageSelection && !currentPackageSelection()) {
         await prepareWorktreeRegistry(projectRoot);
         const local = await importLocalPlanReference(projectRoot, planArg);
-        if (local)
-            return await resolvePlanWithPrimaryRecovery(projectRoot, local.name, retainPlanAccess(local.selection));
+        if (local) return await resolvePlanWithPrimaryRecovery(projectRoot, local.name, local.access);
     }
     if (packageSelection) {
         try {
-            return await withPlanAccess(
+            return await checkoutPlanAccess.withAccess(
                 projectRoot,
                 packageSelection,
                 () => resolvePlanWithPrimaryRecovery(projectRoot, planArg),
@@ -216,51 +212,9 @@ export async function resolvePlanWithPrimaryRecovery(
     };
 }
 
-export interface PlanDocumentTarget {
-    path: string;
-    missingExecutionCheckout?: boolean;
-}
-
-/** Select document authority without recovery, status repair, or activation. */
 export async function discoverPlanDocumentRoot(projectRoot: string, planArg: string): Promise<PlanDocumentTarget> {
-    if (managedPlanStoreActive()) {
-        const retained = await readManagedRetainedExecution(projectRoot, planArg);
-        if (retained && !retained.cleanupComplete)
-            return {
-                path: retained.attempt.path,
-                missingExecutionCheckout: !(await executionWorktreePathExists(retained.attempt.path)),
-            };
-        return { path: projectRoot };
-    }
-    const store = inspectLocalHomeStore(projectRoot);
-    if (store.kind === "local") {
-        const catalog = await listPlanPackages(store.identity, true);
-        if (catalog.issues.length) throw new Error(catalog.issues[0].message);
-        const known = catalog.packages.find(
-            (entry) =>
-                entry.metadata.name === planArg ||
-                entry.metadata.planId === planArg ||
-                resolve(entry.path, "context.md") === resolve(projectRoot, planArg),
-        );
-        if (!known && planArg.endsWith(".md")) return { path: dirname(resolve(projectRoot, planArg)) };
-        const selection = currentPackageSelection() || (await selectLocalPlanWorkflow(projectRoot, planArg));
-        const plan = await readPlanPackage(store.identity, { planId: selection!.planId });
-        if (plan.kind !== "loaded") throw new Error(plan.message);
-        const reference = plan.metadata.references.legacyImport;
-        if (reference && !plan.metadata.workflow?.legacySettlement) {
-            const retained = await readPlanImportEvidence(store.identity, reference);
-            const unfinished = retained.attempts.filter((entry) => !["validated", "abandoned"].includes(entry.status));
-            if (unfinished.length > 1) throw new Error("Imported execution ownership is ambiguous.");
-            const prior = unfinished[0] || retained.attempts.at(-1);
-            if (prior)
-                return {
-                    path: prior.path,
-                    missingExecutionCheckout: !(await executionWorktreePathExists(prior.path)),
-                };
-        }
-        return { path: projectRoot };
-    }
-    if (currentPackageSelection()) return { path: projectRoot };
+    const selected = await checkoutPlanAccess.discoverDocumentRoot(projectRoot, planArg);
+    if (selected) return selected;
     // Directory consent precedes authority validation or repair. This is only a
     // guard target: resolving the workflow below must still reject foreign trees.
     const normalized = await normalizePlanArgument(projectRoot, planArg);

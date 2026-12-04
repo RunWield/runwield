@@ -20,7 +20,7 @@ import {
     type TaskCompletedEventPayload,
 } from "./event-queue.ts";
 import { isRootOwnedSession, workflowEventSource, type OwningSession } from "./event-owner.ts";
-import type { ActiveExecutionWorkflow } from "./state.ts";
+import { isPlanExecutionWorkflow, type ActiveExecutionWorkflow } from "./state.ts";
 
 export const TASK_COMPLETION_CUSTOM_TYPE = "runwield.task_completion";
 
@@ -178,7 +178,11 @@ function assertSameCompletion(
 }
 
 function matchesActiveWorkflow(event: AcceptedTaskCompletionEvent, activeWorkflow: ActiveExecutionWorkflow): boolean {
-    if (event.workflow.planName !== activeWorkflow.planName) return false;
+    if (
+        event.workflow.planName !== activeWorkflow.planName ||
+        isPlanExecutionWorkflow(event.workflow) !== isPlanExecutionWorkflow(activeWorkflow)
+    )
+        return false;
     if (
         event.validationGeneration &&
         activeWorkflow.validationGeneration &&
@@ -273,6 +277,14 @@ export function claimPendingTaskCompletion(
     return claimTaskCompletion(hostedSession, owningSession);
 }
 
+/** Claim a saved report for one repair without taking unrelated reports. */
+export function claimPendingValidationRepairCompletion(
+    hostedSession: WorkflowTaskCompletionHost,
+    repairGeneration: string,
+): PendingTaskCompletionClaim | null {
+    return claimTaskCompletion(hostedSession, null, undefined, repairGeneration);
+}
+
 interface TaskCompletionTurnScope {
     turnId?: string;
     excludeEventIds: string[];
@@ -283,14 +295,17 @@ function claimTaskCompletion(
     hostedSession: WorkflowTaskCompletionHost,
     owningSession: OwningSession,
     scope?: TaskCompletionTurnScope,
+    requestedRepairGeneration?: string,
 ): PendingTaskCompletionClaim | null {
     const activeWorkflow = hostedSession.getActiveExecutionWorkflow();
+    const validationRepairGeneration = requestedRepairGeneration ?? activeWorkflow?.validationRepairGeneration;
     const workflowPlanName = hostedSession.getWorkflowContext()?.planName || "";
     const workflowEvent = workflowEvents(hostedSession).claim({
         kinds: ["task_completed"],
         owningSession,
         turnId: scope?.turnId,
         excludeEventIds: scope?.excludeEventIds,
+        validationRepairGeneration,
         ...(activeWorkflow?.validationGeneration ? { validationGeneration: activeWorkflow.validationGeneration } : {}),
     });
     if (workflowEvent?.kind === "task_completed") {
@@ -312,6 +327,8 @@ function claimTaskCompletion(
     const receipts = legacy ? rootTaskCompletionReceipts(hostedSession) : [];
     const accepted = legacy?.accepted.findLast((event) => {
         if (scope?.previousLegacyIds.has(event.completionId)) return false;
+        if (validationRepairGeneration && event.workflow.validationRepairGeneration !== validationRepairGeneration)
+            return false;
         if (legacy.consumed.has(event.completionId) || linkedReceipt(event, receipts)) return false;
         if (activeWorkflow) return matchesActiveWorkflow(event, activeWorkflow);
         return !workflowPlanName || event.workflow.planName === workflowPlanName;
@@ -333,7 +350,10 @@ function claimTaskCompletion(
     }
 
     // A volatile mirror has no call or turn identity for a fresh dispatch to verify.
-    const volatile = scope ? null : hostedSession.consumePendingTaskCompletion(owningSession);
+    const volatile =
+        scope || validationRepairGeneration || isPlanExecutionWorkflow(activeWorkflow)
+            ? null
+            : hostedSession.consumePendingTaskCompletion(owningSession);
     if (!volatile) return null;
     return {
         completionId: null,
@@ -394,43 +414,56 @@ function completionClaim(event: WorkflowToolEvent, owningSession: OwningSession)
     };
 }
 
+/** Leave the accepted report pending when its consumer could not checkpoint it. */
+export function releaseTaskCompletion(
+    hostedSession: WorkflowTaskCompletionHost,
+    completion: PendingTaskCompletionClaim,
+): void {
+    if (completion.workflowToolEvent) workflowEvents(hostedSession).release(completion.workflowToolEvent);
+}
+
 export function acknowledgeTaskCompletion(
     hostedSession: WorkflowTaskCompletionHost,
     completion: PendingTaskCompletionClaim,
     timestampMs = Date.now(),
 ): void {
-    const journal = hostedSession.getWorkflowEventJournalWriter();
-    const legacy = readCompletionJournal(hostedSession.getWorkflowEventJournalReader());
-    if (completion.workflowToolEvent) {
-        workflowEvents(hostedSession).settle(completion.workflowToolEvent, timestampMs);
-        if (completion.workflowToolEvent.owner !== "root") return;
-        const receipts = rootTaskCompletionReceipts(hostedSession);
-        for (const mirror of legacy.accepted) {
-            if (
-                !journal ||
-                legacy.consumed.has(mirror.completionId) ||
-                linkedReceipt(mirror, receipts)?.eventId !== completion.workflowToolEvent.eventId
-            )
-                continue;
-            journal.append(TASK_COMPLETION_CUSTOM_TYPE, {
-                version: 1,
-                state: "consumed",
-                completionId: mirror.completionId,
-                timestampMs,
-            } satisfies ConsumedTaskCompletionEvent);
+    try {
+        const journal = hostedSession.getWorkflowEventJournalWriter();
+        const legacy = readCompletionJournal(hostedSession.getWorkflowEventJournalReader());
+        if (completion.workflowToolEvent) {
+            const event = completion.workflowToolEvent;
+            if (event.owner === "root" && journal) {
+                const receipts = rootTaskCompletionReceipts(hostedSession);
+                // The typed event remains pending if a compatibility write fails.
+                for (const mirror of legacy.accepted) {
+                    if (
+                        legacy.consumed.has(mirror.completionId) ||
+                        linkedReceipt(mirror, receipts)?.eventId !== event.eventId
+                    )
+                        continue;
+                    journal.append(TASK_COMPLETION_CUSTOM_TYPE, {
+                        version: 1,
+                        state: "consumed",
+                        completionId: mirror.completionId,
+                        timestampMs,
+                    } satisfies ConsumedTaskCompletionEvent);
+                }
+            }
+            workflowEvents(hostedSession).settle(event, timestampMs);
+            return;
         }
+        if (!completion.completionId || legacy.consumed.has(completion.completionId)) return;
+        if (!journal) throw new Error("Cannot acknowledge durable task completion without a root workflow journal.");
+        journal.append(TASK_COMPLETION_CUSTOM_TYPE, {
+            version: 1,
+            state: "consumed",
+            completionId: completion.completionId,
+            timestampMs,
+        } satisfies ConsumedTaskCompletionEvent);
+    } catch (error) {
+        releaseTaskCompletion(hostedSession, completion);
+        throw error;
     }
-    if (!completion.completionId || completion.workflowToolEvent || legacy.consumed.has(completion.completionId))
-        return;
-    if (!journal) {
-        throw new Error("Cannot acknowledge durable task completion without a root workflow journal.");
-    }
-    journal.append(TASK_COMPLETION_CUSTOM_TYPE, {
-        version: 1,
-        state: "consumed",
-        completionId: completion.completionId,
-        timestampMs,
-    } satisfies ConsumedTaskCompletionEvent);
 }
 
 export function listPendingTaskCompletions(hostedSession: WorkflowTaskCompletionHost): PendingTaskCompletionClaim[] {

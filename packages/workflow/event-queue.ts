@@ -9,6 +9,7 @@
 import type { PlanWorktreeExpectation, ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
 import type { TriageOutcome } from "@runwield/tools";
 import { isRootOwnedSession, withWorkflowEventSource, workflowEventSource, type OwningSession } from "./event-owner.ts";
+import { isPlanExecutionWorkflow } from "./state.ts";
 
 export const WORKFLOW_TOOL_EVENT_CUSTOM_TYPE = "runwield.workflow_tool_event" as const;
 
@@ -221,6 +222,7 @@ interface EventWaiter {
     owningSession: OwningSession;
     turnId?: string;
     validationGeneration?: string;
+    validationRepairGeneration?: string;
     excludeEventIds?: string[];
     sourceSessionId?: string;
     /** Wake the waiting consumer with the event it claimed. */
@@ -241,6 +243,7 @@ export interface ClaimWorkflowToolEventOptions {
     owningSession: OwningSession;
     turnId?: string;
     validationGeneration?: string;
+    validationRepairGeneration?: string;
     signal?: AbortSignal;
     /** An invocation must not adopt completion from an earlier turn. */
     excludeEventIds?: string[];
@@ -262,6 +265,7 @@ function stateFor(hostedSession: WorkflowEventHost): EventState {
 /** Reconstruct the attempt key used by older session records. */
 export function legacyWorkflowAttemptKey(workflow: ActiveExecutionWorkflow | null): string {
     if (!workflow) return "";
+    if (workflow.inPlaceAttemptId) return `in-place:${workflow.inPlaceAttemptId}`;
     if (typeof workflow.worktreeId === "string" && workflow.worktreeId) return `worktree:${workflow.worktreeId}`;
     if (typeof workflow.baselineTree === "string" && workflow.baselineTree) return `tree:${workflow.baselineTree}`;
     if (typeof workflow.executionAttemptStartedAtMs === "number") {
@@ -283,6 +287,8 @@ export function compareWorkflowAttempts(
     active: ActiveExecutionWorkflow,
     recordedKey = legacyWorkflowAttemptKey(recorded),
 ): "match" | "mismatch" | "unidentified" {
+    if (recorded.inPlaceAttemptId || active.inPlaceAttemptId)
+        return recorded.inPlaceAttemptId === active.inPlaceAttemptId ? "match" : "mismatch";
     if (recorded.packageAttemptId && active.packageAttemptId)
         return recorded.packageAttemptId === active.packageAttemptId ? "match" : "mismatch";
     const recordedLegacyKey =
@@ -308,6 +314,12 @@ function matchesOptions(event: WorkflowToolEvent, options: ClaimWorkflowToolEven
     }
     if (options.turnId && event.turnId !== options.turnId) return false;
     if (options.validationGeneration && event.validationGeneration !== options.validationGeneration) {
+        return false;
+    }
+    if (
+        options.validationRepairGeneration &&
+        event.workflow?.validationRepairGeneration !== options.validationRepairGeneration
+    ) {
         return false;
     }
     return true;
@@ -425,6 +437,7 @@ function wakeWaiters(hostedSession: WorkflowEventHost): void {
             sourceSessionId: waiter.sourceSessionId,
             ...(waiter.turnId ? { turnId: waiter.turnId } : {}),
             ...(waiter.validationGeneration ? { validationGeneration: waiter.validationGeneration } : {}),
+            validationRepairGeneration: waiter.validationRepairGeneration,
         });
         if (!event) continue;
         state.waiters = state.waiters.filter((entry) => entry !== waiter);
@@ -499,6 +512,14 @@ function claimWorkflowToolEvent(
     const workflowPlanName = hostedSession.getWorkflowContext?.()?.planName || "";
     const event = [...state.events].reverse().find((candidate) => {
         if (!matchesOptions(candidate, options)) return false;
+        if (
+            candidate.kind === "task_completed" &&
+            activeWorkflow &&
+            (isPlanExecutionWorkflow(candidate.workflow) !== isPlanExecutionWorkflow(activeWorkflow) ||
+                (activeWorkflow.validationRepairGeneration &&
+                    candidate.workflow?.validationRepairGeneration !== activeWorkflow.validationRepairGeneration))
+        )
+            return false;
         if (activeWorkflow && candidate.workflow) {
             if (candidate.workflow.planName !== activeWorkflow.planName) return false;
             if (
@@ -542,6 +563,7 @@ function waitForWorkflowToolEvent(
             resolve,
             ...(options.turnId ? { turnId: options.turnId } : {}),
             ...(options.validationGeneration ? { validationGeneration: options.validationGeneration } : {}),
+            validationRepairGeneration: options.validationRepairGeneration,
         };
         const abort = () => {
             state.waiters = state.waiters.filter((entry) => entry !== waiter);
@@ -561,6 +583,12 @@ function waitForWorkflowToolEvent(
     });
 }
 
+function releaseWorkflowToolEvent(hostedSession: WorkflowEventHost, event: WorkflowToolEvent): void {
+    const record = pendingSnapshots.get(event) ?? event;
+    const stored = stateFor(hostedSession).events.find((candidate) => candidate === record);
+    if (stored && !stored.settled) stored.claimed = false;
+}
+
 function settleWorkflowToolEvent(
     hostedSession: WorkflowEventHost,
     event: WorkflowToolEvent,
@@ -570,15 +598,20 @@ function settleWorkflowToolEvent(
     const stored = stateFor(hostedSession).events.find((candidate) => candidate === record);
     if (!stored) throw new Error("The workflow event belongs to a different Session.");
     if (stored.settled) return;
-    if (stored.owner === "root") {
-        hostedSession.getWorkflowEventJournalWriter()?.append(WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, {
-            version: 1,
-            state: "settled",
-            eventId: stored.eventId,
-            settledAtMs,
-        } satisfies DurableSettledEvent);
+    try {
+        if (stored.owner === "root") {
+            hostedSession.getWorkflowEventJournalWriter()?.append(WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, {
+                version: 1,
+                state: "settled",
+                eventId: stored.eventId,
+                settledAtMs,
+            } satisfies DurableSettledEvent);
+        }
+        stored.settled = true;
+    } catch (error) {
+        stored.claimed = false;
+        throw error;
     }
-    stored.settled = true;
 }
 
 function listPendingWorkflowToolEvents(hostedSession: WorkflowEventHost): WorkflowToolEvent[] {
@@ -600,6 +633,8 @@ export interface WorkflowEvents {
     claim(options: ClaimWorkflowToolEventOptions): WorkflowToolEvent | null;
     /** Claim a matching report now or wait until one arrives or the signal aborts. */
     wait(options: ClaimWorkflowToolEventOptions): Promise<WorkflowToolEvent>;
+    /** Let the same report be retried without consuming it. */
+    release(event: WorkflowToolEvent): void;
     /** Mark a handled report as settled so it stays out of the pending list. */
     settle(event: WorkflowToolEvent, settledAtMs?: number): void;
     /** List snapshots of unsettled reports, including reports already claimed. */
@@ -614,6 +649,7 @@ export function workflowEvents(session: WorkflowEventHost): WorkflowEvents {
         publish: (report) => publishWorkflowToolEvent(session, report),
         claim: (options) => claimWorkflowToolEvent(session, options),
         wait: (options) => waitForWorkflowToolEvent(session, options),
+        release: (event) => releaseWorkflowToolEvent(session, event),
         settle: (event, settledAtMs) => settleWorkflowToolEvent(session, event, settledAtMs),
         pending: () => listPendingWorkflowToolEvents(session),
         withSource: (source, run) => withWorkflowEventSource(session, source, run),

@@ -1,3 +1,4 @@
+import { PlanAccessMismatchError } from "@runwield/plans/store-errors";
 import type { PlanId } from "@runwield/plans";
 import { projects, type ProjectIdentity, type ProjectId, type ProjectStoreIdentity } from "@runwield/projects";
 import { readWorkflowPlanEvidence, type WorkflowPlanEvidence } from "@runwield/plans/workflow-observations";
@@ -11,7 +12,7 @@ export interface WorkflowLocation {
 
 export interface WorkflowSource extends Pick<
     WorkflowPlanEvidence,
-    "attrs" | "attemptId" | "retainedAttempt" | "deliveredInput" | "readAvailability"
+    "attrs" | "attemptId" | "localReservationId" | "retainedAttempt" | "deliveredInput" | "readAvailability"
 > {
     location: WorkflowLocation;
     registryRoot?: string;
@@ -51,11 +52,16 @@ export async function readWorkflowSource(cwd: string, planId: PlanId): Promise<W
 
 export async function observeWorkflowAttempt(
     source: WorkflowSource,
+    includeInactive = false,
 ): Promise<Awaited<ReturnType<typeof readCheckoutWorktree>>> {
     if (source.retainedAttempt) return source.retainedAttempt;
     if (!source.registryRoot || !source.attemptId) return null;
     const { planId } = source.location;
     const entry = await readCheckoutWorktree(source.registryRoot, source.attemptId);
-    if (entry && entry.planId !== planId) throw new Error("Recorded execution belongs to a different Plan.");
-    return entry?.status === "planning" || entry?.status === "abandoned" ? null : entry;
+    if (entry && entry.planId !== planId) {
+        const detail = "Recorded execution belongs to a different Plan.";
+        if (!entry.planId) throw new Error(detail);
+        throw new PlanAccessMismatchError(detail);
+    }
+    return !includeInactive && (entry?.status === "planning" || entry?.status === "abandoned") ? null : entry;
 }

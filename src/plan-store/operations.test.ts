@@ -4,7 +4,8 @@ import { plans } from "@runwield/plans";
 import { assertPackageWorkflowInput, capturePackageWorkflowInput } from "./workflows.ts";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
-import { readPlanDocuments, savePlanDefinition, withLocalPlanWorkflow, operatePlanFile } from "./index.ts";
+import { readPlanDocuments, savePlanDefinition, operatePlanFile } from "./index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import {
     listFixturePlanHistory,
@@ -42,7 +43,7 @@ test("competing authoring commands preserve one complete context and validation 
         equal(results.filter((result) => result.status === "fulfilled").length, 1);
         equal(results.filter((result) => result.status === "rejected").length, 1);
         const saved = (await loadPlan(fixture.root, "proposal"))!;
-        const validation = await withLocalPlanWorkflow(fixture.root, "proposal", () =>
+        const validation = await checkoutPlanAccess.withWorkflow(fixture.root, "proposal", () =>
             readPlanDocuments(saved.attrs.planId!, "validation.md"),
         );
         equal(validation.body, `${saved.markdown.slice(2).trim()} checks\n`);
@@ -110,29 +111,26 @@ test("Plan file commands preserve exact whitespace and reject a stale edit throu
     }
 });
 
-import {
-    selectPlanAccess,
-    withPlanAccess,
-    resumePlanAttempt,
-    reservePlanExecution,
-    capturePlanExecutionContext,
-    readFrozenPlanExecutionDocuments,
-    type PlanAccess,
-} from "./index.ts";
+import { reservePlanExecution, readFrozenPlanExecutionDocuments } from "./index.ts";
+import { type PlanAccess } from "@runwield/plans/checkout-access";
 
 test("serialized Plan access resumes through owner validation and rejects a different repository", async () => {
     const first = await packageFixture();
     const other = await packageFixture();
     try {
         await authorCheckoutPlan(first.root, { planName: "proposal", contextMarkdown: "# Proposal\n" });
-        const access = (await selectPlanAccess(first.root, "proposal"))!;
+        const access = (await checkoutPlanAccess.select(first.root, "proposal"))!;
         const restored: PlanAccess = JSON.parse(JSON.stringify(access));
         equal(
-            await withPlanAccess(first.root, restored, async () => (await loadPlan(first.root, "proposal"))!.markdown),
+            await checkoutPlanAccess.withAccess(
+                first.root,
+                restored,
+                async () => (await loadPlan(first.root, "proposal"))!.markdown,
+            ),
             "# Proposal\n",
         );
         await rejects(
-            withPlanAccess(other.root, restored, async () => {}),
+            checkoutPlanAccess.withAccess(other.root, restored, async () => {}),
             /launch owner and repository/,
         );
         const before = (await loadPlan(first.root, "proposal"))!;
@@ -142,7 +140,7 @@ test("serialized Plan access resumes through owner validation and rejects a diff
             contextMarkdown: "# Changed\n",
         });
         await rejects(
-            withPlanAccess(first.root, restored, async () => {}),
+            checkoutPlanAccess.withAccess(first.root, restored, async () => {}),
             /selection changed/,
         );
     } finally {
@@ -227,7 +225,7 @@ test("review capture uses a canonical definition digest and accepts previously p
             definition: { status: "draft", targetBranch: "main", classification: "PLANNED_CHANGE" },
         });
 
-        await withLocalPlanWorkflow(fixture.root, "child", async () => {
+        await checkoutPlanAccess.withWorkflow(fixture.root, "child", async () => {
             const input = await capturePackageWorkflowInput("child");
             deepEqual(
                 input.inputs.map(({ planId }) => planId),
@@ -252,6 +250,25 @@ test("execution reservation binds the target once and resumes frozen documents a
     const fixture = await packageFixture();
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Reviewed\n" });
+        const passiveAccess = await checkoutPlanAccess.select(fixture.root, "proposal");
+        ok(passiveAccess);
+        const original = await loadPlan(fixture.root, "proposal");
+        let entered = false;
+        await rejects(
+            checkoutPlanAccess.resumeAttempt(fixture.root, passiveAccess, undefined, () => {
+                entered = true;
+                return Promise.resolve();
+            }),
+            /no recorded attempt ID/,
+        );
+        equal(entered, false);
+        equal(
+            (await checkoutPlanAccess.readAdmittedDocument(fixture.root, passiveAccess, "proposal")).includes(
+                "# Reviewed",
+            ),
+            true,
+        );
+        equal((await loadPlan(fixture.root, "proposal"))?.revision, original?.revision);
         await recordPlanEvent({
             cwd: fixture.root,
             planName: "proposal",
@@ -264,14 +281,14 @@ test("execution reservation binds the target once and resumes frozen documents a
             event: "readiness_passed",
             currentStatus: "approved",
         });
-        const context = await withLocalPlanWorkflow(fixture.root, "proposal", async () => {
+        const context = await checkoutPlanAccess.withWorkflow(fixture.root, "proposal", async () => {
             const attempts = await Promise.all(
                 ["attempt-a", "attempt-b"].map((suggestedAttemptId) =>
                     reservePlanExecution("proposal", { targetBranch: "main", suggestedAttemptId }),
                 ),
             );
             equal(attempts[0], attempts[1]);
-            return (await capturePlanExecutionContext("proposal"))!;
+            return (await checkoutPlanAccess.captureExecutionContext("proposal"))!;
         });
         const live = (await loadPlan(fixture.root, "proposal"))!;
         equal(live.attrs.targetBranch, "main");
@@ -280,10 +297,14 @@ test("execution reservation binds the target once and resumes frozen documents a
             expectedRevision: live.revision,
             contextMarkdown: "# Edited later\n",
         });
+        await rejects(
+            checkoutPlanAccess.readAdmittedDocument(fixture.root, passiveAccess, "proposal"),
+            /selection changed/i,
+        );
         const restored: PlanAccess = JSON.parse(JSON.stringify(context.packageSelection));
         const beforeRejectedResume = (await loadPlan(fixture.root, "proposal"))!;
         await rejects(
-            resumePlanAttempt(
+            checkoutPlanAccess.resumeAttempt(
                 fixture.root,
                 restored,
                 "another-attempt",
@@ -293,7 +314,7 @@ test("execution reservation binds the target once and resumes frozen documents a
             /attempt binding changed/,
         );
         equal((await loadPlan(fixture.root, "proposal"))!.revision, beforeRejectedResume.revision);
-        await resumePlanAttempt(
+        await checkoutPlanAccess.resumeAttempt(
             fixture.root,
             restored,
             context.packageAttemptId,
@@ -315,15 +336,15 @@ test("execution reservation binds the target once and resumes frozen documents a
     }
 });
 
-import { savePlanProse, capturePlanReadContext } from "./index.ts";
+import { savePlanProse } from "./index.ts";
 
 test("public prose and definition writes enforce revisions while long-lived reads refresh", async () => {
     const fixture = await packageFixture();
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Original\n" });
         const before = (await loadPlan(fixture.root, "proposal"))!;
-        const readContext = await withLocalPlanWorkflow(fixture.root, "proposal", () =>
-            Promise.resolve(capturePlanReadContext()),
+        const readContext = await checkoutPlanAccess.withWorkflow(fixture.root, "proposal", () =>
+            Promise.resolve(checkoutPlanAccess.captureReadContext()),
         );
         await savePlanDefinition(
             fixture.root,
@@ -372,7 +393,7 @@ test("simultaneous first creation serializes catalog discovery and keeps complet
         equal(raced.filter((entry) => entry.status === "fulfilled").length, 1);
         equal(raced.filter((entry) => entry.status === "rejected").length, 1);
         const first = (await loadPlan(fixture.root, "first"))!;
-        const validation = await withLocalPlanWorkflow(fixture.root, "first", () =>
+        const validation = await checkoutPlanAccess.withWorkflow(fixture.root, "first", () =>
             readPlanDocuments(first.attrs.planId!, "validation.md"),
         );
         equal(validation.body, `${first.body.slice(2).trim()} checks\n`);

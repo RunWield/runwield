@@ -1,24 +1,17 @@
-import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import { readManagedExecution } from "@runwield/plans/managed-plan-client";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { FrozenPlanExecutionDocuments, PlanExecutionReservation } from "@runwield/plans/execution";
 import type { PackageWorkflowInput } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
-import { reserveManagedExecution, captureManagedExecution, readManagedExecutionDocuments } from "./managed.ts";
+import { reserveManagedExecution, readManagedExecutionDocuments } from "./managed.ts";
 import {
     projectPlanFiles,
     type PackagePlanTarget,
     type ReviewDocumentEquivalence,
 } from "@runwield/plans/project-plan-files";
-import { retainPlanAccess, retainManagedPlanAccess, type PlanAccess } from "./handles.ts";
-import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import {
     currentPackageProject,
     currentPackageSelection,
     withPackageExecutionJournal,
-    withPackageProject,
-    withoutPackageProject,
-    type PackageWorkflowSelection,
 } from "@runwield/plans/project-workflow-scope";
 import {
     loadPackageWorkflowPlan,
@@ -29,7 +22,6 @@ import {
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
     packageWorkflowRevision,
-    readPlanPackage,
     readPlanPackageInput,
     updatePlanPackageMetadata,
     type LoadedPlanPackage,
@@ -62,20 +54,6 @@ function executionRepositoryRoot(identity: ProjectIdentity): string {
     return host.repositoryRoot;
 }
 
-/** Re-enter a recorded execution only after its current Plan identity and attempt are checked together. */
-export async function withRecordedPlanAttempt<T>(
-    cwd: string,
-    selection: PackageWorkflowSelection,
-    attemptId: string | undefined,
-    run: () => Promise<T>,
-    planName?: string,
-): Promise<T> {
-    const current = await readPlanPackage(selection.identity, { planId: selection.planId });
-    if (current.kind !== "loaded") throw new Error(current.message);
-    if (current.metadata.workflow?.attempt?.attemptId !== attemptId)
-        throw new Error("Recorded Plan execution attempt binding changed.");
-    return await withPackageWorkflow(cwd, { ...selection, expectedRevision: current.metadata.revision }, run, planName);
-}
 export class LegacyPackageContinuation extends Error {
     constructor(
         readonly repositoryRoot: string,
@@ -156,46 +134,6 @@ export async function reservePlanExecution(planName: string, request: PlanExecut
             `${request.executionMode ? "non-git-" : ""}${crypto.randomUUID().slice(0, 8)}`;
         await reservePackageExecution(planName, attemptId, request.executionMode, request.targetBranch);
         return attemptId;
-    });
-}
-
-/** Read the reservation without entering the workflow, creating locks, or recovering attempts. */
-export async function readPlanExecutionAttemptId(cwd: string, planId: string): Promise<string | undefined> {
-    if (managedPlanStoreActive()) return (await readManagedExecution(cwd, planId, "inspect"))?.attemptId;
-    const store = inspectLocalHomeStore(cwd);
-    if (store.kind !== "local") return undefined;
-    const plan = await readPlanPackage(store.identity, { planId });
-    if (plan.kind !== "loaded") throw new Error(plan.message);
-    return plan.metadata.workflow?.attempt?.attemptId;
-}
-
-export interface PlanExecutionContext {
-    packageSelection: PlanAccess;
-    packageAttemptId: string;
-    packageInput: PackageWorkflowInput;
-}
-
-/** Capture a reserved attempt as one coherent continuation value. */
-export async function capturePlanExecutionContext(planName: string): Promise<PlanExecutionContext | undefined> {
-    if (managedPlanStoreActive()) {
-        const { selection, execution } = await captureManagedExecution(planName);
-        return {
-            packageSelection: retainManagedPlanAccess(selection),
-            packageAttemptId: execution.attemptId,
-            packageInput: execution.input,
-        };
-    }
-    const selection = currentPackageSelection();
-    if (!selection) return undefined;
-    return await packageWorkflowLocks([planName], async () => {
-        const plan = await selectedPackage(planName);
-        const attempt = plan.metadata.workflow?.attempt;
-        if (!attempt) throw new Error("Execution attempt has not been reserved.");
-        return {
-            packageSelection: retainPlanAccess({ ...selection, expectedRevision: plan.metadata.revision }),
-            packageAttemptId: attempt.attemptId,
-            packageInput: structuredClone(attempt.input),
-        };
     });
 }
 
@@ -291,39 +229,6 @@ async function reservePackageExecution(
                   },
         },
     });
-}
-
-/** Retain an explicit admission across requests; resolve fresh revisions under its verified owner. */
-export function capturePackageWorkflowAccess({ preserveSelection = true } = {}) {
-    const admitted = preserveSelection ? currentPackageSelection() : undefined;
-    return async function access<T>(cwd: string | undefined, run: () => Promise<T>): Promise<T> {
-        if (!cwd) return await withoutPackageProject(run);
-        if (!admitted) {
-            const owner = projects.checkout.inspect(cwd);
-            if (owner.kind === "invalid") throw new Error(owner.message);
-            if (owner.kind === "existing" && owner.identity.personalOwner.kind === "execution-account")
-                return await withPackageProject(cwd, owner.identity, run);
-            return await withoutPackageProject(run);
-        }
-        const inspected = projects.checkout.inspect(cwd);
-        if (
-            inspected.kind !== "existing" ||
-            inspected.identity.projectId !== admitted.identity.projectId ||
-            inspected.identity.personalOwner.identity !== admitted.identity.personalOwner.identity
-        )
-            return await withoutPackageProject(run);
-        const selected = await readPlanPackage(inspected.identity, { planId: admitted.planId });
-        if (selected.kind !== "loaded") throw new Error(selected.message);
-        return await withPackageWorkflow(
-            cwd,
-            {
-                ...admitted,
-                identity: inspected.identity,
-                expectedRevision: selected.metadata.revision,
-            },
-            run,
-        );
-    };
 }
 
 /** Hold the admitted execution owner through preparation and recover its journal on failure. */

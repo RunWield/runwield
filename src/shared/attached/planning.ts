@@ -4,7 +4,8 @@ import {
     assertNotReservedEpicArtifactPlanName,
 } from "@runwield/plans/format";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
-import { resolveWorkflowPlanLocation, withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { preparePlanningWorktreeForPlan } from "../workflow/planning-worktree.ts";
 import { prepareSessionPlanningWorktree } from "../workflow/session-planning-worktree.ts";
 import type { ExistingPlanningPlan } from "./operations.ts";
@@ -37,7 +38,7 @@ export async function prepareAttachedPlanning(projectRoot: string, selection: Ex
         if (selected.location.planningNotStarted !== undefined) {
             const plan = selected.location.plan;
             if (!plan) throw new Error("The selected Plan is unavailable for preparation.");
-            await withLocalPlanWorkflow(projectRoot, selected.plan.planName, () =>
+            await checkoutPlanAccess.withWorkflow(projectRoot, selected.plan.planName, () =>
                 preparePlanningWorktreeForPlan(projectRoot, selected.plan.planName, plan.attrs),
             );
         }

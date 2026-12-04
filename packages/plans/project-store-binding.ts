@@ -12,11 +12,12 @@ import {
 } from "./managed-project-connection.ts";
 import { currentPackageProject, currentPackageSelection, withPackageProject } from "./project-workflow-scope.ts";
 import { hasRetainedCheckoutSource, validatedRetainedCheckoutSource } from "./retained-checkout.ts";
+import { PlanAccessMismatchError } from "./store-errors.ts";
 import type { ProjectPlanStoreOptions } from "./store.ts";
 
 type RegistrationMode = "passive-registration" | "default";
 
-export class PlanAccessMismatchError extends Error {}
+export { PlanAccessMismatchError } from "./store-errors.ts";
 
 export function bindProjectPlanStore(
     projectId: ProjectId,
@@ -37,7 +38,8 @@ export function bindProjectPlanStore(
                 throw new Error("Managed Plan owner is unavailable.");
             return await managed(operation);
         }
-        if (!local || managedPersonalStoreActive()) throw new Error("The Project's Plan owner changed after opening.");
+        if (!local || managedPersonalStoreActive())
+            throw new PlanAccessMismatchError("The Project's Plan owner changed after opening.");
         const identity = local();
         const cwd = projects.home.storeLocation(identity);
         const scope = mode === "workflow-read" || mode === "retained" ? currentPackageProject() : undefined;
@@ -69,7 +71,7 @@ export function checkoutPlanIdentity(cwd: string) {
     const owner = projects.home.current();
     if (owner) return owner;
     const inspected = projects.checkout.inspect(cwd);
-    if (inspected.kind === "invalid") throw new Error(inspected.message);
+    if (inspected.kind === "invalid") throw inspected.cause ?? new Error(inspected.message);
     return inspected.kind === "existing" ? inspected.identity : undefined;
 }
 
@@ -128,8 +130,10 @@ function registeredRoot(projectId: ProjectId, registry: ProjectPlanStoreOptions[
 
 function checkoutIdentity(projectId: ProjectId, root: string) {
     const inspected = projects.checkout.inspect(root);
-    if (inspected.kind !== "existing" || inspected.identity.projectId !== projectId)
-        throw new Error("Plan access requires this Project's admitted checkout.");
+    const message = "Plan access requires this Project's admitted checkout.";
+    if (inspected.kind === "invalid") throw inspected.cause ?? new Error(inspected.message);
+    if (inspected.kind !== "existing") throw new Error(message);
+    if (inspected.identity.projectId !== projectId) throw new PlanAccessMismatchError(message);
     return inspected.identity;
 }
 
@@ -141,7 +145,8 @@ function projectPlanStoreBinding(
 ) {
     if (!parseProjectId(projectId)) throw new Error("Invalid Project ID.");
     const admitted = options.admitted && structuredClone(options.admitted);
-    if (admitted && admitted.projectId !== projectId) throw new Error("Plan access belongs to a different Project.");
+    if (admitted && admitted.projectId !== projectId)
+        throw new PlanAccessMismatchError("Plan access belongs to a different Project.");
     const { registry } = options;
 
     function verifyLocal(): ProjectStoreIdentity {
@@ -161,7 +166,7 @@ function projectPlanStoreBinding(
                 current.personalOwner.identity !== admitted.personalOwner.identity ||
                 current.executionAccountHome !== admitted.executionAccountHome)
         )
-            throw new Error("Project Plan authority changed.");
+            throw new PlanAccessMismatchError("Project Plan authority changed.");
         return current;
     }
 
@@ -178,7 +183,7 @@ function projectPlanStoreBinding(
                     current.personalOwner.identity !== initial.personalOwner.identity ||
                     current.executionAccountHome !== initial.executionAccountHome
                 )
-                    throw new Error("The Project's Plan owner changed after opening.");
+                    throw new PlanAccessMismatchError("The Project's Plan owner changed after opening.");
                 projects.launch.verifyAccountHome(initial);
                 return current;
             };

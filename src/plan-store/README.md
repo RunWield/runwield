@@ -67,7 +67,7 @@ Use `store.artifacts` to read and save Epic documents, check a child's Manual QA
 | Author and edit             | `store.create`, `store.revise`, `store.editBody`, `operatePlanFile`                   | Complete authoring generations, protected fields, identity and stale-write refusal          |
 | Browse                      | `store.list`, `store.read`, `store.readArchived`, `planDocumentsForCheckout`                           | Admitted live source, passive reads, authorized resource resolution                         |
 | Review                      | `preparePlanReviewVersion`, `prepareSequenceReviewVersion`, `lifecycle.applyEvent` | Required input capture, complete Sequence membership, one guarded decision                  |
-| Execute                     | `reservePlanExecution`, `capturePlanExecutionContext`, `readFrozenPlanExecutionDocuments`     | Target binding and reservation under the same lock; exact recorded input and attempt        |
+| Execute                     | `reservePlanExecution`, `checkoutPlanAccess.captureExecutionContext`, `readFrozenPlanExecutionDocuments`     | Target binding and reservation under the same lock; exact recorded input and attempt        |
 | Persist events and evidence | `lifecycle.applyEvent`, `applyWorkflowPlanEvent`, `recordPlanHumanReview`, `savePlanValidationCheckpoint`                    | Central lifecycle policy, named fields and revision/attempt preconditions                   |
 | Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`       | Revalidated identity, original continuation, fixed recovery writes and compensation         |
 | Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                           | Explicit import, provenance, complete durable units and recoverable changes                 |
@@ -83,15 +83,11 @@ the `@runwield/resources/fs` entry point.
 
 ## Context and bootstrap contracts
 
-`selectPlanAccess`, `capturePlanAccess`, `withPlanAccess` and `resumePlanAttempt` carry an opaque admission handle.
-Existing serialized handles retain their shape for Session/restart compatibility. Opacity is encapsulation, not a
-security token: the owner rechecks Project, personal owner, repository, Plan and recorded attempt on use. Strict action
-admission rejects a stale revision. `capturePlanReadContext` refreshes the same admitted identity for a long-lived read
-surface, so a browser reload can see a newer title while an old approval is refused.
-
-`withLocalPlanWorkflow`, `readLocalHomeStore`, `withPlanReadScope`, and Plans’ `withLocalProjectAction` coordinate
-an operation without exposing storage objects or mutable metadata. The caller's callback may use public commands or genuine external
-effects. These scopes neither authorize arbitrary state patches nor replace the preconditions of named commands.
+Use `checkoutPlanAccess` from `@runwield/plans/checkout-access` for Plan admission, saved attempt
+continuation, and request read scope. The opaque handle keeps its existing JSON shape for session restart.
+Plans rechecks Project, personal owner, repository, Plan, and attempt on use. Write admission checks the
+observed revision. `captureReadContext` lets a long-lived surface observe a fresh revision for the same
+admitted identity. [Checkout Plan access](../../docs/plans/runwield-package-architecture/checkout-plan-access.md)
 
 Project Runtime migrations and retained Plan transfers share `recoverLegacyPlanControllers`.
 Callers supply bounded locations that they have checked for symlinks under their migration or transfer authority.

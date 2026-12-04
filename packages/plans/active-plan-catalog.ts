@@ -39,7 +39,7 @@ import type {
 import { listPlanPackageHeaders } from "./package-storage.ts";
 import { projectPlanCatalogFields, projectPlanDocumentFields, projectPlanFiles } from "./project-plan-files.ts";
 import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
-import { PlanNotFoundError, TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
+import { PlanAccessMismatchError, PlanNotFoundError, TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
 import { stripSequencePrefix } from "./store-format.ts";
 import type { ProjectPlanCatalog, ProjectPlanDocument } from "./store.ts";
 import {
@@ -231,7 +231,7 @@ async function readPlansWithTargetChildren(cwd: string, onlyEpic: string | null,
                     child.attrs.planId &&
                     results[index].attrs.planId !== child.attrs.planId
                 ) {
-                    throw new Error(
+                    throw new PlanAccessMismatchError(
                         `Target Plan ${child.name} has a different Plan ID. Your files have not been changed.`,
                     );
                 }
@@ -285,7 +285,7 @@ async function readPlansWithTargetChildren(cwd: string, onlyEpic: string | null,
                 continue;
             }
             if (attempt.planId && execution.attrs.planId && execution.attrs.planId !== attempt.planId) {
-                throw new Error(
+                throw new PlanAccessMismatchError(
                     `The execution directory contains a different Plan at ${execution.path}. Your files have not been changed.`,
                 );
             }

@@ -1,12 +1,11 @@
 import { recordPlanEvent, seedPlan } from "./plan-state-fixture.ts";
 import { loadPlan } from "./plan-query-fixture.ts";
 
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
-
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /** Establish real review and readiness evidence for a fixture's saved proposal. */
 export async function approvePlanForExecution(root: string, name: string): Promise<void> {
-    await withLocalPlanWorkflow(root, name, async () => {
+    await checkoutPlanAccess.withWorkflow(root, name, async () => {
         const plan = await loadPlan(root, name);
         if (!plan) throw new Error(`Missing fixture Plan: ${name}`);
         if (plan.attrs.status !== "draft") {

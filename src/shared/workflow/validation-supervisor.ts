@@ -1,4 +1,10 @@
 import {
+    acknowledgeTaskCompletion,
+    releaseTaskCompletion,
+    type PendingTaskCompletionClaim,
+} from "@runwield/workflow/completion-outbox";
+import type { WorkflowTaskCompletionHost } from "@runwield/workflow/events";
+import {
     validationCheckpointCanResume,
     validationPhaseForStatus,
     makeValidationCheckpoint,
@@ -9,10 +15,9 @@ import {
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
 import { planControllerRoot } from "../../plan-store/index.ts";
-import { requiresPlanWorkflow } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { savePlanValidationCheckpoint } from "../../plan-store/index.ts";
 
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
 import { preparePlanValidationInput } from "../../plan-store/index.ts";
 
 import { preparePlanController } from "../../plan-store/index.ts";
@@ -374,6 +379,23 @@ export async function recordValidationRepairCompletion(args: ValidationRepairCom
     }
 }
 
+/** Settle only the claimed report after its repair checkpoint has been recorded. */
+export async function settleClaimedValidationRepair(
+    args: Omit<ValidationRepairCompletionArgs, "report">,
+    hostedSession: WorkflowTaskCompletionHost,
+    completion: PendingTaskCompletionClaim,
+): Promise<void> {
+    try {
+        if (completion.workflow?.validationRepairGeneration !== args.repairGeneration)
+            throw new Error("Semantic repair completion does not match the saved validation attempt.");
+        await recordValidationRepairCompletion({ ...args, report: completion.report });
+    } catch (error) {
+        releaseTaskCompletion(hostedSession, completion);
+        throw error;
+    }
+    acknowledgeTaskCompletion(hostedSession, completion);
+}
+
 async function rebuildSemanticRepairHandoff(
     args: RunValidationAttemptArgs,
     checkpoint: ValidationCheckpoint,
@@ -483,8 +505,8 @@ function pausedResult(
 
 /** Reconcile canonical Plan state, claim one owner, run, and durably settle. */
 export async function runValidationAttempt(args: RunValidationAttemptArgs): Promise<WorkflowValidationResult> {
-    if (requiresPlanWorkflow(args.projectRoot))
-        return await withLocalPlanWorkflow(
+    if (checkoutPlanAccess.requiresWorkflow(args.projectRoot))
+        return await checkoutPlanAccess.withWorkflow(
             args.projectRoot,
             args.planName,
             () => runValidationAttempt(args),

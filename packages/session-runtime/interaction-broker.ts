@@ -103,10 +103,10 @@ export async function requestHostedSessionInteraction(
     capability: ManagedOperationCapability | null = null,
 ): Promise<RuntimeInteractionResponse> {
     if (request.type === RuntimeInteractionTypes.PLAN_REVIEW) {
-        const { withLocalPlanWorkflow } = await import("../../src/plan-store/index.ts");
+        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const reference = request._meta?.reviewContainerPlanId || request._meta?.planId || request._meta?.planName;
         if (typeof reference === "string")
-            return await withLocalPlanWorkflow(hostedSession.cwd, reference, () =>
+            return await checkoutPlanAccess.withWorkflow(hostedSession.cwd, reference, () =>
                 requestHostedSessionInteractionInScope(hostedSession, request, signal, capability),
             );
     }

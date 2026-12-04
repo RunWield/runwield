@@ -3,6 +3,7 @@ import type { CollaborationIntent } from "@runwield/plans/collaboration-operatio
 import type { CollaborationResult } from "@runwield/plans/collaboration-operation-receipts";
 import type { PlanId } from "@runwield/plans";
 import { projects } from "@runwield/projects";
+import { selectLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 export async function executeCollaborationIntent(
     cwd: string,
     intent: CollaborationIntent,
@@ -47,9 +48,7 @@ export async function prepareCollaborationPlan(cwd: string, name: string, planId
             throw new Error("Collaboration Plan is unavailable.");
         return;
     }
-    const selection = planId
-        ? await (await import("../access.ts")).selectLocalPlanWorkflow(cwd, planId, true)
-        : undefined;
+    const selection = planId ? await selectLocalPlanAccess(cwd, planId, true) : undefined;
     await (await import("../preparation.ts")).preparePlanWorkflow(cwd, name, selection);
 }
 export async function collaborationPlanLocation(cwd: string, name: string, options: { readOnly?: boolean } = {}) {

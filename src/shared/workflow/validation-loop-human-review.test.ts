@@ -404,7 +404,7 @@ const conversationFixture = defineGitFixture(async (root) => {
 });
 
 async function makeReviewedGitConversation() {
-    const { withLocalPlanWorkflow } = await import("../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
     const { startActiveExecutionWorkflow, createExecutionStartPorts } = await import("./execution-start.ts");
     const root = await conversationFixture.checkout();
@@ -413,7 +413,7 @@ async function makeReviewedGitConversation() {
         classification: "PLANNED_CHANGE",
         status: "draft",
     });
-    const execution = await withLocalPlanWorkflow(root, "p", async () => {
+    const execution = await checkoutPlanAccess.withWorkflow(root, "p", async () => {
         await recordPlanEvent({ cwd: root, planName: "p", event: "review_approved", currentStatus: "draft" });
         await recordPlanEvent({ cwd: root, planName: "p", event: "readiness_passed", currentStatus: "approved" });
         const ready = await loadPlan(root, "p");

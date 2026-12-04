@@ -1,4 +1,5 @@
 import { ok as assert } from "node:assert/strict";
+import { getPlanRevisionForText } from "@runwield/plans/format";
 import { hostFixture, type HostFixtureOptions } from "../workflow/testing/validation-host-fixture.ts";
 import { activate, runAttachedOperation } from "./coordinator.ts";
 import { EVIDENCE } from "./attached-test-fixture.ts";
@@ -29,6 +30,12 @@ export async function attachedValidationFixture(options: HostFixtureOptions = {}
         state: "implemented" as const,
         pendingAction: null,
         plan: { planId: "plan-host", planName: "p" },
+        execution: {
+            ...fixture.execution,
+            actionId: crypto.randomUUID(),
+            planRevision: fixture.issuedPlan.revision,
+            planBodyRevision: await getPlanRevisionForText(fixture.issuedPlan.body),
+        },
     };
     assert((await writeAttachedWorkflowRecord(location, seeded, loaded.record.revision)).status === "written");
     return {

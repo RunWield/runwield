@@ -463,7 +463,9 @@ package or `.wld/internal/` fallback.
 **Acceptance: Managed disconnect and reconnect.** A passive read keeps registration and runtime unchanged. If the
 host disconnects during a read, the original store handle rejects that read and later requests. Opening the Project
 store after reconnect resolves its canonical laptop owner. A write that committed before its response was lost
-can recover the same outcome under its retained operation ID.
+can recover the same outcome under its retained operation ID. A saved execution can resume after reconnect when
+the personal owner, Project, repository, and attempt still match. A different owner or repository leaves both
+stores untouched.
 
 **Acceptance: Author a Plan over SSH.** A create request carries the proposed Plan and a retry ID. The personal
 Plan store assigns the Plan ID and returns that same ID if the request is replayed after a lost response. A revision
@@ -1032,11 +1034,29 @@ siblings active. Listings show held work separately from active and finished wor
 
 **Local home-store continuity:** Selected actions revalidate Project, repository, personal owner, Plan ID and revision. An imported unfinished attempt continues its recorded execution owner and checkpoint. Only proven publication with completed cleanup or deliberate abandonment records settlement; later canonical work no longer depends on the old checkout document. Changed or missing evidence cannot start a replacement attempt.
 
+**Resuming a saved execution.** Workflow checks that a saved implementation report belongs to its original
+attempt before checkpointing or acknowledging it. An exact saved attempt or a matching retained approval
+receipt can prove that origin after restart. A newer execution cannot inherit a historical report. When recorded
+evidence cannot establish the origin, RunWield keeps the report and files and does not complete the Plan or run
+validation from that report. With only an unverifiable report pending, a bare resume stops for the owner before
+the Engineer takes a turn. A named Quick Fix Plan follows this rule before Mechanical Validation even when a
+Session has already restored the workflow. A separate ad hoc Quick Fix cannot consume the named Plan's report.
+If the Plan owner is temporarily unavailable, RunWield keeps the report and explains how to retry. If the
+report's origin cannot be verified, the owner can open the current Plan and resume with newly issued execution
+evidence. If a semantic repair report could not be checkpointed, a retry looks for the report for
+that exact repair before asking the Engineer to run again. New retained in-place handoffs carry an attempt ID in the controller and in the issued Session or Attached state.
+A Session with only a Plan admission can still read the admitted document during compaction while its owner and
+revision match.
+
 **Reading an imported Plan during a run.** Given an unfinished run whose Plan was imported, reading its ID shows
 the latest edits in the original checkout. If that checkout is missing, a verified local Git snapshot can supply the
 document. If ownership conflicts, the read reports the conflict and preserves both copies. Other Plans remain
 readable by ID. After settlement, the same ID reads the canonical document. These reads leave files and Git refs
 untouched.
+
+If the original checkout is unavailable and a verified snapshot cannot supply the request, RunWield reports
+that the source is unavailable and preserves its receipt for retry. A reachable checkout with a different owner
+still fails the identity check.
 
 **Editing an imported Plan during a run.** In local and manual-SSH use, the Project editor can save the body in the
 verified original checkout. RunWield checks the observed revision, including the source it came from, before saving
@@ -1224,6 +1244,10 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
   availability cannot authorize execution, publication, or a lifecycle change.
 - Given runtime transfer completing during passive inspection, journal retirement does not crash the read. Inspection
   uses the completed marker without performing repair; malformed or unreadable evidence remains an error.
+- Given confirmed publication and a Git removal that detaches the recorded worktree but leaves files behind,
+  cleanup verifies that the path is no longer attached and moves the remaining files to the attempt's saved-files
+  directory before settling the branch and registry. A prior saved copy and an attached or dirty checkout stay
+  intact. If branch cleanup fails, the saved files remain available and the attempt can retry cleanup.
 - Given publication or transfer cleanup retiring a directory during passive enumeration, inspection continues over
   the remaining authority without recreating the directory or repairing runtime state. Unreadable directories,
   unexpected file types and authority symlinks remain errors.
@@ -1231,6 +1255,21 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
   releases the publishing Plan's lock before a bounded retry. Publication re-enters runtime admission and resumes
   its durable attempt without repeating completed checks or requesting a manual reload. Malformed authority remains
   an error, never an empty registry or proof of publication.
+- Given a sibling detaching after Git's checkout inventory while another checkout enters the Project runtime,
+  admission leaves the detached checkout's files in place, releases its locks, and checks a fresh inventory for any
+  newly arrived checkout once Git confirms the sibling is unregistered or prunable with an absent directory. This
+  applies when the directory disappears or the registration is pruned during the Git link check, even if the first
+  inventory marked the sibling prunable. It also applies when the sibling loses its Git link during tracked-file
+  inspection and when cleanup holds the registry lock while admission prepares a new layout marker. Admission
+  rechecks the Git links under that lock before writing a transfer journal. It leaves prunable registrations for
+  recovery. A current registration with a present checkout directory and a missing Git link or a different repository
+  owner still blocks admission. The selected checkout must prove its identity.
+- Given a repeat admission with unchanged Git worktree registrations and checkout links, admission reuses the Git
+  inventory. If a checkout disappears or loses its Git link between admissions, or a new sibling registers, the next
+  admission refreshes the inventory and applies the same recovery and ownership checks.
+- Given local publication staging delivery metadata, its live ownership proof keeps the scratch checkout out of
+  concurrent runtime inspection and admission while Git sets it up or removes it. A disconnected registration
+  without live publication ownership still requires the usual checkout evidence.
 - Given two Plans and a missing execution document for one, catalog reads and validation identity preparation for the
   other succeed. Neither operation changes the missing Plan's primary copy or registry entry.
 - Given that missing document, loading its Plan reports the exact execution path and does not use the primary copy.

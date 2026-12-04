@@ -1,7 +1,7 @@
 import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { projects } from "@runwield/projects";
 import { saveEpicIntegrationReview } from "../../plan-store/index.ts";
-import { capturePlanAccess, hasCanonicalPlanAccess, selectPlanAccess, withPlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { REVIEW_DIFF_FORMAT_ARGS } from "@runwield/project-runtime/git-snapshot";
@@ -231,7 +231,7 @@ export async function readEpicDeliveryState(
     const location = await resolveWorkflowPlanLocation(primaryRoot, epicPlanName, { readOnly: true });
     const epic = location.plan;
     if (!epic || epic.attrs.classification !== "PROJECT" || epic.attrs.type === "sequence") return null;
-    const canonical = hasCanonicalPlanAccess();
+    const canonical = checkoutPlanAccess.hasCanonicalAccess();
     const namedBranch = epicBranchOf(epic.attrs);
     const branch = namedBranch || (canonical ? defaultEpicBranchName(epicPlanName) : "");
     if (!branch) return null;
@@ -344,7 +344,8 @@ export async function confirmReviewedEpicDelivery(projectRoot: string, epicPlanN
     )
         return;
     const primaryRoot = projects.checkout.primaryRoot(projectRoot);
-    const branch = epicBranchOf(attrs) || (hasCanonicalPlanAccess() ? defaultEpicBranchName(epicPlanName) : "");
+    const branch =
+        epicBranchOf(attrs) || (checkoutPlanAccess.hasCanonicalAccess() ? defaultEpicBranchName(epicPlanName) : "");
     if (!branch) return;
     const ref = await canonicalEpicRef(primaryRoot, branch);
     const head = await refCommit(primaryRoot, ref);
@@ -363,14 +364,16 @@ export async function confirmReviewedEpicDelivery(projectRoot: string, epicPlanN
  * Call after child delivery and before an explicit integration gate run.
  */
 export async function reconcileEpicDelivery(projectRoot: string, epicPlanName: string): Promise<EpicReconcileResult> {
-    if (!capturePlanAccess()) {
-        const selection = await selectPlanAccess(projectRoot, epicPlanName);
+    if (!checkoutPlanAccess.capture()) {
+        const selection = await checkoutPlanAccess.select(projectRoot, epicPlanName);
         if (selection)
-            return await withPlanAccess(projectRoot, selection, () => reconcileEpicDelivery(projectRoot, epicPlanName));
+            return await checkoutPlanAccess.withAccess(projectRoot, selection, () =>
+                reconcileEpicDelivery(projectRoot, epicPlanName),
+            );
     }
     const prepared = await preparePlanWorkflow(projectRoot, epicPlanName);
     const branch = epicBranchOf(prepared.plan?.attrs);
-    if (!hasCanonicalPlanAccess() && branch && (await isGitRepository(projectRoot))) {
+    if (!checkoutPlanAccess.hasCanonicalAccess() && branch && (await isGitRepository(projectRoot))) {
         await prepareTargetBranchPlansByParent(projectRoot, branch, epicPlanName);
         for (const child of await planDocumentsForCheckout(prepared.documentRoot).children(epicPlanName)) {
             await preparePlanWorkflow(projectRoot, child.name);
@@ -875,9 +878,10 @@ export async function runEpicIntegrationGate(
 ): Promise<EpicIntegrationGateResult> {
     const { hostedSession, epicPlanName } = options;
     const primaryRoot = projects.checkout.primaryRoot(options.projectRoot);
-    if (!capturePlanAccess()) {
-        const selection = await selectPlanAccess(primaryRoot, epicPlanName);
-        if (selection) return await withPlanAccess(primaryRoot, selection, () => runEpicIntegrationGate(options));
+    if (!checkoutPlanAccess.capture()) {
+        const selection = await checkoutPlanAccess.select(primaryRoot, epicPlanName);
+        if (selection)
+            return await checkoutPlanAccess.withAccess(primaryRoot, selection, () => runEpicIntegrationGate(options));
     }
     const reconciled = await reconcileEpicDelivery(primaryRoot, epicPlanName);
     const state = reconciled.state;
@@ -1163,7 +1167,7 @@ export async function runEpicIntegrationGate(
                     findings,
                 );
             }
-            if (!hasCanonicalPlanAccess()) await ensureEpicBranch(primaryRoot, epicPlanName);
+            if (!checkoutPlanAccess.hasCanonicalAccess()) await ensureEpicBranch(primaryRoot, epicPlanName);
             port.emitStatus(
                 `The integration gate found ${findings.length} problem(s) in ${epicPlanName}. RunWield ${newestDraft ? "updated" : "added"} the repair child ${repairChild.childPlanName}; Planner starts from the findings.`,
                 "warning",

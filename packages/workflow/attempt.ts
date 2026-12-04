@@ -1,13 +1,5 @@
-import {
-    capturePlanAccess,
-    capturePlanExecutionContext,
-    hasCanonicalPlanAccess,
-    planDocumentsForCheckout,
-    resumePlanAttempt,
-    selectPlanAccess,
-    withPlanAccess,
-    type PlanAccess,
-} from "../../src/plan-store/index.ts";
+import { planDocumentsForCheckout } from "../../src/plan-store/index.ts";
+import { checkoutPlanAccess, PlanAccessMismatchError, type PlanAccess } from "@runwield/plans/checkout-access";
 import { readLegacyActiveCheckoutWorktree, readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
@@ -17,11 +9,11 @@ import {
     type ImplementationCompletionHost,
     type PlanImplementationResult,
 } from "./implementation-checkpoint.ts";
-import type { ActiveExecutionWorkflow } from "./state.ts";
+import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "./state.ts";
 import { observeWorkflowAttempt, type WorkflowLocation, type WorkflowSource } from "./workflow-source.ts";
 import type { HostValidationAttempt } from "./host-contract.ts";
 import { deliveredWorkflowAttemptId } from "./publication-receipt.ts";
-import type { ReadWorkflowProgressOptions, WorkflowProgress } from "./progress.ts";
+import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions, type WorkflowProgress } from "./progress.ts";
 import type { WorkflowProjectBinding } from "./workflow-project.ts";
 
 /** Carries the implementation report and optional revision checks for the Plan and its body. */
@@ -38,6 +30,22 @@ export interface ResumeAttemptOptions {
 
 export interface HostedResumeAttemptOptions extends ResumeAttemptOptions {
     hostedSession?: ImplementationCompletionHost;
+}
+
+/** The saved report's own execution snapshot and any retained approval evidence. */
+export interface SavedResumeAttemptOptions {
+    workflow: ActiveExecutionWorkflow | null | undefined;
+    reviewOperationId?: string;
+    reviewAttemptId?: string;
+    hostedSession?: ImplementationCompletionHost;
+}
+
+export class SavedExecutionOriginError extends Error {
+    constructor() {
+        super(
+            "The saved report cannot be matched to its original execution. Open the current Plan and prepare new execution evidence.",
+        );
+    }
 }
 
 /** Binds completion to the execution context captured when this attempt started or resumed. */
@@ -71,7 +79,13 @@ export function bindAttempt(
     function execute<Result>(operation: () => Promise<Result>): Promise<Result> {
         const run = () =>
             retained
-                ? resumePlanAttempt(location.cwd, retained.selection, retained.attemptId, operation, location.planName)
+                ? checkoutPlanAccess.resumeAttempt(
+                      location.cwd,
+                      retained.selection,
+                      retained.attemptId,
+                      operation,
+                      location.planName,
+                  )
                 : operation();
         return project ? project.run(run) : run();
     }
@@ -85,10 +99,11 @@ export function bindAttempt(
             return structuredClone(executionContext);
         },
         async readProgress(options) {
-            const { readWorkflowProgress, WorkflowAttemptChangedError } = await import("./progress.ts");
+            const { readWorkflowProgress } = await import("./progress.ts");
             const attemptId =
                 executionContext.packageAttemptId ??
                 executionContext.worktreeId ??
+                executionContext.inPlaceAttemptId ??
                 (executionContext.nonGitInPlace ? "in-place" : undefined);
             if (!attemptId) throw new WorkflowAttemptChangedError();
             const requested = { ...options, attemptId };
@@ -138,19 +153,58 @@ export async function resumeAttempt(
     project?: WorkflowProjectBinding,
 ): Promise<WorkflowAttempt> {
     const { cwd, planName, planId } = location;
-    if (source || !capturePlanAccess()) {
-        const selection = await selectPlanAccess(cwd, planName, planId);
+    if (Object.hasOwn(options, "attemptId") && !options.attemptId) throw new SavedExecutionOriginError();
+    if (source || !checkoutPlanAccess.capture()) {
+        const selection = await checkoutPlanAccess.select(cwd, planName, planId);
         if (selection) {
             const retained = source?.retainedAttempt && { selection, attemptId: source.retainedAttempt.id };
-            return await withPlanAccess(
-                cwd,
-                selection,
-                () => resumeSelectedAttempt(location, options, source, { project, retained }),
-                planName,
-            );
+            const run = () => resumeSelectedAttempt(location, options, source, { project, retained });
+            return source?.localReservationId
+                ? await checkoutPlanAccess.resumeAttempt(cwd, selection, source.localReservationId, run, planName)
+                : await checkoutPlanAccess.withAccess(cwd, selection, run, planName);
         }
     }
     return await resumeSelectedAttempt(location, options, source, { project });
+}
+
+export async function resumeSavedAttempt(
+    location: WorkflowLocation,
+    { workflow, reviewOperationId, reviewAttemptId, hostedSession }: SavedResumeAttemptOptions,
+    source?: WorkflowSource,
+    project?: WorkflowProjectBinding,
+): Promise<WorkflowAttempt> {
+    if (
+        !workflow ||
+        workflow.planName !== location.planName ||
+        (location.planId && workflow.triageMeta.planId && workflow.triageMeta.planId !== location.planId)
+    )
+        throw new SavedExecutionOriginError();
+    const attemptId = recordedExecutionAttemptId(workflow);
+    if (workflow.packageSelection) {
+        if (!attemptId) throw new SavedExecutionOriginError();
+        const { cwd, planName } = location;
+        const selection = workflow.packageSelection;
+        const access = { project, retained: { selection, attemptId } };
+        return await checkoutPlanAccess.resumeAttempt(
+            cwd,
+            selection,
+            attemptId,
+            () => resumeSelectedAttempt(location, { attemptId, hostedSession }, source, access),
+            planName,
+        );
+    }
+    if (attemptId) return await resumeAttempt(location, { attemptId, hostedSession }, source, project);
+    if (!reviewOperationId || (!workflow.nonGitInPlace && workflow.executionMode !== "non_git_in_place"))
+        throw new SavedExecutionOriginError();
+    const attrs = source?.attrs ?? (await planDocumentsForCheckout(location.cwd).load(location.planName))?.attrs;
+    const proof = attrs?.retainedReviewExecution;
+    if (
+        attrs?.executionMode !== "non_git_in_place" ||
+        proof?.reviewOperationId !== reviewOperationId ||
+        (reviewAttemptId && proof.attemptId !== reviewAttemptId)
+    )
+        throw new SavedExecutionOriginError();
+    return await resumeAttempt(location, { attemptId: proof.attemptId, hostedSession }, source, project);
 }
 
 async function resumeSelectedAttempt(
@@ -162,7 +216,7 @@ async function resumeSelectedAttempt(
     const { cwd, planName, planId } = location;
     const projectRoot = projects.checkout.primaryRoot(cwd);
     const entry = source
-        ? await observeWorkflowAttempt(source)
+        ? await observeWorkflowAttempt(source, Boolean(attemptId))
         : attemptId
           ? await readCheckoutWorktree(projectRoot, attemptId)
           : await readLegacyActiveCheckoutWorktree(projectRoot, planName);
@@ -174,21 +228,33 @@ async function resumeSelectedAttempt(
             entry.status === "planning" ||
             entry.status === "abandoned")
     ) {
-        throw new Error("The recorded execution attempt changed.");
+        throw new WorkflowAttemptChangedError();
     }
     const executionCwd = entry?.path ?? projectRoot;
     const loadPlan = () => planDocumentsForCheckout(executionCwd).load(planName);
-    const attrs = source?.attrs ?? (entry ? await loadPlan().catch(() => null) : await loadPlan())?.attrs;
-    if (planId && attrs?.planId && attrs.planId !== planId) throw new Error("Workflow belongs to a different Plan.");
+    const attrs = source?.attrs ?? (await loadPlan())?.attrs;
+    if (planId && attrs?.planId && attrs.planId !== planId)
+        throw new PlanAccessMismatchError("Workflow belongs to a different Plan.");
     const deliveredAttemptId = attrs && deliveredWorkflowAttemptId(attrs, source?.deliveredAttemptId);
     const delivered = !entry && deliveredAttemptId && (!attemptId || deliveredAttemptId === attemptId);
-    const retained = hasCanonicalPlanAccess() && !delivered ? await capturePlanExecutionContext(planName) : undefined;
-    if (attemptId && retained && retained.packageAttemptId !== attemptId)
-        throw new Error("The recorded execution attempt changed.");
-    if (entry && retained && entry.id !== retained.packageAttemptId)
-        throw new Error("The recorded execution attempt changed.");
-    if (!entry && !delivered && (attrs?.executionMode !== "non_git_in_place" || (attemptId && !retained))) {
-        throw new Error(`Cannot complete ${planName}: durable execution context is missing.`);
+    const retained =
+        checkoutPlanAccess.hasCanonicalAccess() && !delivered
+            ? await checkoutPlanAccess.captureExecutionContext(planName)
+            : undefined;
+    if (attemptId && retained && retained.packageAttemptId !== attemptId) throw new WorkflowAttemptChangedError();
+    if (entry && retained && entry.id !== retained.packageAttemptId) throw new WorkflowAttemptChangedError();
+    const inPlaceAttemptId =
+        attrs?.executionMode === "non_git_in_place"
+            ? (attrs.inPlaceAttemptId ?? attrs.retainedReviewExecution?.attemptId)
+            : undefined;
+    if (
+        !entry &&
+        !delivered &&
+        (attrs?.executionMode !== "non_git_in_place" || (attemptId && !retained && attemptId !== inPlaceAttemptId))
+    ) {
+        const detail = `Cannot complete ${planName}: durable execution context is missing.`;
+        if (attemptId && (inPlaceAttemptId || deliveredAttemptId)) throw new PlanAccessMismatchError(detail);
+        throw new Error(detail);
     }
 
     const triageMeta = attrs ?? (entry?.planId ? { planId: entry.planId } : {});
@@ -217,6 +283,7 @@ async function resumeSelectedAttempt(
                         executionMode: "non_git_in_place" as const,
                         nonGitInPlace: true,
                         packageAttemptId: retained?.packageAttemptId ?? deliveredAttemptId,
+                        ...(!retained && inPlaceAttemptId && { inPlaceAttemptId }),
                     }),
         },
         hostedSession,

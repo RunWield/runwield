@@ -1,11 +1,17 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import {
+    acknowledgeTaskCompletion,
+    releaseTaskCompletion,
+    type PendingTaskCompletionClaim,
+} from "@runwield/workflow/completion-outbox";
+import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
 import type { PlanActionEvidence } from "@runwield/workflow/segment-handoff";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { parseProjectId } from "@runwield/projects";
 import { executionRoles, type PostExecutionReport } from "@runwield/workflow/decisions";
 import { readFrozenPlanExecutionDocuments } from "../../plan-store/index.ts";
-import { type PlanAccess } from "../../plan-store/index.ts";
-import { capturePlanAccess, selectPlanAccess, withPlanAccess } from "../../plan-store/index.ts";
+import { type PlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { isEpicPlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN } from "../../constants.ts";
@@ -104,10 +110,11 @@ export async function executePlan(options: ExecutePlanOptions): Promise<PlanExec
     options.hostedSession.getManagedOperationCapability?.()?.assertLive();
     const cwd = options.hostedSession.cwd;
     let selection = options.packageSelection;
-    if (!selection && options.approvalEvidence && !capturePlanAccess()) {
-        selection = await selectPlanAccess(cwd, options.planName, options.approvalEvidence.planId);
+    if (!selection && options.approvalEvidence && !checkoutPlanAccess.capture()) {
+        selection = await checkoutPlanAccess.select(cwd, options.planName, options.approvalEvidence.planId);
     }
-    if (selection) return await withPlanAccess(cwd, selection, () => executePlanInScope(options), options.planName);
+    if (selection)
+        return await checkoutPlanAccess.withAccess(cwd, selection, () => executePlanInScope(options), options.planName);
     return await executePlanInScope(options);
 }
 async function executePlanInScope({
@@ -538,12 +545,24 @@ async function executePlanInScope({
             planId: executionContext?.triageMeta.planId ?? effectiveMeta.planId,
             projectId: parseProjectId(hostedSession.getManagedMetadata?.()?.projectId),
         });
-        const attempt = await workflow.resumeAttempt({
-            attemptId: executionContext?.packageAttemptId || executionContext?.worktreeId,
+        const reported = result.completionClaim?.workflow;
+        const approval =
+            reported &&
+            readRetainedExecutionAssociation(
+                hostedSession.getRootSessionManager(),
+                reported,
+                hostedSession.getManagedMetadata()?.runwieldSessionId,
+            );
+        const attempt = await workflow.resumeSavedAttempt({
+            workflow: reported,
+            reviewOperationId: approval?.reviewOperationId,
+            reviewAttemptId: approval?.reviewAttemptId,
             hostedSession,
         });
         await attempt.acceptCompletion({ executionReport: result.completionReport });
+        if (result.completionClaim) acknowledgeTaskCompletion(hostedSession, result.completionClaim);
     } catch (error) {
+        if (result.completionClaim) releaseTaskCompletion(hostedSession, result.completionClaim);
         const reason = error instanceof Error ? error.message : String(error);
         try {
             await recordWorkflowOutcome(projectRoot, {
@@ -610,7 +629,7 @@ export async function executeSingleEngineerPlan({
     collaborationRecommendation = "autonomous",
     prepareSegmentHandoff = false,
     resumePreviousRequest = false,
-}: ExecuteSingleEngineerPlanOptions): Promise<PlanExecutionResult> {
+}: ExecuteSingleEngineerPlanOptions): Promise<PlanExecutionResult & { completionClaim?: PendingTaskCompletionClaim }> {
     hostedSession.getManagedOperationCapability?.()?.assertLive();
     const approvalSnapshot = approvalEvidence
         ? {
@@ -766,6 +785,7 @@ export async function executeSingleEngineerPlan({
         executionComplete: true,
         ...(executionContext ? { executionContext } : {}),
         ...(engineerResult.completionReport ? { completionReport: engineerResult.completionReport } : {}),
+        ...(engineerResult.completionClaim ? { completionClaim: engineerResult.completionClaim } : {}),
     };
 }
 
@@ -860,6 +880,12 @@ export async function executePreparedPlanSegmentHandoff({
 }): Promise<PlanExecutionResult> {
     const workflow = continuation.activeWorkflow as ActiveExecutionWorkflow;
     hostedSession.getManagedOperationCapability?.()?.assertLive();
+    const planWorkflow = await openCheckoutWorkflow({
+        cwd: workflow.projectRoot || hostedSession.cwd,
+        planName: continuation.plan.planName,
+        planId: continuation.plan.planId,
+        projectId: parseProjectId(hostedSession.getManagedMetadata?.()?.projectId),
+    });
     hostedSession.setActiveExecutionWorkflow(workflow);
     emitLaunchingExecutionAgent(
         hostedSession,
@@ -886,18 +912,30 @@ export async function executePreparedPlanSegmentHandoff({
         };
     }
     try {
-        const planWorkflow = await openCheckoutWorkflow({
-            cwd: workflow.projectRoot || hostedSession.cwd,
-            planName: continuation.plan.planName,
-            planId: continuation.plan.planId,
-            projectId: parseProjectId(hostedSession.getManagedMetadata?.()?.projectId),
-        });
-        const attempt = await planWorkflow.resumeAttempt({
-            attemptId: workflow.packageAttemptId || workflow.worktreeId,
+        const reported = engineerResult.completionClaim?.workflow;
+        const approval =
+            reported &&
+            readRetainedExecutionAssociation(
+                hostedSession.getRootSessionManager(),
+                reported,
+                hostedSession.getManagedMetadata()?.runwieldSessionId,
+            );
+        const sameHandoff =
+            reported &&
+            workflow.executionAttemptStartedAtMs &&
+            reported.executionAttemptStartedAtMs === workflow.executionAttemptStartedAtMs &&
+            reported.triageMeta.planId === workflow.triageMeta.planId;
+        const attempt = await planWorkflow.resumeSavedAttempt({
+            workflow: reported,
+            reviewOperationId:
+                approval?.reviewOperationId ?? (sameHandoff ? continuation.reviewOperationId : undefined),
+            reviewAttemptId: approval?.reviewAttemptId,
             hostedSession,
         });
         await attempt.acceptCompletion({ executionReport: engineerResult.completionReport });
+        if (engineerResult.completionClaim) acknowledgeTaskCompletion(hostedSession, engineerResult.completionClaim);
     } catch (error) {
+        if (engineerResult.completionClaim) releaseTaskCompletion(hostedSession, engineerResult.completionClaim);
         const reason = error instanceof Error ? error.message : String(error);
         return {
             repairRequired: true,

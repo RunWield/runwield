@@ -16,6 +16,15 @@ before personal lifecycle or Work Record settlement. Proof binds personal owner,
 immutable input, candidate and target. Cleanup receipts retain that evidence; reconnect does not repeat a proven push.
 Session bundle authority retains its existing contract.
 
+## Runtime inspection during local metadata publication
+
+Git exposes the disposable metadata checkout in its worktree inventory while Git creates and removes it. Publication
+holds a native lease tied to the repository, checkout path, and directory identity so concurrent runtime inspection
+can recognize that exact checkout. Inspection requires a live holder and gives the lease no authority over the
+selected or primary checkout. Git retains control of native hooks and rollback, and the publisher uses its existing
+cleanup commands. In a native Git test, a reference hook wrote a scratch file and then vetoed checkout, and Git's own
+rollback deleted it. Preserving data that hooks write inside disposable checkouts is a separate cleanup concern.
+
 ## Decision
 
 Plan validation and Git publication are different facts.

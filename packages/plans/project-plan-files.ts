@@ -61,7 +61,12 @@ import {
     readRetainedExecutionPlan,
     type RetainedExecutionRead,
 } from "./retained-execution.ts";
-import { PlanNotFoundError, ProjectStorePreconditionError, StalePlanWriteError } from "./store-errors.ts";
+import {
+    PlanAccessMismatchError,
+    PlanNotFoundError,
+    ProjectStorePreconditionError,
+    StalePlanWriteError,
+} from "./store-errors.ts";
 import type {
     ProjectPlanCatalog,
     ProjectPlanCatalogEntry,
@@ -131,7 +136,7 @@ async function selectPackage(
     if (issue) throw new PlanPackageError(issue.kind, issue.message);
     const admitted = catalog.packages.find((p) => p.metadata.planId === selection?.planId);
     if (admitted?.metadata.name === planName) return admitted;
-    if (selection?.expectedName === planName) throw new Error("The bound Plan identity changed.");
+    if (selection?.expectedName === planName) throw new PlanAccessMismatchError("The bound Plan identity changed.");
     const reference = admitted?.metadata.workflow?.publication;
     if (reference) {
         const retained = await readPlanPackagePublication(identity, reference);
@@ -162,19 +167,21 @@ export function inspectPackageAttemptOwner(
             binding.repositoryId !== identity.repositoryId ||
             !inputMatches
         )
-            throw new Error("Package attempt belongs to a different admitted owner or repository.");
+            throw new PlanAccessMismatchError("Package attempt belongs to a different admitted owner or repository.");
         return;
     }
+    if (binding.personalOwner !== identity.personalOwner.identity)
+        throw new PlanAccessMismatchError("Package attempt repository or personal owner changed.");
     const boundOwner = projects.checkout.inspect(binding.repositoryRoot, { context: identity });
+    if (boundOwner.kind === "invalid") throw boundOwner.cause ?? new Error(boundOwner.message);
+    if (boundOwner.kind !== "existing") throw new Error("Package attempt checkout is unavailable.");
     if (
-        binding.personalOwner !== identity.personalOwner.identity ||
-        boundOwner.kind !== "existing" ||
         boundOwner.identity.repositoryId !== binding.repositoryId ||
         boundOwner.identity.projectId !== identity.projectId ||
         boundOwner.identity.personalOwner.identity !== binding.personalOwner
     )
-        throw new Error("Package attempt repository or personal owner changed.");
-    if (!inputMatches) throw new Error("Package attempt input belongs to a different Plan.");
+        throw new PlanAccessMismatchError("Package attempt repository or personal owner changed.");
+    if (!inputMatches) throw new PlanAccessMismatchError("Package attempt input belongs to a different Plan.");
     return boundOwner.identity;
 }
 
@@ -195,7 +202,7 @@ async function observeAttempt(
         }),
     );
     if (attempt && attempt.planId !== plan.metadata.planId)
-        throw new Error("Package attempt evidence belongs to a different Plan.");
+        throw new PlanAccessMismatchError("Package attempt evidence belongs to a different Plan.");
     return attempt;
 }
 

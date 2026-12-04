@@ -1,6 +1,6 @@
 import type { SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
-import { withLocalPlanWorkflow } from "./index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { capturePlanReviewInput } from "../shared/testing/plan-query-fixture.ts";
 import { test } from "node:test";
 import { readFile, rm, writeFile } from "node:fs/promises";
@@ -38,7 +38,7 @@ async function withQuestionPlan(verify: (fixture: QuestionPlanFixture) => Promis
         );
         const plan = await loadPlan(root, "questions");
         assert(plan);
-        const packageInput = await withLocalPlanWorkflow(root, "questions", () =>
+        const packageInput = await checkoutPlanAccess.withWorkflow(root, "questions", () =>
             capturePlanReviewInput(root, "questions", plan.revision),
         );
         const decide = (decision: SharedPlanReviewDecision) =>

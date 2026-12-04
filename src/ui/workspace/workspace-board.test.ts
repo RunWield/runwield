@@ -562,7 +562,7 @@ test("Board refresh variants remove corrected or deleted diagnostics and preserv
 
 test("admitted package Board keeps healthy Plans beside diagnostics and ignores repository delivery copies", async () => {
     const { packageFixture, create, tree } = await import("../../shared/testing/plan-package-fixture.ts");
-    const { withPlanReadScope } = await import("../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { loadBoard } = await import("./server/plan-adapter.ts");
     const { mkdir, writeFile } = await import("node:fs/promises");
     const f = await packageFixture();
@@ -573,7 +573,7 @@ test("admitted package Board keeps healthy Plans beside diagnostics and ignores 
         const broken = await create(f.identity, { planId: "broken", name: "broken" });
         await writeFile(join(broken.path, "plan.wld.json"), "{");
         const before = await tree(f.root);
-        await withPlanReadScope(f.root, async () => {
+        await checkoutPlanAccess.withReadScope(f.root, async () => {
             const board = await loadBoard(f.root);
             assertEquals(board.plans.length, 1);
             assertEquals(board.plans[0].planId, "plan-one");

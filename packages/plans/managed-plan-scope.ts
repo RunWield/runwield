@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { projects } from "@runwield/projects";
 import { withManagedRetainedExecution, type RetainedManagedExecution } from "./managed-retained-execution.ts";
+import { PlanAccessMismatchError } from "./store-errors.ts";
 import type { ProjectStoreBinding } from "./project-store-wire.ts";
 import { withRetainedCheckoutSource } from "./retained-checkout.ts";
 
@@ -32,8 +33,10 @@ export async function withManagedPlanSelection<Result>(
     const { readCheckoutWorktree } = await import("@runwield/project-runtime/retained-worktrees");
     await enterProjectRuntime(cwd);
     const live = await readCheckoutWorktree(cwd, retained.attempt.id);
+    if (!live) throw new Error("Original execution owner is unavailable; no replacement was started.");
     if (
-        !live ||
+        live.status === "planning" ||
+        live.status === "abandoned" ||
         live.planId !== retained.planId ||
         live.path !== retained.attempt.path ||
         live.branch !== retained.attempt.branch ||
@@ -41,8 +44,9 @@ export async function withManagedPlanSelection<Result>(
         live.baseBranch !== retained.attempt.baseBranch ||
         live.baseCommit !== retained.attempt.baseCommit
     )
-        throw new Error("Original execution owner changed; no replacement was started.");
+        throw new PlanAccessMismatchError("Original execution owner changed; no replacement was started.");
     const inspected = projects.checkout.inspect(cwd);
+    if (inspected.kind === "invalid") throw inspected.cause ?? new Error(inspected.message);
     if (inspected.kind !== "existing") throw new Error("Retained execution Project is unavailable.");
     return await selections.run(selection, () =>
         withManagedRetainedExecution(retained, () => withRetainedCheckoutSource(inspected.identity, run)),

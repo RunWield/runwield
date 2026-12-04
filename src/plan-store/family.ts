@@ -1,5 +1,5 @@
 import { projects } from "@runwield/projects";
-import { hasCanonicalPlanAccess } from "./index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { preparePlanWorkflow } from "./index.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { readFile as fsReadFile } from "node:fs/promises";
@@ -9,7 +9,7 @@ import { findPlansByParent, loadArchivedPlan, loadPlan } from "./queries.ts";
 import { listControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
 
 export async function findCompletionSiblings(cwd: string, parentPlan: string) {
-    if (hasCanonicalPlanAccess()) return await findPlansByParent(cwd, parentPlan);
+    if (checkoutPlanAccess.hasCanonicalAccess()) return await findPlansByParent(cwd, parentPlan);
     const primaryRoot = projects.checkout.primaryRoot(cwd);
     const primary = await findPlansByParent(primaryRoot, parentPlan);
     if (primaryRoot === cwd) return primary;

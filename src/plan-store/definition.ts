@@ -74,7 +74,7 @@ export async function saveEpicIntegrationReview(
 
 import { loadPlan } from "../plan-store.ts";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
-import { withLocalPlanWorkflow } from "./access.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { appendPlanDeviation, type PlanDeviationProposal } from "@runwield/plans/format";
 /** Persist a confirmed requirement replacement against the exact Plan that was shown for confirmation. */
 export async function recordPlanDeviation(
@@ -84,7 +84,7 @@ export async function recordPlanDeviation(
     expectedRevision: string,
 ) {
     if (managedPlanStoreActive()) return await recordManagedDeviation(cwd, name, proposal, expectedRevision);
-    return await withLocalPlanWorkflow(cwd, name, () =>
+    return await checkoutPlanAccess.withWorkflow(cwd, name, () =>
         withPlanLock(cwd, name, async () => {
             const plan = await loadPlan(cwd, name);
             if (!plan || plan.revision !== expectedRevision)

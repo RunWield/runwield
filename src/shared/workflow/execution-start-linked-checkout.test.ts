@@ -1,5 +1,5 @@
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { existsSync } from "node:fs";
 import { readFile, realpath, rm } from "node:fs/promises";
@@ -42,7 +42,7 @@ test("isolated execution uses the canonical Plan authored from the selected unre
                     affectedPaths: ["sentinel.txt"],
                 },
             );
-            await withLocalPlanWorkflow(linked, "remote-delivery", async () => {
+            await checkoutPlanAccess.withWorkflow(linked, "remote-delivery", async () => {
                 await recordPlanEvent({
                     cwd: linked,
                     planName: "remote-delivery",

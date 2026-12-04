@@ -1,13 +1,13 @@
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
-import { currentPackageSelection, type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
+import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
-import { selectLocalPlanWorkflow, withLocalPlanWorkflow } from "./access.ts";
+import { selectLocalPlanAccess } from "@runwield/plans/checkout-access-host";
+import { checkoutPlanAccess, type PlanAccess } from "@runwield/plans/checkout-access";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { packageWorkflowLocks, loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { LegacyPackageContinuation, releaseSettledPackageAttempt } from "./workflows.ts";
-import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 /** Action-owned runtime preparation. Passive lookups must not call this module. */
 import { isProjectPlan, parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./index.ts";
@@ -47,7 +47,9 @@ export async function preparePlanController(projectRoot: string, planName: strin
         return projectRoot;
     }
     if (!currentPackageSelection() && inspectLocalHomeStore(projectRoot).kind === "local")
-        return await withLocalPlanWorkflow(projectRoot, planName, () => preparePlanController(projectRoot, planName));
+        return await checkoutPlanAccess.withWorkflow(projectRoot, planName, () =>
+            preparePlanController(projectRoot, planName),
+        );
     if (currentPackageSelection()) {
         await loadPackageWorkflowPlan(planName);
         return projectRoot;
@@ -65,20 +67,16 @@ export async function preparePlanController(projectRoot: string, planName: strin
 }
 
 /** Prepare controller authority, then select the actionable document. */
-export async function preparePlanWorkflow(
-    projectRoot: string,
-    planName: string,
-    packageSelection?: PackageWorkflowSelection,
-) {
+export async function preparePlanWorkflow(projectRoot: string, planName: string, packageSelection?: PlanAccess) {
     if (managedPlanStoreActive()) {
         await preparePlanController(projectRoot, planName);
         return await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
     }
     if (!packageSelection && !currentPackageSelection())
-        packageSelection = await selectLocalPlanWorkflow(projectRoot, planName);
+        packageSelection = await selectLocalPlanAccess(projectRoot, planName);
     if (packageSelection) {
         try {
-            return await withPackageWorkflow(
+            return await checkoutPlanAccess.withAccess(
                 projectRoot,
                 packageSelection,
                 () => preparePlanWorkflowInScope(projectRoot, planName),

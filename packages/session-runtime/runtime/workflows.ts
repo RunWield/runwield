@@ -1,3 +1,4 @@
+import { claimPendingValidationRepairCompletion } from "@runwield/workflow/completion-outbox";
 import { updateValidationProgress } from "@runwield/workflow/state";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
@@ -209,10 +210,10 @@ export class RuntimeWorkflows {
         const {
             recoverAcceptedPlanReview,
             planDocumentsForCheckout,
-            readPlanExecutionAttemptId,
             finishAcceptedRetainedExecutionStart,
             retainedApprovedExecutionStillCurrent,
         } = await import("../../../src/plan-store/index.ts");
+        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const settled = await this.runWorkflowOperation(
             session,
             "recoverAcceptedPlanReview",
@@ -273,7 +274,7 @@ export class RuntimeWorkflows {
                         entry.purpose === "execution" &&
                         entry.reviewOperationId === submission.operationId,
                 );
-                const reserved = admission && (await readPlanExecutionAttemptId(session.cwd, planId));
+                const reserved = admission && (await checkoutPlanAccess.readExecutionAttemptId(session.cwd, planId));
                 if (admission?.reviewAttemptId && !reserved && result.approvalAction === "run") {
                     try {
                         await finishAcceptedRetainedExecutionStart({
@@ -889,7 +890,27 @@ ${outcome.feedback || ""}`,
                 if (resolved.kind === "absent") return null;
                 if (resolved.kind === "consumed") {
                     recordLaunch();
-                    return null;
+                    const repair = resolved.repair;
+                    const active = activeSession.getActiveExecutionWorkflow();
+                    if (
+                        !repair ||
+                        (options.planName && options.planName !== repair.plan.planName) ||
+                        active?.planName !== repair.plan.planName ||
+                        active.triageMeta.planId !== repair.plan.planId ||
+                        active.validationRepairGeneration !== repair.repair.repairGeneration
+                    )
+                        return null;
+                    return await this.runSemanticRepairContinuation(
+                        activeSession.id,
+                        activeSession,
+                        {
+                            planName: repair.plan.planName,
+                            planContent: options.planContent,
+                            triageMeta: active.triageMeta,
+                        },
+                        { ...repair, activeWorkflow: active },
+                        "saved_report",
+                    );
                 }
                 if (resolved.kind === "refresh_required" || resolved.kind === "recovery_required") {
                     throw new Error(resolved.message);
@@ -905,7 +926,7 @@ ${outcome.feedback || ""}`,
                             triageMeta: activeWorkflow.triageMeta,
                         },
                         resolved.continuation,
-                        true,
+                        "managed",
                     );
                 }
                 const { executePreparedPlanSegmentHandoff } = await import("../../../src/shared/workflow/workflow.ts");
@@ -1121,72 +1142,74 @@ ${outcome.feedback || ""}`,
         session: import("../host.ts").HostedSession,
         options: RuntimeSemanticRepairOptions,
         continuation: SemanticRepairContinuation,
-        alreadyManaged: boolean = false,
+        mode: "start" | "managed" | "saved_report" = "start",
     ): Promise<RuntimeValidationResult | null> {
         const workflow = continuation.activeWorkflow || {};
         const projectRoot = workflow.projectRoot || session.cwd;
         const executionCwd = workflow.executionCwd || session.cwd;
         const runRepair = async () => {
             session.getManagedOperationCapability?.()?.assertLive();
-            const planId = continuation.plan?.planId || workflow.triageMeta?.planId || options.triageMeta?.planId;
-            const planName = continuation.plan?.planName || options.planName;
-            if (planId && planName && session.getManagedOperationCapability?.()) {
-                session.recordPlanAssociation({ planId, planName, purpose: "recovery" });
+            if (mode !== "saved_report") {
+                const planId = continuation.plan?.planId || workflow.triageMeta?.planId || options.triageMeta?.planId;
+                const planName = continuation.plan?.planName || options.planName;
+                if (planId && planName && session.getManagedOperationCapability?.()) {
+                    session.recordPlanAssociation({ planId, planName, purpose: "recovery" });
+                }
+                session.setActiveExecutionWorkflow({
+                    ...continuation.activeWorkflow,
+                    validationRepairGeneration: continuation.repair.repairGeneration,
+                });
             }
-            session.setActiveExecutionWorkflow(continuation.activeWorkflow);
-            const { buildValidationRepairPrompt } =
-                await import("../../../src/shared/workflow/validation-repair-prompt.ts");
-            const { getWorktreeReviewDiff } = await import("@runwield/project-runtime/git-snapshot");
-            const { buildDiffInspectionSection } = await import("@runwield/workflow/review");
-            const { createReviewDiffTool } = await import("../../../src/shared/workflow/review-diff-tool.ts");
-            const { acknowledgeTaskCompletion, claimPendingTaskCompletion } =
-                await import("@runwield/workflow/completion-outbox");
-            const diffText =
-                workflow.executionMode === "non_git_in_place" || workflow.nonGitInPlace
-                    ? continuation.repair.diffText
-                    : await getWorktreeReviewDiff(
-                          executionCwd,
-                          workflow.worktreeBaseBranch || "",
-                          workflow.worktreeBaseRef,
-                      );
-            session.getManagedOperationCapability?.()?.assertLive();
-            await runActiveAgentTurn({
-                hostedSession: session,
-                agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
-                userRequest: buildValidationRepairPrompt({
-                    executionCwd,
-                    repairCwd: executionCwd,
-                    worktreeId: workflow.worktreeId,
-                    worktreeBranch: workflow.worktreeBranch,
-                    worktreeBaseBranch: workflow.worktreeBaseBranch,
-                    ciStateSummary: JSON.stringify(continuation.repair.ciState),
-                    authorityNote: "A code reviewer found these issues. Fix every finding.",
-                    repairsNeeded: [
-                        " Findings",
-                        "",
-                        continuation.repair.findingsSection || "(no findings text supplied)",
-                        "",
-                        buildDiffInspectionSection(diffText),
-                    ].join("\n"),
-                    completionInstruction:
-                        "Report a disposition for every finding, then call task_completed. If a finding is still open because something blocked you, stop in plain text instead and name it.",
-                }),
-                cwd: executionCwd,
-                dispatchKind: "validation_repair",
-                resumePreviousRequest: alreadyManaged,
-                taskId: continuation.activeWorkflow.planName,
-                subAgentDefinition: { id: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER },
-                customTools: [createReviewDiffTool({ full: diffText }, { hostedSession: session })],
-            });
-            const acceptedCompletion = claimPendingTaskCompletion(session, null);
-            const completed = Boolean(acceptedCompletion);
-            const report = acceptedCompletion?.report || "";
-            if (acceptedCompletion) acknowledgeTaskCompletion(session, acceptedCompletion);
-            session.setActiveExecutionWorkflow({
-                ...continuation.activeWorkflow,
-                lastRepairReport: report,
-            });
-            if (!completed) {
+            const claimRepairCompletion = () =>
+                claimPendingValidationRepairCompletion(session, continuation.repair.repairGeneration);
+            let acceptedCompletion = claimRepairCompletion();
+            if (!acceptedCompletion && mode === "saved_report") return null;
+            if (!acceptedCompletion) {
+                const { buildValidationRepairPrompt } =
+                    await import("../../../src/shared/workflow/validation-repair-prompt.ts");
+                const { getWorktreeReviewDiff } = await import("@runwield/project-runtime/git-snapshot");
+                const { buildDiffInspectionSection } = await import("@runwield/workflow/review");
+                const { createReviewDiffTool } = await import("../../../src/shared/workflow/review-diff-tool.ts");
+                const diffText =
+                    workflow.executionMode === "non_git_in_place" || workflow.nonGitInPlace
+                        ? continuation.repair.diffText
+                        : await getWorktreeReviewDiff(
+                              executionCwd,
+                              workflow.worktreeBaseBranch || "",
+                              workflow.worktreeBaseRef,
+                          );
+                session.getManagedOperationCapability?.()?.assertLive();
+                await runActiveAgentTurn({
+                    hostedSession: session,
+                    agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
+                    userRequest: buildValidationRepairPrompt({
+                        executionCwd,
+                        repairCwd: executionCwd,
+                        worktreeId: workflow.worktreeId,
+                        worktreeBranch: workflow.worktreeBranch,
+                        worktreeBaseBranch: workflow.worktreeBaseBranch,
+                        ciStateSummary: JSON.stringify(continuation.repair.ciState),
+                        authorityNote: "A code reviewer found these issues. Fix every finding.",
+                        repairsNeeded: [
+                            " Findings",
+                            "",
+                            continuation.repair.findingsSection || "(no findings text supplied)",
+                            "",
+                            buildDiffInspectionSection(diffText),
+                        ].join("\n"),
+                        completionInstruction:
+                            "Report a disposition for every finding, then call task_completed. If a finding is still open because something blocked you, stop in plain text instead and name it.",
+                    }),
+                    cwd: executionCwd,
+                    dispatchKind: "validation_repair",
+                    resumePreviousRequest: mode === "managed",
+                    taskId: continuation.activeWorkflow.planName,
+                    subAgentDefinition: { id: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER },
+                    customTools: [createReviewDiffTool({ full: diffText }, { hostedSession: session })],
+                });
+                acceptedCompletion = claimRepairCompletion();
+            }
+            if (!acceptedCompletion) {
                 const { emitRunWieldSystemStatus, getCurrentValidationProgress } =
                     await import("../../../src/shared/workflow/validation-progress.ts");
                 const progress = getCurrentValidationProgress(session);
@@ -1205,14 +1228,21 @@ ${outcome.feedback || ""}`,
                     reason: "Semantic repair segment paused before task_completed.",
                 };
             }
-            const { recordValidationRepairCompletion } =
+            const { settleClaimedValidationRepair } =
                 await import("../../../src/shared/workflow/validation-supervisor.ts");
-            await recordValidationRepairCompletion({
-                projectRoot: executionCwd,
-                planName: continuation.plan.planName,
-                repairGeneration: continuation.repair.repairGeneration,
-                report,
-                session: session.getManagedMetadata(),
+            await settleClaimedValidationRepair(
+                {
+                    projectRoot: executionCwd,
+                    planName: continuation.plan.planName,
+                    repairGeneration: continuation.repair.repairGeneration,
+                    session: session.getManagedMetadata(),
+                },
+                session,
+                acceptedCompletion,
+            );
+            session.setActiveExecutionWorkflow({
+                ...continuation.activeWorkflow,
+                lastRepairReport: acceptedCompletion.report,
             });
             return {
                 kind: "semantic_repair_completed",
@@ -1220,9 +1250,10 @@ ${outcome.feedback || ""}`,
                 projectRoot,
             };
         };
-        const repairResult = alreadyManaged
-            ? await runRepair()
-            : await this.runWorkflowOperation(session, "semanticRepairSegment", options, runRepair);
+        const repairResult =
+            mode === "start"
+                ? await this.runWorkflowOperation(session, "semanticRepairSegment", options, runRepair)
+                : await runRepair();
         if (repairResult?.kind === "semantic_repair_completed") {
             const { planDocumentsForCheckout } = await import("../../../src/plan-store/index.ts");
             const completedPlan = await planDocumentsForCheckout(executionCwd).load(

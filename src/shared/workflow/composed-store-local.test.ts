@@ -4,7 +4,8 @@ import { mkdir, readFile, writeFile, lstat, rm, realpath } from "node:fs/promise
 import { join } from "node:path";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { importPlans, savePlanProse, withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { importPlans, savePlanProse } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { listPlans, loadPlan } from "../testing/plan-query-fixture.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import {
@@ -99,7 +100,7 @@ test("imported Epic sibling edits survive execution and another host resumes the
         const sibling = await loadPlan(root, "family/second");
         ok(sibling);
         await savePlanProse(root, "family/second", "# Sibling\n\nUnpublished sentinel scope.\n", sibling.revision);
-        const later = await withLocalPlanWorkflow(root, "family/second", () =>
+        const later = await checkoutPlanAccess.withWorkflow(root, "family/second", () =>
             prepareSessionPlanningWorktree(root, "family/second"),
         );
         ok(later.plan?.markdown.includes("Unpublished sentinel scope."));

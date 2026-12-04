@@ -3,7 +3,8 @@ import { strictEqual, deepStrictEqual, ok, rejects } from "node:assert/strict";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
-import { openPlanStoreForCheckout, withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { openPlanStoreForCheckout } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { plans } from "@runwield/plans";
 import { recoverGeneratedManualQaArtifact } from "@runwield/plans/artifact-files";
@@ -17,7 +18,7 @@ async function generatedChecklistFixture() {
         "# Child",
         root,
     );
-    const { child, parent } = await withLocalPlanWorkflow(root, "child", async () => ({
+    const { child, parent } = await checkoutPlanAccess.withWorkflow(root, "child", async () => ({
         child: await selectedPackage("child"),
         parent: await selectedPackage("epic"),
     }));
@@ -41,7 +42,7 @@ test("generated checklist retains reviewed input and rejects later document edit
     ok(document.body.includes("- [ ] Check delivered behavior"));
     const text = document.body;
     const path = join(parent.path, "manual-qa.md");
-    await withLocalPlanWorkflow(root, "child", async () => {
+    await checkoutPlanAccess.withWorkflow(root, "child", async () => {
         deepStrictEqual((await selectedPackage("child")).metadata.workflow!.attempt!.input, input);
         await assertPackageWorkflowInput("child", input);
         strictEqual(await readFile(path, "utf8"), text);
@@ -64,7 +65,7 @@ test("generated checklist refuses a child body changed after execution input was
     await rejects(() => artifacts.appendManualQaSection(epicId, childId, section), /documents changed/);
 
     strictEqual(await artifacts.read(epicId, "manual-qa.md"), null);
-    await withLocalPlanWorkflow(root, "child", async () => {
+    await checkoutPlanAccess.withWorkflow(root, "child", async () => {
         const { workflow } = (await selectedPackage("child")).metadata;
         deepStrictEqual(workflow?.attempt?.input, input);
         strictEqual(workflow?.generatedArtifact, undefined);

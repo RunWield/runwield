@@ -195,12 +195,26 @@ async function cleanupPublished(
     if (await worktreePathExists(entry.path)) {
         try {
             const git = await inspectEntryGit(projectRoot, entry);
+            let removalFailure: Error | undefined;
             if (git.kind === "attached") {
                 await assertDiscardableWorktree(projectRoot, entry);
-                await removeWorktreeGitArtifacts({ projectRoot, path: entry.path });
-            } else {
-                preservedFiles = await preserveUnregisteredPublicationFiles(projectRoot, entry.path);
-                if (!preservedFiles) return blocked("The recorded execution path has a different Git attachment.");
+                try {
+                    await removeWorktreeGitArtifacts({ projectRoot, path: entry.path });
+                } catch (error) {
+                    removalFailure = error instanceof Error ? error : new Error(String(error));
+                }
+            }
+            // Git may detach the checkout and still leave files at its path.
+            // Recheck the actual attachment before treating removal as failed.
+            if (await worktreePathExists(entry.path)) {
+                const saved = await preserveUnregisteredPublicationFiles(projectRoot, entry.path);
+                if (!saved) {
+                    if (removalFailure) throw removalFailure;
+                    return blocked("The recorded execution path has a different Git attachment.");
+                }
+                preservedFiles = saved;
+            } else if (removalFailure) {
+                throw removalFailure;
             }
         } catch (error) {
             return {

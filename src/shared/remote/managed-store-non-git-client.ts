@@ -14,13 +14,18 @@ import { processLines } from "./remote-runtime-lines.ts";
 import { activateRemoteProjectOwner } from "./managed-project-owner.ts";
 import type { RemoteInteractiveConfig } from "./entry.ts";
 import {
-    withLocalPlanWorkflow,
     preparePublishedWorkRecordSource,
     openPlanStoreForCheckout,
     readPlanRecordingContext,
     readRecordingPublication,
     planDocumentsForCheckout,
 } from "../../plan-store/index.ts";
+import {
+    checkoutPlanAccess,
+    PlanAccessMismatchError,
+    type PlanExecutionContext,
+} from "@runwield/plans/checkout-access";
+import { captureForegroundProcess } from "@runwield/resources/process";
 import { runValidationAttempt } from "../workflow/validation-supervisor.ts";
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";
@@ -28,9 +33,9 @@ import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
 const lines = processLines(stdinStream());
-const input: Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> = JSON.parse(
-    (await lines.read()).value || "{}",
-);
+const input: Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> & {
+    foreignAttempt?: PlanExecutionContext;
+} = JSON.parse((await lines.read()).value || "{}");
 await lines.cancel();
 const clear = await activateRemoteProjectOwner(input);
 try {
@@ -69,7 +74,7 @@ try {
     await rememberNonGitExecutionConsent("featurePlan", input.cwd);
     setExactProjectCustomSetting("verification_command", "test -f result.txt", input.cwd);
     setExactProjectCustomSetting("codereview", "none", input.cwd);
-    await withLocalPlanWorkflow(input.cwd, "in-place", async () => {
+    await checkoutPlanAccess.withWorkflow(input.cwd, "in-place", async () => {
         for (const [event, currentStatus] of [
             ["review_approved", "draft"],
             ["readiness_passed", "approved"],
@@ -101,7 +106,34 @@ try {
             }),
         );
         await writeFile(join(input.cwd, "result.txt"), "Completed in place.\n");
+        const savedAttempt = await checkoutPlanAccess.captureExecutionContext("in-place");
+        ok(savedAttempt);
         await attempt.acceptCompletion({});
+        const reconnect = await captureForegroundProcess(process.execPath, {
+            cwd: input.cwd,
+            args: [new URL("./managed-store-reconnect-client.ts", import.meta.url).pathname],
+            stdinText: JSON.stringify({ ...input, savedAttempt, expectedPlanName: "in-place" }) + "\n",
+        });
+        equal(reconnect.code, 0, new TextDecoder().decode(reconnect.stderr));
+        if (input.foreignAttempt) {
+            const before = await planDocumentsForCheckout(input.cwd).load("in-place");
+            let entered = false;
+            await rejects(
+                checkoutPlanAccess.resumeAttempt(
+                    input.cwd,
+                    input.foreignAttempt.packageSelection,
+                    input.foreignAttempt.packageAttemptId,
+                    () => {
+                        entered = true;
+                        return Promise.resolve();
+                    },
+                    "in-place",
+                ),
+                (error) => error instanceof PlanAccessMismatchError && /different owner/.test(error.message),
+            );
+            equal(entered, false);
+            equal((await planDocumentsForCheckout(input.cwd).load("in-place"))?.revision, before?.revision);
+        }
         let result = await runValidationAttempt({
             projectRoot: input.cwd,
             planName: "in-place",
@@ -216,7 +248,9 @@ try {
             },
         });
         equal(retried.recordId, records[0].attrs.recordId);
-        console.log(JSON.stringify({ planId: completed?.attrs.planId, recordId: records[0].attrs.recordId }));
+        console.log(
+            JSON.stringify({ planId: completed?.attrs.planId, recordId: records[0].attrs.recordId, savedAttempt }),
+        );
     });
 } finally {
     clear();

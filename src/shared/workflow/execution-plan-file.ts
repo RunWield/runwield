@@ -1,5 +1,5 @@
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
-import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { lstat as fsLstat, mkdir as fsMkdir, readFile as fsReadFile } from "node:fs/promises";
 /**
@@ -215,7 +215,8 @@ export async function loadCanonicalExecutionPlanSource(
     projectRoot: string,
     planName: string,
 ): Promise<CanonicalExecutionPlanSource> {
-    if (hasCanonicalPlanAccess()) return { ...(await loadPackageWorkflowPlan(planName)), relativePath: "context.md" };
+    if (checkoutPlanAccess.hasCanonicalAccess())
+        return { ...(await loadPackageWorkflowPlan(planName)), relativePath: "context.md" };
     const path = getStoredPlanPath(projectRoot, planName);
     const relativePath = projectRelativePath(projectRoot, path);
     const parentRelativePath = dirname(relativePath);
@@ -367,7 +368,7 @@ export async function ensureExecutionPlanFile({
     reconcileFromCanonical = true,
     replaceFromCanonical = false,
 }: EnsureExecutionPlanFileOptions): Promise<ExecutionPlanFileResult> {
-    if (hasCanonicalPlanAccess()) {
+    if (checkoutPlanAccess.hasCanonicalAccess()) {
         const source = await loadPackageWorkflowPlan(planName);
         return { kind: "present", path: source.path, relativePath: "context.md" };
     }

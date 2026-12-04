@@ -10,6 +10,7 @@ import {
 } from "./directory.ts";
 import {
     admitProjectIdentity,
+    admitRegisteredGitCheckout,
     admitProjectForStorage,
     assertProjectStoreIdentity,
     assertUnclaimedSessionRoot,
@@ -42,6 +43,7 @@ export const projects = {
     checkout: {
         inspect: inspectProjectIdentity,
         admit: admitProjectIdentity,
+        admitRegisteredGitCheckout,
         admitForStorage: admitProjectForStorage,
         primaryRoot: resolvePrimaryCheckoutRoot,
         gitRegistrationId: checkoutIdAt,

@@ -1,10 +1,9 @@
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { projects } from "@runwield/projects";
-import { PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
+import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { isCurrentPlan } from "../../plan-store/index.ts";
-import { continueMissingPlanExecution } from "../../plan-store/index.ts";
-import { selectPlanAccess } from "../../plan-store/index.ts";
-import { capturePlanAccess, withPlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
 import { prepareWorktreeRegistry } from "../../plan-store/index.ts";
 import process from "node:process";
@@ -210,18 +209,20 @@ export async function runLoadPlanCommand(
             return;
         if (
             discovered.missingExecutionCheckout &&
-            (await continueMissingPlanExecution(startupProjectRoot, planArg, () => runLoadPlanCommand(argv, options)))
+            (await checkoutPlanAccess.continueMissingExecution(startupProjectRoot, planArg, () =>
+                runLoadPlanCommand(argv, options),
+            ))
         )
             return;
         const startupResolved = await resolvePlanWithPrimaryRecovery(startupProjectRoot, planArg);
-        if (!capturePlanAccess()) {
-            const selection = await selectPlanAccess(
+        if (!checkoutPlanAccess.capture()) {
+            const selection = await checkoutPlanAccess.select(
                 startupProjectRoot,
                 startupResolved.plan.planName,
                 startupResolved.plan.attrs.planId,
             );
             if (selection)
-                return await withPlanAccess(startupProjectRoot, selection, () =>
+                return await checkoutPlanAccess.withAccess(startupProjectRoot, selection, () =>
                     runLoadPlanCommand([startupResolved.plan.planName], options),
                 );
         }
@@ -332,9 +333,14 @@ export async function runLoadPlanCommand(
                 const nextOptions = { ...options, uiAPI, sessionRuntime: runtime, sessionId: activeSessionId };
                 const loadChildPlan = (name: string) => runLoadPlanCommand(name ? [name] : [], nextOptions);
                 const runAction = async <T>(run: () => Promise<T>): Promise<T> => {
-                    const selection = await selectPlanAccess(projectRoot, plan.planName, entry.planId, entry.projectId);
+                    const selection = await checkoutPlanAccess.select(
+                        projectRoot,
+                        plan.planName,
+                        entry.planId,
+                        entry.projectId,
+                    );
                     if (!selection) throw new Error(`Plan not found: ${plan.planName}`);
-                    return await withPlanAccess(projectRoot, selection, run);
+                    return await checkoutPlanAccess.withAccess(projectRoot, selection, run);
                 };
                 loadedPlanName = plan.planName;
                 uiAPI.appendSystemMessage(`Plan loaded: ${plan.planName}`, false, "RunWield");
@@ -368,7 +374,12 @@ export async function runLoadPlanCommand(
             }
         }
         const pickerAccess = selectedPlan?.planId
-            ? await selectPlanAccess(projectRoot, selectedPlan.name, selectedPlan.planId, selectedPlan.projectId)
+            ? await checkoutPlanAccess.select(
+                  projectRoot,
+                  selectedPlan.name,
+                  selectedPlan.planId,
+                  selectedPlan.projectId,
+              )
             : undefined;
         if (options.slashSurface !== "acp" && !(await admitProjectWithIdentityChoice(projectRoot))) return;
         await prepareWorktreeRegistry(projectRoot);
@@ -382,7 +393,7 @@ export async function runLoadPlanCommand(
             return;
         if (pickerAccess) {
             skipRouterRestore = true;
-            return await withPlanAccess(
+            return await checkoutPlanAccess.withAccess(
                 projectRoot,
                 pickerAccess,
                 () => runLoadPlanCommand([planArg], options),
@@ -391,10 +402,14 @@ export async function runLoadPlanCommand(
         }
         const resolved = await resolvePlanWithPrimaryRecovery(projectRoot, planArg);
         if (!isCurrentPlan(resolved.plan.attrs.planId)) {
-            const selection = await selectPlanAccess(projectRoot, resolved.plan.planName, resolved.plan.attrs.planId);
+            const selection = await checkoutPlanAccess.select(
+                projectRoot,
+                resolved.plan.planName,
+                resolved.plan.attrs.planId,
+            );
             if (selection) {
                 skipRouterRestore = true;
-                return await withPlanAccess(projectRoot, selection, () =>
+                return await checkoutPlanAccess.withAccess(projectRoot, selection, () =>
                     runLoadPlanCommand([resolved.plan.planName], options, epicReview),
                 );
             }

@@ -1,13 +1,19 @@
 import type { PlanId, PlanStatus } from "@runwield/plans";
 import type { ProjectId } from "@runwield/projects";
 import type { WorkflowActivity } from "./activity.ts";
-import type { ResumeAttemptOptions, WorkflowAttempt } from "./attempt.ts";
+import type { ResumeAttemptOptions, SavedResumeAttemptOptions, WorkflowAttempt } from "./attempt.ts";
 import { openHostProjectWorkflows } from "./project-host.ts";
 import type { ReadWorkflowProgressOptions, WorkflowProgress } from "./progress.ts";
 
 export type { WorkflowActivity } from "./activity.ts";
 export type { ActiveExecutionWorkflow } from "./state.ts";
-export type { ImplementationCompletion, WorkflowAttempt, ResumeAttemptOptions } from "./attempt.ts";
+export { SavedExecutionOriginError } from "./attempt.ts";
+export type {
+    ImplementationCompletion,
+    WorkflowAttempt,
+    ResumeAttemptOptions,
+    SavedResumeAttemptOptions,
+} from "./attempt.ts";
 export type { PlanImplementationResult } from "./implementation-checkpoint.ts";
 export type { ReadWorkflowProgressOptions, WorkflowProgress, WorkflowValidationProgress } from "./progress.ts";
 export { WorkflowAttemptChangedError } from "./progress.ts";
@@ -34,6 +40,8 @@ export interface Workflow {
     startOrResume(options?: StartWorkflowOptions): Promise<WorkflowAttempt>;
     /** Reopen the current attempt or a matching recorded attempt by ID. */
     resumeAttempt(options?: ResumeAttemptOptions): Promise<WorkflowAttempt>;
+    /** Reopen only the independently recorded attempt that produced this saved handoff. */
+    resumeSavedAttempt(options: SavedResumeAttemptOptions): Promise<WorkflowAttempt>;
     /** Read the Plan, attempt, validation, and delivery evidence without starting execution. */
     readProgress(options?: ReadWorkflowProgressOptions): Promise<WorkflowProgress | undefined>;
 }

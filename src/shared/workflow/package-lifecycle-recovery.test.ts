@@ -1,7 +1,24 @@
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import {
+    appendExecutionWorkflowSnapshot,
+    readRetainedExecutionAssociation,
+    recordPendingSegmentContinuation,
+    recordSegmentLineageEvidence,
+} from "@runwield/session-runtime/transcript";
+import { projects } from "@runwield/projects";
+import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
+import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
+import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
+import { loadPlanActionEvidence } from "./plan-actions.ts";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
+import { tmpdir } from "node:os";
+import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { plans } from "@runwield/plans";
 import {
     recordPlanEvent,
+    seedPlan,
     seedPlanState,
     seedPlanController,
     inspectPlanFixtureController,
@@ -45,6 +62,200 @@ import { equal, deepEqual, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { create, read, driver, documents, packageFixture, startDriver, tree } from "../testing/plan-package-fixture.ts";
+
+test("retained in-place handoffs persist and reopen the exact attempt or acceptance receipt", async () => {
+    const root = await fs.mkdtemp(join(tmpdir(), "runwield-retained-in-place-"));
+    try {
+        const admitted = await projects.checkout.admit(root);
+        ok(admitted.kind === "existing");
+        await withRetainedCheckoutSource(admitted.identity, async () => {
+            await rememberNonGitExecutionConsent("featurePlan", root);
+            const prepare = async (planName: string) => {
+                const planId = crypto.randomUUID();
+                await seedPlan(root, planName, "# Plan", {
+                    planId,
+                    classification: "PLANNED_CHANGE",
+                    status: "ready_for_work",
+                });
+                const ready = await loadPlan(root, planName);
+                ok(ready);
+                return {
+                    open: () => openCheckoutWorkflow({ cwd: root, planName, planId }),
+                    ready,
+                };
+            };
+            const ordinary = await prepare("ordinary");
+            const started = await (await ordinary.open()).startOrResume({ executionCheckout: root });
+            ok(started.state.inPlaceAttemptId);
+            equal((await loadPlan(root, "ordinary"))?.attrs.inPlaceAttemptId, started.state.inPlaceAttemptId);
+            const reopened = await (await ordinary.open()).startOrResume({ executionCheckout: root });
+            equal(reopened.state.inPlaceAttemptId, started.state.inPlaceAttemptId);
+            const serializedOrdinary = JSON.parse(JSON.stringify(started.state));
+            await (
+                await (await ordinary.open()).resumeSavedAttempt({ workflow: serializedOrdinary })
+            ).acceptCompletion({
+                executionReport: "Exact in-place completion.",
+            });
+            equal((await loadPlan(root, "ordinary"))?.attrs.executionReport, "Exact in-place completion.");
+
+            const historical = await prepare("approved");
+            const reviewOperationId = crypto.randomUUID();
+            const approved = await (
+                await historical.open()
+            ).startOrResume({
+                executionCheckout: root,
+                reviewOperationId,
+                expectedRevision: historical.ready.revision,
+            });
+            const savedReceipt = (await loadPlan(root, "approved"))?.attrs.retainedReviewExecution;
+            ok(savedReceipt);
+            equal(savedReceipt.reviewOperationId, reviewOperationId);
+            const oldSnapshot = JSON.parse(JSON.stringify({ ...approved.state, inPlaceAttemptId: undefined }));
+            const sessionDir = join(root, "sessions");
+            const manager = SessionManager.create(root, sessionDir);
+            manager.appendMessage({ role: "user", timestamp: Date.now(), content: "Start approved work." });
+            manager.appendMessage(fauxAssistantMessage(fauxText("Ready.")));
+            const association = {
+                planId: approved.state.triageMeta.planId,
+                planName: "approved",
+                purpose: "execution",
+                segmentId: "original-execution",
+                segmentKind: "execution",
+                recordedAt: new Date().toISOString(),
+                reviewOperationId,
+                reviewAttemptId: savedReceipt.attemptId,
+            };
+            manager.appendCustomEntry("runwield.plan_association", association);
+            appendExecutionWorkflowSnapshot(manager, oldSnapshot);
+            const otherId = crypto.randomUUID();
+            manager.appendCustomEntry("runwield.plan_association", {
+                ...association,
+                segmentId: "later-execution",
+                reviewOperationId: otherId,
+                reviewAttemptId: otherId,
+            });
+            const sessionPath = manager.getSessionFile();
+            ok(sessionPath);
+            const restored = readRetainedExecutionAssociation(
+                SessionManager.open(sessionPath, sessionDir, root),
+                oldSnapshot,
+            );
+            equal(restored?.reviewAttemptId, savedReceipt.attemptId);
+            equal(restored?.reviewOperationId, reviewOperationId);
+            const planId = approved.state.triageMeta.planId;
+            ok(planId);
+            const prepared = await loadPlanActionEvidence(root, planId);
+            ok(prepared.kind === "success");
+            const runwieldSessionId = crypto.randomUUID();
+            const successor = SessionManager.create(root, sessionDir);
+            recordSegmentLineageEvidence(successor, {
+                runwieldSessionId,
+                segmentId: "successor-execution",
+                parentSegmentId: "original-execution",
+                parentPiSessionId: manager.getSessionId(),
+                lineageGroupKey: "original-execution",
+                kind: "execution",
+            });
+            recordPendingSegmentContinuation(
+                successor,
+                buildExecutionSegmentContinuation({
+                    runwieldSessionId,
+                    planId,
+                    planName: "approved",
+                    approvedRevision: historical.ready.revision,
+                    approvedStatus: historical.ready.attrs.status ?? "ready_for_work",
+                    approvedMarkdown: historical.ready.markdown,
+                    reviewOperationId,
+                    preparedEvidence: prepared.evidence,
+                    activeWorkflow: oldSnapshot,
+                    executionOwner: "plan-engineer",
+                    collaborationStyle: "autonomous",
+                    collaborationRecommendation: "autonomous",
+                }),
+            );
+            appendExecutionWorkflowSnapshot(successor, oldSnapshot);
+            successor.appendMessage({ role: "user", timestamp: Date.now(), content: "Dispatch the handoff." });
+            successor.appendMessage(fauxAssistantMessage(fauxText("Implemented.")));
+            const successorPath = successor.getSessionFile();
+            ok(successorPath);
+            const afterCrash = SessionManager.open(successorPath, sessionDir, root);
+            const recovered = readRetainedExecutionAssociation(afterCrash, oldSnapshot, runwieldSessionId);
+            equal(recovered?.reviewOperationId, reviewOperationId);
+            equal(readRetainedExecutionAssociation(afterCrash, oldSnapshot, crypto.randomUUID()), undefined);
+            equal(
+                readRetainedExecutionAssociation(
+                    afterCrash,
+                    {
+                        ...oldSnapshot,
+                        executionAttemptStartedAtMs: oldSnapshot.executionAttemptStartedAtMs + 1,
+                    },
+                    runwieldSessionId,
+                ),
+                undefined,
+            );
+            const before = await loadPlan(root, "approved");
+            await rejects(
+                (await historical.open()).resumeSavedAttempt({
+                    workflow: oldSnapshot,
+                    reviewOperationId: crypto.randomUUID(),
+                }),
+                SavedExecutionOriginError,
+            );
+            deepEqual(await loadPlan(root, "approved"), before);
+            await rejects(
+                (await historical.open()).resumeSavedAttempt({
+                    workflow: oldSnapshot,
+                    reviewOperationId,
+                    reviewAttemptId: crypto.randomUUID(),
+                }),
+                SavedExecutionOriginError,
+            );
+            deepEqual(await loadPlan(root, "approved"), before);
+            await (
+                await (
+                    await historical.open()
+                ).resumeSavedAttempt({
+                    workflow: oldSnapshot,
+                    reviewOperationId: recovered?.reviewOperationId,
+                    reviewAttemptId: recovered?.reviewAttemptId,
+                })
+            ).acceptCompletion({ executionReport: "Accepted retained report." });
+            equal((await loadPlan(root, "approved"))?.attrs.status, "implemented");
+            const plan = await loadPlan(root, "approved");
+            ok(plan);
+            await seedPlanState(
+                root,
+                "approved",
+                {
+                    validationPhase: "semantic",
+                    validationCheckpoint: {
+                        version: 1,
+                        attemptId: "in-place",
+                        generation: "original-review-wait",
+                        expectedStatus: "implemented",
+                        nextPhase: "semantic",
+                        state: "ready",
+                        updatedAt: "2026-01-01",
+                        hostReview: { semanticRound: 1, correctionCount: 0 },
+                    },
+                },
+                plan.attrs,
+                { expectedRevision: plan.revision },
+            );
+            const readProgress = await historical.open();
+            const progress = await readProgress.readProgress({ retainedReviewOperationId: reviewOperationId });
+            equal(progress?.attemptId, savedReceipt.attemptId);
+            equal(progress?.pendingAction?.kind, "reviewer");
+            equal(progress?.pendingAction?.identity.generation, "original-review-wait");
+            await rejects(
+                readProgress.readProgress({ retainedReviewOperationId: otherId }),
+                WorkflowAttemptChangedError,
+            );
+        });
+    } finally {
+        await fs.rm(root, { recursive: true, force: true });
+    }
+});
 
 for (const boundary of ["lifecycle-intent", "staged-package", "metadata"]) {
     test(`fresh-process recovery settles ${boundary} without replacing an editor's bytes`, async () => {
@@ -232,7 +443,7 @@ test("an imported dirty unfinished attempt keeps its legacy controller, checkout
         equal((await importPlanPackages(f.identity, source)).kind, "committed");
         const p = await read(f.identity, "legacy-id");
         const selection = { identity: f.identity, planId: "legacy-id", expectedRevision: p.metadata.revision };
-        const prepared = await preparePlanWorkflow(f.root, "legacy", selection);
+        const prepared = await preparePlanWorkflow(f.root, "legacy", retainLocalPlanAccess(selection));
         equal(prepared.registryRoot, f.root);
         equal(prepared.plan?.attrs.worktreeId, "legacy-attempt");
         equal(prepared.plan?.path, join(path, "docs/plans/legacy.md"));
@@ -250,7 +461,7 @@ test("an imported dirty unfinished attempt keeps its legacy controller, checkout
         equal(await fs.readFile(join(path, "dirty-code.txt"), "utf8"), "unfinished work\n");
         equal((await read(f.identity, "legacy-id")).metadata.workflow?.attempt, undefined);
         await fs.writeFile(join(path, "docs/plans/legacy.md"), markdown + "Changed retained authority\n");
-        const continued = await preparePlanWorkflow(f.root, "legacy", selection);
+        const continued = await preparePlanWorkflow(f.root, "legacy", retainLocalPlanAccess(selection));
         equal(continued.plan?.path, join(path, "docs/plans/legacy.md"));
         ok(continued.plan?.markdown.includes("Changed retained authority"));
         const beforePassiveRead = await fs.readFile(

@@ -92,9 +92,9 @@ export async function readPlanResource(cwd: string, identity: PlanDocumentIdenti
 export async function savePlanProse(cwd: string, name: string, body: string, expectedRevision: string) {
     if (managedPlanStoreActive()) return await saveManagedProse(cwd, name, body, expectedRevision);
     const { loadPlan, writePlanMarkdownWithRevisionLocked } = await import("../plan-store.ts");
-    const { withLocalPlanWorkflow } = await import("./access.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { splitPlanMarkdownBody } = await import("@runwield/plans/format");
-    return await withLocalPlanWorkflow(cwd, name, async () => {
+    return await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
         if (currentPackageProject()) {
             return await readLocalHomeStore(
                 cwd,

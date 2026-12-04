@@ -1,6 +1,4 @@
-import { requiresPlanWorkflow } from "../../plan-store/index.ts";
-
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
  * @module shared/workflow/validation-engine
@@ -53,8 +51,10 @@ type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
  */
 export async function runValidationPhase(args: ValidationLoopArgs): Promise<ValidationPhaseResult> {
     args.session.assertLive();
-    if (requiresPlanWorkflow(getProjectRoot(args)))
-        return await withLocalPlanWorkflow(getProjectRoot(args), args.planName, () => runValidationPhase(args));
+    if (checkoutPlanAccess.requiresWorkflow(getProjectRoot(args)))
+        return await checkoutPlanAccess.withWorkflow(getProjectRoot(args), args.planName, () =>
+            runValidationPhase(args),
+        );
     // Admit controller reads without selecting through stale cached Session
     // paths or rejecting legacy IDs before execution-context recovery owns them.
     let documentRoot: string;
@@ -165,8 +165,10 @@ function resolveNextPhase(
  */
 export async function runValidationLoop(args: ValidationLoopArgs): Promise<WorkflowValidationResult> {
     args.session.assertLive();
-    if (requiresPlanWorkflow(getProjectRoot(args)))
-        return await withLocalPlanWorkflow(getProjectRoot(args), args.planName, () => runValidationLoop(args));
+    if (checkoutPlanAccess.requiresWorkflow(getProjectRoot(args)))
+        return await checkoutPlanAccess.withWorkflow(getProjectRoot(args), args.planName, () =>
+            runValidationLoop(args),
+        );
     const projectRoot = getProjectRoot(args);
     let result: ValidationPhaseResult | undefined;
     let phaseArgs: ValidationLoopArgs = { ...args, codeReviewConversation: { history: [] } };

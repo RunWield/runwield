@@ -216,6 +216,7 @@ export interface PlanEventDetails {
     worktreeBaseBranch?: string;
     worktreeStatus?: PlanFrontMatter["worktreeStatus"];
     nonGitInPlace?: boolean;
+    inPlaceAttemptId?: string;
     cleanupMergedWorktrees?: boolean;
     executionReport?: string;
     humanReviewMode?: PlanFrontMatter["humanReviewMode"];
@@ -875,6 +876,8 @@ export function buildPlanEventUpdates(
         updates.failureReason = null;
     }
     if (targetStatus === "draft" && updates.retainedReviewApprovalId) updates.retainedReviewApprovalId = undefined;
+    if (targetStatus === "draft" && updates.inPlaceAttemptId) updates.inPlaceAttemptId = null;
+    if (targetStatus === "draft" && updates.retainedReviewExecution) updates.retainedReviewExecution = null;
 
     if (event === "review_approved") {
         updates.failureReason = null;
@@ -890,11 +893,14 @@ export function buildPlanEventUpdates(
         updates.closedWithoutVerificationReason = null;
         updates.closedWithoutVerificationAt = null;
         if (updates.retainedReviewExecution) updates.retainedReviewExecution = null;
+        if (updates.inPlaceAttemptId) updates.inPlaceAttemptId = null;
     }
 
     if (event === "execution_started") {
         if (updates.retainedReviewExecution) updates.retainedReviewExecution = null;
         updates.executionMode = details.nonGitInPlace ? "non_git_in_place" : "worktree";
+        if (details.inPlaceAttemptId || updates.inPlaceAttemptId)
+            updates.inPlaceAttemptId = details.nonGitInPlace ? (details.inPlaceAttemptId ?? null) : null;
         updates.deliveryEvidence = null;
         if (details.nonGitInPlace) {
             updates.executionBaselineTree = null;

@@ -1,3 +1,5 @@
+import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
+import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { projects } from "@runwield/projects";
@@ -234,6 +236,68 @@ test("first execution prepares the default Epic branch while honoring the saved 
     }
 });
 
+test("selected checkout reads stay with their repository while fresh admission follows the requested clone", async () => {
+    const f = await packageFixture();
+    const remote = `${f.root}-remote.git`;
+    const clone = `${f.root}-clone`;
+    const worktree = `${f.root}-linked`;
+    try {
+        await git(f.root, ["clone", "--bare", f.root, remote]);
+        await git(f.root, ["remote", "add", "origin", remote]);
+        await projects.checkout.admit(f.root);
+        await git(f.root, ["clone", remote, clone]);
+        const pending = projects.checkout.inspect(clone);
+        ok(pending.kind === "pending");
+        const linked = await projects.checkout.admit(clone, {
+            choice: { kind: "link", candidates: pending.candidates, projectId: f.identity.projectId },
+        });
+        ok(linked.kind === "existing" && linked.identity.repositoryId !== f.identity.repositoryId);
+        await git(f.root, ["worktree", "add", "--detach", worktree]);
+        const attached = await projects.checkout.admit(worktree);
+        ok(attached.kind === "existing" && attached.identity.repositoryId === f.identity.repositoryId);
+        await create(f.identity);
+        const cloneAccess = JSON.stringify(await checkoutPlanAccess.select(clone, "one"));
+        ok(cloneAccess);
+
+        await checkoutPlanAccess.withWorkflow(f.root, "one", async () => {
+            const ownerAccess = JSON.stringify(checkoutPlanAccess.capture());
+            ok(ownerAccess && ownerAccess !== cloneAccess);
+            await rejects(
+                checkoutPlanAccess.withWorkflow(clone, "one", () => {
+                    throw new Error("foreign repository entered the admitted workflow");
+                }),
+                /different Project, repository, or personal owner/,
+            );
+            equal(JSON.stringify(checkoutPlanAccess.capture()), ownerAccess);
+
+            const savedRead = checkoutPlanAccess.captureReadContext();
+            await savedRead(worktree, () => {
+                ok(checkoutPlanAccess.capture());
+                return Promise.resolve();
+            });
+            await rejects(
+                savedRead(clone, () => Promise.reject(new Error("foreign repository entered the saved scope"))),
+                PlanAccessMismatchError,
+            );
+
+            const projectRead = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
+            await projectRead(clone, async () => {
+                equal(checkoutPlanAccess.capture(), undefined);
+                equal(JSON.stringify(await checkoutPlanAccess.select(clone, "one")), cloneAccess);
+            });
+        });
+        await checkoutPlanAccess.withWorkflow(clone, "one", () => {
+            equal(JSON.stringify(checkoutPlanAccess.capture()), cloneAccess);
+            return Promise.resolve();
+        });
+    } finally {
+        await fs.rm(worktree, { recursive: true, force: true });
+        await fs.rm(clone, { recursive: true, force: true });
+        await fs.rm(remote, { recursive: true, force: true });
+        await f.cleanup();
+    }
+});
+
 test("two linked clones racing execution retain one package attempt and one code worktree", async () => {
     const f = await packageFixture();
     const remote = `${f.root}-remote.git`;
@@ -334,6 +398,17 @@ test("two linked clones racing execution retain one package attempt and one code
         equal((await workflow.readProgress())?.attemptId, entries[0].id);
         equal((await project.readActivity([p.metadata.planId])).get(p.metadata.planId)?.attemptId, entries[0].id);
         equal(await fs.readFile(registry, "utf8"), before);
+        const otherAccess = await checkoutPlanAccess.select(otherIdentity.checkoutRoot, "one");
+        ok(otherAccess);
+        await rejects(
+            checkoutPlanAccess.resumeAttempt(otherIdentity.checkoutRoot, otherAccess, entries[0].id, () => {
+                throw new Error("non-owning repository entered the recorded attempt");
+            }),
+            /another repository or personal owner/,
+        );
+        await checkoutPlanAccess.withWorkflow(otherIdentity.checkoutRoot, "one", async () => {
+            await rejects(workflow.resumeAttempt(), /different Project, repository, or personal owner/);
+        });
         const resumed = await workflow.resumeAttempt();
         equal(resumed.state.worktreeId, entries[0].id);
         equal(resumed.state.executionCwd, entries[0].path);
@@ -343,11 +418,15 @@ test("two linked clones racing execution retain one package attempt and one code
         );
         await settleDiscardedRecoveryAttempt(binding!.repositoryRoot, "one", p.metadata.planId, entries[0], true);
         const current = await read(f.identity);
-        const prepared = await preparePlanWorkflow(otherIdentity.checkoutRoot, "one", {
-            identity: otherIdentity,
-            planId: p.metadata.planId,
-            expectedRevision: current.metadata.revision,
-        });
+        const prepared = await preparePlanWorkflow(
+            otherIdentity.checkoutRoot,
+            "one",
+            retainLocalPlanAccess({
+                identity: otherIdentity,
+                planId: p.metadata.planId,
+                expectedRevision: current.metadata.revision,
+            }),
+        );
         equal(prepared.plan?.attrs.worktreeId, undefined);
         equal((await read(f.identity)).metadata.workflow?.attempt, undefined);
         equal(await fs.readFile(join(entries[0].path, "README.md"), "utf8"), "latest remote code\n");

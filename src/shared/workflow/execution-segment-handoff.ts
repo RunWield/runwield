@@ -33,7 +33,7 @@ export type PendingSegmentMarker = {
 
 export type ResolvedPendingSegmentHandoff =
     | { kind: "pending"; continuation: SegmentHandoffContinuation }
-    | { kind: "consumed" }
+    | { kind: "consumed"; repair?: SemanticRepairSegmentContinuation }
     | { kind: "absent" }
     | { kind: "refresh_required"; message: string }
     | { kind: "recovery_required"; message: string };
@@ -139,8 +139,14 @@ export async function resolvePendingSegmentHandoff(args: {
     runwieldSessionId: string;
 }): Promise<ResolvedPendingSegmentHandoff> {
     if (!args.marker) return { kind: "absent" };
-    if (segmentHandoffWasDispatched(args.marker)) return { kind: "consumed" };
     const parsed = parseContinuation(args.marker.payload);
+    if (segmentHandoffWasDispatched(args.marker)) {
+        const repair =
+            parsed.kind === "ok" && parsed.continuation.kind === "semantic_repair" ? parsed.continuation : undefined;
+        if (repair?.session.runwieldSessionId === args.runwieldSessionId && repair.repair?.repairGeneration)
+            return { kind: "consumed", repair };
+        return { kind: "consumed" };
+    }
     if (parsed.kind !== "ok") return parsed.result;
     const continuation = parsed.continuation;
     if (continuation.session.runwieldSessionId !== args.runwieldSessionId) {

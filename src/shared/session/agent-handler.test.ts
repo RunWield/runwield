@@ -1,10 +1,15 @@
 import { loadPlan } from "../testing/plan-query-fixture.ts";
-import { seedPlan as savePlan } from "../testing/plan-state-fixture.ts";
+import { seedPlan as savePlan, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { createPlanWrittenTool } from "../../tools/plan-written.ts";
 import { applySharedPlanReviewDecision, capturePlanReviewInput } from "../testing/plan-query-fixture.ts";
 import { test } from "node:test";
-import { assertEquals, assertRejects } from "../../testing/assertions.ts";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { join } from "node:path";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
+import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { assertEquals, assertExists, assertRejects } from "../../testing/assertions.ts";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
 import { type ExtensionToolContext, SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
@@ -12,10 +17,19 @@ import { createTaskCompletedTool } from "../../tools/task-completed.ts";
 import { type AgentHandler, createAgentHandler } from "./agent-handler.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "./session.ts";
-import { RuntimeEventTypes } from "@runwield/session-runtime/events";
+import { RuntimeEventTypes, type RuntimeQueuedMessage } from "@runwield/session-runtime/events";
 import { setCustomSetting } from "../settings.ts";
 import { workflowEvents } from "@runwield/workflow/events";
-import { listPendingTaskCompletions } from "@runwield/workflow/completion-outbox";
+import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
+
+import { dispatchPostTriage } from "../workflow/orchestrator.ts";
+import { systemLocalCIPort } from "../workflow/validation-local-ci.ts";
+import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
+
+import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
+import { hostFixture } from "../workflow/testing/validation-host-fixture.ts";
 
 const EXTENSION_CONTEXT = {} as ExtensionToolContext;
 type HostedSessionManager = NonNullable<ConstructorParameters<typeof HostedSession>[0]["sessionManager"]>;
@@ -29,6 +43,7 @@ interface CapturedRuntimeEvent {
     agentName?: string;
     reason?: string;
     workflowMessage?: string;
+    message?: string | RuntimeQueuedMessage;
     toolName?: string;
 }
 
@@ -199,61 +214,441 @@ test("agent handler does not treat a resume phrase as Pair authority", async () 
     });
 });
 
-test("agent handler replays accepted task_completed after HostedSession replacement", async () => {
-    await withRuntimeCommandFixture("agent-handler-durable-completion-", async ({ projectRoot }) => {
-        const sessionManager = SessionManager.inMemory(projectRoot);
+test("a reopened Engineer stops before a turn with an unverified report and can run newly approved work", async () => {
+    await withRuntimeCommandFixture(
+        "agent-handler-durable-completion-",
+        async ({ projectRoot, setModelResponseFactories }) => {
+            const planName = "durable-operation";
+            const planId = crypto.randomUUID();
+            await savePlan(projectRoot, planName, "# Durable operation\n", {
+                planId,
+                classification: "PLANNED_CHANGE",
+            });
+            const before = await loadPlan(projectRoot, planName);
+            const sessionDir = join(projectRoot, "sessions");
+            const originalManager = SessionManager.create(projectRoot, sessionDir);
+            originalManager.appendMessage({ role: "user", timestamp: Date.now(), content: "Implement the Plan." });
+            originalManager.appendMessage(fauxAssistantMessage(fauxText("Ready.")));
+            const original = new HostedSession({
+                id: "durable-handler-original",
+                cwd: projectRoot,
+                sessionManager: hostedSessionManager(originalManager),
+            });
+            original.setActiveExecutionWorkflow({
+                planName,
+                triageMeta: { planId, classification: "PLANNED_CHANGE" },
+                executionAgent: "engineer",
+                executionStarted: true,
+                executionAttemptStartedAtMs: 1234,
+                projectRoot,
+            });
+            await createTaskCompletedTool({ hostedSession: original, agentName: "plan-engineer" }).execute(
+                "durable-handler-call",
+                { message: "- Operation completed before restart." },
+                undefined,
+                undefined,
+                EXTENSION_CONTEXT,
+            );
+            const [unverified] = listPendingTaskCompletions(original);
+            assertExists(unverified);
+            const path = originalManager.getSessionFile();
+            assertExists(path);
+            original.dispose();
+
+            const sessionManager = SessionManager.open(path, sessionDir, projectRoot);
+            const events: CapturedRuntimeEvent[] = [];
+            let modelTurns = 0;
+            setModelResponseFactories([
+                () => {
+                    modelTurns++;
+                    return fauxAssistantMessage(fauxText("Working on the newly approved Plan."));
+                },
+            ]);
+            const resumed = new HostedSession({
+                id: "durable-handler-resumed",
+                cwd: projectRoot,
+                sessionManager: hostedSessionManager(sessionManager),
+                eventSink: { emit: (event: CapturedRuntimeEvent) => events.push(event) },
+            });
+            const handler = createAgentHandler("plan-engineer", { hostedSession: resumed });
+            await ensureRootAgentSession({
+                hostedSession: resumed,
+                agentName: "plan-engineer",
+                activeHandler: handler,
+                sessionManager,
+            });
+
+            for (const request of ["resume", "retry"]) {
+                assertEquals(await handler(request, [], sessionManager), { kind: "complete" });
+                assertEquals(resumed.getActiveExecutionWorkflow(), null);
+                assertEquals(
+                    listPendingTaskCompletions(resumed).map(({ completionId }) => completionId),
+                    [unverified.completionId],
+                );
+            }
+            assertEquals(modelTurns, 0);
+            assertEquals((await loadPlan(projectRoot, planName))?.revision, before?.revision);
+            assertEquals(
+                events.some((event) => event.type === RuntimeEventTypes.ATTENTION_REQUESTED),
+                true,
+            );
+
+            await approvePlanForExecution(projectRoot, planName);
+            await rememberNonGitExecutionConsent("featurePlan", projectRoot);
+            const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId });
+            const attempt = await plan.startOrResume({ executionCheckout: projectRoot, hostedSession: resumed });
+            assertExists(attempt.state.packageAttemptId);
+            await handler("Continue the independently approved implementation.", [], sessionManager);
+            assertEquals(modelTurns, 1);
+            assertEquals(
+                listPendingTaskCompletions(resumed).map(({ completionId }) => completionId),
+                [unverified.completionId],
+            );
+
+            const completionTool = createTaskCompletedTool({ hostedSession: resumed, agentName: "plan-engineer" });
+            for (const callId of ["other-completion", "handled-completion"]) {
+                await completionTool.execute(callId, { message: "Done." }, undefined, undefined, EXTENSION_CONTEXT);
+            }
+            const sameText = listPendingTaskCompletions(resumed).filter(({ report }) => report === "Done.");
+            assertEquals(sameText.length, 2);
+            const [other, handled] = sameText;
+            resumed.clearActiveExecutionWorkflow();
+            const document = await loadPlan(projectRoot, planName);
+            assertExists(document);
+            const savedDocument = `${document.path}.temporarily-unavailable`;
+            await rename(document.path, savedDocument);
+            await mkdir(document.path);
+            try {
+                await handler("resume", [], sessionManager);
+                assertEquals(modelTurns, 1);
+                assertEquals(resumed.getActiveExecutionWorkflow(), null);
+                assertEquals(
+                    listPendingTaskCompletions(resumed).some(
+                        ({ completionId }) => completionId === handled.completionId,
+                    ),
+                    true,
+                );
+                assertEquals(
+                    events.some(
+                        ({ message }) =>
+                            typeof message === "string" &&
+                            message.includes("The saved report is pending") &&
+                            message.includes("Retry to verify the original attempt"),
+                    ),
+                    true,
+                );
+                resumed.setActiveExecutionWorkflow({ ...attempt.state, executionStarted: true });
+                await handler("retry", [], sessionManager);
+                assertEquals(
+                    events.filter(
+                        ({ message }) => typeof message === "string" && message.includes("The saved report is pending"),
+                    ).length,
+                    2,
+                );
+                assertEquals(modelTurns, 1);
+            } finally {
+                await rm(document.path, { recursive: true });
+                await rename(savedDocument, document.path);
+            }
+            await handler("resume", [], sessionManager);
+            assertEquals((await loadPlan(projectRoot, planName))?.attrs.executionReport, "Done.");
+            resumed.dispose();
+
+            const replay = new HostedSession({
+                id: "durable-handler-replay",
+                cwd: projectRoot,
+                sessionManager: hostedSessionManager(SessionManager.open(path, sessionDir, projectRoot)),
+            });
+            const pending = listPendingTaskCompletions(replay).map(({ completionId }) => completionId);
+            assertEquals(pending.includes(handled.completionId), false);
+            assertEquals(pending.includes(other.completionId), true);
+            assertEquals(pending.includes(unverified.completionId), true);
+            replay.dispose();
+        },
+    );
+});
+
+test("verified replacement of an in-place attempt calls for new evidence even with a saved report on disk", async () => {
+    await withRuntimeCommandFixture("replacement-report-owner-", async ({ projectRoot, setModelResponseFactory }) => {
+        await withRetainedPlanFixture(projectRoot, async () => {
+            const planName = "replacement";
+            const planId = crypto.randomUUID();
+            await savePlan(projectRoot, planName, "# Replacement Plan\n", { planId, classification: "PLANNED_CHANGE" });
+            await approvePlanForExecution(projectRoot, planName);
+            await rememberNonGitExecutionConsent("featurePlan", projectRoot);
+            const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId });
+            const bound = (await plan.startOrResume({ executionCheckout: projectRoot })).state;
+            assertExists(bound.inPlaceAttemptId);
+            const before = await loadPlan(projectRoot, planName);
+            assertEquals(before?.attrs.inPlaceAttemptId, bound.inPlaceAttemptId);
+            const saved = { ...bound, executionStarted: true, inPlaceAttemptId: crypto.randomUUID() };
+            await assertRejects(
+                () => plan.resumeSavedAttempt({ workflow: saved }),
+                PlanAccessMismatchError,
+                "durable execution context is missing",
+            );
+
+            const sessionDirectory = join(projectRoot, "sessions");
+            const manager = SessionManager.create(projectRoot, sessionDirectory);
+            manager.appendMessage({
+                role: "user",
+                timestamp: Date.now(),
+                content: "Implement the original Plan attempt.",
+            });
+            manager.appendMessage(fauxAssistantMessage(fauxText("Ready.")));
+            const original = new HostedSession({
+                id: "replacement-original",
+                cwd: projectRoot,
+                sessionManager: hostedSessionManager(manager),
+            });
+            original.setActiveExecutionWorkflow(saved);
+            const completionId = recordAcceptedTaskCompletion({
+                hostedSession: original,
+                toolCallId: "replaced-attempt-report",
+                agentName: "plan-engineer",
+                report: "The original implementation is done.",
+                timestampMs: Date.now(),
+            });
+            assertExists(completionId);
+            const transcriptPath = manager.getSessionFile();
+            assertExists(transcriptPath);
+            original.dispose();
+
+            let modelTurns = 0;
+            setModelResponseFactory(() => {
+                modelTurns++;
+                return fauxAssistantMessage(fauxText("Unexpected execution."));
+            });
+            const events: CapturedRuntimeEvent[] = [];
+            const sessionManager = SessionManager.open(transcriptPath, sessionDirectory, projectRoot);
+            const hostedSession = new HostedSession({
+                id: "replacement-reopened",
+                cwd: projectRoot,
+                sessionManager: hostedSessionManager(sessionManager),
+                eventSink: { emit: (event: CapturedRuntimeEvent) => events.push(event) },
+            });
+            try {
+                const handler = createAgentHandler("plan-engineer", { hostedSession });
+                await ensureRootAgentSession({
+                    hostedSession,
+                    agentName: "plan-engineer",
+                    activeHandler: handler,
+                    sessionManager,
+                });
+                await handler("resume", [], sessionManager);
+                assertEquals(hostedSession.getActiveExecutionWorkflow(), null);
+                hostedSession.setActiveExecutionWorkflow(saved);
+                await handler("retry", [], sessionManager);
+                assertEquals(modelTurns, 0);
+                const status = events.flatMap(({ message }) => (typeof message === "string" ? [message] : []));
+                assertEquals(status.filter((message) => message.includes("prepare new execution evidence")).length, 2);
+                assertEquals(
+                    status.some((message) => message.includes("Retry to verify the original attempt")),
+                    false,
+                );
+                assertEquals(
+                    listPendingTaskCompletions(hostedSession).map((entry) => entry.completionId),
+                    [completionId],
+                );
+                assertEquals((await loadPlan(projectRoot, planName))?.revision, before?.revision);
+            } finally {
+                hostedSession.dispose();
+            }
+        });
+    });
+});
+
+test("saved Workflow replay refuses a retained document rebound to a different Plan", async () => {
+    const fixture = await hostFixture({ retained: true });
+    try {
+        await withRetainedPlanFixture(fixture.root, async () => {
+            const { planName, triageMeta, worktreeId } = fixture.execution;
+            assertExists(triageMeta.planId);
+            assertExists(worktreeId);
+            const workflow = await openCheckoutWorkflow({ cwd: fixture.root, planName, planId: triageMeta.planId });
+            const resume = () => workflow.resumeSavedAttempt({ workflow: fixture.execution });
+            const path = fixture.issuedPlan.path;
+            const original = await readFile(path, "utf8");
+            const rebound = original.replace(triageMeta.planId, crypto.randomUUID());
+            assertEquals(rebound === original, false);
+            assertEquals((await resume()).state.worktreeId, worktreeId);
+            await writeFile(path, rebound);
+            try {
+                await assertRejects(resume, PlanAccessMismatchError, "Workflow belongs to a different Plan.");
+                assertEquals(await readFile(path, "utf8"), rebound);
+            } finally {
+                await writeFile(path, original);
+            }
+
+            const pending = `${path}.unavailable`;
+            await rename(path, pending);
+            await mkdir(path);
+            try {
+                const error = await assertRejects(resume, Error);
+                assertEquals(error instanceof PlanAccessMismatchError, false);
+            } finally {
+                await rm(path, { recursive: true });
+                await rename(pending, path);
+            }
+            assertEquals((await resume()).state.worktreeId, worktreeId);
+        });
+    } finally {
+        await fixture.close();
+    }
+});
+
+test("a durable named Plan report cannot complete a separately started ad hoc Quick Fix", async () => {
+    await withRuntimeCommandFixture("handler-quick-fix-report-owner-", async ({ projectRoot, setModelResponse }) => {
+        const planId = crypto.randomUUID();
+        await savePlan(projectRoot, "quick-fix", "# Named Quick Fix\n", { planId, classification: "QUICK_FIX" });
+        const before = await loadPlan(projectRoot, "quick-fix");
+        await rememberNonGitExecutionConsent("quickFix", projectRoot);
+        await setCustomSetting("verification_command", "echo verified", "project", projectRoot);
+        const sessionDirectory = join(projectRoot, "sessions");
+        const manager = SessionManager.create(projectRoot, sessionDirectory);
+        manager.appendMessage({ role: "user", timestamp: Date.now(), content: "Work on the named Plan." });
+        manager.appendMessage(fauxAssistantMessage(fauxText("Ready.")));
+        const path = manager.getSessionFile();
+        assertExists(path);
         const original = new HostedSession({
-            id: "durable-handler-original",
+            id: "saved-named",
             cwd: projectRoot,
-            sessionManager: hostedSessionManager(sessionManager),
+            sessionManager: hostedSessionManager(manager),
         });
         original.setActiveExecutionWorkflow({
-            planName: "durable-operation",
-            triageMeta: {},
+            planName: "quick-fix",
+            triageMeta: { planId, classification: "QUICK_FIX" },
             executionAgent: "engineer",
             executionStarted: true,
-            executionAttemptStartedAtMs: 1234,
         });
-        // A Plan workflow, so the Agent that can complete it is the resolved
-        // runtime owner rather than the `engineer` the workflow records.
-        const tool = createTaskCompletedTool({
+        const namedId = recordAcceptedTaskCompletion({
             hostedSession: original,
-            agentName: "plan-engineer",
+            toolCallId: "named-completion",
+            agentName: "engineer",
+            report: "Done.",
+            timestampMs: Date.now(),
         });
-        await tool.execute(
-            "durable-handler-call",
-            { message: "- Operation completed before restart." },
-            undefined,
-            undefined,
-            EXTENSION_CONTEXT,
-        );
-        assertEquals(listPendingTaskCompletions(original).length, 1);
+        assertExists(namedId);
+        original.dispose();
 
+        const sessionManager = SessionManager.open(path, sessionDirectory, projectRoot);
         const events: CapturedRuntimeEvent[] = [];
         const resumed = new HostedSession({
-            id: "durable-handler-resumed",
+            id: "ad-hoc-after-reopen",
             cwd: projectRoot,
             sessionManager: hostedSessionManager(sessionManager),
             eventSink: { emit: (event: CapturedRuntimeEvent) => events.push(event) },
         });
-        const handler = createAgentHandler("plan-engineer", { hostedSession: resumed });
-        await ensureRootAgentSession({
-            hostedSession: resumed,
-            agentName: "plan-engineer",
-            activeHandler: handler,
-            sessionManager,
-        });
+        try {
+            const handler = createAgentHandler("engineer", { hostedSession: resumed });
+            await ensureRootAgentSession({
+                hostedSession: resumed,
+                agentName: "engineer",
+                activeHandler: handler,
+                sessionManager,
+            });
+            setModelResponse("The separate Quick Fix is still in progress.");
+            await dispatchPostTriage({
+                hostedSession: resumed,
+                triage: { routingIntent: "QUICK_FIX", complexity: "LOW", summary: "Independent fix" },
+                userRequest: "Start independent work.",
+                sessionManager,
+                localCI: systemLocalCIPort,
+            });
+            const inProgress = resumed.getActiveExecutionWorkflow();
+            assertExists(inProgress);
+            assertEquals(inProgress.triageMeta.planId, undefined);
+            const validationRuns = () =>
+                events.filter((event) => event.type === RuntimeEventTypes.TOOL_START && event.toolName === "bash")
+                    .length;
+            await handler("continue", [], sessionManager);
+            assertEquals(validationRuns(), 0);
+            assertEquals(resumed.getActiveExecutionWorkflow(), inProgress);
+            assertEquals((await loadPlan(projectRoot, "quick-fix"))?.revision, before?.revision);
 
-        const result = await handler("resume", [], sessionManager);
+            await createTaskCompletedTool({ hostedSession: resumed, agentName: "engineer" }).execute(
+                "ad-hoc-completion",
+                { message: "Done." },
+                undefined,
+                undefined,
+                EXTENSION_CONTEXT,
+            );
+            const adHoc = listPendingTaskCompletions(resumed).find(({ completionId }) => completionId !== namedId);
+            assertExists(adHoc?.completionId);
+            await handler("continue", [], sessionManager);
+            assertEquals(validationRuns(), 1);
+            const reopened = new HostedSession({
+                id: "ad-hoc-settlement-reopened",
+                cwd: projectRoot,
+                sessionManager: hostedSessionManager(SessionManager.open(path, sessionDirectory, projectRoot)),
+            });
+            try {
+                assertEquals(
+                    listPendingTaskCompletions(reopened).map(({ completionId }) => completionId),
+                    [namedId],
+                );
+            } finally {
+                reopened.dispose();
+            }
+        } finally {
+            resumed.dispose();
+        }
+    });
+});
 
-        assertEquals(result, { kind: "complete" });
-        assertEquals(resumed.getActiveExecutionWorkflow(), null);
-        assertEquals(listPendingTaskCompletions(resumed), []);
-        assertEquals(
-            events.some((event) => event.type === RuntimeEventTypes.ATTENTION_REQUESTED),
-            true,
+test("the root handler consumes only the saved report for its active repair generation", async () => {
+    await withRuntimeCommandFixture("handler-repair-generation-", async ({ projectRoot, setModelResponse }) => {
+        const planName = "repair-replay";
+        await makeValidationProjectRoot(
+            planName,
+            { status: "implemented", executionMode: "non_git_in_place" },
+            "# Implement repair\n",
+            projectRoot,
         );
-        resumed.dispose();
+        const current = await loadPlan(projectRoot, planName);
+        assertExists(current?.attrs.planId);
+        const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId: current.attrs.planId });
+        const attempt = (await plan.resumeAttempt()).state;
+        const active = {
+            ...attempt,
+            executionStarted: true,
+            validationContinuation: true,
+            validationGeneration: crypto.randomUUID(),
+            validationRepairGeneration: crypto.randomUUID(),
+        };
+        const checkpoint = makeValidationCheckpoint({
+            attemptId: "in-place",
+            generation: active.validationGeneration,
+            status: "implemented",
+            phase: "mechanical",
+            state: "awaiting_repair",
+            repairKind: "semantic",
+            repairGeneration: active.validationRepairGeneration,
+        });
+        await seedPlanState(projectRoot, planName, { validationCheckpoint: checkpoint }, current.attrs, {
+            expectedRevision: current.revision,
+        });
+        setModelResponse("The fixture can pause at the next validation step.");
+        const events: CapturedRuntimeEvent[] = [];
+        const { handler, hostedSession, sessionManager } = await activateHandler(projectRoot, "plan-engineer", events);
+        try {
+            hostedSession.setActiveExecutionWorkflow(active);
+            const report = { hostedSession, agentName: "plan-engineer", report: "Done.", timestampMs: Date.now() };
+            const intended = recordAcceptedTaskCompletion({ ...report, toolCallId: "intended-repair" });
+            assertExists(intended);
+            const unrelatedGeneration = crypto.randomUUID();
+            hostedSession.setActiveExecutionWorkflow({ ...active, validationRepairGeneration: unrelatedGeneration });
+            const unrelated = recordAcceptedTaskCompletion({ ...report, toolCallId: "unrelated-repair" });
+            assertExists(unrelated);
+            hostedSession.setActiveExecutionWorkflow(active);
+            await handler("resume", [], sessionManager);
+            assertEquals(
+                listPendingTaskCompletions(hostedSession).map(({ completionId }) => completionId),
+                [unrelated],
+            );
+        } finally {
+            hostedSession.dispose();
+        }
     });
 });
 

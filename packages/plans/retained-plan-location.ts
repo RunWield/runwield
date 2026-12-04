@@ -1,3 +1,4 @@
+import { PlanAccessMismatchError } from "./store-errors.ts";
 import { projects } from "@runwield/projects";
 import { effectiveDeliveryBranch, isPublicationCleanupPending } from "@runwield/workflow-publication-format";
 import {
@@ -71,7 +72,9 @@ export async function resolveRetainedPlanLocation(cwd: string, planName: string,
         const plan = (await executionWorktreePathExists(attempt.path)) ? await loadPlan(attempt.path, planName) : null;
         if (plan) {
             if (attempt.planId && plan.attrs.planId && plan.attrs.planId !== attempt.planId) {
-                throw new Error("The execution directory contains a different Plan. Your files have not been changed.");
+                throw new PlanAccessMismatchError(
+                    "The execution directory contains a different Plan. Your files have not been changed.",
+                );
             }
             return { registryRoot, documentRoot: attempt.path, plan };
         }
@@ -105,10 +108,11 @@ export async function resolveRetainedPlanLocation(cwd: string, planName: string,
             if (await loadPlan(registered.path, `archived/${planName}`)) {
                 return { registryRoot, documentRoot: registered.path, plan: null, archived: true };
             }
-            throw new WorkflowPlanDocumentUnavailable(
+            const detail =
                 `The registered Plan is missing or has a different identity at ${registered.path}/docs/plans/${planName}.md. ` +
-                    "Your files are unchanged. Restore that Plan file before continuing; the primary copy will not be used.",
-            );
+                "Your files are unchanged. Restore that Plan file before continuing; the primary copy will not be used.";
+            if (plan?.attrs.planId) throw new PlanAccessMismatchError(detail);
+            throw new WorkflowPlanDocumentUnavailable(detail);
         }
         const parentName = inferParentPlanName(planName);
         const parentEntry =
@@ -117,8 +121,11 @@ export async function resolveRetainedPlanLocation(cwd: string, planName: string,
         if (parentEntry) {
             assertControllerDocumentAvailable(parentEntry);
             const parent = await loadPlan(parentEntry.path, parentName);
-            if (!parent || (parentEntry.planId && parent.attrs.planId !== parentEntry.planId)) {
-                throw new Error(`The registered parent Plan ${parentName} is missing or has a different identity.`);
+            const detail = `The registered parent Plan ${parentName} is missing or has a different identity.`;
+            if (!parent) throw new Error(detail);
+            if (parentEntry.planId && parent.attrs.planId !== parentEntry.planId) {
+                if (!parent.attrs.planId) throw new Error(detail);
+                throw new PlanAccessMismatchError(detail);
             }
             registeredParentTarget = await readLegacyEpicBranch(registryRoot, parentName, parent.attrs);
             // Sequence review saves the whole group in its parent's document. Epic siblings use the published branch.
@@ -151,7 +158,7 @@ export async function resolveRetainedPlanLocation(cwd: string, planName: string,
             (entry) => entry.planId === plan.attrs.planId,
         );
         if (registered && registered.planName !== planName) {
-            throw new Error(
+            throw new PlanAccessMismatchError(
                 `This Plan is now named ${registered.planName}. Load that name to continue; the older primary copy is unchanged.`,
             );
         }

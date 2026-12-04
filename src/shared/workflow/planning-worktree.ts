@@ -21,7 +21,8 @@ import {
     bindPlanningDocument,
     installPlanningDocument,
 } from "../../plan-store/index.ts";
-import { hasCanonicalPlanAccess, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { prepareTargetBranchRef } from "@runwield/project-runtime/retained-worktree-git";
 import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
@@ -105,7 +106,7 @@ async function preparePlanningWorktreeForPlanEntered(
     planAttrs: PlanningPlanAttributes,
 ): Promise<PlanningWorktreeResult> {
     const projectRoot = projects.checkout.primaryRoot(cwd);
-    const canonicalPlan = hasCanonicalPlanAccess();
+    const canonicalPlan = checkoutPlanAccess.hasCanonicalAccess();
     await enterProjectRuntime(projectRoot);
     const planId = plans.identity.parse(planAttrs.planId);
     if (!planId)

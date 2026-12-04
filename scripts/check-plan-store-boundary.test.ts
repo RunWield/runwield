@@ -534,7 +534,7 @@ test("only the Plan store can bind a Project's Plan owner", async () => {
 
 test("only named Plan adapters can prepare or clear a package workflow scope", () => {
     const entry = "@runwield/plans/project-workflow-scope";
-    const workflow = "src/plan-store/workflows.ts";
+    const workflow = "packages/plans/checkout-workflow-access.ts";
     const store = "src/plan-store/project-plans.ts";
     const journal = "packages/plans/transition-journal.ts";
     const readers = `import { currentPackageProject } from "${entry}";`;
@@ -542,7 +542,7 @@ test("only named Plan adapters can prepare or clear a package workflow scope", (
     equal(inspectPlanStoreImports("src/tools/example.ts", readers).length, 1);
     for (const name of ["preparePackageWorkflow", "withoutPackageProject"]) {
         const source = `import { ${name} as admission } from "${entry}";`;
-        equal(inspectPlanStoreImports(workflow, source).length, name === "withoutPackageProject" ? 0 : 1);
+        equal(inspectPlanStoreImports(workflow, source).length, 0);
         equal(
             inspectPlanStoreImports("packages/plans/project-workflow-access.ts", source).length,
             name === "preparePackageWorkflow" ? 0 : 1,
@@ -552,6 +552,19 @@ test("only named Plan adapters can prepare or clear a package workflow scope", (
     }
     equal(inspectPlanStoreImports(workflow, `await import("${entry}");`).length, 1);
     equal(inspectPlanStoreImports(store, `import * as scope from "${entry}";`).length, 1);
+});
+
+test("checkout access keeps loose bindings within their host adapters", () => {
+    const checkoutAccess = "packages/plans/checkout-access.ts";
+    const host = "@runwield/plans/checkout-access-host";
+    const driver = "./checkout-workflow-access.ts";
+    equal(inspectPlanStoreImports(checkoutAccess, `export { checkoutPlanAccess } from "${driver}";`).length, 0);
+    equal(inspectPlanStoreImports(checkoutAccess, `export { retainLocalPlanAccess } from "${driver}";`).length, 1);
+    const adapter = "src/plan-store/access.ts";
+    const binding = `import { retainLocalPlanAccess } from "${host}";`;
+    equal(inspectPlanStoreImports(adapter, binding).length, 0);
+    equal(inspectPlanStoreImports("src/tools/example.ts", binding).length, 1);
+    equal(inspectPlanStoreImports(adapter, `await import("${host}");`).length, 1);
 });
 
 test("Work Record authority and filesystem drivers are limited to named imports by their adapters", () => {
@@ -697,9 +710,9 @@ test("only the managed Plan adapter can enter a managed selection", () => {
     const enter = `import { withManagedPlanSelection } from "${entry}";`;
     const observe = `import { currentManagedPlanSelection } from "${entry}";`;
     equal(inspectPlanStoreImports("src/plan-store/managed.ts", enter).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/handles.ts", observe).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/checkout-workflow-access.ts", observe).length, 0);
     for (const source of [enter, `const scope = await import("${entry}");`, `export * from "${entry}";`])
-        equal(inspectPlanStoreImports("src/plan-store/handles.ts", source).length, 1, source);
+        equal(inspectPlanStoreImports("packages/plans/checkout-workflow-access.ts", source).length, 1, source);
     for (const file of ["packages/plans/index.ts", "src/plan-store/index.ts", "src/tools/example.ts"])
         equal(
             inspectPlanStoreImports(file, observe).some((issue) =>

@@ -1,6 +1,6 @@
 import { projects } from "@runwield/projects";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
-import { continueMissingPlanExecution } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { readPlanPackage } from "@runwield/plans/package-storage";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture, importCanonicalPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -270,7 +270,7 @@ test("missing imported recovery rejects every changed attempt owner without writ
                 let ran = false;
                 await assertRejects(
                     () =>
-                        continueMissingPlanExecution(root, "missing", () => {
+                        checkoutPlanAccess.continueMissingExecution(root, "missing", () => {
                             ran = true;
                             return Promise.resolve();
                         }),

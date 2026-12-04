@@ -2467,9 +2467,9 @@ test("SessionRuntime keeps executePlan workflow operations busy while preparatio
             affectedPaths: [],
             planId: "execute-busy-plan-id",
         });
-        const { withLocalPlanWorkflow } = await import("../../plan-store/index.ts");
+        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
-        await withLocalPlanWorkflow(cwd, planName, async () => {
+        await checkoutPlanAccess.withWorkflow(cwd, planName, async () => {
             await recordPlanEvent({ cwd, planName, event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd, planName, event: "readiness_passed", currentStatus: "approved" });
         });

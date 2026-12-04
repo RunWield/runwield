@@ -9,6 +9,7 @@ import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts
  */
 
 import { isPlannedChangeClassification, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
+import { isInValidation } from "@runwield/plans/lifecycle";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 import { applyObservedPlanEvent, applyObservedPlanEventCommit, observeCheckoutPlan } from "../../plan-store/index.ts";
@@ -46,6 +47,10 @@ export interface ExecutionWorkflowState {
     worktreeBaseBranch?: string;
     worktreeBaseRef?: string;
     worktreeBaseCommit?: string;
+    inPlaceAttemptId?: string;
+    packageSelection?: import("@runwield/plans/checkout-access").PlanAccess;
+    packageAttemptId?: string;
+    packageInput?: import("@runwield/plans/store").PackageWorkflowInput;
     nonGitInPlace?: boolean;
 }
 
@@ -244,6 +249,13 @@ export async function validateCompletedExecution(
             executionStarted: true,
         };
         if (context.executionMode === "non_git_in_place") workflow.nonGitInPlace = true;
+        if (returnedExecutionContext?.inPlaceAttemptId)
+            workflow.inPlaceAttemptId = returnedExecutionContext.inPlaceAttemptId;
+        if (returnedExecutionContext?.packageAttemptId)
+            workflow.packageAttemptId = returnedExecutionContext.packageAttemptId;
+        if (returnedExecutionContext?.packageSelection)
+            workflow.packageSelection = returnedExecutionContext.packageSelection;
+        if (returnedExecutionContext?.packageInput) workflow.packageInput = returnedExecutionContext.packageInput;
         if (context.executionMode === "worktree") {
             workflow.baselineTree = typeof context.baselineTree === "string" ? context.baselineTree : undefined;
             workflow.worktreeId = typeof context.worktreeId === "string" ? context.worktreeId : undefined;
@@ -260,8 +272,7 @@ export async function validateCompletedExecution(
     const initialWorkflow = buildWorkflow(explicitContext);
     const needsImplementationCheckpoint =
         isPlannedChangeClassification(effectiveMeta.classification) &&
-        effectiveMeta.status !== "implemented" &&
-        effectiveMeta.status !== "validated" &&
+        !isInValidation(effectiveMeta.status) &&
         effectiveMeta.status !== "verified" &&
         effectiveMeta.status !== "user_verified";
     if (needsImplementationCheckpoint) {
@@ -270,15 +281,17 @@ export async function validateCompletedExecution(
         // every blocked check above returns without renaming anything. The
         // operation is one-shot, so callers that already continued work (and
         // activated then) pay nothing here.
-        await session.activateForPlan(planName);
-        await session.setActiveExecutionWorkflow(initialWorkflow);
         try {
             const workflow = await openCheckoutWorkflow({
                 cwd: projectRoot,
                 planName,
                 planId: effectiveMeta.planId,
             });
-            const attempt = await workflow.resumeAttempt({ attemptId: initialWorkflow.worktreeId });
+            const attempt = await workflow.resumeSavedAttempt({
+                workflow: returnedExecutionContext ? initialWorkflow : undefined,
+            });
+            await session.activateForPlan(planName);
+            await session.setActiveExecutionWorkflow(initialWorkflow);
             await attempt.acceptCompletion({
                 executionReport: typeof completionReport === "string" ? completionReport : undefined,
             });

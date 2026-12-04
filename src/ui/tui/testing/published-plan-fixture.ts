@@ -3,7 +3,7 @@ import type { PlanFrontMatter } from "@runwield/plans";
 import { workRecords } from "@runwield/plans/work-records";
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { withLocalPlanWorkflow } from "../../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 
@@ -26,7 +26,7 @@ export async function readGoldenPublishedPlan(root: string, name: string, remote
         const markdown = await remoteGit(root, remote, ["show", `${head}:docs/plans/${name}.md`]);
         return { ...parsePlanFrontMatter(markdown), markdown };
     }
-    return await withLocalPlanWorkflow(root, name, async () => {
+    return await checkoutPlanAccess.withWorkflow(root, name, async () => {
         const plan = await selectedPackage(name);
         const receipt = plan.metadata.workflow?.delivery;
         if (!receipt || receipt.mode === "non_git_in_place")

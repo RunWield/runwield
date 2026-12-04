@@ -53,7 +53,7 @@ import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { assertPackageWorkflowInput } from "./workflows.ts";
 import { loadPlanActionEvidence, type PlanActionResult } from "../shared/workflow/plan-actions.ts";
-import { withLocalPlanWorkflow } from "./access.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 import { bindCheckoutPlanLifecycle, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { renderPlanReviewMarkdown } from "./resources.ts";
@@ -201,7 +201,7 @@ export async function preparePlanReviewVersion(
     planPath: string,
     options: PlanReviewPreparation = {},
 ) {
-    return await withLocalPlanWorkflow(cwd, planName, async () => {
+    return await checkoutPlanAccess.withWorkflow(cwd, planName, async () => {
         const { document, packageInput } = await preparePlanReviewDocument(planPath, options.expectedRevision);
         assertSharedPlanWriteAllowed(document.attrs);
         const identity = reviewIdentity(
@@ -322,7 +322,7 @@ async function legacyIndividualReviewStillMatches(previous: IndividualReviewSour
         );
     }
     if (managedPlanStoreActive()) return await managedReviewSourceStillMatches(previous);
-    return await withLocalPlanWorkflow(latest.cwd, latest.planName, async () => {
+    return await checkoutPlanAccess.withWorkflow(latest.cwd, latest.planName, async () => {
         const selection = currentPackageSelection();
         if (!selection) return false;
         try {

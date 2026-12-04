@@ -4,12 +4,8 @@ import { dirname, join } from "node:path";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 import { test } from "node:test";
-import {
-    acceptPlanReview,
-    createPlanReviewSubmission,
-    savePlanDocument,
-    withLocalPlanWorkflow,
-} from "../../plan-store/index.ts";
+import { acceptPlanReview, createPlanReviewSubmission, savePlanDocument } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import type { ReviewDecision } from "../../ui/workspace/routes/api/review-handlers.ts";
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 import { NO_OPEN_BROWSER_PORT } from "../browser-port.ts";
@@ -209,7 +205,7 @@ test("Later saves the whole Sequence, while a child edit invalidates a stale gro
             equal(plan.metadata.workflow?.attempt, undefined);
         }
         const reopened = await fixture.open("review-again");
-        await withLocalPlanWorkflow(root, "a-later", () =>
+        await checkoutPlanAccess.withWorkflow(root, "a-later", () =>
             savePlanDocument(
                 "a-later",
                 "context.md",
@@ -272,7 +268,7 @@ test("browser Approve & Run rejects execution after the authorized child changes
         const current = await loadPlan(root, "z-first");
         assert(current);
         const worktrees = await git(root, ["worktree", "list", "--porcelain"]);
-        await withLocalPlanWorkflow(root, "z-first", () =>
+        await checkoutPlanAccess.withWorkflow(root, "z-first", () =>
             savePlanDocument("z-first", "context.md", current.revision, "# Edited after approval\n"),
         );
         const edited = await loadPlan(root, "z-first");
@@ -424,7 +420,7 @@ test("a recovered Sequence approval delivers only the authorized child and repor
             ).status,
             "written",
         );
-        const accepted = await withLocalPlanWorkflow(root, "family", () =>
+        const accepted = await checkoutPlanAccess.withWorkflow(root, "family", () =>
             acceptPlanReview(root, basis.displayedVersion, decision, submission),
         );
         assert(accepted.approved, JSON.stringify(accepted));

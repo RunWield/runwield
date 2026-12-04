@@ -13,14 +13,14 @@ import { atomicWriteTextFile } from "@runwield/resources/fs";
 import { packageFixture, read, tree } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import {
-    capturePlanAccess,
     editCheckoutPlanBody,
     importPlans,
     loadPlanDetail,
     openProjectPlanLifecycle,
     savePlanBodyById,
-    withLocalPlanWorkflow,
 } from "../../plan-store/index.ts";
+import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
+import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
 import { hashPlanBody } from "@runwield/plans/format";
@@ -134,7 +134,7 @@ test("bound Manual QA lookup follows the original imported checklist until settl
         deepEqual(await passiveReadState(fixture), before);
         deepEqual(await fs.readFile(checklist), retained);
 
-        await withLocalPlanWorkflow(root, "epic/active", async () => {
+        await checkoutPlanAccess.withWorkflow(root, "epic/active", async () => {
             await updateEntry(root, "original-attempt", { status: "abandoned" });
         });
         equal((await read(fixture.identity, planId)).metadata.workflow?.legacySettlement?.outcome, "abandoned");
@@ -263,7 +263,7 @@ test("project body edits and resumed workflow share the original imported Plan",
         equal(await fs.readFile(fixture.checkoutPath, "utf8"), liveText.replace(live.body, winningBody));
 
         const workflowBody = "# Resumed workflow replacement\n";
-        const retained = await withLocalPlanWorkflow(root, live.name, async () => {
+        const retained = await checkoutPlanAccess.withWorkflow(root, live.name, async () => {
             const current = (await loadPlanDetail(root, planId)).resource;
             equal(current.body, winningBody);
             return await editCheckoutPlanBody(root, planId, {
@@ -307,7 +307,7 @@ test("the Project editor preserves original delimiters and exact body whitespace
         equal(second.resource.body, secondBody);
         equal(await fs.readFile(checkoutPath, "utf8"), header + secondBody);
         equal((await store.read(planId)).body, secondBody);
-        await withLocalPlanWorkflow(root, observed.name, async () => {
+        await checkoutPlanAccess.withWorkflow(root, observed.name, async () => {
             equal((await loadPlanDetail(root, planId)).resource.body, secondBody);
             equal((await loadPlan(fixture.execution, observed.name))?.body, secondBody);
         });
@@ -439,7 +439,7 @@ test("home Plan workflow requires settlement of the exact imported Plan and atte
         ok(attempt);
         const resume = () =>
             projects.home.withOwner(owner, () =>
-                withLocalPlanWorkflow(root, attempt.planName, () => Promise.resolve("resumed"), planId),
+                checkoutPlanAccess.withWorkflow(root, attempt.planName, () => Promise.resolve("resumed"), planId),
             );
 
         const alias = await writeManagedAbandonment(owner, identity.checkoutId, {
@@ -572,8 +572,8 @@ test("Project Plan reads can use the verified original branch without editing it
 test("imported active attempt continues its recorded owner and abandoned settlement survives checkout removal", async () => {
     const fixture = await retainedFixture();
     try {
-        await withLocalPlanWorkflow(fixture.root, "active", async () => {
-            equal(capturePlanAccess(), undefined);
+        await checkoutPlanAccess.withWorkflow(fixture.root, "active", async () => {
+            equal(checkoutPlanAccess.capture(), undefined);
             const plan = await loadPlan(fixture.root, "active");
             equal(plan?.attrs.worktreeId, "original-attempt");
             await updateEntry(fixture.root, "original-attempt", { status: "abandoned" });
@@ -584,8 +584,8 @@ test("imported active attempt continues its recorded owner and abandoned settlem
         await fs.rm(join(fixture.root, "docs"), { recursive: true });
         await fs.rm(fixture.execution, { recursive: true });
         equal((await fixture.store.read(fixture.planId)).body, "# Original attempt\n");
-        await withLocalPlanWorkflow(fixture.root, "active", async () => {
-            ok(capturePlanAccess());
+        await checkoutPlanAccess.withWorkflow(fixture.root, "active", async () => {
+            ok(checkoutPlanAccess.capture());
             equal((await loadPlan(fixture.root, "active"))?.body, "# Original attempt\n");
         });
         const lifecycle = openProjectPlanLifecycle(fixture.identity.projectId, { admitted: fixture.identity });
@@ -618,7 +618,7 @@ test("changed retained execution identity cannot silently start canonical work",
         equal(await fs.readFile(fixture.checkoutPath, "utf8"), bytes);
         let entered = false;
         await rejects(
-            withLocalPlanWorkflow(fixture.root, "active", () => {
+            checkoutPlanAccess.withWorkflow(fixture.root, "active", () => {
                 entered = true;
                 return Promise.resolve();
             }),
@@ -636,7 +636,7 @@ test("an imported continuation cannot settle an abandoned attempt that changed i
     try {
         const before = await read(fixture.identity, fixture.planId);
         await rejects(
-            withLocalPlanWorkflow(fixture.root, "active", async () => {
+            checkoutPlanAccess.withWorkflow(fixture.root, "active", async () => {
                 await fs.appendFile(fixture.checkoutPath, "\nUnsettled execution edit.\n");
                 const head = await git(fixture.execution, ["rev-parse", "HEAD^{tree}"]);
                 const baseCommit = await git(fixture.execution, ["commit-tree", head, "-m", "Different recorded base"]);
@@ -690,6 +690,60 @@ test("Project Plan reads reject replacements for an imported attempt or its Plan
     }
 });
 
+test("imported execution admission rejects a rebound Plan in the original worktree", async () => {
+    const fixture = await retainedFixture();
+    try {
+        const { root, planId, checkoutPath, execution } = fixture;
+        const planName = "active";
+        const attemptId = "original-attempt";
+        const access = await checkoutPlanAccess.select(root, planName, planId);
+        ok(access);
+        const attemptBefore = await findById(root, attemptId);
+        ok(attemptBefore);
+        const original = await fs.readFile(checkoutPath, "utf8");
+        let entered = 0;
+        const resume = () =>
+            checkoutPlanAccess.withAccess(
+                root,
+                access,
+                async () => {
+                    entered++;
+                    const workflow = await openCheckoutWorkflow({ cwd: root, planName, planId });
+                    return (await workflow.resumeAttempt({ attemptId })).state;
+                },
+                planName,
+            );
+        const admitted = await resume();
+        equal(admitted.worktreeId, attemptId);
+        equal(admitted.executionCwd, execution);
+
+        const replacementId = crypto.randomUUID();
+        ok(plans.identity.isValid(replacementId));
+        const rebound = original.replace(`planId: ${planId}`, `planId: ${replacementId}`);
+        notEqual(rebound, original);
+        await fs.writeFile(checkoutPath, rebound);
+        try {
+            await rejects(
+                resume,
+                (error) =>
+                    error instanceof PlanAccessMismatchError &&
+                    error.message ===
+                        "The execution directory contains a different Plan. Your files have not been changed.",
+            );
+            equal(await fs.readFile(checkoutPath, "utf8"), rebound);
+        } finally {
+            await fs.writeFile(checkoutPath, original);
+        }
+        equal(entered, 1);
+        deepEqual(await findById(root, attemptId), attemptBefore);
+        const resumed = await resume();
+        equal(resumed.worktreeId, attemptId);
+        equal(resumed.executionCwd, execution);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 test("Project Plan reads reject a different repository at the recorded execution path", async () => {
     const fixture = await retainedFixture();
     try {
@@ -727,14 +781,14 @@ test("publication settlement requires target evidence and remains canonical afte
         await updateEntry(fixture.root, "original-attempt", { status: "validated" });
         // A terminal registry label alone cannot prove that the target received this work.
         equal((await fixture.store.read(fixture.planId)).body, "# Delivered requirements\n");
-        await withLocalPlanWorkflow(fixture.root, "active", () => {
-            equal(capturePlanAccess(), undefined);
+        await checkoutPlanAccess.withWorkflow(fixture.root, "active", () => {
+            equal(checkoutPlanAccess.capture(), undefined);
             return Promise.resolve();
         });
         equal((await read(fixture.identity, "retained-plan")).metadata.workflow?.legacySettlement, undefined);
         await git(fixture.root, ["merge", "--ff-only", "execution"]);
-        await withLocalPlanWorkflow(fixture.root, "active", () => {
-            ok(capturePlanAccess());
+        await checkoutPlanAccess.withWorkflow(fixture.root, "active", () => {
+            ok(checkoutPlanAccess.capture());
             return Promise.resolve();
         });
         const settled = await read(fixture.identity, "retained-plan");
@@ -745,8 +799,8 @@ test("publication settlement requires target evidence and remains canonical afte
         const canonical = await fixture.store.read(fixture.planId);
         equal(canonical.body, "# Delivered requirements\n");
         equal(canonical.attrs.status, "verified");
-        await withLocalPlanWorkflow(fixture.root, "active", async () => {
-            ok(capturePlanAccess());
+        await checkoutPlanAccess.withWorkflow(fixture.root, "active", async () => {
+            ok(checkoutPlanAccess.capture());
             equal((await loadPlan(fixture.root, "active"))?.attrs.status, "verified");
         });
     } finally {

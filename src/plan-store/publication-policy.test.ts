@@ -3,7 +3,8 @@ import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { equal, ok, rejects, deepEqual } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { PreparedProjectStore, withLocalPlanWorkflow, selectedPublicationCopies } from "./index.ts";
+import { PreparedProjectStore, selectedPublicationCopies } from "./index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { publicationFixture } from "../shared/workflow/testing/package-publication-fixture.ts";
 import { git } from "../shared/git-test-fixture.ts";
@@ -23,7 +24,7 @@ for (const plans of [false, true]) {
             ok("revision" in initial.result);
             const seal = () =>
                 projects.home.withOwner(owner, () =>
-                    withLocalPlanWorkflow(projects.home.storeLocation(owner), "one", () =>
+                    checkoutPlanAccess.withWorkflow(projects.home.storeLocation(owner), "one", () =>
                         selectedPublicationCopies.seal("one", fixture.workflow.worktreeId!, candidate, "main", true),
                     ),
                 );

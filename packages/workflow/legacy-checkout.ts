@@ -55,6 +55,10 @@ export function openWorkflow({ cwd, planName, planId: requestedPlanId }: Checkou
             const { resumeAttempt } = await import("./attempt.ts");
             return await resumeAttempt(location, options);
         },
+        async resumeSavedAttempt(options) {
+            const { resumeSavedAttempt } = await import("./attempt.ts");
+            return await resumeSavedAttempt(location, options);
+        },
         async readProgress(options) {
             const { readWorkflowProgress } = await import("./progress.ts");
             return await readWorkflowProgress(location, options);

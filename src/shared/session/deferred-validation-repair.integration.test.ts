@@ -21,9 +21,178 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { setCustomSetting } from "../settings.ts";
 import { openFileSessionStore } from "./file-session-store.ts";
 
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
+import { InteractiveSessionRuntime } from "@runwield/session-runtime/services";
+import { RuntimeEventTypes } from "@runwield/session-runtime/events";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
+import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
+import { getLockHostname } from "@runwield/resources/locks";
+import { seedPlanState } from "../testing/plan-state-fixture.ts";
+import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
+import { buildSemanticRepairSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
+import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
+
 const repository = defineCommittedGitFixture({
     ".gitignore": ".wld/internal/\n",
     "implementation.txt": "before\n",
+});
+
+test("a dispatched semantic repair retries its exact report while a newer report remains pending", async () => {
+    await withRuntimeCommandFixture(
+        "semantic-repair-receipt-retry-",
+        async ({ projectRoot, setModelResponseFactories }) => {
+            const planName = "repair-retry";
+            await makeValidationProjectRoot(
+                planName,
+                {
+                    classification: "PLANNED_CHANGE",
+                    status: "implemented",
+                    executionMode: "non_git_in_place",
+                },
+                "# Repair retry\n",
+                projectRoot,
+            );
+            const plan = await loadPlan(projectRoot, planName);
+            assertExists(plan?.attrs.planId);
+            const planId = plan.attrs.planId;
+            const attempt = await (await openCheckoutWorkflow({ cwd: projectRoot, planName, planId })).resumeAttempt();
+            const validationGeneration = crypto.randomUUID();
+            const repairGeneration = crypto.randomUUID();
+            const unrelatedGeneration = crypto.randomUUID();
+            const checkpoint = makeValidationCheckpoint({
+                attemptId: "in-place",
+                generation: validationGeneration,
+                status: "implemented",
+                phase: "mechanical",
+                state: "awaiting_repair",
+                repairKind: "semantic",
+                repairGeneration,
+                ownerPid: process.pid,
+                ownerHostname: getLockHostname(),
+            });
+            await seedPlanState(projectRoot, planName, { validationCheckpoint: checkpoint }, plan.attrs, {
+                expectedRevision: plan.revision,
+            });
+            const prepared = await loadPlanActionEvidence(projectRoot, planId);
+            assertEquals(prepared.kind, "success");
+            if (prepared.kind !== "success") throw new Error(prepared.message);
+            const activeWorkflow = {
+                ...attempt.state,
+                executionStarted: true,
+                validationContinuation: true,
+                validationGeneration,
+                validationRepairGeneration: repairGeneration,
+            };
+            const host = new SessionHost();
+            const store = openFileSessionStore();
+            const runtime = new InteractiveSessionRuntime({
+                sessionHost: host,
+                sessionStore: store,
+                ownerProcessKind: "test",
+                ownerInstanceId: crypto.randomUUID(),
+            });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "engineer" });
+                const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+                assertExists(managed);
+                const continuation = buildSemanticRepairSegmentContinuation({
+                    runwieldSessionId: managed.runwieldSessionId,
+                    planId,
+                    planName,
+                    approvedRevision: prepared.evidence.revision,
+                    approvedStatus: "implemented",
+                    approvedMarkdown: plan.markdown,
+                    preparedEvidence: prepared.evidence,
+                    activeWorkflow,
+                    executionOwner: "plan-engineer",
+                    semanticRound: 1,
+                    repairGeneration,
+                    reviewLedger: { sequence: 0, items: [] },
+                    diffText: "",
+                    findingsSection: "Repair the review finding.",
+                });
+                const rolled = await runtime.rollManagedSessionSegment(sessionId, {
+                    kind: "semantic_repair",
+                    continuation,
+                    expectedGeneration: managed.generation,
+                });
+                let repairTurns = 0;
+                setModelResponseFactories([
+                    () => {
+                        repairTurns++;
+                        return fauxAssistantMessage(fauxToolCall("task_completed", { message: "Done." }));
+                    },
+                ]);
+                let unrelatedId: string | null = null;
+                const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event) => {
+                    if (event.type !== RuntimeEventTypes.TOOL_END || event.toolName !== "task_completed" || unrelatedId)
+                        return;
+                    const hosted = host.getSession(sessionId);
+                    const workflow = hosted?.getActiveExecutionWorkflow();
+                    assertExists(hosted);
+                    assertExists(workflow);
+                    hosted.setActiveExecutionWorkflow({ ...workflow, validationRepairGeneration: unrelatedGeneration });
+                    unrelatedId = recordAcceptedTaskCompletion({
+                        hostedSession: hosted,
+                        toolCallId: "unrelated-repair",
+                        agentName: "reviewer-feedback-engineer",
+                        report: "Done.",
+                        timestampMs: Date.now() + 1,
+                    });
+                    hosted.setActiveExecutionWorkflow(workflow);
+                });
+                const readPending = () => {
+                    const snapshot = new HostedSession({ id: "repair-retry-read", cwd: projectRoot });
+                    snapshot.setRootSessionManager(SessionManager.open(rolled.transcriptPath));
+                    try {
+                        return listPendingTaskCompletions(snapshot);
+                    } finally {
+                        snapshot.dispose();
+                    }
+                };
+                const first = await runtime.runValidation(sessionId, { planName }).catch((error: Error) => error);
+                unsubscribe();
+                assertEquals(repairTurns, 1, JSON.stringify(first));
+                assertExists(unrelatedId);
+                const pending = readPending();
+                const original = pending.find(
+                    ({ workflow }) => workflow?.validationRepairGeneration === repairGeneration,
+                );
+                assertExists(original?.completionId);
+                assertEquals(pending.length, 2);
+                const stillOwned = await loadPlan(projectRoot, planName);
+                assertExists(stillOwned);
+                assertEquals(stillOwned.attrs.validationCheckpoint, checkpoint);
+                await seedPlanState(
+                    projectRoot,
+                    planName,
+                    {
+                        validationCheckpoint: { ...checkpoint, ownerPid: undefined, ownerHostname: undefined },
+                    },
+                    stillOwned.attrs,
+                    { expectedRevision: stillOwned.revision },
+                );
+
+                setModelResponseFactories([
+                    () => {
+                        repairTurns++;
+                        return fauxAssistantMessage(fauxText("Unexpected second repair turn."));
+                    },
+                ]);
+                await runtime.runValidation(sessionId, { planName });
+                assertEquals(repairTurns, 1);
+                assertEquals(
+                    readPending().map(({ completionId }) => completionId),
+                    [unrelatedId],
+                );
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        },
+    );
 });
 
 for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compaction"]) {

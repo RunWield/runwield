@@ -1,6 +1,6 @@
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { test } from "node:test";
@@ -235,7 +235,7 @@ for (const revise of [false, true]) {
                 classification: "PLANNED_CHANGE",
                 status: "draft",
             });
-            const execution = await withLocalPlanWorkflow(projectRoot, "p", async () => {
+            const execution = await checkoutPlanAccess.withWorkflow(projectRoot, "p", async () => {
                 await recordPlanEvent({
                     cwd: projectRoot,
                     planName: "p",

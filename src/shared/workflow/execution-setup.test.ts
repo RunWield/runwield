@@ -1,5 +1,5 @@
 import { planFixtureJournalPath, recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -90,7 +90,7 @@ exec bun node_modules/hook.cjs
         planId: "setup-plan",
         summary: "Dependency hook",
     });
-    await withLocalPlanWorkflow(root, planName, async () => {
+    await checkoutPlanAccess.withWorkflow(root, planName, async () => {
         await recordPlanEvent({ cwd: root, planName, event: "review_approved", currentStatus: "draft" });
         await recordPlanEvent({ cwd: root, planName, event: "readiness_passed", currentStatus: "approved" });
     });

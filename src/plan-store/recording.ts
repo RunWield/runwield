@@ -72,8 +72,8 @@ export async function withRecordingPlan<T>(cwd: string, planId: string, run: () 
 }
 
 export async function readPlanPublicationReference(cwd: string, planName: string) {
-    const { withLocalPlanWorkflow } = await import("./access.ts");
-    return await withLocalPlanWorkflow(cwd, planName, async () =>
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
+    return await checkoutPlanAccess.withWorkflow(cwd, planName, async () =>
         currentPackageSelection() ? (await selectedPackage(planName)).metadata.workflow?.delivery?.source : undefined,
     );
 }

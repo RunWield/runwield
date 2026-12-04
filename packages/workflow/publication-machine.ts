@@ -15,7 +15,6 @@ import {
     samePackagePublicationReference,
 } from "@runwield/plans/publication-copies";
 import {
-    hasCanonicalPlanAccess,
     hasRetainedPublicationReceipt,
     recordPublicationObservation,
     retainPublicationCompletion,
@@ -26,6 +25,7 @@ import {
     settleRetainedExecutionCleanup,
     settleRetainedExecutionRecording,
 } from "../../src/plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { getDeliveryCopyPolicy, shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../../src/shared/settings.ts";
 import { inspectCommitAtRef, inspectRemoteBranch } from "@runwield/project-runtime/publication-git";
@@ -582,7 +582,7 @@ export async function startPublicationAttempt(args: StartPublicationAttemptInput
         validatedCommit: args.validatedCommit,
         targetHeadAtSeal: args.targetHeadAtSeal,
     });
-    if (hasCanonicalPlanAccess()) {
+    if (checkoutPlanAccess.hasCanonicalAccess()) {
         await selectedPublicationCopies.freezePolicy(args.planName, args.attemptId, {
             ...getDeliveryCopyPolicy(args.executionCwd),
             autoGenerateRecords: shouldAutoGenerateWorkRecordsOnPlanCompletion(args.executionCwd),

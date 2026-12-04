@@ -3,7 +3,7 @@ import { canonicalizeStoredPlanName } from "@runwield/plans/format";
 import type { ProjectPlanDocument } from "@runwield/plans/store";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import type { PlanAuthoringInput } from "@runwield/plans/store";
-import { withLocalPlanWorkflow } from "./access.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { savePlanDefinition } from "./definition.ts";
 import { recordPlanEvent, type RecordPlanEventRequest } from "./events.ts";
 import { resolveWorkflowPlanLocation } from "./location.ts";
@@ -90,7 +90,13 @@ export async function withPlanSubmission<Result>(
             async reopenReview(snapshot) {
                 const reopen = () => recordPlanEvent({ cwd: documentRoot, event: "review_reopened", ...snapshot });
                 if (retainedDocument || snapshot.planName === name) await reopen();
-                else await withLocalPlanWorkflow(documentRoot, snapshot.planName, reopen, snapshot.expectedPlanId);
+                else
+                    await checkoutPlanAccess.withWorkflow(
+                        documentRoot,
+                        snapshot.planName,
+                        reopen,
+                        snapshot.expectedPlanId,
+                    );
             },
         });
     };

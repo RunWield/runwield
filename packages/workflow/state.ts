@@ -1,12 +1,14 @@
 import type { PackageWorkflowInput } from "@runwield/plans/store";
 import type { ReviewLedger, ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
-import type { PlanAccess } from "../../src/plan-store/index.ts";
+import type { PlanAccess } from "@runwield/plans/checkout-access";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { PlanClassification } from "@runwield/plans/format";
 import type { WorkKind } from "@runwield/tools";
 
 /** Carries the Plan metadata and triage choices used to select and guide execution. */
 export interface TriageMeta extends Partial<PlanFrontMatter> {
+    /** Document revision captured with the execution evidence, when available. */
+    revision?: string;
     classification?: PlanClassification;
     workKind?: WorkKind;
     complexity?: "LOW" | "MEDIUM" | "HIGH";
@@ -43,6 +45,7 @@ export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
     packageSelection?: PlanAccess;
     packageInput?: PackageWorkflowInput;
     packageAttemptId?: string;
+    inPlaceAttemptId?: string;
     executionAttemptStartedAtMs?: number;
     collaborationStyle?: "autonomous" | "pair";
     collaborationRecommendation?: "autonomous" | "pair";
@@ -92,6 +95,25 @@ export interface WorkflowProgressFact {
     updatedAt?: string | null;
     failure?: boolean | null;
     message?: string | null;
+}
+
+/** Distinguish a saved Plan run from the standalone Quick Fix sentinel. */
+export function isPlanExecutionWorkflow(workflow: ActiveExecutionWorkflow | null | undefined): boolean {
+    if (!workflow) return false;
+    return Boolean(
+        workflow.triageMeta.planId ||
+        (workflow.planName &&
+            (workflow.planName !== "quick-fix" ||
+                workflow.triageMeta.classification !== "QUICK_FIX" ||
+                workflow.executionMode ||
+                workflow.packageSelection ||
+                recordedExecutionAttemptId(workflow))),
+    );
+}
+
+/** A durable execution key carried by a saved report. */
+export function recordedExecutionAttemptId(workflow: ActiveExecutionWorkflow | null | undefined): string | undefined {
+    return workflow?.packageAttemptId || workflow?.worktreeId || workflow?.inPlaceAttemptId;
 }
 
 /** Select the next validation phase for the Plan’s recorded status. */

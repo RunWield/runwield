@@ -13,7 +13,7 @@ import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { basename, join } from "node:path";
 import { packageFixture, create, read } from "../testing/plan-package-fixture.ts";
-import { withPlanAccess, selectPlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { runWorkRecordBackfill } from "./generation.ts";
 import { loadArchivedPlan } from "../testing/plan-query-fixture.ts";
 import {
@@ -51,20 +51,24 @@ Mutable live prose.
             const plan = await read(f.identity, "imported-plan");
             equal(plan.metadata.definition.status, "verified");
             const port = createWorkRecordMnemotecaFixture();
-            await withPlanAccess(f.root, (await selectPlanAccess(f.root, plan.metadata.planId))!, async () => {
-                const options = {
-                    mnemotecaPort: port,
-                    runRecorderStep: () => Promise.resolve({ title: "Unproved outcome", summary: "Live content." }),
-                };
-                const result =
-                    operation === "retry"
-                        ? await retryWorkRecordForPlan({ cwd: f.root, planName: "imported", ...options })
-                        : (await runWorkRecordBackfill(f.root, options)).outcomes[0];
-                equal(result?.status, "failed", JSON.stringify(result));
-                ok(result.error?.includes("retained publication source"), JSON.stringify(result));
-                equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
-                equal(port.snapshot().length, 0);
-            });
+            await checkoutPlanAccess.withAccess(
+                f.root,
+                (await checkoutPlanAccess.select(f.root, plan.metadata.planId))!,
+                async () => {
+                    const options = {
+                        mnemotecaPort: port,
+                        runRecorderStep: () => Promise.resolve({ title: "Unproved outcome", summary: "Live content." }),
+                    };
+                    const result =
+                        operation === "retry"
+                            ? await retryWorkRecordForPlan({ cwd: f.root, planName: "imported", ...options })
+                            : (await runWorkRecordBackfill(f.root, options)).outcomes[0];
+                    equal(result?.status, "failed", JSON.stringify(result));
+                    ok(result.error?.includes("retained publication source"), JSON.stringify(result));
+                    equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
+                    equal(port.snapshot().length, 0);
+                },
+            );
             equal((await read(f.identity, "imported-plan")).metadata.workflow?.workRecord, undefined);
         } finally {
             await f.cleanup();
@@ -96,16 +100,20 @@ Untrusted archive prose.
             mnemotecaPort: port,
             runRecorderStep: () => Promise.resolve({ title: "Legacy outcome", summary: "Legacy archive outcome." }),
         };
-        await withPlanAccess(f.root, (await selectPlanAccess(f.root, plan.metadata.planId))!, async () => {
-            const result = await runWorkRecordBackfill(f.root, options);
-            equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
-            equal(port.snapshot().length, 0);
-            equal(result.outcomes.length, 0, JSON.stringify(result.outcomes));
-            equal(
-                result.sources.some((source) => source.sourceKind === "archived"),
-                false,
-            );
-        });
+        await checkoutPlanAccess.withAccess(
+            f.root,
+            (await checkoutPlanAccess.select(f.root, plan.metadata.planId))!,
+            async () => {
+                const result = await runWorkRecordBackfill(f.root, options);
+                equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
+                equal(port.snapshot().length, 0);
+                equal(result.outcomes.length, 0, JSON.stringify(result.outcomes));
+                equal(
+                    result.sources.some((source) => source.sourceKind === "archived"),
+                    false,
+                );
+            },
+        );
         equal(await fs.readFile(archivePath, "utf8"), archive);
         equal((await runWorkRecordBackfill(f.root, options)).outcomes.length, 0);
         await withRetainedPlanFixture(f.root, async () => {

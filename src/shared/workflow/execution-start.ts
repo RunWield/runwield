@@ -1,9 +1,12 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { establishRetainedInPlaceAttempt } from "../../plan-store/index.ts";
 import { projects } from "@runwield/projects";
-import { capturePlanExecutionContext, reservePlanExecution, savePlanDefinition } from "../../plan-store/index.ts";
-import { selectPlanAccess } from "../../plan-store/index.ts";
-import { withPlanExecutionAdmission, type PlanAccess } from "../../plan-store/index.ts";
-import { capturePlanAccess, hasCanonicalPlanAccess, withPlanAccess } from "../../plan-store/index.ts";
+import { reservePlanExecution, savePlanDefinition } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
+import { withPlanExecutionAdmission } from "../../plan-store/index.ts";
+import { type PlanAccess } from "@runwield/plans/checkout-access";
+
 import { prepareWorktreeRegistry } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import {
@@ -324,12 +327,12 @@ export async function startActiveExecutionWorkflow(
     options.hostedSession?.getManagedOperationCapability?.()?.assertLive();
     const cwd = options.cwd || options.hostedSession?.cwd;
     if (!cwd) throw new Error("Execution requires its launch directory.");
-    if (!options.packageSelection && !capturePlanAccess()) {
-        const selection = await selectPlanAccess(cwd, options.planName, options.expectedPlanId);
+    if (!options.packageSelection && !checkoutPlanAccess.capture()) {
+        const selection = await checkoutPlanAccess.select(cwd, options.planName, options.expectedPlanId);
         if (selection) return await startActiveExecutionWorkflow({ ...options, packageSelection: selection });
     }
     if (options.packageSelection)
-        return await withPlanAccess(
+        return await checkoutPlanAccess.withAccess(
             cwd,
             options.packageSelection,
             () => startActiveExecutionWorkflow({ ...options, packageSelection: undefined }),
@@ -357,7 +360,7 @@ async function startActiveExecutionWorkflowInScope({
     const projectRoot = projects.checkout.primaryRoot(cwd);
     let expectedRevision = reviewedRevision;
     let sourceLocation = await reconcileExecutionPreparationLocation(cwd, planName, { readOnly: true });
-    if (!sourceLocation.resumeInterruptedPreparation && !hasCanonicalPlanAccess()) {
+    if (!sourceLocation.resumeInterruptedPreparation && !checkoutPlanAccess.hasCanonicalAccess()) {
         const prepared = await prepareSessionPlanningWorktree(cwd, planName, expectedRevision);
         if (expectedRevision && prepared.plan) expectedRevision = prepared.plan.revision;
         sourceLocation = await reconcileExecutionPreparationLocation(cwd, planName);
@@ -444,7 +447,12 @@ async function startActiveExecutionWorkflowInScope({
             );
         }
         emitPreparingInPlaceExecution(hostedSession);
-        const suggestedAttemptId = triageMeta.worktreeId || reviewOperationId;
+        const suggestedAttemptId =
+            triageMeta.worktreeId ||
+            reviewOperationId ||
+            (!checkoutPlanAccess.hasCanonicalAccess() &&
+                (triageMeta.inPlaceAttemptId || triageMeta.retainedReviewExecution?.attemptId)) ||
+            undefined;
         if (reviewOperationId) recordExecutionAssociation(suggestedAttemptId);
         const attemptId = await reservePlanExecution(planName, {
             suggestedAttemptId,
@@ -455,7 +463,7 @@ async function startActiveExecutionWorkflowInScope({
             throw new Error("A different attempt already owns this Plan.");
         const canonicalPlan = await planDocumentsForCheckout(projectRoot).load(planName);
         if (!canonicalPlan) throw new Error(`Plan not found: ${planName}`);
-        if (reviewOperationId && !hasCanonicalPlanAccess()) {
+        if (reviewOperationId && !checkoutPlanAccess.hasCanonicalAccess()) {
             if (!expectedRevision) throw new Error("In-place execution requires its approved Plan revision.");
             if (canonicalPlan.attrs.status === "ready_for_work") emitUpdatingPlanStatusToInProgress(hostedSession);
             await finishAcceptedRetainedExecutionStart({
@@ -478,6 +486,7 @@ async function startActiveExecutionWorkflowInScope({
                 executionCwd: projectRoot,
                 executionMode: "non_git_in_place" as const,
                 nonGitInPlace: true,
+                inPlaceAttemptId: attemptId,
             };
             await recordWorkflowMetricFn(
                 {
@@ -511,12 +520,35 @@ async function startActiveExecutionWorkflowInScope({
                     );
                 if (
                     expectedRevision &&
-                    !hasCanonicalPlanAccess() &&
+                    !checkoutPlanAccess.hasCanonicalAccess() &&
                     (beforePlan?.revision !== expectedRevision || beforePlan.attrs.planId !== expectedPlanId)
                 )
                     throw new Error(
                         "Plan revision changed after approval. Open the saved Plan before starting execution.",
                     );
+                const canonical = checkoutPlanAccess.hasCanonicalAccess();
+                const inPlaceAttemptId = canonical
+                    ? undefined
+                    : beforePlan?.attrs.inPlaceAttemptId ||
+                      beforePlan?.attrs.retainedReviewExecution?.attemptId ||
+                      attemptId;
+                if (
+                    !needsExecutionStartedEvent &&
+                    !canonical &&
+                    beforePlan &&
+                    inPlaceAttemptId &&
+                    !beforePlan.attrs.inPlaceAttemptId &&
+                    !beforePlan.attrs.retainedReviewExecution
+                ) {
+                    await establishRetainedInPlaceAttempt(
+                        projectRoot,
+                        planName,
+                        stablePlanId,
+                        inPlaceAttemptId,
+                        beforePlan.revision,
+                        beforePlan.controllerRevision,
+                    );
+                }
                 const workflow = {
                     planName,
                     triageMeta: effectiveTriageMeta,
@@ -527,7 +559,8 @@ async function startActiveExecutionWorkflowInScope({
                     executionCwd: projectRoot,
                     executionMode: /** @type {const} */ "non_git_in_place",
                     nonGitInPlace: true,
-                    ...(await capturePlanExecutionContext(planName)),
+                    ...(inPlaceAttemptId && { inPlaceAttemptId }),
+                    ...(await checkoutPlanAccess.captureExecutionContext(planName)),
                 };
                 if (needsExecutionStartedEvent) {
                     emitUpdatingPlanStatusToInProgress(hostedSession);
@@ -540,6 +573,7 @@ async function startActiveExecutionWorkflowInScope({
                             triageMeta: effectiveTriageMeta,
                             nonGitInPlace: true,
                             executionMode: "non_git_in_place",
+                            inPlaceAttemptId,
                         },
                     });
                     await markEffect("plan_event_recorded", { planName, event: "execution_started" });
@@ -612,7 +646,7 @@ async function startActiveExecutionWorkflowInScope({
         : null;
     const reusable = activeReusable || planningReusable;
     const epicLanding =
-        hasCanonicalPlanAccess() && triageMeta.parentPlan && !deliveryBranch
+        checkoutPlanAccess.hasCanonicalAccess() && triageMeta.parentPlan && !deliveryBranch
             ? reusable?.baseBranch || (await resolveChildEpicExecutionBranch(projectRoot, triageMeta.parentPlan))
             : undefined;
     if (reusable) {
@@ -665,7 +699,7 @@ async function startActiveExecutionWorkflowInScope({
     deliveryBranch = effectiveDeliveryBranch(preflightCanonicalPlanSource.attrs) || epicLanding || targetBranch;
     // Existing attempts retain their recorded landing across setting changes.
     const adoptPlanBranch =
-        !hasCanonicalPlanAccess() &&
+        !checkoutPlanAccess.hasCanonicalAccess() &&
         !reusable &&
         shouldAdoptPlanBranch(projectRoot, preflightCanonicalPlanSource.attrs);
     const resolvedTargetBranch = reusable
@@ -714,7 +748,7 @@ async function startActiveExecutionWorkflowInScope({
     // Reconcile cross-worktree planning edits before acquiring the active Plan's
     // transition lock, so simultaneous sibling starts cannot lock each other out.
     const editedSiblingPaths =
-        !hasCanonicalPlanAccess() && reusable && needsPreparationCheckpoint
+        !checkoutPlanAccess.hasCanonicalAccess() && reusable && needsPreparationCheckpoint
             ? await prepareEditedSiblingPlans(reusable.path, planName, preflightCanonicalPlanSource.relativePath)
             : [];
     const transition = await runExecutionPreparationTransition({
@@ -725,7 +759,7 @@ async function startActiveExecutionWorkflowInScope({
         planId: stablePlanId,
         worktreeId: attemptId,
         targetRef: resolvedTargetBranch || targetBranch || undefined,
-        expectedRevision: hasCanonicalPlanAccess()
+        expectedRevision: checkoutPlanAccess.hasCanonicalAccess()
             ? (await planDocumentsForCheckout(planAuthorityRoot).load(planName))?.revision
             : canonicalPlanForRevision?.revision,
         expectedPlanEvent: needsExecutionStartedEvent,
@@ -759,7 +793,7 @@ async function startActiveExecutionWorkflowInScope({
             // sync with the first.
             if (
                 expectedRevision &&
-                !hasCanonicalPlanAccess() &&
+                !checkoutPlanAccess.hasCanonicalAccess() &&
                 (beforePlan?.revision !== expectedRevision ||
                     beforePlan.attrs.planId !== expectedPlanId ||
                     canonicalPlanSource.attrs.planId !== expectedPlanId ||
@@ -776,7 +810,7 @@ async function startActiveExecutionWorkflowInScope({
                     `Plan ${planName} had its front matter change while preparing execution; reload the Plan and start execution again.`,
                 );
             }
-            if (!hasCanonicalPlanAccess() && !reusable && standalone) {
+            if (!checkoutPlanAccess.hasCanonicalAccess() && !reusable && standalone) {
                 if (adoptPlanBranch) {
                     deliveryBranch = (await ensurePlanBranch({ projectRoot, planName, sourceBranch: targetBranch }))
                         .branch;
@@ -874,7 +908,7 @@ async function startActiveExecutionWorkflowInScope({
             if (reusable) await addRunWieldOwnedGitignoreBlock(worktree.path, hostedSession);
             const worktreeBaseBranch = worktree.baseBranch === "HEAD" ? undefined : worktree.baseBranch;
             emitMaterializingPlanInExecutionWorktree(hostedSession);
-            const planFile = hasCanonicalPlanAccess()
+            const planFile = checkoutPlanAccess.hasCanonicalAccess()
                 ? { kind: "present", path: canonicalPlanSource.path, relativePath: undefined }
                 : await ensurePlanFile({
                       executionCwd: worktree.path,
@@ -903,7 +937,7 @@ async function startActiveExecutionWorkflowInScope({
                 );
             }
             let relatedPlanPaths = [];
-            if (needsPreparationCheckpoint && !hasCanonicalPlanAccess()) {
+            if (needsPreparationCheckpoint && !checkoutPlanAccess.hasCanonicalAccess()) {
                 // A reused planning worktree can contain parent and sibling edits
                 // too. Include the same family on initial preparation and retry;
                 // materialization preserves every already-present Plan verbatim.
@@ -954,7 +988,7 @@ async function startActiveExecutionWorkflowInScope({
                 executionAgent,
                 executionStarted: false,
                 ...collaborationState,
-                ...(await capturePlanExecutionContext(planName)),
+                ...(await checkoutPlanAccess.captureExecutionContext(planName)),
                 executionMode: /** @type {const} */ "worktree",
                 baselineTree,
                 projectRoot,
@@ -1019,7 +1053,7 @@ async function startActiveExecutionWorkflowInScope({
             }
             if (needsExecutionStartedEvent) {
                 emitUpdatingPlanStatusToInProgress(hostedSession);
-                if (!hasCanonicalPlanAccess())
+                if (!checkoutPlanAccess.hasCanonicalAccess())
                     await recordExecutionSetupLifecycle(
                         worktree.path,
                         planFile.relativePath,
@@ -1058,9 +1092,9 @@ async function startActiveExecutionWorkflowInScope({
                 // Sibling drafts Planner reshaped while planning this child travel with it.
                 relatedPlanPaths = [
                     ...relatedPlanPaths,
-                    ...(!hasCanonicalPlanAccess() && reusedWorktree
+                    ...(!checkoutPlanAccess.hasCanonicalAccess() && reusedWorktree
                         ? editedSiblingPaths
-                        : hasCanonicalPlanAccess()
+                        : checkoutPlanAccess.hasCanonicalAccess()
                           ? []
                           : await prepareEditedSiblingPlans(worktree.path, planName, planFile.relativePath)),
                 ];

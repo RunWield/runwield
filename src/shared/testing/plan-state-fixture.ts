@@ -54,13 +54,13 @@ export async function holdPlanFixtureCatalogLock<T>(cwd: string, action: () => P
     return await withPlanCatalogLock(cwd, action);
 }
 
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
 import { updatePlanPackageMetadata, type FrozenExecutionPublicationPolicy } from "@runwield/plans/package-storage";
 /** Arrange an already delivered attempt for read-only catalog/progress scenarios. */
 export async function seedPlanAttemptReference(cwd: string, name: string, attemptId: string): Promise<void> {
-    await withLocalPlanWorkflow(cwd, name, async () => {
+    await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
         const identity = currentPackageProject()!;
         const plan = await selectedPackage(name);
         const input = await capturePackageWorkflowInput(name);
@@ -84,7 +84,7 @@ export async function seedPlanPublicationPolicy(
     name: string,
     publicationPolicy: FrozenExecutionPublicationPolicy,
 ): Promise<void> {
-    await withLocalPlanWorkflow(cwd, name, async () => {
+    await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
         const owner = currentPackageProject()!;
         const { metadata } = await selectedPackage(name);
         await updatePlanPackageMetadata(owner, metadata.planId, metadata.revision, {
@@ -104,7 +104,7 @@ import { openNativeFileLock } from "../native-file-lock.ts";
 
 /** Open existing canonical locks for real contention tests, outside package reentrancy scopes. */
 export async function openPlanFixturePackageLocks(cwd: string, name: string) {
-    const paths = await withLocalPlanWorkflow(cwd, name, async () => {
+    const paths = await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
         const identity = currentPackageProject()!;
         const plan = await selectedPackage(name);
         const directory = join(planFixturePackageRuntimeDirectory(identity), "locks");

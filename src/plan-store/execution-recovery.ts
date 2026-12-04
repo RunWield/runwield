@@ -4,12 +4,12 @@ import { recoverManagedExecution } from "./managed.ts";
 /** Repairs bind execution evidence through the same Plan owner that persists normal transitions. */
 import { loadPlan, updatePlanFrontMatter } from "../plan-store.ts";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
-import { withLocalPlanWorkflow } from "./access.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 
 export async function restoreNonGitPlanExecution(cwd: string, planName: string, expectedRevision: string) {
     if (managedPlanStoreActive()) return await recoverManagedExecution(cwd, planName, "non-git", expectedRevision);
-    return await withLocalPlanWorkflow(cwd, planName, () =>
+    return await checkoutPlanAccess.withWorkflow(cwd, planName, () =>
         withPlanLock(cwd, planName, async () => {
             return await updatePlanFrontMatter(
                 cwd,
@@ -33,7 +33,7 @@ export async function reconcilePlanExecutionBinding(cwd: string, planName: strin
         await recoverManagedExecution(cwd, planName, "refresh", plan.revision, worktreeId);
         return { identityRepaired: false, legacyExecutionMode: plan.attrs.executionMode !== "worktree" };
     }
-    return await withLocalPlanWorkflow(cwd, planName, () =>
+    return await checkoutPlanAccess.withWorkflow(cwd, planName, () =>
         withPlanLock(cwd, planName, async () => {
             const plan = await loadPlan(cwd, planName);
             if (!plan) return { identityRepaired: false, legacyExecutionMode: false };

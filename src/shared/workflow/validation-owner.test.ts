@@ -9,10 +9,12 @@ import { mkdtempSync as fsMkdtempSync, rmSync as fsRmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
+import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rename as fsRename, rm as fsRm } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertExists, assertRejects } from "../../testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects, assertThrows } from "../../testing/assertions.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { workflowEvents } from "@runwield/workflow/events";
 
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 
@@ -25,7 +27,8 @@ import {
 } from "@runwield/workflow/completion-outbox";
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
 
-import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
+import { recordValidationRepairCompletion, settleClaimedValidationRepair } from "./validation-supervisor.ts";
+import { getLockHostname } from "@runwield/resources/locks";
 
 type HostedSessionManager = NonNullable<ConstructorParameters<typeof HostedSession>[0]["sessionManager"]>;
 
@@ -234,6 +237,119 @@ test("semantic repair completion is an idempotent mechanical receipt", async () 
         );
     } finally {
         await fsRm(root, { recursive: true }).catch(() => {});
+    }
+});
+
+test("a busy validation owner and a failed journal write both leave the exact repair report available for retry", async () => {
+    const root = await makeValidationProjectRoot("demo", {
+        classification: "PLANNED_CHANGE",
+        status: "implemented",
+    });
+    const plan = await loadPlan(root, "demo");
+    assertExists(plan);
+    const checkpoint = makeValidationCheckpoint({
+        attemptId: "in-place",
+        generation: "validation-one",
+        status: "implemented",
+        phase: "mechanical",
+        state: "awaiting_repair",
+        repairKind: "semantic",
+        repairGeneration: "repair-one",
+        ownerPid: process.pid,
+        ownerHostname: getLockHostname(),
+    });
+    await seedPlanState(root, "demo", { validationCheckpoint: checkpoint }, plan.attrs, {
+        expectedRevision: plan.revision,
+    });
+    const sessionDirectory = join(root, "sessions");
+    const manager = SessionManager.create(root, sessionDirectory);
+    manager.appendMessage({ role: "user", timestamp: Date.now(), content: "Repair the finding." });
+    manager.appendMessage(fauxAssistantMessage(fauxText("Ready.")));
+    const sessionPath = manager.getSessionFile();
+    assertExists(sessionPath);
+    const session = new HostedSession({ id: "repair-retry", cwd: root, sessionManager: hostedSessionManager(manager) });
+    const agent = { dispose: () => {} };
+    session.setRootAgentSession(agent);
+    session.setActiveExecutionWorkflow({
+        planName: "demo",
+        triageMeta: { classification: "PLANNED_CHANGE" },
+        executionAgent: "engineer",
+        executionStarted: true,
+        validationGeneration: "validation-one",
+        validationRepairGeneration: "repair-one",
+    });
+    try {
+        const report = { hostedSession: session, agentName: "engineer", report: "Done.", timestampMs: 10 };
+        const firstId = recordAcceptedTaskCompletion({ ...report, toolCallId: "first" });
+        assertExists(firstId);
+        const first = claimPendingTaskCompletion(session, agent);
+        assertExists(first);
+        const secondId = recordAcceptedTaskCompletion({ ...report, toolCallId: "other" });
+        assertExists(secondId);
+        const second = claimPendingTaskCompletion(session, agent);
+        assertExists(second);
+        assertEquals(first.completionId, firstId);
+        assertEquals(second.completionId, secondId);
+
+        const args = { projectRoot: root, planName: "demo", repairGeneration: "repair-one" };
+        const error = await assertRejects(() => settleClaimedValidationRepair(args, session, first), Error);
+        assertEquals(error.constructor.name, "ValidationAlreadyRunningError");
+        const stillOwned = await loadPlan(root, "demo");
+        assertExists(stillOwned);
+        assertEquals(stillOwned.attrs.validationCheckpoint, checkpoint);
+        const retry = claimPendingTaskCompletion(session, agent);
+        assertExists(retry);
+        assertEquals(retry.completionId, firstId);
+
+        await seedPlanState(
+            root,
+            "demo",
+            { validationCheckpoint: { ...checkpoint, ownerPid: undefined, ownerHostname: undefined } },
+            stillOwned.attrs,
+            { expectedRevision: stillOwned.revision },
+        );
+        const savedPath = `${sessionPath}.saved`;
+        await fsRename(sessionPath, savedPath);
+        await fsMkdir(sessionPath);
+        try {
+            await assertRejects(() => settleClaimedValidationRepair(args, session, retry), Error);
+            assertEquals(
+                (await loadPlan(root, "demo"))?.attrs.validationCheckpoint?.repairCompletedOperationId,
+                "repair-one",
+            );
+            const failedAcknowledgment = claimPendingTaskCompletion(session, agent);
+            assertExists(failedAcknowledgment?.workflowToolEvent);
+            assertEquals(failedAcknowledgment.completionId, firstId);
+            const event = failedAcknowledgment.workflowToolEvent;
+            assertThrows(() => workflowEvents(session).settle(event), Error);
+        } finally {
+            await fsRm(sessionPath, { recursive: true });
+            await fsRename(savedPath, sessionPath);
+        }
+        const finalClaim = claimPendingTaskCompletion(session, agent);
+        assertExists(finalClaim);
+        assertEquals(finalClaim.completionId, firstId);
+        await settleClaimedValidationRepair(args, session, finalClaim);
+        const reopened = new HostedSession({
+            id: "repair-retry-reopened",
+            cwd: root,
+            sessionManager: hostedSessionManager(SessionManager.open(sessionPath, sessionDirectory, root)),
+        });
+        try {
+            assertEquals(
+                listPendingTaskCompletions(reopened).map(({ completionId }) => completionId),
+                [secondId],
+            );
+        } finally {
+            reopened.dispose();
+        }
+        assertEquals(
+            listPendingTaskCompletions(session).map(({ completionId }) => completionId),
+            [secondId],
+        );
+    } finally {
+        session.dispose();
+        await fsRm(root, { recursive: true, force: true });
     }
 });
 

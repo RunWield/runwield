@@ -10,12 +10,12 @@ import { spawn } from "node:child_process";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import {
-    withLocalPlanWorkflow,
     savePlanProse,
     readPlanPublicationReference,
     readRecordingPublication,
     listOwnedWorkRecords,
 } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import type { HostTurnValidationResult, ValidationHostResume } from "@runwield/workflow/host-contract";
@@ -65,7 +65,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
                 targetBranch: "main",
             },
         });
-        const workflow = await withLocalPlanWorkflow(root, "delivery", async () => {
+        const workflow = await checkoutPlanAccess.withWorkflow(root, "delivery", async () => {
             await recordPlanEvent({
                 cwd: root,
                 planName: "delivery",
@@ -176,7 +176,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         ok(!(await git(remote, ["ls-tree", "-r", "--name-only", "main"])).includes("docs/"));
         const reference = await readPlanPublicationReference(root, "delivery");
         ok(reference);
-        const sealed = await withLocalPlanWorkflow(root, "delivery", () =>
+        const sealed = await checkoutPlanAccess.withWorkflow(root, "delivery", () =>
             readRecordingPublication(root, "delivery", reference),
         );
         equal(sealed.preparedRecord, undefined);
@@ -187,7 +187,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         const current = await loadPlan(root, "delivery");
         ok(current);
         await savePlanProse(root, "delivery", "# Later live prose must not be recorded\n", current.revision);
-        const result = await withLocalPlanWorkflow(root, "delivery", () =>
+        const result = await checkoutPlanAccess.withWorkflow(root, "delivery", () =>
             retryWorkRecordForPlan({
                 cwd: root,
                 planName: "delivery",

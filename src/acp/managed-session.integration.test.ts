@@ -244,7 +244,7 @@ test("ACP load queues a prompt while Workspace owns activation and sends it afte
 
 test("ACP protocol load-plan reads the same admitted home Plan after a document revision", async () => {
     const { create } = await import("../shared/testing/plan-package-fixture.ts");
-    const { withPlanAccess, selectPlanAccess } = await import("../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { loadPlan } = await import("../shared/testing/plan-query-fixture.ts");
     const { savePlanDocument } = await import("../plan-store/index.ts");
     await withRuntimeCommandFixture("acp-home-plan-", async ({ projectRoot }) => {
@@ -253,8 +253,8 @@ test("ACP protocol load-plan reads the same admitted home Plan after a document 
         await create(identity.identity, {
             definition: { classification: "PLANNED_CHANGE", status: "draft", summary: "Canonical ACP Plan" },
         });
-        const access = (await selectPlanAccess(projectRoot, "plan-one"))!;
-        const revision = await withPlanAccess(projectRoot, access, async () => {
+        const access = (await checkoutPlanAccess.select(projectRoot, "plan-one"))!;
+        const revision = await checkoutPlanAccess.withAccess(projectRoot, access, async () => {
             const current = (await loadPlan(projectRoot, "one"))!;
             return await savePlanDocument(
                 "plan-one",
@@ -264,9 +264,9 @@ test("ACP protocol load-plan reads the same admitted home Plan after a document 
             );
         });
         for (let connection = 0; connection < 2; connection++) {
-            const server = await withPlanAccess(
+            const server = await checkoutPlanAccess.withAccess(
                 projectRoot,
-                (await selectPlanAccess(projectRoot, "plan-one"))!,
+                (await checkoutPlanAccess.select(projectRoot, "plan-one"))!,
                 async () => await startTestServer(),
             );
             try {
@@ -325,9 +325,13 @@ test("ACP protocol load-plan reads the same admitted home Plan after a document 
                 assert(denied.response.error, JSON.stringify(denied));
                 assert(!JSON.stringify(denied).includes("Edited shared home revision"));
                 await prompt("Cancel");
-                await withPlanAccess(projectRoot, (await selectPlanAccess(projectRoot, "plan-one"))!, async () => {
-                    assertEquals((await loadPlan(projectRoot, "one"))!.revision, revision.revision);
-                });
+                await checkoutPlanAccess.withAccess(
+                    projectRoot,
+                    (await checkoutPlanAccess.select(projectRoot, "plan-one"))!,
+                    async () => {
+                        assertEquals((await loadPlan(projectRoot, "one"))!.revision, revision.revision);
+                    },
+                );
             } finally {
                 await closeTestServer(server);
             }

@@ -253,12 +253,12 @@ test("owner Plan review refuses approval after real status evidence changes", as
             },
             async ({ service, reference, response, root }) => {
                 const { loadPlan } = await import("../../shared/testing/plan-query-fixture.ts");
-                const { withLocalPlanWorkflow } = await import("../../plan-store/index.ts");
+                const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
                 const { recordPlanEvent } = await import("../../shared/testing/plan-state-fixture.ts");
 
                 const plan = await loadPlan(root, "stale");
                 if (!plan) throw new Error("missing review fixture");
-                await withLocalPlanWorkflow(root, "stale", () =>
+                await checkoutPlanAccess.withWorkflow(root, "stale", () =>
                     recordPlanEvent({ cwd: root, planName: "stale", event: "review_approved", currentStatus: "draft" }),
                 );
                 await assert.rejects(
@@ -561,7 +561,7 @@ test("owner Workspace edits the original document of an unfinished imported Plan
 
 test("owner requests retain admitted document identity and reject stale saves without changing metadata", async () => {
     const { packageFixture, create, read } = await import("../../shared/testing/plan-package-fixture.ts");
-    const { withPlanAccess, selectPlanAccess } = await import("../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { openOwnerCoordinationStore } = await import("../../shared/owner-coordination/index.ts");
     const { createOwnerWorkspaceApp } = await import("./server.ts");
     const { equal, deepEqual } = await import("node:assert/strict");
@@ -575,9 +575,9 @@ test("owner requests retain admitted document identity and reject stale saves wi
         store.approvePairingRequest(pairing.code);
         const device = store.claimPairingRequest(pairing.proof);
         const origin = "http://127.0.0.1:8787";
-        app = await withPlanAccess(
+        app = await checkoutPlanAccess.withAccess(
             f.root,
-            (await selectPlanAccess(f.root, p.metadata.planId))!,
+            (await checkoutPlanAccess.select(f.root, p.metadata.planId))!,
             async () => await createOwnerWorkspaceApp({ mode: "owner", publicOrigin: origin, store }),
         );
         const handler = app.handler();
@@ -690,10 +690,10 @@ test("owner requests retain admitted document identity and reject stale saves wi
         await assert.rejects(() => otherDocuments.document("plan-one", "context.md"), /inactive/i);
         await assert.rejects(() => otherCatalog.read("plan-one"), /inactive/i);
         store.projects.setStatus(empty.projectId, "active");
-        const { withLocalPlanWorkflow, operatePlanFile } = await import("../../plan-store/index.ts");
+        const { operatePlanFile } = await import("../../plan-store/index.ts");
         const { loadPlan } = await import("../../shared/testing/plan-query-fixture.ts");
         const { recordPlanEvent } = await import("../../shared/testing/plan-state-fixture.ts");
-        await withLocalPlanWorkflow(f.root, "one", async () => {
+        await checkoutPlanAccess.withWorkflow(f.root, "one", async () => {
             await recordPlanEvent({ cwd: f.root, planName: "one", event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({
                 cwd: f.root,
@@ -709,7 +709,7 @@ test("owner requests retain admitted document identity and reject stale saves wi
         equal((await loadPlan(f.root, "one"))?.attrs.status, "draft");
         assert((await save("# Stale approval\n", ready.revision)).status >= 400);
         const { archivePlan } = await import("../../shared/testing/plan-query-fixture.ts");
-        const admission = await selectPlanAccess(f.root, "one");
+        const admission = await checkoutPlanAccess.select(f.root, "one");
         await archivePlan(f.root, "one", { force: true, reason: "retired" });
         const archived = await read(f.identity);
         const catalog = await handler(
@@ -718,7 +718,7 @@ test("owner requests retain admitted document identity and reject stale saves wi
         equal(catalog.status, 200, await catalog.clone().text());
         await assert.rejects(
             () =>
-                withPlanAccess(f.root, admission, () => {
+                checkoutPlanAccess.withAccess(f.root, admission, () => {
                     throw new Error("stale action ran");
                 }),
             /selection changed|archived/i,
@@ -746,7 +746,7 @@ test("owner requests retain admitted document identity and reject stale saves wi
 
 test("document reads keep the revision paired with the displayed bytes during external edits", async () => {
     const { packageFixture, create } = await import("../../shared/testing/plan-package-fixture.ts");
-    const { withPlanAccess, selectPlanAccess } = await import("../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { readPlanDocuments, savePlanDocument } = await import("../../plan-store/index.ts");
     const { writeFile, rename } = await import("node:fs/promises");
     const { join } = await import("node:path");
@@ -754,32 +754,45 @@ test("document reads keep the revision paired with the displayed bytes during ex
     const f = await packageFixture();
     try {
         const plan = await create(f.identity);
-        await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, async () => {
-            const first = await readPlanDocuments("plan-one");
-            const second = await savePlanDocument("plan-one", "context.md", first.revision, "# External revision\n");
-            const revisions = new Map([
-                [first.body, first.revision],
-                [second.body, second.revision],
-            ]);
-            let running = true;
-            const writer = (async () => {
-                while (running) {
-                    for (const body of revisions.keys()) {
-                        await writeFile(join(plan.path, "editor-save.tmp"), body);
-                        await rename(join(plan.path, "editor-save.tmp"), join(plan.path, "context.md"));
+        await checkoutPlanAccess.withAccess(
+            f.root,
+            (await checkoutPlanAccess.select(f.root, "plan-one"))!,
+            async () => {
+                const first = await readPlanDocuments("plan-one");
+                const second = await savePlanDocument(
+                    "plan-one",
+                    "context.md",
+                    first.revision,
+                    "# External revision\n",
+                );
+                const revisions = new Map([
+                    [first.body, first.revision],
+                    [second.body, second.revision],
+                ]);
+                let running = true;
+                const writer = (async () => {
+                    while (running) {
+                        for (const body of revisions.keys()) {
+                            await writeFile(join(plan.path, "editor-save.tmp"), body);
+                            await rename(join(plan.path, "editor-save.tmp"), join(plan.path, "context.md"));
+                        }
                     }
+                })();
+                try {
+                    for (let index = 0; index < 30; index++) {
+                        const current = await readPlanDocuments("plan-one");
+                        equal(
+                            current.revision,
+                            revisions.get(current.body),
+                            "Revision must describe the returned bytes",
+                        );
+                    }
+                } finally {
+                    running = false;
+                    await writer;
                 }
-            })();
-            try {
-                for (let index = 0; index < 30; index++) {
-                    const current = await readPlanDocuments("plan-one");
-                    equal(current.revision, revisions.get(current.body), "Revision must describe the returned bytes");
-                }
-            } finally {
-                running = false;
-                await writer;
-            }
-        });
+            },
+        );
     } finally {
         await f.cleanup();
     }

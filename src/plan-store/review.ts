@@ -3,7 +3,7 @@ import { currentPackageSelection } from "@runwield/plans/project-workflow-scope"
 import { applyIndividualReview, type IndividualReviewDecisionOptions } from "@runwield/plans/individual-review";
 import { applyManagedReview } from "@runwield/plans/managed-plan-review";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
-import { selectPlanAccess, withPlanAccess, type PlanAccess } from "./handles.ts";
+import { checkoutPlanAccess, type PlanAccess } from "@runwield/plans/checkout-access";
 import { preparePlanWorkflow, resolveWorkflowPlanLocation } from "./index.ts";
 import { loadPlan } from "./queries.ts";
 import { recordPlanEvent } from "./events.ts";
@@ -34,11 +34,11 @@ export async function applySharedPlanReviewDecision(
 ): Promise<SharedPlanReviewActionResult> {
     if (managedPlanStoreActive()) return await applyManagedReview(options);
     if (!options.packageSelection && !currentPackageSelection()) {
-        const selection = await selectPlanAccess(options.cwd, options.planName);
+        const selection = await checkoutPlanAccess.select(options.cwd, options.planName);
         if (selection) return await applySharedPlanReviewDecision({ ...options, packageSelection: selection });
     }
     if (options.packageSelection)
-        return await withPlanAccess(
+        return await checkoutPlanAccess.withAccess(
             options.cwd,
             options.packageSelection,
             () => applySharedPlanReviewDecisionInScope(options),

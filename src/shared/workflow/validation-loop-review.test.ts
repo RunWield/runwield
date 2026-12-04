@@ -110,7 +110,7 @@ async function makeValidatedCiRun(
     const { makeRepo } = await import("../worktree-test-helpers.ts");
     const { seedPlan: savePlan, seedPlanState: updatePlanFrontMatter } =
         await import("../testing/plan-state-fixture.ts");
-    const { withLocalPlanWorkflow } = await import("../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
     const { startActiveExecutionWorkflow, createExecutionStartPorts } = await import("./execution-start.ts");
     const root = await makeRepo();
@@ -123,7 +123,7 @@ async function makeValidatedCiRun(
     await git(root, ["add", "."]);
     await git(root, ["commit", "--allow-empty", "-m", "canonical Plan fixture setup"]);
     const { uiAPI, hostedSession } = makeValidationUi();
-    const execution = await withLocalPlanWorkflow(root, "p", async () => {
+    const execution = await checkoutPlanAccess.withWorkflow(root, "p", async () => {
         await recordPlanEvent({ cwd: root, planName: "p", event: "review_approved", currentStatus: "draft" });
         await recordPlanEvent({ cwd: root, planName: "p", event: "readiness_passed", currentStatus: "approved" });
         const ready = await loadPlan(root, "p");

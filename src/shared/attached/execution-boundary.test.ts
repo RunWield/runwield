@@ -37,7 +37,7 @@ test("Attached invokes the shared preparation and completion authorities, not wo
     const coordinator = await fsReadFile(join(attachedDir, "coordinator.ts"), "utf8");
     assertStringIncludes(coordinator, 'from "@runwield/workflow"');
     assertStringIncludes(coordinator, ".startOrResume(");
-    assertStringIncludes(coordinator, ".resumeAttempt(");
+    assertStringIncludes(coordinator, ".resumeSavedAttempt(");
     assertStringIncludes(coordinator, ".acceptCompletion(");
     for (const text of await sources(attachedDir)) {
         assertEquals(/from\s+["'][^"']*\/worktree\.js["']/.test(text), false);

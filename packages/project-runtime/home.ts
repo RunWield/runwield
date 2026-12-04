@@ -5,6 +5,7 @@ import {
     gitWorktreeListEvidence,
     gitIndexEvidence,
     observeGitEvidence,
+    observeGitWorktreeAdmission,
     reusedGitRead,
     rememberGitRead,
 } from "./git-evidence-cache.ts";
@@ -22,6 +23,7 @@ import { ensurePrivateDir, syncParentDirectory } from "@runwield/resources/fs";
 import { isRunWieldOwnedRuntimePath, LEGACY_PROJECT_RUNTIME_HAZARD_PATHS } from "./owned-paths.ts";
 import { inspectWorktreeRegistryAtPath } from "./registry-inspection.ts";
 import { recoverLegacyRuntimeFiles } from "./recovery.ts";
+import { isOwnedPublicationMetadataCheckout } from "./publication-checkout-ownership.ts";
 import {
     collaborationSecretStoreLockPath,
     ProjectRuntimeEntryRefusedError,
@@ -172,28 +174,92 @@ export function homeProjectRuntimeLayout(identity: ProjectIdentity): ProjectRunt
         },
     };
 }
-async function checkoutRoots(identity: ProjectIdentity): Promise<string[]> {
-    const primary = projects.checkout.primaryRoot(identity.checkoutRoot);
-    if (!(await info(join(primary, ".git")))) return [identity.checkoutRoot];
-    const evidence = await observeGitEvidence(`home-worktree-list\0${primary}`, await gitWorktreeListEvidence(primary));
-    let records = reusedGitRead<string>(evidence);
-    if (records === undefined) {
-        try {
-            records = git(primary, ["worktree", "list", "--porcelain", "-z"]);
-        } catch {
-            await new Promise((resolve) => setTimeout(resolve, 50));
-            records = git(primary, ["worktree", "list", "--porcelain", "-z"]);
-        }
-        await rememberGitRead(evidence, records);
-    }
-    const roots = new Set([primary, identity.checkoutRoot]);
-    const prunable = new Set<string>();
+function readGitWorktreeList(primary: string): string {
+    return git(primary, ["worktree", "list", "--porcelain", "-z"]);
+}
+
+interface GitWorktreeEntry {
+    root: string;
+    prunable: boolean;
+}
+
+function* gitWorktreeEntries(records: string): Generator<GitWorktreeEntry> {
     for (const record of records.split("\0\0")) {
         const [worktree, ...fields] = record.split("\0");
         if (!worktree.startsWith("worktree ")) continue;
-        const root = worktree.slice(9);
-        roots.add(root);
-        if (fields.some((field) => field === "prunable" || field.startsWith("prunable "))) prunable.add(root);
+        yield {
+            root: worktree.slice(9),
+            prunable: fields.some((field) => field === "prunable" || field.startsWith("prunable ")),
+        };
+    }
+}
+
+async function checkoutRecords(primary: string, admission: boolean): Promise<string> {
+    const admissionEvidence = admission ? await observeGitWorktreeAdmission(primary) : null;
+    const evidence = admission
+        ? admissionEvidence
+        : await observeGitEvidence(`home-worktree-list\0${primary}`, await gitWorktreeListEvidence(primary));
+    const reused = evidence && reusedGitRead<string>(evidence);
+    if (reused != null) {
+        if (!admissionEvidence) return reused;
+        const confirmed = await observeGitWorktreeAdmission(primary);
+        if (confirmed?.fingerprint === admissionEvidence.fingerprint) return reused;
+    }
+
+    let records: string;
+    try {
+        records = readGitWorktreeList(primary);
+    } catch {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        records = readGitWorktreeList(primary);
+    }
+    if (admissionEvidence) {
+        const entries = [...gitWorktreeEntries(records)];
+        const roots = entries.map(({ root }) => resolve(root)).sort();
+        // A second discovery catches arrivals and changes to backlinks while Git
+        // was running. A raced listing still goes through admission's live checks.
+        const confirmed = await observeGitWorktreeAdmission(primary);
+        if (
+            confirmed?.fingerprint === admissionEvidence.fingerprint &&
+            !entries.some(({ prunable }) => prunable) &&
+            roots.length === admissionEvidence.roots.length &&
+            roots.every((root, index) => root === admissionEvidence.roots[index])
+        ) {
+            await rememberGitRead(admissionEvidence, records);
+        }
+    } else if (evidence) await rememberGitRead(evidence, records);
+    return records;
+}
+
+const disconnectedCheckoutMessage =
+    "Git still lists worktrees whose folders exist but whose .git links are missing. " +
+    "From the main checkout, run `git worktree prune --dry-run --verbose` to review stale registrations. " +
+    "For worktrees you still use, restore their Git links first. " +
+    "If every listed registration is obsolete, run `git worktree prune --verbose` and retry.";
+
+function requiredCheckout(root: string, identity: ProjectIdentity, primary: string): boolean {
+    return root === primary || root === identity.checkoutRoot;
+}
+
+interface CheckoutInventory {
+    roots: string[];
+    primary: string;
+    git: boolean;
+}
+
+async function checkoutRoots(identity: ProjectIdentity, admission = false): Promise<CheckoutInventory> {
+    const primary = projects.checkout.primaryRoot(identity.checkoutRoot);
+    if (!(await info(join(primary, ".git")))) {
+        if (admission && primary !== identity.checkoutRoot)
+            refuse("invalid_registered_checkout", [primary], "The primary checkout's Git link is unavailable.");
+        return { roots: [identity.checkoutRoot], primary, git: false };
+    }
+    const records = await checkoutRecords(primary, admission);
+    const roots = new Set([primary, identity.checkoutRoot]);
+    const prunable = new Set<string>();
+    for (const entry of gitWorktreeEntries(records)) {
+        roots.add(entry.root);
+        if (entry.prunable) prunable.add(entry.root);
     }
     // Git retains prunable registrations after a checkout disappears. Recovery owns
     // those attempts; absence supplies no source tree to admit or migrate.
@@ -201,21 +267,41 @@ async function checkoutRoots(identity: ProjectIdentity): Promise<string[]> {
     const disconnected: string[] = [];
     for (const root of [...roots].sort()) {
         const path = await existingRealpath(root);
-        if (!path) continue;
-        if (prunable.has(root) && !(await info(join(path, ".git")))) disconnected.push(path);
-        else present.push(path);
+        const required =
+            requiredCheckout(root, identity, primary) || Boolean(path && requiredCheckout(path, identity, primary));
+        if (!path) {
+            if (required)
+                refuse("invalid_registered_checkout", [root], "The selected or primary checkout is unavailable.");
+            if (!admission) continue;
+            if (prunable.has(root) && !(await info(root))) continue;
+            throw new MissingSiblingCheckoutLinkError(root);
+        }
+        if (!required && (await isOwnedPublicationMetadataCheckout(primary, path))) continue;
+        if (!admission && !(await info(join(path, ".git")))) {
+            if (required)
+                refuse(
+                    "invalid_registered_checkout",
+                    [root],
+                    "The selected or primary checkout's Git link is unavailable.",
+                );
+            // The checkout can retire after realpath or the ownership probe. Check
+            // Git again only for a remaining locator with missing checkout evidence.
+            if (!(await info(root))) continue;
+            const current = [...gitWorktreeEntries(readGitWorktreeList(primary))].some(
+                (entry) => resolve(entry.root) === resolve(root),
+            );
+            if (!current || !(await info(root))) continue;
+            const currentPath = await existingRealpath(root);
+            if (currentPath && (await info(join(currentPath, ".git")))) present.push(currentPath);
+            else if (await info(root)) disconnected.push(root);
+            continue;
+        }
+        if (admission && prunable.has(root) && !(await info(join(path, ".git"))))
+            refuseMissingCheckoutGitLink(path, identity, primary, disconnectedCheckoutMessage);
+        present.push(path);
     }
-    if (disconnected.length) {
-        refuse(
-            "invalid_registered_checkout",
-            disconnected,
-            "Git still lists worktrees whose folders exist but whose .git links are missing. " +
-                "From the main checkout, run `git worktree prune --dry-run --verbose` to review stale registrations. " +
-                "For worktrees you still use, restore their Git links first. " +
-                "If every listed registration is obsolete, run `git worktree prune --verbose` and retry.",
-        );
-    }
-    return present;
+    if (disconnected.length) refuse("invalid_registered_checkout", disconnected, disconnectedCheckoutMessage);
+    return { roots: present, primary, git: true };
 }
 async function assertSafePath(path: string, stop: string): Promise<void> {
     for (let current = path; ; current = dirname(current)) {
@@ -256,10 +342,49 @@ async function validateHomeAuthorities(
     await walk(dirname(layout.primary.worktreeRegistryPath));
     await walk(dirname(layout.primary.worktreeRegistryLockPath));
 }
-async function assertUntracked(roots: string[]): Promise<void> {
+interface CheckoutGitLinks {
+    identity: ProjectIdentity;
+    primary: string;
+    links: ReadonlyMap<string, Stats>;
+}
+
+function refuseMissingCheckoutGitLink(
+    root: string,
+    identity: ProjectIdentity,
+    primary: string,
+    message?: string,
+): never {
+    if (!requiredCheckout(root, identity, primary)) throw new MissingSiblingCheckoutLinkError(root, message);
+    refuse("invalid_registered_checkout", [root], "The selected or primary checkout's Git link is unavailable.");
+}
+
+async function requireCheckoutGitLink(root: string, identity: ProjectIdentity, primary: string): Promise<Stats> {
+    const marker = await info(join(root, ".git"));
+    if (marker) return marker;
+    refuseMissingCheckoutGitLink(root, identity, primary);
+}
+
+async function verifyCheckoutGitLink(root: string, inventory: CheckoutGitLinks): Promise<void> {
+    const original = inventory.links.get(root);
+    if (!original) return;
+    const current = await requireCheckoutGitLink(root, inventory.identity, inventory.primary);
+    if (
+        current.dev !== original.dev ||
+        current.ino !== original.ino ||
+        (original.isFile() && (current.mtimeMs !== original.mtimeMs || current.size !== original.size))
+    )
+        refuse("invalid_registered_checkout", [root], "The registered checkout's Git link changed during admission.");
+}
+
+async function verifyCheckoutGitLinks(inventory: CheckoutGitLinks): Promise<void> {
+    for (const root of inventory.links.keys()) await verifyCheckoutGitLink(root, inventory);
+}
+
+async function assertUntracked(roots: string[], inventory?: CheckoutGitLinks): Promise<void> {
     for (const root of roots) {
         const gitLink = join(root, ".git");
-        if (!(await info(gitLink))) continue;
+        if (inventory?.links.has(root)) await verifyCheckoutGitLink(root, inventory);
+        else if (!(await info(gitLink))) continue;
         const evidence = await observeGitEvidence(`home-runtime-index\0${root}`, await gitIndexEvidence(root));
         let tracked = reusedGitRead<string>(evidence);
         if (tracked === undefined) {
@@ -268,11 +393,13 @@ async function assertUntracked(roots: string[]): Promise<void> {
             } catch (error) {
                 // Publication can remove .git before it removes the linked checkout directory.
                 // Identity inspection leaves the stale root pending until the next read.
-                if (!(await info(gitLink))) continue;
+                if (inventory?.links.has(root)) await verifyCheckoutGitLink(root, inventory);
+                else if (!(await info(gitLink))) continue;
                 throw error;
             }
             await rememberGitRead(evidence, tracked);
         }
+        if (inventory) await verifyCheckoutGitLink(root, inventory);
         const paths = tracked.split("\0").filter(isRunWieldOwnedRuntimePath);
         if (paths.length) {
             const secret = paths.some((path) => path.includes("collaboration-secrets.json"));
@@ -590,6 +717,7 @@ async function readTransfer(
     layout: ProjectRuntimeLayout,
     identity: ProjectIdentity,
     mappings: RuntimeMapping[],
+    admittedRoots?: string[],
 ): Promise<RuntimeTransfer | null> {
     const path = layout.primary.layoutMigrationJournalPath;
     await assertSafePath(path, projectHome(identity));
@@ -612,7 +740,7 @@ async function readTransfer(
         !Array.isArray(journal.roots)
     )
         refuse("malformed_migration_evidence", [path], "Home transfer journal has invalid ownership or format.");
-    const actualRoots = await checkoutRoots(identity);
+    const actualRoots = admittedRoots ?? (await checkoutRoots(identity)).roots;
     for (const root of journal.roots) {
         if (typeof root !== "string" || !isAbsolute(root))
             refuse("malformed_migration_evidence", [path], "Transfer contains a noncanonical checkout root.");
@@ -669,7 +797,7 @@ export async function inspectHomeProjectRuntime(
     const layout = homeProjectRuntimeLayout(identity);
     try {
         await assertSafePath(projectHome(identity), identity.executionAccountHome);
-        const roots = await checkoutRoots(identity);
+        const { roots } = await checkoutRoots(identity);
         await assertUntracked(roots);
         // An unbound linked checkout is pending until deliberate entry admits it.
         const identities: ProjectIdentity[] = [];
@@ -705,6 +833,15 @@ export async function inspectHomeProjectRuntime(
                     worktreeRegistry: await inspectWorktreeRegistryAtPath(layout.primary.worktreeRegistryPath),
                 };
             }
+            if (
+                known.identity.projectId !== identity.projectId ||
+                known.identity.repositoryId !== identity.repositoryId
+            )
+                refuse(
+                    "invalid_registered_checkout",
+                    [root],
+                    "Linked checkout identity does not match its Project owner.",
+                );
             identities.push(known.identity);
         }
         const mappings = await sourceMappings(identity, identities);
@@ -960,6 +1097,31 @@ function verifyAdmittedCheckout(checkout: ProjectIdentity): void {
         refuse("invalid_registered_checkout", [checkout.checkoutRoot], "Admitted Project checkout authority changed.");
 }
 
+class MissingSiblingCheckoutLinkError extends ProjectRuntimeEntryRefusedError {
+    constructor(
+        readonly root: string,
+        message = "Linked checkout identity could not be admitted.",
+    ) {
+        super({
+            kind: "blocked",
+            reason: "invalid_registered_checkout",
+            paths: [root],
+            message,
+        });
+    }
+}
+
+async function siblingCanBeSkipped(identity: ProjectIdentity, root: string): Promise<boolean> {
+    const primary = projects.checkout.primaryRoot(identity.checkoutRoot);
+    if (requiredCheckout(root, identity, primary)) return false;
+    for (const entry of gitWorktreeEntries(readGitWorktreeList(primary))) {
+        if (entry.root === root || (await existingRealpath(entry.root)) === root) {
+            return entry.prunable && (await info(root)) === null;
+        }
+    }
+    return true;
+}
+
 export async function enterHomeProjectRuntime(identity: ProjectIdentity): Promise<ProjectRuntimeMigrationReadyResult> {
     for (let attempt = 0; ; attempt++) {
         verifyAdmittedCheckout(identity);
@@ -968,6 +1130,12 @@ export async function enterHomeProjectRuntime(identity: ProjectIdentity): Promis
             verifyAdmittedCheckout(identity);
             return result;
         } catch (error) {
+            if (error instanceof MissingSiblingCheckoutLinkError) {
+                // Confirm the sibling is gone or prunable before rebuilding the inventory without migration locks.
+                verifyAdmittedCheckout(identity);
+                if (attempt >= 3 || !(await siblingCanBeSkipped(identity, error.root))) throw error;
+                continue;
+            }
             // A legacy migration can release its registry lock while admission inventories the checkout.
             // Rebuild the inventory after releasing our own locks before transferring any files.
             const lockPath =
@@ -999,21 +1167,37 @@ async function enterPinnedProjectRuntime(identity: ProjectIdentity): Promise<Pro
     const indexes: DatabaseSync[] = [];
     try {
         verifyAdmittedCheckout(identity);
-        const roots = await checkoutRoots(identity);
+        const { roots, primary, git } = await checkoutRoots(identity, true);
+        const links = new Map<string, Stats>();
+        const inventoryAuthority: CheckoutGitLinks = { identity, primary, links };
         const identities: ProjectIdentity[] = [];
         for (const root of roots) {
+            if (git) links.set(root, await requireCheckoutGitLink(root, identity, primary));
             if (root === identity.checkoutRoot) {
                 identities.push(identity);
                 continue;
             }
-            const admission = await projects.checkout.admit(root, {
-                context: checkoutLaunchContext(identity),
-            });
+            const admission = await projects.checkout.admitRegisteredGitCheckout(root, identity);
+            await verifyCheckoutGitLink(root, inventoryAuthority);
             if (admission.kind !== "existing")
                 refuse("invalid_registered_checkout", [root], "Linked checkout identity could not be admitted.");
-            identities.push(admission.identity);
+            const linked = admission.identity;
+            if (
+                linked.checkoutRoot !== root ||
+                linked.projectId !== identity.projectId ||
+                linked.repositoryId !== identity.repositoryId ||
+                ownerKey(linked) !== ownerKey(identity) ||
+                linked.executionAccountHome !== identity.executionAccountHome
+            )
+                refuse(
+                    "invalid_registered_checkout",
+                    [root],
+                    "Linked checkout identity does not match its Project owner.",
+                );
+            identities.push(linked);
         }
-        await assertUntracked(roots);
+        await assertUntracked(roots, inventoryAuthority);
+        await verifyCheckoutGitLinks(inventoryAuthority);
         let mappings = await sourceMappings(identity, identities);
         for (const mapping of mappings.filter((entry) => entry.source.endsWith("work-records.sqlite3"))) {
             const database = new DatabaseSync(mapping.source);
@@ -1028,7 +1212,8 @@ async function enterPinnedProjectRuntime(identity: ProjectIdentity): Promise<Pro
         }
         mappings = await sourceMappings(identity, identities);
         const marker = await readMarker(layout, identity);
-        let journal = await readTransfer(layout, identity, mappings);
+        let journal = await readTransfer(layout, identity, mappings, roots);
+        const startTransfer = journal === null;
         await validateHomeAuthorities(identity, layout, journal);
         ensurePrivateDir(dirname(layout.primary.worktreeRegistryPath));
         await validateLegacyEvidence(mappings, roots, journal);
@@ -1040,6 +1225,9 @@ async function enterPinnedProjectRuntime(identity: ProjectIdentity): Promise<Pro
                 registryLock = openNativeFileLock(layout.primary.worktreeRegistryLockPath);
                 await registryLock.lock(true);
             }
+            // The registry lock now excludes RunWield's own cleanup while
+            // this transaction copies or retires its verified source files.
+            await verifyCheckoutGitLinks(inventoryAuthority);
             // Returning old controller/registry input preserves the already-adopted decisions.
             if (marker) {
                 // Recovery takes the source and destination controller locks together.
@@ -1080,6 +1268,7 @@ async function enterPinnedProjectRuntime(identity: ProjectIdentity): Promise<Pro
                 ])
                 .filter((path): path is string => Boolean(path));
             const relocating = references.some((path) => relocated(path, mappings) !== path);
+            await verifyCheckoutGitLinks(inventoryAuthority);
             if (!files.length && !relocating && marker && roots.every((root) => marker.roots.includes(root))) {
                 for (const root of roots) await removeEmptyTree(join(getRunWieldRuntimeDir(root), "internal"));
                 return { kind: "ready", layout, migrated: false, adoptedSelectedCheckoutRoots: marker.roots };
@@ -1094,12 +1283,13 @@ async function enterPinnedProjectRuntime(identity: ProjectIdentity): Promise<Pro
                 mappings,
                 files,
             };
-            await save(layout.primary.layoutMigrationJournalPath, journal);
         } else sourceLocks = await holdSourceLocks(journal.files);
         if (!registryLock) {
             registryLock = openNativeFileLock(layout.primary.worktreeRegistryLockPath);
             await registryLock.lock(true);
         }
+        await verifyCheckoutGitLinks(inventoryAuthority);
+        if (startTransfer) await save(layout.primary.layoutMigrationJournalPath, journal);
         if (journal.files.some((file) => !file.retired && file.destination === layout.primary.projectSecretStorePath)) {
             const path = collaborationSecretStoreLockPath(layout.primary.projectSecretStorePath);
             await assertSafePath(path, projectHome(identity));
@@ -1130,6 +1320,7 @@ async function enterPinnedProjectRuntime(identity: ProjectIdentity): Promise<Pro
                     );
                 file.publishedDigest ??= file.digest;
             }
+            await verifyCheckoutGitLinks(inventoryAuthority);
             await repairRepositories(journal, layout.primary.checkoutRoot);
             await relocateRegistry(layout, journal);
             journal.phase = "published";

@@ -1,5 +1,6 @@
-import { planReviewDocumentRevision, withLocalPlanWorkflow } from "../../plan-store/index.ts";
-import { capturePlanAccess } from "../../plan-store/index.ts";
+import { planReviewDocumentRevision } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 import { applyAttachedCodeReviewDecision } from "./code-review-decision.ts";
 /** Process-local browser hosting; the coordinator owns every durable review decision. */
 import { type BrowserPort, SYSTEM_BROWSER_PORT } from "../browser-port.ts";
@@ -159,8 +160,8 @@ export async function ensureReviewHosted(
     reply?: AttachedChatReply,
     hostId: AttachedHostId = "claude-code",
 ): Promise<HostedAttachedReview | null> {
-    if (workflow.plan && !capturePlanAccess())
-        return await withLocalPlanWorkflow(projectRoot, workflow.plan.planName, () =>
+    if (workflow.plan && !checkoutPlanAccess.capture())
+        return await checkoutPlanAccess.withWorkflow(projectRoot, workflow.plan.planName, () =>
             ensureReviewHostedInScope(projectRoot, workflow, browser, reply, hostId),
         );
     return await ensureReviewHostedInScope(projectRoot, workflow, browser, reply, hostId);
