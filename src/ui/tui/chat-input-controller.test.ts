@@ -603,9 +603,12 @@ test("composed TUI reads clipboard only for explicit paste, preserving text and 
                 assertEquals(await clipboard.invocations(), []);
                 terminal.input("\x16");
                 await waitForPath(clipboard.imageReadMarkerPath, "clipboard image read");
-                // Submit while the clipboard process is still running. The input handler must
-                // await that read before it sends the text and attached image to the model.
-                await submitText(terminal, "describe pasted image");
+                terminal.typeText("describe pasted image");
+                await waitFor(() => terminal.getScreenText().includes("describe pasted image"), "draft during paste");
+                terminal.pressEnter();
+                await terminal.flush();
+                assertEquals(modelRequests, []);
+                await clipboard.releaseImageRead();
                 await waitFor(
                     () =>
                         modelRequests.some(
@@ -633,11 +636,44 @@ test("composed TUI reads clipboard only for explicit paste, preserving text and 
                 await new Promise((resolve) => setTimeout(resolve, 1600));
                 assertEquals(await clipboard.invocations(), calls);
             } finally {
+                await clipboard.releaseImageRead();
                 clipboard.restore();
                 await composition.dispose();
             }
         },
     );
+});
+
+test("editing after Enter during image paste keeps the updated draft unsent", async () => {
+    if (process.platform !== "darwin") return;
+    await withRuntimeCommandFixture("chat-input-edit-during-paste-", async ({ projectRoot }) => {
+        const clipboard = await installFakeClipboardCommands(projectRoot);
+        const { composition, terminal } = await startComposition();
+        const requests: string[] = [];
+        composition.runtime.subscribeSessionEvents(composition.sessionId, (event) => {
+            if (event.type === RuntimeEventTypes.USER_MESSAGE) requests.push(event.text);
+        });
+        try {
+            terminal.input("\x16");
+            await waitForPath(clipboard.imageReadMarkerPath, "clipboard image read");
+            terminal.typeText("first draft");
+            terminal.pressEnter();
+            terminal.typeText(" with edits");
+            await clipboard.releaseImageRead();
+            await waitFor(() => {
+                const screen = terminal.getScreenText();
+                return screen.includes("first draft with edits") && screen.includes("[image/png]");
+            }, "edited draft and pasted image");
+            assertEquals(requests, []);
+            terminal.pressEnter();
+            await composition.waitForIdle();
+            assertEquals(requests, ["first draft with edits"]);
+        } finally {
+            await clipboard.releaseImageRead();
+            clipboard.restore();
+            await composition.dispose();
+        }
+    });
 });
 
 test("chat input controller preserves input while model setup blocks through the composed TUI", async () => {
