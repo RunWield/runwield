@@ -4,7 +4,15 @@ export interface TextPageOptions {
     maxBytes?: number;
 }
 
-export function readTextPage(text: string, options: TextPageOptions = {}) {
+export interface TextPage {
+    content: string;
+    offsetBytes: number;
+    nextOffsetBytes: number;
+    truncated: boolean;
+    remainingBytes: number;
+}
+
+export function readTextPage(text: string, options: TextPageOptions = {}): TextPage {
     const fullBytes = new TextEncoder().encode(text);
     const offsetBytes = Math.min(options.offsetBytes || 0, fullBytes.byteLength);
     const maxBytes = options.maxBytes || 64 * 1024;

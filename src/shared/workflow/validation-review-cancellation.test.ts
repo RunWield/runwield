@@ -18,7 +18,7 @@ import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-r
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import type { RuntimeValidationProgress } from "@runwield/session-runtime/events";
 import { createTuiInteractionAdapter } from "../../ui/tui/runtime-interaction-adapter.ts";
-import { readDeliveryEvidence } from "./delivery-evidence.ts";
+import { readDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import {
     attachRecorder,
     git,
@@ -87,7 +87,7 @@ for (const response of [
             assertEquals(saved?.attrs.humanReviewDecision, null);
             const evidence = await readDeliveryEvidence(projectRoot, "p", "in-place");
             assertEquals(
-                evidence.entries.filter((entry) => entry.kind === "human" || entry.kind === "human-revision"),
+                evidence.filter((entry) => entry.kind === "human" || entry.kind === "human-revision"),
                 [],
             );
         } finally {
@@ -178,10 +178,10 @@ test("real broker cancellation twice preserves review for a fresh Session and HT
         assertExists(saved);
         assertEquals(saved.attrs.status, "reviewed");
         const evidence = await readDeliveryEvidence(projectRoot, "p", "in-place");
-        assertEquals(evidence.entries.filter((entry) => entry.kind === "human-revision").length, 0);
+        assertEquals(evidence.filter((entry) => entry.kind === "human-revision").length, 0);
         if (round < 2) {
             assertEquals(saved.attrs.humanReviewDecision, null);
-            assertEquals(evidence.entries.filter((entry) => entry.kind === "human").length, 0);
+            assertEquals(evidence.filter((entry) => entry.kind === "human").length, 0);
             assertEquals(
                 events.some(
                     (event) => event.type === "interaction_canceled" && event.message === "Interaction canceled.",
@@ -192,7 +192,7 @@ test("real broker cancellation twice preserves review for a fresh Session and HT
         } else {
             assertEquals(saved.attrs.humanReviewDecision, "approved");
             assertEquals(
-                evidence.entries.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
+                evidence.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
                 ["Approved"],
             );
         }

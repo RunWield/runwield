@@ -1,3 +1,4 @@
+import type { GuidedReviewMode } from "@runwield/workflow/review";
 import { projects } from "@runwield/projects";
 import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -850,7 +851,7 @@ export function getCodeReviewMode(projectRoot: string): "none" | "ask" | "always
 }
 
 /** Resolve the optional Guided Review generation mode. */
-export function getGuidedReviewMode(projectRoot: string): "none" | "ask" | "auto" | "always" {
+export function getGuidedReviewMode(projectRoot: string): GuidedReviewMode {
     if (!projectRoot) throw new Error("getGuidedReviewMode: projectRoot is required");
     const mode = getMergedCustomSetting("guidedReview", projectRoot);
     if (mode === undefined) return "auto";

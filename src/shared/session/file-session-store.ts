@@ -1,3 +1,4 @@
+import { isArtifactKind } from "@runwield/resources/artifact-kind";
 import { Buffer } from "node:buffer";
 import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
 import { CURRENT_SESSION_VERSION, migrateSessionEntries, SessionManager } from "@earendil-works/pi-coding-agent";
@@ -356,7 +357,7 @@ class RemoteSessionOwner {
                 const options: RemoteArtifactOptions = JSON.parse(input.contents);
                 if (
                     !options ||
-                    !["plan", "prd", "adr", "work-record", "epic-artifact", "report"].includes(options.kind) ||
+                    !isArtifactKind(options.kind) ||
                     ![options.path, options.title, options.registeredBy].every(
                         (value) => typeof value === "string" && value.length > 0,
                     ) ||

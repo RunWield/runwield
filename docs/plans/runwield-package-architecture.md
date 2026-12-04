@@ -647,6 +647,12 @@ Hosted PostgreSQL and the Pi Durable worker remain future adapters. The Project 
 arguments for checkout paths and Plan names. Transport adapters resolve legacy CLI names at their own entry points.
 Across TUI, Desktop, ACP and workers, the checkout used to execute tools can differ from the machine that owns the Plan.
 
+### Review and delivery reports
+
+Workflow owns the [review policy, diff inspection, and delivery reports](runwield-package-architecture/workflow-review-and-delivery.md).
+The entry points take patch text, recorded receipts, and admitted publication evidence. Session Runtime carries the
+policy and report in its public contracts. The host runs the Guide and review tools and presents the results.
+
 ## Pi-AI contract
 
 Applications use the model registry to list models, resolve a selection, and manage provider login. The registry locates the personal configuration and credential store. Its public model descriptors contain the fields used for display and selection. The coding-agent binding resolves the native model for execution. [Model registry interface](../../packages/pi-ai/model-catalog.ts) · [Native model binding](../../packages/pi-ai/models.ts)
@@ -892,8 +898,7 @@ Package tests cover wire schemas, codecs, Session mapping, events, and interacti
 Artifact Review over the actual local browser service. Its serialized-frame test helper also lives with the host
 fixtures. Keep ACP out of the transitive independence check until the Session Runtime dependencies close. The root
 and services types are reached through public Runtime entries that still reference local Session construction and
-storage. The event and interaction contracts also carry types from the local delivery-report, file Session storage,
-and guided review modules. [App wire suite](../../src/acp/server.test.ts) · [Frame helper](../../src/testing/acp-schema.ts) ·
+storage. The event and interaction contracts use the Workflow report and review types and the Session persistence types. [App wire suite](../../src/acp/server.test.ts) · [Frame helper](../../src/testing/acp-schema.ts) ·
 [Runtime entry](../../packages/session-runtime/index.ts) · [Runtime services](../../packages/session-runtime/services.ts) ·
 [Runtime events](../../packages/session-runtime/events.ts) · [Runtime interactions](../../packages/session-runtime/interactions.ts)
 

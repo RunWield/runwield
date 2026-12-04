@@ -160,7 +160,7 @@ test("fresh CLI workers complete CI repair, direct review, semantic repair, and 
             const action: AttachedNextAction = workflow.nextAction;
             assert(action.kind === "validation" && action.request.kind === "reviewer");
             verified ||= action.request.reviewMode === "verify";
-            const { parseDiffFiles } = await import("../workflow/review-diff.ts");
+            const { parseDiffFiles } = await import("@runwield/workflow/review");
             for (const file of parseDiffFiles(
                 action.request.requiredScope === "full" ? action.request.fullDiff : action.request.repairDiff,
             )) {

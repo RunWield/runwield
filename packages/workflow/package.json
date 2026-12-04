@@ -6,6 +6,8 @@
         ".": "./index.ts",
         "./completion-outbox": "./completion-outbox.ts",
         "./decisions": "./decisions.ts",
+        "./delivery-evidence": "./delivery-evidence.ts",
+        "./delivery-report": "./delivery-report.ts",
         "./events": "./events.ts",
         "./host-contract": "./host-contract.ts",
         "./interactions": "./interactions.ts",
@@ -13,11 +15,13 @@
         "./project-host": "./project-host.ts",
         "./publication": "./publication.ts",
         "./publication-runtime": "./publication-runtime.ts",
+        "./review": "./review.ts",
         "./routing": "./routing.ts",
         "./state": "./state.ts"
     },
     "dependencies": {
         "@runwield/agents": "workspace:*",
+        "@runwield/parsing": "workspace:*",
         "@runwield/plans": "workspace:*",
         "@runwield/project-runtime": "workspace:*",
         "@runwield/projects": "workspace:*",

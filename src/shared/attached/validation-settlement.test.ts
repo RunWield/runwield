@@ -13,7 +13,7 @@ import {
     writeAttachedWorkflowRecord,
     type AttachedWorkflowRecord,
 } from "./record-store.ts";
-import { parseDiffFiles } from "../workflow/review-diff.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import { getLockHostname } from "@runwield/resources/locks";
 import { pruneEntry } from "@runwield/project-runtime/test-fixtures";
 import { type AttachedJsonObject, type AttachedWorkflowView, type AttachedOperationResult } from "./operations.ts";

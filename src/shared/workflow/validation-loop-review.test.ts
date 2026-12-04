@@ -16,7 +16,7 @@ import {
     type ReviewDiffDetails,
     type ReviewDiffParams,
     type ReviewDiffTexts,
-} from "./review-diff-tool.ts";
+} from "@runwield/workflow/review";
 import { createEngineValidationArgs } from "./validation.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { runReviewerRound } from "./validation-semantic.ts";

@@ -11,7 +11,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { attachedValidationFixture } from "../../shared/attached/validation-test-fixture.ts";
 import { inspectSemantic } from "../../shared/attached/delivery-test-fixture.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
-import { parseDiffFiles, readReviewDiff } from "../../shared/workflow/review-diff.ts";
+import { parseDiffFiles, readReviewDiff } from "@runwield/workflow/review";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "../../shared/attached/record-store.ts";
 import {
     CLI_PATH,

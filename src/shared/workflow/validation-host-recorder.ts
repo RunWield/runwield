@@ -1,4 +1,4 @@
-import { readDeliveryEvidence } from "./delivery-evidence.ts";
+import { writeDeliveryEvidenceArtifacts } from "@runwield/workflow/delivery-evidence";
 /** Recorder turn transport. Generation, persistence and indexing remain shared. */
 import { autoGenerateWorkRecordForCompletedPlan } from "../work-records/auto-generation.ts";
 import { parseRecorderSections, validateRecorderProposals } from "../work-records/generation.ts";
@@ -43,7 +43,7 @@ export async function runHostRecorder(
             if (!saved) {
                 const recordId = source.successorRecordId;
                 const workflow = args.session.getActiveWorkflow();
-                const evidence = await readDeliveryEvidence(
+                const evidence = await writeDeliveryEvidenceArtifacts(
                     args.session.cwd,
                     args.planName,
                     workflow?.worktreeId || "in-place",

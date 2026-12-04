@@ -3,7 +3,8 @@ import { assertEquals, assertExists, assertStringIncludes } from "../../testing/
 import { HostedSession } from "@runwield/session-runtime/host";
 import { makeToolProjectFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { createReviewCompletedTool } from "../../tools/review-complete.ts";
-import { createReviewDiffTool, parseDiffFiles } from "./review-diff-tool.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
+import { createReviewDiffTool } from "./review-diff-tool.ts";
 import {
     ReviewInspection,
     applyRoundFindings,

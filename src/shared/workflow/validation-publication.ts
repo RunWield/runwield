@@ -13,13 +13,13 @@ import { runHostRecorder } from "./validation-host-recorder.ts";
 import { syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
 import { effectiveDeliveryBranch, type PublicationAttempt } from "@runwield/workflow/publication";
 import {
-    readDeliveryEvidence,
+    writeDeliveryEvidenceArtifacts,
     saveDeliveredPlanEvidence,
     saveDeliveredWorkRecordEvidence,
     savePublicationEvidence,
-} from "./delivery-evidence.ts";
+} from "@runwield/workflow/delivery-evidence";
 import { relative } from "node:path";
-import { buildDeliveryReport } from "./delivery-report.ts";
+import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
 import {
     getCodeReviewMode,
     getGuidedReviewMode,
@@ -1017,7 +1017,7 @@ export async function buildVerifiedResult(
         sealed?.workRecordOwner ||
         (!publication ? (await resolveTargetedWorkRecordSource(projectRoot, args.planName)).source : undefined);
     const deliveredAttrs = sealed?.delivered.attrs || local?.attrs || args.triageMeta;
-    const evidence = await readDeliveryEvidence(
+    const evidence = await writeDeliveryEvidenceArtifacts(
         projectRoot,
         args.planName,
         publication?.attemptId || args.triageMeta.worktreeId || "in-place",

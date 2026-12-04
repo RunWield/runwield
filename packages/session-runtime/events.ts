@@ -6,8 +6,9 @@
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { ActiveModelState } from "@runwield/pi-ai";
 import type { ToolResult } from "@runwield/pi-ai/turn";
+import { isArtifactKind } from "@runwield/resources/artifact-kind";
 
-import type { DeliveryReport } from "../../src/shared/workflow/delivery-report.ts";
+import type { DeliveryReport } from "@runwield/workflow/delivery-report";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import type { RuntimeInteractionOutcome, RuntimeInteractionType } from "./interactions.ts";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
@@ -740,7 +741,7 @@ function validateRuntimeValidationProgress(progress: RuntimeValidationProgress, 
             requireRuntimeEvent(
                 typeof artifact.title === "string" &&
                     typeof artifact.path === "string" &&
-                    ["plan", "prd", "adr", "work-record", "epic-artifact", "report"].includes(artifact.kind),
+                    isArtifactKind(artifact.kind),
                 type,
                 "delivery report artifact is invalid",
             );

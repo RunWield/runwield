@@ -1,7 +1,7 @@
 import { savePlanValidationCheckpoint } from "../../plan-store/index.ts";
 /** Engine-owned persistence and identity for host waits. No alternate validation loop. */
 import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
-import { buildDiffInspectionSection } from "./review-diff.ts";
+import { buildDiffInspectionSection } from "@runwield/workflow/review";
 import { readSemanticRound, recordLifecycleEvent } from "./validation-context.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { semanticReviewMode } from "./validation-types.ts";
@@ -135,7 +135,7 @@ export interface HostReviewerCandidateArgs {
 /** Read-only shared preflight, before a carrier persists a stale reviewer claim. */
 export async function assertHostReviewerCandidate(args: HostReviewerCandidateArgs): Promise<void> {
     const { getWorktreeReviewDiff, getWorkflowDiff } = await import("@runwield/project-runtime/git-snapshot");
-    const { requiredReviewDiffFiles } = await import("./review-diff.ts");
+    const { requiredReviewDiffFiles } = await import("@runwield/workflow/review");
     const { ReviewInspection } = await import("@runwield/workflow/state");
     const fullDiff = await getWorktreeReviewDiff(args.cwd, args.baseBranch, args.baseRef);
     const checkpoint = args.checkpoint;

@@ -16,11 +16,11 @@ import {
 } from "@runwield/project-runtime/git-snapshot";
 import {
     parseDiffFiles,
-    type createReviewDiffTool,
     type ReviewDiffDetails,
     type ReviewDiffParams,
     type ReviewDiffTexts,
-} from "../../shared/workflow/review-diff-tool.ts";
+} from "@runwield/workflow/review";
+import { type createReviewDiffTool } from "../../shared/workflow/review-diff-tool.ts";
 import { git, makeRecordedSession, makeUi, runValidationPhase } from "../../shared/workflow/validation-test-helpers.ts";
 import { WorkspaceSessionContinuationService } from "../workspace/server/session-continuation.ts";
 import { startCodeReviewSurface } from "./review-launcher.ts";

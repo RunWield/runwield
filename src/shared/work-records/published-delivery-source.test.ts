@@ -7,15 +7,15 @@ import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { readPublishedRecordMarkdown, readPublishedDeliverySources } from "../../plan-store/index.ts";
 import { advancePublicationAttempt, createPublicationAttempt } from "@runwield/workflow/publication";
 import {
-    readDeliveryEvidence,
+    writeDeliveryEvidenceArtifacts,
     recordDeliveryEvidence,
     saveDeliveredPlanEvidence,
     saveDeliveredWorkRecordEvidence,
-} from "../workflow/delivery-evidence.ts";
+} from "@runwield/workflow/delivery-evidence";
 import { recordPlanHumanReview } from "../../plan-store/index.ts";
 
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { buildDeliveryReport } from "../workflow/delivery-report.ts";
+import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
 
 const parent =
     "---\nplanId: parent-id\nclassification: PROJECT\nstatus: verified\nepicCompletionMode: done_enough\nworkRecord:\n  status: generated\n  path: docs/work-records/epic.md\n---\n# Parent\n";
@@ -124,7 +124,7 @@ test("delivery receipts use the primary runtime from an execution worktree", asy
                 resolveProjectRuntimeLayout(root).primary.deliveryEvidenceRoot,
             );
             await recordDeliveryEvidence(worktree, "epic/one", "attempt", "ci", "Passed");
-            const evidence = await readDeliveryEvidence(root, "epic/one", "attempt");
+            const evidence = await writeDeliveryEvidenceArtifacts(root, "epic/one", "attempt");
             assertEquals(evidence.entries.length, 1);
             assertEquals(evidence.artifacts.length, 1);
         });

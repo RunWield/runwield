@@ -30,14 +30,14 @@ import { withRetainedPlanFixture } from "../../testing/retained-plan-fixture.ts"
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { packageController } from "../../../plan-store/workflows.ts";
 import { setCustomSetting, setExactProjectCustomSetting } from "../../settings.ts";
-import { parseDiffFiles } from "../review-diff.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import {
     type HostTurnValidationResult,
     type ValidationHostRequest,
     type ValidationHostResume,
 } from "@runwield/workflow/host-contract";
 import { runHostValidation } from "./run-host-validation.ts";
-import { readDeliveryEvidence } from "../delivery-evidence.ts";
+import { readDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import { getWorkflowMetricsFilePath } from "../metrics.ts";
 
 import process from "node:process";
@@ -224,7 +224,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             );
         },
         async evidence() {
-            return (await readDeliveryEvidence(root, "p", id)).entries;
+            return readDeliveryEvidence(root, "p", id);
         },
         async ciCount() {
             return (await fsReadFile(join(cwd, "ci-count"), "utf8").catch(() => "")).match(/ci/g)?.length || 0;

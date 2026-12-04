@@ -449,7 +449,7 @@ export type AttachedOperationResult =
           operation: AttachedOperationName;
           workflow: AttachedWorkflowView;
           instructions?: AttachedRoleInstructions;
-          diff?: import("../workflow/review-diff.ts").ReviewDiffRead;
+          diff?: import("@runwield/workflow/review").ReviewDiffRead;
       }
     | {
           ok: false;
@@ -457,7 +457,7 @@ export type AttachedOperationResult =
           rejection: AttachedRejection;
           workflow?: AttachedWorkflowView;
           instructions?: AttachedRoleInstructions;
-          diff?: import("../workflow/review-diff.ts").ReviewDiffRead;
+          diff?: import("@runwield/workflow/review").ReviewDiffRead;
       };
 
 export type ParsedInput<Envelope> = { ok: true; envelope: Envelope } | { ok: false; rejection: AttachedRejection };

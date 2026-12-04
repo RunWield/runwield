@@ -1,5 +1,5 @@
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
-import { readDeliveryEvidence, recordDeliveryEvidence } from "./delivery-evidence.ts";
+import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 /**
  * @module shared/workflow/validation-human-review
  * The Code Review phase: asking the user to review the diff, handling
@@ -403,7 +403,7 @@ export async function runHumanReviewPhase(
             args.planName,
             context.worktreeId || "in-place",
         );
-        const aiReview = evidence.entries.findLast((entry) => entry.kind === "ai" || entry.kind === "ai-skip");
+        const aiReview = evidence.findLast((entry) => entry.kind === "ai" || entry.kind === "ai-skip");
         const aiReviewOutcome =
             aiReview?.kind === "ai" && aiReview.outcome === "Approved"
                 ? "approved"
@@ -420,7 +420,7 @@ export async function runHumanReviewPhase(
                 decision: humanReview.approved ? "approved" : "changes_requested",
                 semanticRound: readSemanticRoundState(args, context).semanticRound,
                 aiReviewOutcome,
-                codeReviewRound: evidence.entries.filter((entry) => entry.kind === "human").length + 1,
+                codeReviewRound: evidence.filter((entry) => entry.kind === "human").length + 1,
                 hasFeedback: Boolean(humanReview.feedback.trim()),
                 annotationCount: humanReview.annotations.length,
             },

@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
-import { parseDiffFiles } from "../workflow/review-diff.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import type { AttachedWorkflowView } from "./operations.ts";
 
 let indexRuntime: Promise<void> | undefined;

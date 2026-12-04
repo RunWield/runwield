@@ -1,6 +1,6 @@
 /** Host-neutral, read-only diff parsing and byte paging. */
-import { readTextPage } from "../text-page.ts";
-import type { ReviewDiffScope, ReviewDiffSpan } from "@runwield/workflow/state";
+import { readTextPage, type TextPage, type TextPageOptions } from "./text-page.ts";
+import type { ReviewDiffScope, ReviewDiffSpan } from "./state.ts";
 
 export type DiffChangeType = "added" | "deleted" | "modified" | "renamed" | "copied";
 export interface DiffHunkLines {
@@ -28,18 +28,9 @@ export interface DiffReviewStats {
     lowSignalOnly: boolean;
     paths: string[];
 }
-export interface DiffPageOptions {
-    offsetBytes?: number;
-    maxBytes?: number;
-}
-export interface DiffPage {
+export interface DiffPage extends TextPage {
     found: true;
     entry: DiffFileEntry;
-    content: string;
-    offsetBytes: number;
-    nextOffsetBytes: number;
-    truncated: boolean;
-    remainingBytes: number;
 }
 export interface DiffPageMissing {
     found: false;
@@ -63,7 +54,7 @@ export interface ReviewDiffTexts {
     full: string;
     repair?: string;
 }
-export interface ReviewDiffParams extends DiffPageOptions {
+export interface ReviewDiffParams extends TextPageOptions {
     command: string;
     scope?: string;
     path?: string;
@@ -187,7 +178,7 @@ export function formatDiffFileSummary(entry: DiffFileEntry): string {
     return `  ${typeLabel}: ${entry.path} — ${lineInfo} ${sizeInfo}`;
 }
 
-export function formatByteSize(bytes: number): string {
+function formatByteSize(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -251,7 +242,7 @@ export function summarizeDiffForReview(entries: DiffFileEntry[]): DiffReviewStat
     };
 }
 
-export function getFileDiff(entries: DiffFileEntry[], path: string, options: DiffPageOptions = {}): DiffPageResult {
+export function getFileDiff(entries: DiffFileEntry[], path: string, options: TextPageOptions = {}): DiffPageResult {
     const entry = entries.find((e) => e.path === path) || entries.find((e) => e.path.endsWith(`/${path}`));
     if (!entry) {
         return { found: false, message: `File "${path}" not found in diff. Use "list" to see available files.` };
