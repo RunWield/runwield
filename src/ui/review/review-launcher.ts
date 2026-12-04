@@ -16,6 +16,7 @@ import type {
     ReviewDecisionValue,
     ReviewServerOutput,
 } from "@runwield/session-runtime/interactions";
+import { attachPlanReviewSurface } from "@runwield/session-runtime/plan-review";
 import type { BrowserPort } from "../../shared/browser-port.ts";
 import type { GuidedReviewPolicy } from "@runwield/workflow/review";
 import type { ReviewDecisionSink } from "../workspace/routes/api/review-handlers.ts";
@@ -175,14 +176,8 @@ interface CodeReviewPayload extends Record<string, unknown> {
 const activeReviewSurfaces = new Set<{ stop(): void | Promise<void> }>();
 const activePlanReviewConversations = new Map<
     string,
-    { server: ReviewSurfaceServer<ReviewDecisionValue>; pageUrl: string }
+    { server: ReviewSurfaceServer<ReviewDecisionValue>; pageUrl: string; stop(): Promise<void> }
 >();
-export async function stopPlanReviewConversationSurface(id: string): Promise<void> {
-    const entry = activePlanReviewConversations.get(id);
-    if (!entry) return;
-    activePlanReviewConversations.delete(id);
-    await entry.server.stop();
-}
 
 const activeCodeReviewConversations = new Map<
     string,
@@ -417,7 +412,6 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
     const reuseId = reviewConversation?.id ?? surfaceId;
     const existing = reuseId ? activePlanReviewConversations.get(reuseId) : null;
     if (reuseId && existing?.server.beginReviewRound) {
-        const conversationId = reuseId;
         existing.server.beginReviewRound({
             reviewPayload,
             reviewConversation,
@@ -430,9 +424,7 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
             url: existing.pageUrl,
             opened: false,
             waitForDecision: () => existing.server.waitForDecision() as Promise<TDecision>,
-            stop: async () => {
-                await stopPlanReviewConversationSurface(conversationId);
-            },
+            stop: existing.stop,
         };
     }
 
@@ -449,23 +441,36 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
         signal,
     });
     const url = `${server.url}/review/plan?token=${encodeURIComponent(token)}`;
-    onSurfaceReady?.({ url, opened: false });
-    const opened = await browser.open(url);
+    let stopping: Promise<void> | undefined;
+    const stop = () => {
+        if (reuseId && activePlanReviewConversations.get(reuseId)?.stop === stop) {
+            activePlanReviewConversations.delete(reuseId);
+        }
+        return (stopping ??= Promise.resolve()
+            .then(() => server.stop())
+            .finally(() => detach?.()));
+    };
+    const detach = attachPlanReviewSurface(reviewConversation, stop);
+    if (detach === null) {
+        await stop().catch(() => {});
+        throw new DOMException("Plan review conversation is disposed", "AbortError");
+    }
     if (reuseId) {
         activePlanReviewConversations.set(reuseId, {
             server: server as ReviewSurfaceServer<ReviewDecisionValue>,
             pageUrl: url,
+            stop,
         });
     }
-    return {
-        ...server,
-        url,
-        opened,
-        stop: async () => {
-            if (reuseId) await stopPlanReviewConversationSurface(reuseId);
-            else await server.stop();
-        },
-    };
+    try {
+        onSurfaceReady?.({ url, opened: false });
+        const opened = await browser.open(url);
+        if (stopping) throw new DOMException("Plan review surface closed while opening", "AbortError");
+        return { ...server, url, opened, stop };
+    } catch (error) {
+        await stop().catch(() => {});
+        throw error;
+    }
 }
 
 export async function startArtifactReadSurface<TDecision = ReviewDecisionValue>({

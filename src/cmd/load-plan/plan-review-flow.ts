@@ -1,7 +1,7 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
-import { buildPlanConversationRequest } from "../../shared/workflow/plan-review-conversation.ts";
+import { buildPlanConversationRequest } from "@runwield/session-runtime/plan-review";
 import { isSequencePlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
 import {
     applyObservedPlanEvent,

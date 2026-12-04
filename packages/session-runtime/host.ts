@@ -5,6 +5,7 @@ import type { ManagedSessionMetadata, MinimalSessionManagerLike } from "./hosted
 import type { RuntimeEventDraft } from "./events.ts";
 
 export { HostedSession };
+export type { HostedRuntimeEventObservation } from "./events.ts";
 export { createNamedInvocationPayload } from "./named-invocation-record.ts";
 export type { NamedInvocationPayload, NamedInvocationSource } from "./named-invocation-record.ts";
 export { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
@@ -12,7 +13,6 @@ export type { ManagedOperationCapability } from "./managed-operation.ts";
 export type {
     ActiveInteractionRecord,
     DisposableLike,
-    HostedRuntimeEventObservation,
     HostedSessionOptions,
     ManagedSessionMetadata,
     MinimalSessionManagerLike,

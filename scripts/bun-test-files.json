@@ -55,6 +55,7 @@
     "packages/session-runtime/mcp/config.test.ts",
     "packages/session-runtime/pair-checkpoints.test.ts",
     "packages/session-runtime/plan-association.test.ts",
+    "packages/session-runtime/plan-review-conversation.test.ts",
     "packages/session-runtime/remote-payloads.test.ts",
     "packages/session-runtime/request-attempts.test.ts",
     "packages/session-runtime/segment-persistence.test.ts",

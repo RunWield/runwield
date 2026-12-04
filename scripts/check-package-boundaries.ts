@@ -594,6 +594,9 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const mcpHostFile = session && join(session.directory, "mcp", "host.ts");
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
     const pi = byName.get("@runwield/pi-ai");
+    const nativePlanReviewFiles = new Set(
+        session && ["plan-review.ts", "plan-review-conversation.ts"].map((file) => join(session.directory, file)),
+    );
     const nativeCommandFile = session && join(session.directory, "native-commands.ts");
     const nativeCommandDirectory = session && join(session.directory, "native-commands");
     const nativeSettingsFiles = new Set(
@@ -1009,6 +1012,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         rootSource,
                         boundary,
                         files.filter(isNativeCommandFile),
+                        runtimeDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => nativePlanReviewFiles.has(file)),
                         runtimeDependencies,
                     ),
                     ...checkRootSourceDependencies(

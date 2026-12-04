@@ -1,7 +1,6 @@
 import type { PlanFrontMatter } from "@runwield/plans";
-import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import type { HostedRuntimeEventObservation } from "@runwield/session-runtime/host";
-import type { ReviewConversation } from "@runwield/session-runtime/interactions";
+import { RuntimeEventTypes, type HostedRuntimeEventObservation } from "./events.ts";
+import type { ReviewConversation, ReviewConversationEvent } from "./interactions.ts";
 
 interface PlanReviewBase {
     attrs: PlanFrontMatter;
@@ -21,7 +20,7 @@ function planningAgentLabel(agentName: string): string {
 
 /** One session-owned conversation per container Plan identity, across review rounds. */
 export class PlanReviewConversationOwner {
-    private readonly conversations = new Map<string, ReviewConversation>();
+    private readonly conversations = new Map<string, SessionPlanReviewConversation>();
     private readonly reviewBases = new Map<string, PlanReviewBase>();
 
     getReviewBase(planId: string) {
@@ -34,12 +33,12 @@ export class PlanReviewConversationOwner {
 
     private activePlanId: string | null = null;
     private activeAgentName: string | null = null;
-    private disposed = false;
+    private disposal?: Promise<void>;
     canceled = false;
 
     capture(event: HostedRuntimeEventObservation): void {
         if (
-            !this.disposed &&
+            !this.disposal &&
             this.activePlanId &&
             (event.type === RuntimeEventTypes.TERMINAL_ERROR ||
                 (event.type === RuntimeEventTypes.SYSTEM_STATUS && "level" in event && event.level === "error")) &&
@@ -56,7 +55,7 @@ export class PlanReviewConversationOwner {
             return;
         }
         if (
-            this.disposed ||
+            this.disposal ||
             !this.activePlanId ||
             event.type !== RuntimeEventTypes.ASSISTANT_TEXT_DELTA ||
             typeof event.delta !== "string" ||
@@ -75,15 +74,10 @@ export class PlanReviewConversationOwner {
     }
 
     select(planId: string, planningAgentName: string): ReviewConversation {
-        if (this.disposed) throw new Error("Plan review conversation is disposed");
+        if (this.disposal) throw new Error("Plan review conversation is disposed");
         let conversation = this.conversations.get(planId);
         if (!conversation) {
-            conversation = {
-                id: crypto.randomUUID(),
-                agentLabel: planningAgentLabel(planningAgentName),
-                revision: 0,
-                events: [],
-            };
+            conversation = new SessionPlanReviewConversation(planningAgentName);
             this.conversations.set(planId, conversation);
         }
         this.canceled = false;
@@ -106,21 +100,62 @@ export class PlanReviewConversationOwner {
         this.activeAgentName = null;
     }
 
-    async dispose(): Promise<void> {
-        if (this.disposed) return;
-        this.disposed = true;
+    dispose(): Promise<void> {
+        if (this.disposal) return this.disposal;
         this.activePlanId = null;
         this.activeAgentName = null;
-        const ids = [...this.conversations.values()].map((conversation) => conversation.id);
+        const closing = [...this.conversations.values()].map((conversation) => conversation.close());
         this.conversations.clear();
         this.reviewBases.clear();
-        if (ids.length) {
-            try {
-                const { stopPlanReviewConversationSurface } = await import("../../ui/review/review-launcher.ts");
-                await Promise.all(ids.map((id) => stopPlanReviewConversationSurface(id).catch(() => {})));
-            } catch {
-                // Session disposal must complete even if a review surface failed to start or stop.
-            }
-        }
+        this.disposal = Promise.all(closing).then(() => {});
+        return this.disposal;
     }
+}
+
+type StopPlanReviewSurface = () => void | Promise<void>;
+
+class SessionPlanReviewConversation implements ReviewConversation {
+    readonly id = crypto.randomUUID();
+    readonly events: ReviewConversationEvent[] = [];
+    agentLabel: string;
+    revision = 0;
+    declare error?: string;
+    readonly #surfaceStops = new Set<StopPlanReviewSurface>();
+    #closed = false;
+
+    constructor(planningAgentName: string) {
+        this.agentLabel = planningAgentLabel(planningAgentName);
+    }
+
+    attachSurface(stop: StopPlanReviewSurface): (() => void) | null {
+        if (this.#closed) return null;
+        this.#surfaceStops.add(stop);
+        return () => this.#surfaceStops.delete(stop);
+    }
+
+    async close(): Promise<void> {
+        this.#closed = true;
+        const stops = [...this.#surfaceStops];
+        this.#surfaceStops.clear();
+        // Each host closes its own surface. A shutdown failure must not prevent other Session cleanup.
+        await Promise.all(
+            stops.map((stop) =>
+                Promise.resolve()
+                    .then(stop)
+                    .catch(() => {}),
+            ),
+        );
+    }
+}
+
+/**
+ * Register a local surface with its owning Session and return a detach function.
+ * A closed Session returns null. Conversations supplied by other hosts have no local owner.
+ */
+export function attachPlanReviewSurface(
+    conversation: ReviewConversation | undefined,
+    stop: StopPlanReviewSurface,
+): (() => void) | null | undefined {
+    if (conversation instanceof SessionPlanReviewConversation) return conversation.attachSurface(stop);
+    return undefined;
 }

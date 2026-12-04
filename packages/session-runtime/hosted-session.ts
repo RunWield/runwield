@@ -12,6 +12,7 @@ import type { ThinkingLevel } from "./named-invocation-record.ts";
 import type { ContextUsageState } from "./session-context-report.ts";
 import type { RuntimeContextModel, RuntimeContextSettingsManager } from "./runtime/types.ts";
 import type {
+    HostedRuntimeEventObservation,
     ImageAttachment,
     NotificationSurface,
     RuntimeManagedSyncStateEvent,
@@ -20,6 +21,7 @@ import type {
 } from "./events.ts";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type {
+    ReviewConversation,
     RuntimeInteractionAdapter,
     RuntimeInteractionRequest,
     RuntimeInteractionResponse,
@@ -57,7 +59,7 @@ import { clearPairCheckpoint } from "./pair-checkpoints.ts";
 import { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import { BackgroundTasks } from "./background-tasks.ts";
 import { clearBackgroundSteeringForCompletion } from "./runtime/background-steering.ts";
-import { PlanReviewConversationOwner } from "../../src/shared/session/plan-review-conversation.ts";
+import { PlanReviewConversationOwner } from "./plan-review-conversation.ts";
 
 const MAX_DELEGATED_READERS = 3;
 
@@ -73,14 +75,6 @@ export interface AgentInfo {
 
 /** Agent display information paired with the token used to remove it. */
 export type AgentInfoRecord = AgentInfo & { sessionInfoId: string };
-
-/** Event fields used by in-process observers and Plan Review capture. */
-export interface HostedRuntimeEventObservation {
-    type: string;
-    delta?: string;
-    messageId?: string;
-    agentName?: string;
-}
 
 /** Port for a root or delegated Agent's disposal, model, and context usage. */
 export interface DisposableLike {
@@ -284,7 +278,8 @@ export class HostedSession {
     declare rootSessionManager: MinimalSessionManagerLike | null;
     #eventSink: HostedSessionOptions["eventSink"];
     readonly #eventObservers = new Set<(event: HostedRuntimeEventObservation) => void>();
-    declare planReviewConversations: PlanReviewConversationOwner;
+    declare readonly planReviewConversations: PlanReviewConversationOwner;
+    #disposal?: Promise<void>;
     declare interactionAdapter: RuntimeInteractionAdapter | null;
     declare activeInteractions: Map<string, ActiveInteractionRecord>;
     declare liveCodeReviewUrl: string;
@@ -673,7 +668,7 @@ export class HostedSession {
     }
 
     /** Select the conversation attached to a Plan review and planning Agent. */
-    getPlanReviewConversation(review: PlanReviewLookup) {
+    getPlanReviewConversation(review: PlanReviewLookup): ReviewConversation {
         this.assertActive();
         return this.planReviewConversations.select(review.planId, review.planningAgentName);
     }
@@ -1370,8 +1365,11 @@ export class HostedSession {
     }
 
     /** Cancel owned work, release session resources, and clear references. */
-    async dispose() {
-        if (this.disposed) return;
+    dispose(): Promise<void> {
+        return (this.#disposal ??= this.#dispose());
+    }
+
+    async #dispose(): Promise<void> {
         await this.backgroundTasks.cancelAllAndSuppress();
         await this.planReviewConversations.dispose();
         const pendingDisposals = [
