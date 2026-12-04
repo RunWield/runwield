@@ -71,7 +71,7 @@ export type ValidationProgressRecord = {
     message?: string;
     workRecordFailed?: boolean;
     workRecordPlanName?: string;
-    deliveryReport?: import("./delivery-report.ts").DeliveryReport;
+    deliveryReport?: import("@runwield/workflow/delivery-report").DeliveryReport;
 };
 
 /**

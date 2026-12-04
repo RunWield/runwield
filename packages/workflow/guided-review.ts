@@ -1,15 +1,9 @@
-/**
- * @module shared/workflow/guided-review
- * Deterministic Guided Review policy and fallback explainer helpers.
- */
-
+/** Deterministic Guided Review policy and explainer helpers. */
+import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 import { isPlannedChangeClassification } from "@runwield/plans/format";
-import { parseDiffFiles, summarizeDiffForReview } from "./review-diff-tool.ts";
+import { parseDiffFiles, summarizeDiffForReview, type DiffReviewStats } from "./review-diff.ts";
 
-import type { DiffReviewStats } from "./review-diff-tool.ts";
-import type { getGuidedReviewMode } from "../settings.ts";
-
-export type GuidedReviewMode = ReturnType<typeof getGuidedReviewMode>;
+export type GuidedReviewMode = "none" | "ask" | "auto" | "always";
 
 export interface GuidedReviewRecommendation {
     recommended: boolean;
@@ -27,19 +21,24 @@ export interface GuidedReviewPolicy {
     score: number;
 }
 
-export interface GuidedReviewPlanAttributes extends Record<string, unknown> {
-    complexity?: unknown;
-    classification?: unknown;
-    type?: unknown;
-    dependencies?: unknown;
-    parentPlan?: unknown;
-    parent?: unknown;
-    epic?: unknown;
-    epicName?: unknown;
+/** Metadata values passed to JSON.stringify can include undefined JS fields and array entries. */
+export type GuidedReviewMetadataValue =
+    string | number | boolean | null | undefined | GuidedReviewMetadataValue[] | GuidedReviewPlanAttributes;
+
+/** Plan metadata may carry custom keys and legacy dependency or parent values. */
+export interface GuidedReviewPlanAttributes {
+    [key: string]: GuidedReviewMetadataValue;
+    complexity?: GuidedReviewMetadataValue;
+    classification?: GuidedReviewMetadataValue;
+    dependencies?: GuidedReviewMetadataValue;
+    parentPlan?: GuidedReviewMetadataValue;
+    parent?: GuidedReviewMetadataValue;
+    epic?: GuidedReviewMetadataValue;
+    epicName?: GuidedReviewMetadataValue;
 }
 
 export interface GuidedReviewRecommendationOptions {
-    planAttrs?: unknown;
+    planAttrs?: GuidedReviewMetadataValue;
     planContent?: string;
     diffText: string;
     usedLargeDiffPath?: boolean;
@@ -64,44 +63,42 @@ export interface GuidedReviewValidationOptions {
     changedFiles: string[];
 }
 
-interface RawGuidedReviewExplainer extends Record<string, unknown> {
-    schemaVersion?: unknown;
-    title?: unknown;
-    sections?: unknown;
-    everythingElse?: unknown;
-    widgetAssets?: unknown;
+export interface GuidedReviewExplainer extends JsonRecord {
+    schemaVersion: typeof GUIDED_REVIEW_EXPLAINER_SCHEMA_VERSION;
+    title: string;
+    sections: GuidedReviewSection[];
+    everythingElse: GuidedReviewFileReference[];
+    widgetAssets: GuidedReviewWidgetAsset[];
 }
 
-interface RawGuidedReviewSection {
-    title?: unknown;
-    role?: unknown;
-    blocks?: unknown;
+export interface GuidedReviewSection extends JsonRecord {
+    title: string;
+    role: GuidedReviewSectionRole;
+    blocks: GuidedReviewBlock[];
 }
 
-interface RawGuidedReviewBlock {
-    type?: unknown;
-    file?: unknown;
-    source?: unknown;
-    id?: unknown;
-    entry?: unknown;
-    html?: unknown;
-    assets?: unknown;
+/** Fields beyond the validated block discriminant and required references remain JSON metadata. */
+export type GuidedReviewBlock = JsonRecord &
+    (
+        | { type: "prose" | "callout" | "reviewCheckpoint" }
+        | { type: "diff"; file: string }
+        | { type: "mermaid"; source: string }
+        | { type: "widget"; id: string; entry?: "index.html"; html?: string }
+    );
+
+export interface GuidedReviewFileReference extends JsonRecord {
+    file: string;
 }
 
-interface RawGuidedReviewFileReference {
-    file?: unknown;
-}
-
-interface RawGuidedReviewWidgetAsset {
-    name?: unknown;
-    path?: unknown;
-    content?: unknown;
-    contentType?: unknown;
-}
+/** A legacy path supplies the filename when the saved name is missing or falsy. */
+export type GuidedReviewWidgetAsset = JsonRecord & {
+    content: string;
+    contentType: string;
+} & ({ name: string } | { name?: "" | false | 0 | null; path: string });
 
 interface GuidedReviewValidationSuccess {
     ok: true;
-    value: Record<string, unknown>;
+    value: GuidedReviewExplainer;
 }
 
 interface GuidedReviewValidationFailure {
@@ -127,13 +124,15 @@ export const GUIDED_REVIEW_SECTION_ROLES = [
     "edge_case",
     "support",
     "glue",
-];
+] as const;
+
+export type GuidedReviewSectionRole = (typeof GUIDED_REVIEW_SECTION_ROLES)[number];
 
 function hasDeclaredDependencies(attrs: GuidedReviewPlanAttributes) {
     return Array.isArray(attrs.dependencies) ? attrs.dependencies.length > 0 : Boolean(attrs.dependencies);
 }
 
-function normalizeComplexity(value: unknown) {
+function normalizeComplexity(value: GuidedReviewMetadataValue) {
     return typeof value === "string" ? value.trim().toUpperCase() : "";
 }
 
@@ -251,7 +250,7 @@ export function buildFallbackGuidedReviewExplainer({
     diffText,
     title = "Guided Review Explainer",
     intent,
-}: FallbackGuidedReviewOptions) {
+}: FallbackGuidedReviewOptions): GuidedReviewExplainer {
     const entries = parseDiffFiles(diffText);
     const stats = summarizeDiffForReview(entries);
     const placed = entries.slice(0, Math.min(entries.length, 6));
@@ -281,7 +280,7 @@ export function buildFallbackGuidedReviewExplainer({
                         source: buildChangedFilesMermaid(placed.map((entry) => entry.path)),
                     },
                     ...placed.map((entry) => ({
-                        type: "diff",
+                        type: "diff" as const,
                         file: entry.path,
                         summary: `${entry.changeType} file with ${entry.hunkLines.added} added and ${entry.hunkLines.removed} removed lines.`,
                     })),
@@ -345,13 +344,13 @@ export function buildGuidedReviewPrompt({
  *
  */
 export function validateGuidedReviewExplainer(
-    value: unknown,
+    value: JsonValue,
     { changedFiles }: GuidedReviewValidationOptions,
 ): GuidedReviewValidationResult {
     const errors: string[] = [];
     const changed = new Set(changedFiles);
     if (!value || typeof value !== "object") return { ok: false, errors: ["Guide output must be a JSON object."] };
-    const guide = value as RawGuidedReviewExplainer;
+    const guide = value as JsonRecord;
     if (guide.schemaVersion !== GUIDED_REVIEW_EXPLAINER_SCHEMA_VERSION) {
         errors.push(`schemaVersion must be ${GUIDED_REVIEW_EXPLAINER_SCHEMA_VERSION}.`);
     }
@@ -360,17 +359,20 @@ export function validateGuidedReviewExplainer(
         errors.push("sections must be a non-empty array.");
     }
     const seen = new Set<string>();
-    const sections: unknown[] = Array.isArray(guide.sections) ? guide.sections : [];
+    const sections: JsonValue[] = Array.isArray(guide.sections) ? guide.sections : [];
     sections.forEach((section, sectionIndex) => {
         if (!section || typeof section !== "object") {
             errors.push(`sections[${sectionIndex}] must be an object.`);
             return;
         }
-        const sectionRecord = section as RawGuidedReviewSection;
+        const sectionRecord = section as JsonRecord;
         if (typeof sectionRecord.title !== "string" || !sectionRecord.title.trim()) {
             errors.push(`sections[${sectionIndex}].title is required.`);
         }
-        if (typeof sectionRecord.role !== "string" || !GUIDED_REVIEW_SECTION_ROLES.includes(sectionRecord.role)) {
+        if (
+            typeof sectionRecord.role !== "string" ||
+            !GUIDED_REVIEW_SECTION_ROLES.some((role) => role === sectionRecord.role)
+        ) {
             errors.push(`sections[${sectionIndex}].role must be one of: ${GUIDED_REVIEW_SECTION_ROLES.join(", ")}.`);
         }
         if (!Array.isArray(sectionRecord.blocks) || sectionRecord.blocks.length === 0) {
@@ -386,9 +388,9 @@ export function validateGuidedReviewExplainer(
             });
         });
     });
-    const everythingElse: unknown[] = Array.isArray(guide.everythingElse) ? guide.everythingElse : [];
+    const everythingElse: JsonValue[] = Array.isArray(guide.everythingElse) ? guide.everythingElse : [];
     everythingElse.forEach((ref, index) => {
-        const file = ref && typeof ref === "object" ? (ref as RawGuidedReviewFileReference).file : null;
+        const file = ref && typeof ref === "object" ? (ref as JsonRecord).file : null;
         if (typeof file !== "string" || !changed.has(file)) {
             errors.push(`everythingElse[${index}].file must reference a changed file.`);
         }
@@ -401,22 +403,23 @@ export function validateGuidedReviewExplainer(
             seen.add(file);
         }
     }
-    const widgetAssets: unknown[] = Array.isArray(guide.widgetAssets) ? guide.widgetAssets : [];
+    const widgetAssets: JsonValue[] = Array.isArray(guide.widgetAssets) ? guide.widgetAssets : [];
     widgetAssets.forEach((asset, index) => validateWidgetAsset(asset, errors, `widgetAssets[${index}]`));
     const normalized = {
         ...guide,
         everythingElse: normalizedEverythingElse,
         widgetAssets,
     };
-    return errors.length ? { ok: false, errors } : { ok: true, value: normalized };
+    // All required fields were checked above. Retain custom and legacy JSON fields.
+    return errors.length ? { ok: false, errors } : { ok: true, value: normalized as GuidedReviewExplainer };
 }
 
-function validateGuideBlock(block: unknown, ctx: GuideBlockValidationContext) {
+function validateGuideBlock(block: JsonValue, ctx: GuideBlockValidationContext) {
     if (!block || typeof block !== "object") {
         ctx.errors.push(`${ctx.path} must be an object.`);
         return;
     }
-    const record = block as RawGuidedReviewBlock;
+    const record = block as JsonRecord;
     if (typeof record.type !== "string") {
         ctx.errors.push(`${ctx.path}.type is required.`);
         return;
@@ -452,12 +455,12 @@ function validateGuideBlock(block: unknown, ctx: GuideBlockValidationContext) {
     }
 }
 
-function validateWidgetAsset(asset: unknown, errors: string[], path: string) {
+function validateWidgetAsset(asset: JsonValue, errors: string[], path: string) {
     if (!asset || typeof asset !== "object") {
         errors.push(`${path} must be an object.`);
         return;
     }
-    const record = asset as RawGuidedReviewWidgetAsset;
+    const record = asset as JsonRecord;
     const name = record.name || record.path;
     if (typeof name !== "string" || !/^[A-Za-z0-9._-]{1,120}$/.test(name) || name === "index.html") {
         errors.push(`${path}.name must be a safe local asset filename.`);

@@ -2,40 +2,16 @@
 import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { workflowEvents } from "@runwield/workflow/events";
-import { createReviewDiffReader } from "./review-diff.ts";
+import { createReviewDiffReader, type ReviewDiffTexts } from "@runwield/workflow/review";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import type { ReviewInspection } from "@runwield/workflow/state";
 import type { ReviewLedger } from "@runwield/plans/controller-state";
-import type { ReviewDiffTexts } from "./review-diff.ts";
-
-export type {
-    DiffFileEntry,
-    DiffFileSummary,
-    DiffReviewStats,
-    DiffInspectionOptions,
-    ReviewDiffTexts,
-    ReviewDiffDetails,
-    ReviewDiffParams,
-} from "./review-diff.ts";
 
 export interface ReviewDiffToolOptions {
     hostedSession?: HostedSession;
     inspection?: ReviewInspection;
     ledger?: ReviewLedger;
 }
-
-// Preserve the existing imports used by Session prompt builders and callers.
-export {
-    buildDiffInspectionSection,
-    formatChangedFileList,
-    formatDiffFileSummary,
-    getFileDiff,
-    listDiffFiles,
-    parseDiffFiles,
-    requiredReviewDiffFiles,
-    ReviewDiffParseError,
-    summarizeDiffForReview,
-} from "./review-diff.ts";
 
 /**
  * Create the review_diff custom tool for the semantic reviewer.

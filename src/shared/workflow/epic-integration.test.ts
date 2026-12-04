@@ -10,7 +10,7 @@ import { setCustomSetting } from "../settings.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import type { IsolatedAgentSessionOptions, SemanticReviewPort } from "./validation-session-adapter.ts";
-import { parseDiffFiles } from "./review-diff-tool.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { HostedSession } from "@runwield/session-runtime/host";

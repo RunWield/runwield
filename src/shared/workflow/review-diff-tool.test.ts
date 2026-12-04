@@ -1,17 +1,9 @@
 import { test } from "node:test";
 import type { TextContent } from "@earendil-works/pi-ai";
-import {
-    buildDiffInspectionSection,
-    createReviewDiffTool,
-    parseDiffFiles,
-    requiredReviewDiffFiles,
-    ReviewDiffParseError,
-} from "./review-diff-tool.ts";
-import { assertEquals, assertStringIncludes, assertThrows } from "../../testing/assertions.ts";
-
-import "../settings.ts";
-import { getDiffCoverage, getFileDiff } from "./review-diff.ts";
-import { type ReviewDiffSpan, ReviewInspection } from "@runwield/workflow/state";
+import { buildDiffInspectionSection } from "@runwield/workflow/review";
+import { createReviewDiffTool } from "./review-diff-tool.ts";
+import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { ReviewInspection } from "@runwield/workflow/state";
 
 interface FixtureDiffParams {
     command: string;
@@ -118,25 +110,6 @@ test("review_diff pages preserve UTF-8 content and complete inspection", async (
     assertEquals(inspection.unread(), []);
 });
 
-test("buildDiffInspectionSection lists changed files without inlining the diff", () => {
-    const section = buildDiffInspectionSection(SAMPLE_INLINE_DIFF);
-
-    // The diff is never inlined — the Reviewer reads it through review_diff.
-    assertEquals(section.includes("new line"), false);
-    assertEquals(section.includes("brand new"), false);
-    assertEquals(section.includes("removed line1"), false);
-
-    assertStringIncludes(section, "src/a.js");
-    assertStringIncludes(section, "src/b.js");
-    assertStringIncludes(section, "src/c.js");
-    assertStringIncludes(section, "review_diff");
-});
-
-test("buildDiffInspectionSection documents the repair scope only when one exists", () => {
-    assertEquals(buildDiffInspectionSection(SAMPLE_INLINE_DIFF).includes('scope: "repair"'), false);
-    assertStringIncludes(buildDiffInspectionSection(SAMPLE_INLINE_DIFF, { hasRepairScope: true }), 'scope: "repair"');
-});
-
 test("review_diff tool responds to list command", async () => {
     const tool = createReviewDiffTool(SAMPLE_INLINE_DIFF);
     const result = await (tool.execute as FixtureExecute)("test-1", { command: "list" });
@@ -228,55 +201,4 @@ test("review_diff tool returns no-files message for empty diff", async () => {
     const result = await (tool.execute as FixtureExecute)("test-6", { command: "list" });
     assertEquals(result.details.fileCount, 0);
     assertStringIncludes(result.content[0].text, "No changed files");
-});
-
-// ─── Large-diff / error-handling integration tests ──────────────────────────
-
-test("required review files are empty only for an empty patch", () => {
-    assertEquals(requiredReviewDiffFiles(""), []);
-    assertEquals(requiredReviewDiffFiles("  \n"), []);
-    assertEquals(requiredReviewDiffFiles(SAMPLE_INLINE_DIFF), parseDiffFiles(SAMPLE_INLINE_DIFF));
-});
-
-for (const text of [
-    "diff --git x/f y/f\n-old\n+new\n",
-    "diff --git f f\n-old\n+new\n",
-    "\x1b[1mdiff --git a/f b/f\x1b[m\n-old\n+new\n",
-    "external diff output",
-]) {
-    test(`required review files reject unreadable content: ${JSON.stringify(text)}`, () => {
-        assertThrows(() => requiredReviewDiffFiles(text), ReviewDiffParseError, "The change was not approved");
-        assertEquals(parseDiffFiles(text), []);
-    });
-}
-
-test("recorded inspection matches live pages for unread bytes and correction text", () => {
-    const entries = parseDiffFiles("diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+😀\n");
-    const files = [{ scope: "repair" as const, path: "a", byteLength: 40 }];
-    const live = new ReviewInspection(files);
-    const spans: ReviewDiffSpan[] = [];
-    // Out-of-order and repeated reads must merge just as they do live.
-    for (const options of [{ offsetBytes: 37, maxBytes: 1 }, { offsetBytes: 37, maxBytes: 1 }, { maxBytes: 10 }]) {
-        const page = getFileDiff(entries, "a", options);
-        if (!page.found) throw new Error(page.message);
-        const span = getDiffCoverage(page, "repair");
-        if (!span) throw new Error("Expected coverage");
-        spans.push(span);
-        live.record(span.scope, span.path, span.start, span.end);
-    }
-    const rebuilt = ReviewInspection.fromRecorded(files, "repair", spans);
-    const expectedUnread = [
-        { scope: "repair", path: "a", byteLength: 40, start: 10, end: 35 },
-        { scope: "repair", path: "a", byteLength: 40, start: 39, end: 40 },
-    ];
-    assertEquals(rebuilt.unread(), expectedUnread);
-    assertEquals(rebuilt.unread(), live.unread());
-    assertEquals(rebuilt.feedback(), live.feedback());
-    assertEquals(
-        rebuilt.feedback(),
-        "Review is incomplete. Read every remaining diff chunk before approving or rejecting. Keep findings already collected.\n" +
-            'a (repair), unread bytes 10–34: review_diff({"command":"show","scope":"repair","path":"a","offsetBytes":10,"maxBytes":256})\n' +
-            'a (repair), unread bytes 39–39: review_diff({"command":"show","scope":"repair","path":"a","offsetBytes":39,"maxBytes":256})\n' +
-            "After reading these chunks, call review_complete again. Listing files does not count as reading them.",
-    );
 });

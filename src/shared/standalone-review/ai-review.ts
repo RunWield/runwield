@@ -1,5 +1,5 @@
 import { expandSkill } from "../session/skill-catalog.ts";
-import { parseDiffFiles } from "../workflow/review-diff-tool.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 
 interface AiReviewPromptOptions {
     mode: string;

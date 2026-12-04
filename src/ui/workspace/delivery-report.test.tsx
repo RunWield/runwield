@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { buildDeliveryReport } from "../../shared/workflow/delivery-report.ts";
+import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
 import { reduceSessionEvents, SessionTimeline } from "./components/SessionTimeline.tsx";
 import { createPublicationAttempt } from "@runwield/workflow/publication";
 

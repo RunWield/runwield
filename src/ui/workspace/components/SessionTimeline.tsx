@@ -1,7 +1,7 @@
 import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { ComponentProps, ToggleEvent } from "react";
 import type { RuntimeMessageImage } from "@runwield/session-runtime/events";
-import type { DeliveryReport, DeliveryReportArtifact } from "../../../shared/workflow/delivery-report.ts";
+import type { DeliveryReport, DeliveryReportArtifact } from "@runwield/workflow/delivery-report";
 import type { PlanDeviation } from "@runwield/plans/format";
 import type { CurrentPairCheckpoint, PairCheckpointReport } from "../../../shared/session/pair-checkpoint-session.ts";
 import type { RuntimeInteractionOption, RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";

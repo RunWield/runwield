@@ -45,7 +45,7 @@ import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
 import { getHomeDir } from "../../constants.ts";
 import { prepareAttachedPlanning, resolvePlanningSelection } from "./planning.ts";
 import { resolveCodexRoleSettings } from "./codex-role-settings.ts";
-import { readTextPage } from "../text-page.ts";
+import { readTextPage } from "@runwield/workflow/review";
 import { stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
@@ -150,7 +150,7 @@ import {
     sameHostIdentity,
     ValidationHostRejected,
 } from "@runwield/workflow/host-contract";
-import { readReviewDiff, type ReviewDiffTexts } from "../workflow/review-diff.ts";
+import { readReviewDiff, type ReviewDiffTexts } from "@runwield/workflow/review";
 import { resolveAttachedRoleInstructions } from "./role-instructions.ts";
 import { attachedHost, type AttachedHostId } from "./hosts.ts";
 import { SUBAGENTS, agentRegistry } from "../session/agent-registry.ts";

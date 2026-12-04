@@ -16,7 +16,7 @@ import {
     buildGuidedReviewPrompt,
     validateGuidedReviewExplainer,
     type GuidedReviewPlanAttributes,
-} from "../../../../shared/workflow/guided-review.ts";
+} from "@runwield/workflow/review";
 import { RuntimeUsageTotals, type UsageAvailability } from "@runwield/session-runtime/events";
 import { ExecutionMetricsRecorder } from "../../../../shared/workflow/execution-metrics.ts";
 import {
@@ -25,7 +25,7 @@ import {
     type AiReviewValue,
 } from "../../../../shared/standalone-review/ai-review.ts";
 import { recordWorkflowMetric } from "../../../../shared/workflow/metrics.ts";
-import { parseDiffFiles } from "../../../../shared/workflow/review-diff-tool.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import {
     createReviewWidgetStore,
     type ReviewWidgetGuide,

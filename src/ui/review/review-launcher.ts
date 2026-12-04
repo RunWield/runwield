@@ -17,7 +17,7 @@ import type {
     ReviewServerOutput,
 } from "@runwield/session-runtime/interactions";
 import type { BrowserPort } from "../../shared/browser-port.ts";
-import type { GuidedReviewPolicy } from "../../shared/workflow/guided-review.ts";
+import type { GuidedReviewPolicy } from "@runwield/workflow/review";
 import type { ReviewDecisionSink } from "../workspace/routes/api/review-handlers.ts";
 
 export interface ReviewSurface<TDecision = ReviewDecisionValue> {

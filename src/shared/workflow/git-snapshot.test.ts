@@ -23,7 +23,7 @@ import {
     WorktreeReviewComparisonError,
     WorktreeReviewTargetError,
 } from "@runwield/project-runtime/git-snapshot";
-import { parseDiffFiles } from "./review-diff-tool.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import { getWorktreeStatus } from "@runwield/project-runtime/test-fixtures";
 import { GitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 

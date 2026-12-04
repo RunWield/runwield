@@ -1,10 +1,27 @@
 /** Saved delivery evidence shared by the terminal and Workspace session surfaces. */
-import type { PublicationAttempt } from "@runwield/workflow/publication";
-import type { SessionArtifactKind } from "@runwield/session-runtime/persistence";
-type PlanAttributes = import("@runwield/plans").PlanFrontMatter;
+import type { PlanFrontMatter } from "@runwield/plans";
+import type { ArtifactKind } from "@runwield/resources/artifact-kind";
+import type { PublicationAttempt } from "./publication.ts";
+import type { GuidedReviewMode } from "./guided-review.ts";
+
+export type DeliveryEvidenceKind = "ci" | "ai" | "ai-skip" | "human" | "ci-repair" | "ai-repair" | "human-revision";
+
+/** Receipts can include kinds written by other RunWield versions. */
+export interface DeliveryEvidenceEntry {
+    version: 1;
+    kind: string;
+    outcome: string;
+    recordedAt: string;
+    detail: string;
+}
+
+export interface DeliveryEvidenceSummary {
+    entries: DeliveryEvidenceEntry[];
+    artifacts: DeliveryReportArtifact[];
+}
 export interface DeliveryReportArtifact {
     title: string;
-    kind: SessionArtifactKind;
+    kind: ArtifactKind;
     path: string;
     artifactId?: string;
 }
@@ -29,14 +46,14 @@ export interface DeliveryReport {
 }
 export interface DeliveryReportInput {
     planName: string;
-    attrs: Partial<PlanAttributes>;
+    attrs: Partial<PlanFrontMatter>;
     planPath?: string;
     publication?: PublicationAttempt;
-    guidedReview: string;
-    codeReview: string;
+    guidedReview: GuidedReviewMode;
+    codeReview: NonNullable<PlanFrontMatter["humanReviewMode"]>;
     workRecordFailed: boolean;
     semanticRequired: boolean;
-    evidence?: import("./delivery-evidence.ts").DeliveryEvidenceSummary;
+    evidence?: DeliveryEvidenceSummary;
 }
 /** Called only after publication gates succeed. Retry-budget counters are not historical totals. */
 export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport {
@@ -55,7 +72,11 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
     const skipped = attrs.humanReviewDecision === "skipped" || attrs.humanReviewDecision === "not_required";
     const humanVerified = Boolean(attrs.userVerifiedAt && attrs.userVerificationNote);
     const workRecordCreated = attrs.workRecord?.status === "generated" && Boolean(attrs.workRecord.path);
-    const counts = (kind: string, repair: string, nouns = "runs / repair cycles started") => {
+    const counts = (
+        kind: DeliveryEvidenceKind,
+        repair: DeliveryEvidenceKind,
+        nouns = "runs / repair cycles started",
+    ) => {
         const entries = input.evidence?.entries || [];
         const runs = entries.filter((entry) => entry.kind === kind).length;
         const repairs = entries.filter((entry) => entry.kind === repair).length;

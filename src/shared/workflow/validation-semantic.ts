@@ -7,10 +7,10 @@ import { planDocumentReference } from "../../plan-store/index.ts";
  */
 
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { recordDeliveryEvidence } from "./delivery-evidence.ts";
+import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import { AGENTS } from "../session/agent-registry.ts";
 import { captureWorktreeTree, getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
-import { buildDiffInspectionSection, requiredReviewDiffFiles, ReviewDiffParseError } from "./review-diff.ts";
+import { buildDiffInspectionSection, requiredReviewDiffFiles, ReviewDiffParseError } from "@runwield/workflow/review";
 import {
     ReviewInspection,
     applyRoundFindings,

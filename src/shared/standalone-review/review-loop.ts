@@ -5,7 +5,7 @@ import type { ReviewConversation } from "@runwield/session-runtime/interactions"
 import { formatCodeReviewAnnotations, runCodeReview } from "../../ui/review/code-review.ts";
 import { type StandaloneReviewPayload, stopActiveReviewSurfaces } from "../../ui/review/review-launcher.ts";
 import type { BrowserPort } from "../browser-port.ts";
-import { buildGuidedReviewPolicy, recommendGuidedReview } from "../workflow/guided-review.ts";
+import { buildGuidedReviewPolicy, recommendGuidedReview } from "@runwield/workflow/review";
 import { ensureReviewWorktree, settleReviewWorktree } from "./review-worktree.ts";
 import { postForgeReview } from "./forge-review.ts";
 import { refreshPRTarget, type ReviewTarget } from "./review-target.ts";

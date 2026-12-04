@@ -239,6 +239,7 @@
       "name": "@runwield/workflow",
       "dependencies": {
         "@runwield/agents": "workspace:*",
+        "@runwield/parsing": "workspace:*",
         "@runwield/plans": "workspace:*",
         "@runwield/project-runtime": "workspace:*",
         "@runwield/projects": "workspace:*",

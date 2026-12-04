@@ -1135,8 +1135,8 @@ ${outcome.feedback || ""}`,
             const { buildValidationRepairPrompt } =
                 await import("../../../src/shared/workflow/validation-repair-prompt.ts");
             const { getWorktreeReviewDiff } = await import("@runwield/project-runtime/git-snapshot");
-            const { createReviewDiffTool, buildDiffInspectionSection } =
-                await import("../../../src/shared/workflow/review-diff-tool.ts");
+            const { buildDiffInspectionSection } = await import("@runwield/workflow/review");
+            const { createReviewDiffTool } = await import("../../../src/shared/workflow/review-diff-tool.ts");
             const { acknowledgeTaskCompletion, claimPendingTaskCompletion } =
                 await import("@runwield/workflow/completion-outbox");
             const diffText =

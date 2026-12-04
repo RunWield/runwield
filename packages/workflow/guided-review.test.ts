@@ -1,4 +1,4 @@
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { test } from "node:test";
 import {
     buildFallbackGuidedReviewExplainer,
@@ -6,7 +6,8 @@ import {
     buildGuidedReviewPrompt,
     recommendGuidedReview,
     validateGuidedReviewExplainer,
-} from "./guided-review.ts";
+    type GuidedReviewExplainer,
+} from "@runwield/workflow/review";
 
 const DIFF = `diff --git a/src/a.js b/src/a.js
 index 1111111..2222222 100644
@@ -185,4 +186,92 @@ test("working-tree Guided Review reads current files rather than a nonexistent r
     });
     assertStringIncludes(prompt, "Read the current checkout files directly");
     assertEquals(prompt.includes("git show Working tree"), false);
+});
+
+test("guide validation preserves legacy JSON and supplies optional lists", () => {
+    const result = validateGuidedReviewExplainer(
+        {
+            schemaVersion: "1.0",
+            title: "Legacy guide",
+            intent: false,
+            sections: [{ title: "Core", role: "core", blocks: [{ type: "prose" }, { type: "widget", id: "chart" }] }],
+            everythingElse: "old value",
+            widgetAssets: null,
+            legacy: true,
+        },
+        { changedFiles: ["src/a.js"] },
+    );
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    assertEquals(result.value.intent, false);
+    assertEquals(result.value.legacy, true);
+    assertEquals(result.value.everythingElse, [{ file: "src/a.js" }]);
+    assertEquals(result.value.widgetAssets, []);
+});
+
+test("guide validation preserves legacy widget assets and nested presentation fields", () => {
+    const guide = {
+        schemaVersion: "1.0",
+        title: "Legacy widget",
+        intent: "Explain the change.",
+        sections: [
+            {
+                title: "Core",
+                role: "core",
+                presentation: { layout: "split", badges: ["legacy", "review"] },
+                blocks: [
+                    {
+                        type: "widget",
+                        id: "chart",
+                        title: "Behavior before and after",
+                        presentation: { height: 320, showLegend: false },
+                        assets: [{ path: "chart.css", content: ".chart {}", contentType: "text/css" }],
+                    },
+                ],
+            },
+        ],
+        everythingElse: [],
+        widgetAssets: [
+            {
+                widgetId: "chart",
+                name: "",
+                path: "labels.json",
+                content: "{}",
+                contentType: "application/json",
+                presentation: { role: "labels" },
+            },
+        ],
+    } satisfies GuidedReviewExplainer;
+    const originalGuide = structuredClone(guide);
+    const result = validateGuidedReviewExplainer(guide, { changedFiles: ["src/a.js"] });
+    assertEquals(result, {
+        ok: true,
+        value: { ...originalGuide, everythingElse: [{ file: "src/a.js" }] },
+    });
+    assertEquals(guide, originalGuide);
+});
+
+test("guide validation reports malformed sections and blocks in traversal order", () => {
+    const result = validateGuidedReviewExplainer(
+        {
+            schemaVersion: "1.0",
+            title: "Malformed guide",
+            sections: [null, [], { title: "Core", role: "core", blocks: [false, []] }],
+            everythingElse: [null],
+            widgetAssets: [false],
+        },
+        { changedFiles: [] },
+    );
+    assertEquals(result, {
+        ok: false,
+        errors: [
+            "sections[0] must be an object.",
+            "sections[1].title is required.",
+            "sections[1].role must be one of: core, consequence, data_flow, ui_behavior, edge_case, support, glue.",
+            "sections[1].blocks must be a non-empty array.",
+            "sections[2].blocks[0] must be an object.",
+            "sections[2].blocks[1].type is required.",
+            "everythingElse[0].file must reference a changed file.",
+            "widgetAssets[0] must be an object.",
+        ],
+    });
 });

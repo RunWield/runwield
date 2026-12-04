@@ -8,7 +8,7 @@ import { executeWorkflowTestTools, type WorkflowTestToolCall } from "../../testi
 import type { IsolatedAgentSessionOptions, SemanticReviewPort } from "./validation-session-adapter.ts";
 import type { ReviewFinding, ReviewAdvisory } from "@runwield/tools";
 import type { LocalCIPort, LocalCIResult } from "./validation-local-ci.ts";
-import { parseDiffFiles } from "./review-diff-tool.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import { makeRecordedSession, makeUi } from "./validation-test-helpers.ts";
 
 type PlanFixtureAttribute = string | number | string[];

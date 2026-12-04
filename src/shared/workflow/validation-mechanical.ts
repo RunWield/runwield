@@ -1,4 +1,4 @@
-import { recordDeliveryEvidence } from "./delivery-evidence.ts";
+import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 /**
  * @module shared/workflow/validation-mechanical
  * Repository CI and the repair loop that returns failures to the execution Agent.

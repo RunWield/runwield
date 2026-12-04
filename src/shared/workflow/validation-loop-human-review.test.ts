@@ -29,8 +29,8 @@ import type { ValidationLoopArgs } from "./validation.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { createGitPort } from "../git-port.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
-import { parseDiffFiles } from "./review-diff.ts";
-import { readDeliveryEvidence, recordDeliveryEvidence } from "./delivery-evidence.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
+import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import {
     attachRecorder,
     git,
@@ -507,7 +507,7 @@ for (const reportedFix of [false, true]) {
                     (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
                 );
                 assertEquals(
-                    evidence.entries.filter((entry) => entry.kind === "human" || entry.kind === "human-revision"),
+                    evidence.filter((entry) => entry.kind === "human" || entry.kind === "human-revision"),
                     [],
                 );
                 return { outcome: "selected", _meta: { approved: true } };
@@ -627,14 +627,12 @@ test("a Code Review edit followed by a revert is reply-only", async () => {
         assertEquals(plan?.attrs.humanReviewDecision, initialPlan?.attrs.humanReviewDecision);
         assertEquals(plan?.attrs.humanReviewedAt, initialPlan?.attrs.humanReviewedAt);
         assertEquals(
-            (
-                await readDeliveryEvidence(
-                    projectRoot,
-                    "p",
-                    (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
-                )
-            ).entries,
-            initialEvidence.entries,
+            await readDeliveryEvidence(
+                projectRoot,
+                "p",
+                (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
+            ),
+            initialEvidence,
         );
         assertEquals(ciRuns, 0);
         return { outcome: "selected", _meta: { approved: true } };
@@ -712,11 +710,11 @@ test("a Code Review edit with a plain-text blocker invalidates review but pauses
         (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
     );
     assertEquals(
-        evidence.entries.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
+        evidence.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
         ["Changes requested"],
     );
     assertEquals(
-        evidence.entries.filter((entry) => entry.kind === "human-revision"),
+        evidence.filter((entry) => entry.kind === "human-revision"),
         [],
     );
 });
@@ -775,14 +773,12 @@ for (const throws of [false, true]) {
         assertEquals(plan?.attrs.humanReviewDecision, initialPlan?.attrs.humanReviewDecision);
         assertEquals(plan?.attrs.humanReviewedAt, initialPlan?.attrs.humanReviewedAt);
         assertEquals(
-            (
-                await readDeliveryEvidence(
-                    projectRoot,
-                    "p",
-                    (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
-                )
-            ).entries,
-            initialEvidence.entries,
+            await readDeliveryEvidence(
+                projectRoot,
+                "p",
+                (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
+            ),
+            initialEvidence,
         );
     });
 }
@@ -836,7 +832,7 @@ test("non-Git Code Review chat keeps the repair path and reruns CI without a sou
                     (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
                 );
                 assertEquals(
-                    evidence.entries.filter((entry) => entry.kind === "human-revision").map((entry) => entry.outcome),
+                    evidence.filter((entry) => entry.kind === "human-revision").map((entry) => entry.outcome),
                     ["Started"],
                 );
                 await executeWorkflowTestTools(options, [
@@ -860,11 +856,11 @@ test("non-Git Code Review chat keeps the repair path and reruns CI without a sou
         (await loadPlan(projectRoot, "p"))?.attrs.worktreeId || "in-place",
     );
     assertEquals(
-        evidence.entries.filter((entry) => entry.kind === "human-revision").map((entry) => entry.outcome),
+        evidence.filter((entry) => entry.kind === "human-revision").map((entry) => entry.outcome),
         ["Started"],
     );
     assertEquals(
-        evidence.entries.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
+        evidence.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
         ["Changes requested", "Approved"],
     );
 });
@@ -932,10 +928,10 @@ test("Code Review chat repairs rerun CI before reopening the fresh diff", async 
     assertEquals((await loadPlan(projectRoot, "p"))?.attrs.humanReviewDecision, "changes_requested");
     const evidence = await readDeliveryEvidence(projectRoot, "p", execution.worktreeId || "in-place");
     assertEquals(
-        evidence.entries.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
+        evidence.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
         ["Changes requested"],
     );
-    assertEquals(evidence.entries.filter((entry) => entry.kind === "human-revision").length, 1);
+    assertEquals(evidence.filter((entry) => entry.kind === "human-revision").length, 1);
 });
 
 test("human code-review annotations are not duplicated in the engineer repair request", async () => {

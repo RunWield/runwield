@@ -1,3 +1,4 @@
+import type { ArtifactKind } from "@runwield/resources/artifact-kind";
 import type { SessionSegmentLineageEvidence } from "./segment-lineage.ts";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import type { ManifestPlanAssociation, PlanAssociation } from "../plan-association.ts";
@@ -39,7 +40,7 @@ export interface SessionLineageDiagnostic {
 export type SessionPhase = "bootstrap" | "preparing" | "hydrated" | "turning" | "checkpointing";
 export type ProcessKind = "workspace" | "tui" | "acp" | "test";
 
-export type SessionArtifactKind = "plan" | "prd" | "adr" | "work-record" | "epic-artifact" | "report";
+export type SessionArtifactKind = ArtifactKind;
 
 export interface SessionArtifactReference {
     artifactId: string;
