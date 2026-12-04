@@ -4767,16 +4767,33 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
                             sessionId: runwieldSessionId,
                         });
                         assert(resumed);
-                        recoveredRuntime.setInteractionAdapter(resumed.sessionId, {
-                            requestInteraction: () => ({ outcome: "canceled" }),
-                        });
-                        for (let attempt = 0; attempt < 100; attempt += 1) {
+                        const settled = Promise.withResolvers<void>();
+                        const unsubscribe = recoveredRuntime.subscribeSessionEvents(resumed.sessionId, (event) => {
+                            if (event.type === RuntimeEventTypes.SYSTEM_STATUS && event.level === "error") {
+                                settled.reject(new Error(event.message));
+                            }
                             if (
+                                event.type === RuntimeEventTypes.BUSY_CHANGED &&
+                                !event.busy &&
                                 fileStore.getLastPlanReview(runwieldSessionId, projectId)?.handledOperationId ===
-                                submission.operationId
-                            )
-                                break;
-                            await new Promise((resolve) => setTimeout(resolve, 20));
+                                    submission.operationId
+                            ) {
+                                settled.resolve();
+                            }
+                        });
+                        const deadline = setTimeout(
+                            () =>
+                                settled.reject(new Error("Reattached Session did not settle the accepted Plan review")),
+                            20_000,
+                        );
+                        try {
+                            recoveredRuntime.setInteractionAdapter(resumed.sessionId, {
+                                requestInteraction: () => ({ outcome: "canceled" }),
+                            });
+                            await settled.promise;
+                        } finally {
+                            clearTimeout(deadline);
+                            unsubscribe();
                         }
                         assertEquals(
                             fileStore.getLastPlanReview(runwieldSessionId, projectId)?.handledOperationId,
