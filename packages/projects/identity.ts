@@ -1076,15 +1076,33 @@ interface RegistrationIdentityBinding {
     projectId: ProjectId;
 }
 
+interface RegisteredGitCheckout {
+    root: string;
+    projectId: ProjectId;
+    repositoryId: string;
+}
+
+function assertRegisteredGitCheckout(evidence: IdentityEvidence, expected: RegisteredGitCheckout): void {
+    if (
+        !evidence.common ||
+        evidence.root !== expected.root ||
+        evidence.projectId !== expected.projectId ||
+        evidence.repositoryId !== expected.repositoryId
+    )
+        throw new Error("Linked checkout identity does not match its Project owner.");
+}
+
 /** Core owns the binding procedure. Both entry modes acquire the same locks in the same order. */
 function* projectAdmission(
     path: string,
     options: ProjectIdentityOptions,
     binding?: RegistrationIdentityBinding,
+    registeredCheckout?: RegisteredGitCheckout,
 ): Generator<NativeFileLock, ProjectIdentityAdmission, void> {
     try {
         const context = contextFor(options);
         let e = evidence(path, context);
+        if (registeredCheckout) assertRegisteredGitCheckout(e, registeredCheckout);
         const candidates = e.projectId ? [] : candidatesFor(e, context);
         if (options.choice?.kind === "cancel") return { kind: "canceled" };
         if (candidates.length && !options.choice) return { kind: "pending", candidates };
@@ -1100,6 +1118,7 @@ function* projectAdmission(
         try {
             yield lock;
             e = evidence(path, context);
+            if (registeredCheckout) assertRegisteredGitCheckout(e, registeredCheckout);
             if (
                 e.projectId &&
                 ((options.choice?.kind === "link" && options.choice.projectId !== e.projectId) ||
@@ -1302,7 +1321,7 @@ function* projectAdmission(
             } finally {
                 writer.close();
             }
-            return yield* projectAdmission(path, options, binding);
+            return yield* projectAdmission(path, options, binding, registeredCheckout);
         }
         return { kind: "invalid", message: String(error), ...(error instanceof Error && { cause: error }) };
     }
@@ -1312,7 +1331,26 @@ export async function admitProjectIdentity(
     path: string,
     options: ProjectIdentityOptions = {},
 ): Promise<ProjectIdentityAdmission> {
-    const admission = projectAdmission(path, options);
+    return await waitForProjectAdmission(projectAdmission(path, options));
+}
+
+/** Admit a checkout from the caller's Git inventory without rebinding another repository or Project. */
+export async function admitRegisteredGitCheckout(
+    path: string,
+    owner: ProjectIdentity,
+): Promise<ProjectIdentityAdmission> {
+    return await waitForProjectAdmission(
+        projectAdmission(path, { context: owner }, undefined, {
+            root: path,
+            projectId: owner.projectId,
+            repositoryId: owner.repositoryId,
+        }),
+    );
+}
+
+async function waitForProjectAdmission(
+    admission: Generator<NativeFileLock, ProjectIdentityAdmission, void>,
+): Promise<ProjectIdentityAdmission> {
     let step = admission.next();
     while (!step.done) {
         try {
