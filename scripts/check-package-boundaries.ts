@@ -447,6 +447,7 @@ function checkPackageCycles(
 export async function createPackageBoundaryLint(repoRoot: string, files: readonly string[]) {
     const root = await realpath(repoRoot);
     const rootSource = join(root, "src");
+    const ownerCoordination = join(rootSource, "shared", "owner-coordination");
     const packages: PackageBoundary[] = await Promise.all(
         files
             .filter(
@@ -557,6 +558,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             const line = source.slice(0, offset).split("\n").length;
             const target = actual ? packageAt(actual) : undefined;
             const applicationReexport = reexport && contains(rootSource, importer);
+            if (
+                owner?.name === "@runwield/session-runtime" &&
+                ((actual && contains(ownerCoordination, actual)) || (direct && contains(ownerCoordination, direct)))
+            ) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Session Runtime must use its persistence contracts without importing owner coordination.",
+                });
+            }
             if (
                 (specifier.split(/[?#]/)[0] === "@runwield/project-runtime/test-fixtures" ||
                     (target?.name === "@runwield/project-runtime" &&

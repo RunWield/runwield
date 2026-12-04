@@ -5,29 +5,18 @@
 
 import type { SQLOutputValue } from "node:sqlite";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
-import type { ProcessKind } from "@runwield/session-runtime/persistence";
+import type { FileActivationProof, ProcessKind, SessionPhase } from "@runwield/session-runtime/persistence";
 import type { OwnerCoordinationDatabase } from "./database.ts";
 import { insertSessionTranscriptSegmentRow, sealSessionTranscriptSegmentRow } from "./sessions.ts";
 
-export type SessionActivationState = "uninitialized" | "idle" | "active" | "uncertain" | "reconcile_required";
-export type SessionActivationPhase = "bootstrap" | "preparing" | "hydrated" | "turning" | "checkpointing";
+type SessionActivationState = "uninitialized" | "idle" | "active" | "uncertain" | "reconcile_required";
 
 interface SessionIdentity {
     runwieldSessionId: string;
     projectId: string;
 }
 
-export interface ActivationProof extends SessionIdentity {
-    ownerInstanceId: string;
-    ownerProcessKind: ProcessKind;
-    operationId: string;
-    fence: number;
-    phase: SessionActivationPhase;
-    expectedGeneration: number | null;
-    expectedCurrentSegmentId?: string | null;
-}
-
-export interface GenerationEvidence {
+interface GenerationEvidence {
     generation: number;
     byteLength: number;
     terminalEntryId: string | null;
@@ -51,7 +40,7 @@ interface OwnerOperationOptions extends ClockOptions {
 
 interface AcquireActivationOptions extends SessionIdentity, OwnerOperationOptions {
     expectedGeneration?: number | null;
-    phase?: SessionActivationPhase;
+    phase?: SessionPhase;
 }
 
 interface RecoverSessionOptions extends SessionIdentity, OwnerOperationOptions {
@@ -106,7 +95,7 @@ interface ActivationRow extends SqlRow {
     runwield_session_id: string;
     project_id: string;
     state: SessionActivationState;
-    phase: SessionActivationPhase | null;
+    phase: SessionPhase | null;
     latest_generation: number | null;
     fence: number;
     owner_instance_id: string | null;
@@ -258,15 +247,15 @@ export function inspectSessionActivation(database: OwnerCoordinationDatabase, ru
     return { activation, generation };
 }
 
-function requireProof(proof: ActivationProof) {
-    const value: Partial<ActivationProof> = proof || {};
+function requireProof(proof: FileActivationProof) {
+    const value: Partial<FileActivationProof> = proof || {};
     for (const field of [
         "runwieldSessionId",
         "projectId",
         "ownerInstanceId",
         "ownerProcessKind",
         "operationId",
-    ] satisfies (keyof ActivationProof)[]) {
+    ] satisfies (keyof FileActivationProof)[]) {
         if (typeof value[field] !== "string" || !value[field]) throw new Error(`Activation proof missing ${field}`);
     }
     if (!Number.isInteger(proof.fence) || proof.fence <= 0) throw new Error("Activation proof fence is invalid");
@@ -281,7 +270,7 @@ const LEGAL_PHASE_TRANSITIONS = new Map([
     ["checkpointing", new Set()],
 ]);
 
-function proofMatches(current: SessionActivation, proof: ActivationProof) {
+function proofMatches(current: SessionActivation, proof: FileActivationProof) {
     return (
         current.ownerInstanceId === proof.ownerInstanceId &&
         current.ownerProcessKind === proof.ownerProcessKind &&
@@ -296,7 +285,7 @@ function proofMatches(current: SessionActivation, proof: ActivationProof) {
 function assertActiveProofFresh(
     ownerDb: OwnerCoordinationDatabase,
     current: SessionActivation,
-    proof: ActivationProof,
+    proof: FileActivationProof,
     now: string,
 ) {
     if (current.state !== "active") throw new Error("Activation is not active");
@@ -329,7 +318,7 @@ function assertActiveProofFresh(
 
 export function heartbeatSessionActivation(
     database: OwnerCoordinationDatabase,
-    proof: ActivationProof,
+    proof: FileActivationProof,
     options: ClockOptions = {},
 ) {
     requireProof(proof);
@@ -414,7 +403,7 @@ function isDeadlineExpired(timestamp: string | null | undefined, now: string) {
 export function acquireSessionActivation(
     database: OwnerCoordinationDatabase,
     options: AcquireActivationOptions,
-): ActivationProof {
+): FileActivationProof {
     const ownerDb = requireDatabase(database);
     const now = isoNow(options.now);
     const operationId = options.operationId || newId(options.idFactory);
@@ -483,8 +472,8 @@ export function acquireSessionActivation(
 
 export function changeSessionActivationPhase(
     database: OwnerCoordinationDatabase,
-    proof: ActivationProof,
-    nextPhase: SessionActivationPhase,
+    proof: FileActivationProof,
+    nextPhase: SessionPhase,
     options: ClockOptions = {},
 ) {
     requireProof(proof);
@@ -527,7 +516,7 @@ export function changeSessionActivationPhase(
     });
 }
 
-function loadActiveActivation(ownerDb: OwnerCoordinationDatabase, proof: ActivationProof) {
+function loadActiveActivation(ownerDb: OwnerCoordinationDatabase, proof: FileActivationProof) {
     const current = activationFromRow(
         ownerDb.handle
             .prepare("SELECT * FROM session_activation_state WHERE runwield_session_id = ? AND project_id = ?")
@@ -540,7 +529,7 @@ function loadActiveActivation(ownerDb: OwnerCoordinationDatabase, proof: Activat
 function assertPublicationPhase(
     ownerDb: OwnerCoordinationDatabase,
     current: SessionActivation,
-    proof: ActivationProof,
+    proof: FileActivationProof,
     now: string,
 ) {
     assertActiveProofFresh(ownerDb, current, proof, now);
@@ -555,7 +544,7 @@ function assertGenerationAdvances(current: SessionActivation, evidence: Generati
 
 function insertCommittedGenerationRow(
     ownerDb: OwnerCoordinationDatabase,
-    proof: ActivationProof,
+    proof: FileActivationProof,
     evidence: GenerationEvidence,
     currentSegmentId: string | null,
     now: string,
@@ -584,7 +573,7 @@ function insertCommittedGenerationRow(
 
 function releaseActivationAfterGeneration(
     ownerDb: OwnerCoordinationDatabase,
-    proof: ActivationProof,
+    proof: FileActivationProof,
     generation: number,
     now: string,
 ) {
@@ -615,7 +604,7 @@ function releaseActivationAfterGeneration(
 
 export function publishGenerationAndRelease(
     database: OwnerCoordinationDatabase,
-    proof: ActivationProof,
+    proof: FileActivationProof,
     evidence: GenerationEvidence,
     options: ClockOptions = {},
 ) {
@@ -674,7 +663,7 @@ export function recoverExpiredSessionControl(database: OwnerCoordinationDatabase
             throw new Error("Session control recovery transcript generation is not the next valid generation");
         }
         const nextFence = current.fence + 1;
-        const proof: ActivationProof = {
+        const proof: FileActivationProof = {
             runwieldSessionId: options.runwieldSessionId,
             projectId: options.projectId,
             ownerInstanceId: options.ownerInstanceId,
@@ -712,7 +701,7 @@ export function recoverExpiredSessionControl(database: OwnerCoordinationDatabase
 
 export function commitSegmentRolloverAndPublish(
     database: OwnerCoordinationDatabase,
-    proof: ActivationProof,
+    proof: FileActivationProof,
     options: RolloverOptions,
 ) {
     requireProof(proof);
@@ -767,7 +756,7 @@ export function commitSegmentRolloverAndPublish(
 
 export function releaseUnchangedActivation(
     database: OwnerCoordinationDatabase,
-    proof: ActivationProof,
+    proof: FileActivationProof,
     options: ClockOptions = {},
 ) {
     requireProof(proof);
@@ -813,7 +802,7 @@ export function releaseUnchangedActivation(
 
 export function markSessionUncertain(
     database: OwnerCoordinationDatabase,
-    proof: ActivationProof | SessionIdentity,
+    proof: FileActivationProof | SessionIdentity,
     options: ActivationReasonOptions = {},
 ) {
     const ownerDb = requireDatabase(database);
@@ -889,7 +878,7 @@ export function markSessionReconcileRequired(
 
 export function markSessionReconcileRequiredWithProof(
     database: OwnerCoordinationDatabase,
-    proof: ActivationProof,
+    proof: FileActivationProof,
     options: ActivationReasonOptions = {},
 ) {
     requireProof(proof);

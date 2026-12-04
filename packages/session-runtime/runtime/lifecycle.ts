@@ -1,3 +1,4 @@
+import type { CatalogedSession } from "@runwield/session-runtime/persistence";
 import {
     readLiveSessionConnection,
     waitForSessionActivationSettlement,
@@ -301,7 +302,7 @@ export class RuntimeLifecycle {
 
     adoptManagedSession(options: {
         cwd?: string;
-        session: import("../../../src/shared/owner-coordination/sessions.ts").CatalogedSession;
+        session: Omit<CatalogedSession, "archivedAt" | "planAssociations">;
         generation?: number | null;
         acknowledgedEventId?: string | null;
         hostedSessionId?: string | null;
