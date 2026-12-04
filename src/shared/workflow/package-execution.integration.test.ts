@@ -1,3 +1,4 @@
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
@@ -12,7 +13,7 @@ import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-data
 import { packageWorkflowRevision, updatePlanPackageMetadata } from "@runwield/plans/package-storage";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { settleDiscardedRecoveryAttempt } from "../../cmd/load-plan/plan-recovery-discard.ts";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+import { executePlanAction, preparePlanWorkflow } from "../../plan-store/index.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { systemLocalCIPort } from "./validation-local-ci.ts";
@@ -398,6 +399,54 @@ test("two linked clones racing execution retain one package attempt and one code
         const workflow = project.forPlan(p.metadata.planId);
         const registry = getWorktreeRegistryPath(binding!.repositoryRoot);
         const before = await fs.readFile(registry, "utf8");
+        const originalEvidence = await loadPlanActionEvidence(binding!.repositoryRoot, p.metadata.planId);
+        const linkedEvidence = await loadPlanActionEvidence(otherIdentity.checkoutRoot, p.metadata.planId);
+        deepEqual(linkedEvidence, originalEvidence);
+        ok(
+            linkedEvidence.kind === "success" && linkedEvidence.evidence.worktree.kind === "attempt",
+            JSON.stringify(linkedEvidence),
+        );
+        equal(linkedEvidence.evidence.worktree.id, entries[0].id);
+        const reservedAttempt = entries[0];
+        const cloneRegistryPath = getWorktreeRegistryPath(otherIdentity.checkoutRoot);
+        const cloneRegistryBefore = await fs.readFile(cloneRegistryPath).catch(() => undefined);
+        equal((await inspectWorktreeRegistry(otherIdentity.checkoutRoot)).entries.length, 0);
+        const metadataPath = join(p.path, "plan.wld.json");
+        const metadataBefore = await fs.readFile(metadataPath);
+        const ambiguousAttempt = { ...reservedAttempt, id: "second-attempt" };
+        const corruptRegistries = [
+            { text: "{", ids: [reservedAttempt.id] },
+            {
+                text: JSON.stringify({ version: 2, entries: [{ ...reservedAttempt, planId: "different-plan" }] }),
+                ids: [reservedAttempt.id],
+            },
+            {
+                text: JSON.stringify({ version: 2, entries: [reservedAttempt, ambiguousAttempt] }),
+                ids: [reservedAttempt.id, ambiguousAttempt.id],
+            },
+        ];
+        try {
+            for (const { text, ids } of corruptRegistries) {
+                await fs.writeFile(registry, text);
+                const result = await loadPlanActionEvidence(otherIdentity.checkoutRoot, p.metadata.planId);
+                ok(result.kind === "recovery_required", JSON.stringify(result));
+                deepEqual([...result.entryIds].sort(), [...ids].sort());
+                equal(await fs.readFile(registry, "utf8"), text);
+                deepEqual(await fs.readFile(cloneRegistryPath).catch(() => undefined), cloneRegistryBefore);
+                deepEqual(await fs.readFile(metadataPath), metadataBefore);
+            }
+        } finally {
+            await fs.writeFile(registry, before);
+        }
+        const mutation = await executePlanAction(otherIdentity.checkoutRoot, {
+            action: "put_on_hold",
+            planId: p.metadata.planId,
+            expectedRevision: linkedEvidence.evidence.revision,
+            expectedStatus: linkedEvidence.evidence.status,
+            expectedWorktree: linkedEvidence.evidence.worktree,
+        });
+        equal(mutation.kind, "recovery_required");
+        equal(await fs.readFile(registry, "utf8"), before);
         equal((await workflow.reconcilePreparation()).admission, "resume");
         equal((await workflow.readProgress())?.attemptId, entries[0].id);
         equal((await project.readActivity([p.metadata.planId])).get(p.metadata.planId)?.attemptId, entries[0].id);

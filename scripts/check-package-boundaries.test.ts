@@ -917,3 +917,19 @@ test("Session MCP admission stays outside the executable Workspace browser graph
         { file: widget, line: 1, message: nativeOnly },
     ]);
 });
+
+test("Workflow Plan action evidence cannot import the app journal through a helper", async (context) => {
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./plan-actions": "./plan-actions.ts" },
+        }),
+        "packages/workflow/plan-actions.ts": 'import "./action-observation.ts";',
+        "packages/workflow/action-observation.ts": 'import "../../src/plan-store/journal.ts";',
+        "src/plan-store/journal.ts": "export {};",
+        "src/app.ts": 'import "@runwield/workflow/plan-actions";',
+    });
+    assert(
+        lintRepository().some(({ message }) => message.includes("plan-actions.ts") && message.includes("journal.ts")),
+    );
+});

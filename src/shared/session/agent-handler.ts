@@ -54,7 +54,7 @@ import {
     loadPlanActionEvidence,
     readApprovedExecutionEvidence,
     SAVED_APPROVAL_CHANGED,
-} from "../workflow/plan-actions.ts";
+} from "@runwield/workflow/plan-actions";
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
 import { isPlanExecutionWorkflow, validationCheckpointCanResume } from "@runwield/workflow/state";
 import { hasPausedReviewer } from "../workflow/validation-session-adapter.ts";

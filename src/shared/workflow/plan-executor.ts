@@ -6,7 +6,7 @@ import {
     type PendingTaskCompletionClaim,
 } from "@runwield/workflow/completion-outbox";
 import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
-import type { PlanActionEvidence } from "@runwield/workflow/segment-handoff";
+import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { parseProjectId } from "@runwield/projects";
 import { executionRoles, type PostExecutionReport } from "@runwield/workflow/decisions";
@@ -35,7 +35,12 @@ import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { runPlanningAgent } from "./planning-agent.ts";
 import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
-import { loadPlanActionEvidence, readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";
+import {
+    loadPlanActionEvidence,
+    planActionEvidenceMismatch,
+    readApprovedExecutionEvidence,
+    SAVED_APPROVAL_CHANGED,
+} from "@runwield/workflow/plan-actions";
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { runEngineerWithPlan, runEngineerWithSegmentHandoff } from "./engineer-runner.ts";
 import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
@@ -805,35 +810,29 @@ async function validateApprovedPlanSnapshotForHandoff({
     }
     const evidence = await loadPlanActionEvidence(projectRoot, approvalSnapshot.planId);
     if (evidence.kind !== "success") return { kind: "rejected", message: evidence.message };
-    if (evidence.evidence.planName !== planName) {
+    const mismatch = planActionEvidenceMismatch(evidence.evidence, { ...approvalSnapshot, planName });
+    if (mismatch === "identity" || (triageMeta?.planId && triageMeta.planId !== approvalSnapshot.planId)) {
         return { kind: "rejected", message: "Plan action evidence no longer matches the approved Plan." };
     }
-    if (triageMeta?.planId && triageMeta.planId !== approvalSnapshot.planId) {
-        return { kind: "rejected", message: "Plan action evidence no longer matches the approved Plan." };
-    }
-    if (evidence.evidence.revision !== approvalSnapshot.revision) {
+    if (mismatch === "revision") {
         return {
             kind: "rejected",
             message: "Plan revision changed after approval. Refresh Plan review before execution handoff.",
         };
     }
-    if (evidence.evidence.status !== approvalSnapshot.status || currentStatus !== evidence.evidence.status) {
+    if (mismatch === "status" || currentStatus !== evidence.evidence.status) {
         return {
             kind: "rejected",
             message: "Plan status changed after approval. Refresh Plan review before execution handoff.",
         };
     }
-    if (!samePlanWorktreeEvidence(evidence.evidence.worktree, approvalSnapshot.worktree)) {
+    if (mismatch === "worktree") {
         return {
             kind: "rejected",
             message: "Plan worktree evidence changed after approval. Refresh Plan review before execution handoff.",
         };
     }
-    if (
-        approvalSnapshot.controllerEvidence &&
-        evidence.evidence.controllerEvidence !== approvalSnapshot.controllerEvidence
-    )
-        return { kind: "rejected", message: SAVED_APPROVAL_CHANGED };
+    if (mismatch === "controller") return { kind: "rejected", message: SAVED_APPROVAL_CHANGED };
     return { kind: "ok" };
 }
 
@@ -864,10 +863,6 @@ function normalizeApprovalWorktreeEvidence(worktree): PlanWorktreeExpectation | 
 
 function nonEmptyString(value): string {
     return typeof value === "string" && value.trim() ? value.trim() : "";
-}
-
-function samePlanWorktreeEvidence(left: PlanWorktreeExpectation, right: PlanWorktreeExpectation): boolean {
-    return JSON.stringify(left) === JSON.stringify(right);
 }
 
 export async function executePreparedPlanSegmentHandoff({

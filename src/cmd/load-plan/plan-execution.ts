@@ -15,7 +15,7 @@ import { isInValidation } from "@runwield/plans/lifecycle";
 import { isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 import { applyObservedPlanEvent, applyObservedPlanEventCommit, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { decidePostExecution, executionRoles } from "@runwield/workflow/decisions";
-import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "../../shared/workflow/plan-actions.ts";
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
 import {
     type ExecutionContextCandidate,

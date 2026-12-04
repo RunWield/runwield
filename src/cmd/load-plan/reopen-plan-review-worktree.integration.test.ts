@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { defineGitFixture, git } from "../../shared/git-test-fixture.ts";
 
 import { preparePlanningWorktreeForPlan } from "../../shared/workflow/planning-worktree.ts";
-import { loadPlanActionEvidence } from "../../shared/workflow/plan-actions.ts";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { WorkspaceSessionContinuationService } from "../../ui/workspace/server/session-continuation.ts";
 import { prepareSequenceReviewPresentation } from "../../plan-store/index.ts";

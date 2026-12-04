@@ -2,7 +2,7 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { readPlanRecordingContinuation } from "./continuation.ts";
 import { readPlanDocumentLink, readPlanDocuments, savePlanDocument } from "./documents.ts";
 import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";

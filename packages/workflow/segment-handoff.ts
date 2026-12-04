@@ -1,19 +1,9 @@
 /** Workflow state persisted for execution and repair segment handoffs. */
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
+import type { PlanActionEvidence } from "./plan-actions.ts";
 import type { ReviewLedger } from "@runwield/plans/controller-state";
 import type { PlanRuntimeAgent } from "./execution-roles.ts";
 import type { ActiveExecutionWorkflow } from "./state.ts";
-
-export type PlanActionEvidence = {
-    planId: string;
-    planName: string;
-    revision: string;
-    status: string;
-    worktree: PlanWorktreeExpectation;
-    reviewOperationId?: string;
-    controllerEvidence?: string;
-};
 
 export type HandoffImage = { base64: string; mimeType: string };
 

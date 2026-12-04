@@ -11,7 +11,7 @@ import { projects } from "@runwield/projects";
 import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
-import { loadPlanActionEvidence } from "./plan-actions.ts";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { tmpdir } from "node:os";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";

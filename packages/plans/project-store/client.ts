@@ -64,9 +64,16 @@ export class ProjectStoreClient {
             },
             signal,
         );
+        const revision = response.headers.get(PROJECT_STORE_PLAN_REVISION_HEADER);
+        if (
+            response.status === 404 &&
+            revision === "missing" &&
+            (command.kind === "plan-resource" ||
+                command.kind === "revise-plan" ||
+                isProjectStoreLifecycleMutation(command))
+        )
+            throw new PlanNotFoundError(command.planId);
         if (command.kind === "revise-plan" || isProjectStoreLifecycleMutation(command)) {
-            const revision = response.headers.get(PROJECT_STORE_PLAN_REVISION_HEADER);
-            if (response.status === 404 && revision === "missing") throw new PlanNotFoundError(command.planId);
             if (response.status === 412 && revision && /^[a-f0-9]{64}$/.test(revision))
                 throw new StalePlanWriteError(command.expectedRevision, revision);
         }

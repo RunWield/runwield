@@ -1,6 +1,6 @@
 import { completeValidationProgress } from "@runwield/workflow/state";
 import type { WorkflowContext } from "@runwield/session-runtime/events";
-import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
 // Legacy transcripts lack accepted progress. Reconcile only confirmed same-Plan delivery,
 // including after a metadata-only activation; neither Plan nor transcript is rewritten.

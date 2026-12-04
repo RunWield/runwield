@@ -39,7 +39,8 @@ import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execu
 
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import { openPlanLifecycleForCheckout, preparePlanReviewVersion } from "../../plan-store/index.ts";
-import { executePlanAction, loadPlanActionEvidence } from "./plan-actions.ts";
+import { executePlanAction } from "../../plan-store/index.ts";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "app.ts": "// application\n" });
 

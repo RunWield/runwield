@@ -47,6 +47,13 @@ export class PlanNotFoundError extends Error {
     }
 }
 
+export class RetainedPlanSearchUnavailableError extends Error {
+    constructor() {
+        super("RunWield could not confirm the saved Plan. Your work is unchanged.");
+        this.name = "RetainedPlanSearchUnavailableError";
+    }
+}
+
 export class TargetBranchSnapshotUnavailableError extends Error {
     constructor(
         targetBranch: string,
@@ -95,10 +102,14 @@ export class StaleControllerWriteError extends Error {
 
 export class RegisteredPlanDocumentUnavailableError extends Error {
     readonly kind = "registered_plan_document_unavailable";
-    constructor(entry: PlanDocumentLocation) {
+    readonly entryIds: string[];
+
+    constructor(entry: PlanDocumentLocation & { id?: string }, options?: ErrorOptions) {
         super(
             `Registered Plan ${entry.planName} is unavailable at ${entry.path}: ${entry.documentUnavailable}. The primary copy will not be used.`,
+            options,
         );
         this.name = "RegisteredPlanDocumentUnavailableError";
+        this.entryIds = entry.id ? [entry.id] : [];
     }
 }

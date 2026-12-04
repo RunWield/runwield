@@ -20,7 +20,7 @@ import {
     UsageSettingsError,
     type UsageSettingsRequest,
 } from "../server/owner-usage-settings.ts";
-import type { PlanActionRequest } from "../../../shared/workflow/plan-actions.ts";
+import type { PlanActionRequest } from "@runwield/workflow/plan-actions";
 import type { OwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import type { WorkspaceLiveInteraction, WorkspaceSessionContinuationService } from "../server/session-continuation.ts";
 import type { createWorkspaceSearchService } from "../server/workspace-search.ts";

@@ -36,6 +36,7 @@ import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retain
 import { openPlanStoreForCheckout, requirePlanId } from "./project-plans.ts";
 import { authorCheckoutPlan, projectPlanAuthoring } from "@runwield/plans/project-plan-authoring";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
+import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { archiveProjectCatalogPlan } from "./archiving.ts";
 import { readPlanRecordingContext } from "./recording.ts";
@@ -1238,10 +1239,17 @@ export class PreparedProjectStore {
                                 : undefined,
                         ),
                     );
-                const plan = await selectedPackage({ planId: command.planId });
                 if (command.kind === "plan-resource") {
+                    try {
+                        await selectedPackage({ planId: command.planId });
+                    } catch (error) {
+                        if (error instanceof PlanPackageError && error.kind === "missing")
+                            throw new PlanNotFoundError(command.planId);
+                        throw error;
+                    }
                     return { planResource: await checkoutDocuments.evidenceById(command.planId) };
                 }
+                const plan = await selectedPackage({ planId: command.planId });
                 if (command.kind === "review-presentation") {
                     const { readPlanReviewPresentation } = await import("./resources.ts");
                     const presentation = await readPlanReviewPresentation(command.planId);

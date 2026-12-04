@@ -950,6 +950,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     ),
                 ];
             }
+            if (boundary.name === "@runwield/workflow")
+                return checkRootSourceDependencies(
+                    root,
+                    rootSource,
+                    boundary,
+                    files.filter((file) => file === join(boundary.directory, "plan-actions.ts")),
+                    fileDependencies,
+                );
             if (!INDEPENDENT_PACKAGES.has(boundary.name)) return [];
             return [
                 ...checkRootSourceDependencies(root, rootSource, boundary, files, fileDependencies),

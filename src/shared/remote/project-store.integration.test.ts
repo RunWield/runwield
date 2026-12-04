@@ -1,10 +1,13 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import {
+    PROJECT_STORE_PLAN_REVISION_HEADER,
     type ProjectStoreBinding,
     ProjectStoreClient,
+    ProjectStoreRequestRefusedError,
     type ProjectStoreCommand,
 } from "@runwield/plans/project-store-wire";
+import { PlanNotFoundError } from "@runwield/plans/store-errors";
 import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
 import { parseProjectId, projects, type HomeProjectOwner } from "@runwield/projects";
 import { createServer } from "node:http";
@@ -12,11 +15,11 @@ import { test } from "node:test";
 import { equal, deepEqual, ok, rejects } from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { packageFixture } from "../testing/plan-package-fixture.ts";
+import { create, packageFixture, tree } from "../testing/plan-package-fixture.ts";
 import { PreparedProjectStore } from "../../plan-store/index.ts";
 
 import { startRemoteControlService } from "./control.ts";
@@ -112,6 +115,44 @@ async function dropReply(endpoint: string) {
             new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
     };
 }
+
+test("the managed resource wire distinguishes owner-confirmed absence from inaccessible evidence", async () => {
+    const fixture = await packageFixture();
+    let connection: Awaited<ReturnType<typeof owner>> | undefined;
+    try {
+        const plan = await create(fixture.identity);
+        connection = await owner(fixture.root);
+        const request = authenticatedProjectStoreRequest(connection.endpoint, connection.credential);
+        const client = new ProjectStoreClient(request, connection.binding);
+        const command = { kind: "plan-resource", planId: "plan-missing" } as const;
+        const response = await request({
+            route: "/project-store",
+            body: JSON.stringify({ binding: connection.binding, command }),
+        });
+        equal(response.status, 404);
+        equal(response.headers.get(PROJECT_STORE_PLAN_REVISION_HEADER), "missing");
+        await rejects(client.execute(command), PlanNotFoundError);
+
+        const metadata = join(plan.path, "plan.wld.json");
+        await writeFile(metadata, "{invalid");
+        await rejects(client.execute(command), { status: 409 });
+        await rm(metadata);
+        const before = await tree(plan.path);
+        const orphaned = { kind: "plan-resource", planId: plan.metadata.planId } as const;
+        await rejects(client.execute(orphaned), { status: 409 });
+        await rejects(client.execute(command), { status: 409 });
+        deepEqual(await tree(plan.path), before);
+
+        const legacyClient = new ProjectStoreClient(
+            () => Promise.resolve(new Response(null, { status: 404 })),
+            connection.binding,
+        );
+        await rejects(legacyClient.execute(command), ProjectStoreRequestRefusedError);
+    } finally {
+        await connection?.close();
+        await fixture.cleanup();
+    }
+});
 
 test("separate client home and fresh owner connections retain a completed operation identity", async () => {
     const fixture = await packageFixture();

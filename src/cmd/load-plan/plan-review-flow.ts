@@ -31,7 +31,7 @@ import {
     loadPlanActionEvidence,
     readApprovedExecutionEvidence,
     SAVED_APPROVAL_CHANGED,
-} from "../../shared/workflow/plan-actions.ts";
+} from "@runwield/workflow/plan-actions";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "../../shared/workflow/plan-approval.ts";
 import {
     appendSessionCompleteGuidance,

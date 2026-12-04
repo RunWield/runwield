@@ -13,7 +13,15 @@ import { readPersistedPendingSegmentContinuationEntry } from "../workflow-contex
 import { hasRecordedRequestDispatch } from "../request-attempts.ts";
 import { readPlanAssociations } from "../plan-association.ts";
 import { prepareSessionPlanningWorktree } from "../../../src/shared/workflow/session-planning-worktree.ts";
-import { executePlanAction } from "../../../src/shared/workflow/plan-actions.ts";
+import { executePlanAction } from "../../../src/plan-store/index.ts";
+import {
+    loadPlanActionEvidence,
+    readApprovedExecutionEvidence,
+    SAVED_APPROVAL_CHANGED,
+    type PlanActionEvidence,
+    type PlanActionRequest,
+    type PlanActionResult,
+} from "@runwield/workflow/plan-actions";
 
 import { buildSemanticRepairCiState, isRuntimeRootSessionManager } from "./support.ts";
 import { isEpicGateReadyAfterChildren, runEpicGateInSession } from "./epic-gate.ts";
@@ -207,8 +215,6 @@ export class RuntimeWorkflows {
     ): Promise<"absent" | "handled"> {
         const { AcceptedPlanReviewSupersededError, finishAcceptedIndividualPlanReadiness } =
             await import("../../../src/shared/workflow/accepted-plan-review.ts");
-        const { loadPlanActionEvidence, readApprovedExecutionEvidence } =
-            await import("../../../src/shared/workflow/plan-actions.ts");
         const {
             recoverAcceptedPlanReview,
             finishAcceptedRetainedExecutionStart,
@@ -321,7 +327,7 @@ export class RuntimeWorkflows {
                               submission.operationId,
                               admission.reviewAttemptId,
                           ));
-                let evidence: import("@runwield/workflow/segment-handoff").PlanActionEvidence | undefined;
+                let evidence: PlanActionEvidence | undefined;
                 if (
                     result.approvalAction === "run" &&
                     admittedHere &&
@@ -566,10 +572,7 @@ export class RuntimeWorkflows {
         return { outcome: result.kind === "unanswered" ? "canceled" : "saved", planName };
     }
 
-    async runPlanAction(
-        sessionId: string,
-        request: import("../../../src/shared/workflow/plan-actions.ts").PlanActionRequest,
-    ): Promise<import("../../../src/shared/workflow/plan-actions.ts").PlanActionResult> {
+    async runPlanAction(sessionId: string, request: PlanActionRequest): Promise<PlanActionResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.runPlanAction: session not found");
         const managed = session.getManagedMetadata?.();
@@ -633,8 +636,6 @@ export class RuntimeWorkflows {
     async reviewSavedPlan(sessionId: string, planId: string): Promise<RuntimeValidationResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("Session not found.");
-        const { loadPlanActionEvidence, readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } =
-            await import("../../../src/shared/workflow/plan-actions.ts");
         const { createPlanWrittenTool } = await import("../../../src/tools/plan-written.ts");
         const { workflowEvents } = await import("@runwield/workflow/events");
         const plan = await checkoutPlanDocuments.open(session.cwd).evidenceById(planId);
@@ -1082,7 +1083,6 @@ ${outcome.feedback || ""}`,
             ...activeWorkflow,
             ...validationResult.semanticRepairHandoff.activeWorkflow,
         };
-        const { loadPlanActionEvidence } = await import("../../../src/shared/workflow/plan-actions.ts");
         const { getPlanRevisionForText } = await import("@runwield/plans/format");
         const { buildSemanticRepairSegmentContinuation } =
             await import("../../../src/shared/workflow/execution-segment-handoff.ts");

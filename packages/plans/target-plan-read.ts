@@ -38,10 +38,19 @@ async function pathExists(path: string): Promise<boolean> {
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
     const output = await captureForegroundProcess("git", { cwd, args, env: { GIT_NO_LAZY_FETCH: "1" } });
+    if (args[0] === "ls-tree") {
+        const ref = args[args.indexOf("--") - 1];
+        if (!output.success) throw new TargetBranchSnapshotUnavailableError(ref);
+        try {
+            return new TextDecoder("utf-8", { fatal: true }).decode(output.stdout);
+        } catch {
+            throw new TargetBranchSnapshotUnavailableError(ref);
+        }
+    }
     const stdout = new TextDecoder().decode(output.stdout);
     const stderr = new TextDecoder().decode(output.stderr);
     if (!output.success) {
-        if (["rev-parse", "ls-tree"].includes(args[0])) throw new TargetBranchSnapshotUnavailableError(args[1]);
+        if (args[0] === "rev-parse") throw new TargetBranchSnapshotUnavailableError(args[1]);
         throw new Error(`git ${args.join(" ")} failed: ${stderr || stdout}`.trim());
     }
     return stdout;
@@ -120,36 +129,67 @@ export async function readTargetPlanMarkdown(projectRoot: string, planName: stri
     };
 }
 
-/** Read many Plan documents from one ref with a single Git process; missing paths are omitted. */
+/** Read the exact Plan paths and blobs listed by a local Git snapshot. */
 async function readTargetPlanMarkdowns(
     projectRoot: string,
-    relativePaths: string[],
     baseRef: string,
+    forAction = false,
 ): Promise<Map<string, string>> {
+    const docsDirectory = PLANS_DIR_NAME.split("/")[0];
+    const listed = await runGit(projectRoot, [
+        "ls-tree",
+        "-rz",
+        baseRef,
+        "--",
+        forAction ? docsDirectory : PLANS_DIR_NAME,
+    ]);
+    const files = new Map<string, string>();
+    for (const entry of listed.split("\0")) {
+        if (!entry) continue;
+        const separator = entry.indexOf("\t");
+        if (separator < 0) throw new TargetBranchSnapshotUnavailableError(baseRef);
+        const path = entry.slice(separator + 1);
+        const [mode, type, objectId] = entry.slice(0, separator).split(" ");
+        if (forAction && mode === "120000" && blocksPlanTreeTraversal(path, docsDirectory))
+            throw new TargetBranchSnapshotUnavailableError(baseRef);
+        if (!isActivePlanPath(path)) continue;
+        if (type !== "blob" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(objectId))
+            throw new TargetBranchSnapshotUnavailableError(baseRef);
+        files.set(path, objectId);
+    }
     const found = new Map<string, string>();
-    if (relativePaths.length === 0) return found;
+    if (!files.size) return found;
     const output = await captureForegroundProcess("git", {
         cwd: projectRoot,
         env: { GIT_NO_LAZY_FETCH: "1" },
         args: ["cat-file", "--batch"],
-        stdinText: relativePaths.map((path) => `${baseRef}:${path}\n`).join(""),
+        stdinText: [...files.values()].map((objectId) => `${objectId}\n`).join(""),
     });
     if (!output.success) throw new TargetBranchSnapshotUnavailableError(baseRef);
     const bytes = output.stdout;
     const decoder = new TextDecoder();
     let offset = 0;
-    for (const relativePath of relativePaths) {
+    for (const [relativePath, objectId] of files) {
         const headerEnd = bytes.indexOf(10, offset);
         if (headerEnd < 0) throw new TargetBranchSnapshotUnavailableError(baseRef);
         const header = decoder.decode(bytes.subarray(offset, headerEnd));
         offset = headerEnd + 1;
-        const [, type, size] = header.split(" ");
-        if (type === undefined || size === undefined) throw new TargetBranchSnapshotUnavailableError(baseRef);
+        const [actualId, type, size] = header.split(" ");
+        if (actualId !== objectId || type !== "blob" || !/^\d+$/.test(size))
+            throw new TargetBranchSnapshotUnavailableError(baseRef);
         const end = offset + Number(size);
-        if (type === "blob") found.set(relativePath, decoder.decode(bytes.subarray(offset, end)));
+        if (bytes[end] !== 10) throw new TargetBranchSnapshotUnavailableError(baseRef);
+        found.set(relativePath, decoder.decode(bytes.subarray(offset, end)));
         offset = end + 1;
     }
     return found;
+}
+
+function blocksPlanTreeTraversal(path: string, docsDirectory: string): boolean {
+    if (path === docsDirectory || path === PLANS_DIR_NAME) return true;
+    if (!path.startsWith(`${PLANS_DIR_NAME}/`)) return false;
+    const name = path.slice(PLANS_DIR_NAME.length + 1);
+    return !isHiddenPlanName(name) && (!name.endsWith(".md") || isActivePlanPath(path));
 }
 
 export async function loadTargetPlan(projectRoot: string, planName: string, baseRef: string) {
@@ -200,11 +240,9 @@ function isActivePlanPath(path: string): boolean {
 }
 
 async function readTargetChildren(projectRoot: string, ref: string, parentPlanName: string) {
-    const listed = await runGit(projectRoot, ["ls-tree", "-r", "--name-only", ref, "docs/plans"]);
     const parentName = canonicalizeStoredPlanName(parentPlanName).name;
     const children: Array<{ name: string; path: string; attrs: PlanFrontMatterWithCustomFields }> = [];
-    const relativePaths = listed.split(/\r?\n/).filter(isActivePlanPath);
-    const sources = await readTargetPlanMarkdowns(projectRoot, relativePaths, ref);
+    const sources = await readTargetPlanMarkdowns(projectRoot, ref);
     for (const [relativePath, markdown] of sources) {
         const planName = relativePath.slice("docs/plans/".length, -".md".length);
         const parsed = parsePlanFrontMatter(markdown);
@@ -225,6 +263,10 @@ export async function findTargetBranchPlansByParent(cwd: string, targetBranch: s
     return (await readTargetBranchPlansByParent(cwd, targetBranch, parentPlanName)).plans;
 }
 
+export async function findTargetBranchPlansForAction(cwd: string, targetBranch: string, parentPlanName: string) {
+    return (await readTargetBranchPlansByParent(cwd, targetBranch, parentPlanName, undefined, false, true)).plans;
+}
+
 /** Display discovery isolates document failures without inferring their parent membership. */
 export async function readTargetBranchPlanCatalogByParent(cwd: string, targetBranch: string, parentPlanName: string) {
     return await readTargetBranchPlansByParent(cwd, targetBranch, parentPlanName, undefined, true);
@@ -236,6 +278,7 @@ export async function readTargetBranchPlansByParent(
     parentPlanName: string,
     preparedTarget?: Awaited<ReturnType<typeof resolveExistingTargetSnapshot>>,
     display = false,
+    forAction = false,
 ) {
     const projectRoot = projects.checkout.primaryRoot(cwd);
     const localTarget = await isPrimaryTargetCheckout(projectRoot, targetBranch);
@@ -262,9 +305,7 @@ export async function readTargetBranchPlansByParent(
             }
         }
     } else if (target) {
-        const listed = await runGit(projectRoot, ["ls-tree", "-r", "--name-only", target.baseRef, "docs/plans"]);
-        const relativePaths = listed.split(/\r?\n/).filter(isActivePlanPath);
-        for (const [path, markdown] of await readTargetPlanMarkdowns(projectRoot, relativePaths, target.baseRef)) {
+        for (const [path, markdown] of await readTargetPlanMarkdowns(projectRoot, target.baseRef, forAction)) {
             sources.set(path, markdown);
         }
     }

@@ -12,6 +12,7 @@ import {
     readLocalArchivedPlan,
     readPlanResourceCatalog as readLocalResourceCatalog,
 } from "./project-plan-catalog.ts";
+import { listRetainedWorkflowPlansById } from "./active-plan-catalog.ts";
 import type {
     ArchivedPlanDocument,
     ArchivedPlanEntry,
@@ -33,7 +34,6 @@ import {
     resolveSiblingChildPlanDependencyStates,
     splitPlanMarkdownBody,
 } from "./format.ts";
-import { stripSequencePrefix } from "./store-format.ts";
 import { loadPackageWorkflowPlan, selectedPackage } from "./lifecycle-metadata.ts";
 import { inspectLocalHomeStore, readLocalHomeStore } from "./local-plan-owner.ts";
 import {
@@ -54,9 +54,10 @@ import { checkoutPlanIdentity } from "./project-store-binding.ts";
 import { currentPackageProject } from "./project-workflow-scope.ts";
 import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
 import { resolveRetainedPlanLocation } from "./retained-plan-location.ts";
-import { PlanNotFoundError } from "./store-errors.ts";
+import { PlanAccessMismatchError, PlanNotFoundError } from "./store-errors.ts";
+import { stripSequencePrefix } from "./store-format.ts";
 import type { PlanFrontMatter } from "./document.ts";
-import type { ProjectId } from "@runwield/projects";
+import type { ProjectId, ProjectIdentity } from "@runwield/projects";
 import type { ProjectPlanReadAvailability as PlanReadAvailability } from "./store.ts";
 
 export type ResolvedCheckoutPlan = {
@@ -81,6 +82,19 @@ export interface SelectableCheckoutPlan extends Pick<PlanListEntry, "name" | "pa
     projectId: ProjectId | undefined;
 }
 
+export interface CheckoutPlanActionReservation {
+    checkout: ProjectIdentity;
+    attemptId: string;
+}
+
+export interface CheckoutPlanActionSource {
+    plan: PlanResource;
+    reservation?: CheckoutPlanActionReservation;
+}
+
+export type CheckoutPlanActionLookup =
+    CheckoutPlanActionSource | { reservation: CheckoutPlanActionReservation; error: Error };
+
 type PlanMenuEntry = Pick<PlanListEntry, "name" | "attrs">;
 
 export interface CheckoutPlanDocuments {
@@ -100,6 +114,8 @@ export interface CheckoutPlanDocuments {
     menu(entry: PlanMenuEntry): Promise<ResolvedCheckoutPlan>;
     /** Follow the durable ID to the current operational document and its evidence. */
     evidenceById(id: string): Promise<PlanResource>;
+    /** Read the action candidate and its verified local reservation. Confirmed absence throws PlanNotFoundError. */
+    actionSourceById(id: string): Promise<CheckoutPlanActionLookup>;
     /** Read an active local resource by ID. The managed owner can also return archived resources. */
     byId(id: string): Promise<PlanResource>;
     /** Read body, revision and body hash by ID. The local lookup uses active resources. Managed results can include archived prose. */
@@ -147,6 +163,22 @@ function bindDocuments(read: ReadSource): CheckoutPlanDocuments {
             }),
         menu: (entry) => read((cwd) => readMenuDocument(cwd, entry)),
         evidenceById: (id) => read((cwd) => evidence(cwd, id)),
+        actionSourceById: (id) =>
+            read(async (cwd) => {
+                if (managedPlanStoreActive()) return { plan: await evidence(cwd, id) };
+                return await readLocalHomeStore(
+                    cwd,
+                    async () => {
+                        const owner = currentPackageProject();
+                        return owner
+                            ? await projectPlanFiles.forOwner(owner).readActionSource(id)
+                            : { plan: await findLocalPlanEvidenceByIdInProject(cwd, id) };
+                    },
+                    () => {
+                        throw new PlanNotFoundError(id);
+                    },
+                );
+            }),
         byId: (id) => read((cwd) => (managedPlanStoreActive() ? evidence(cwd, id) : findLocalPlanById(cwd, id))),
         bodyById: (id) =>
             read((cwd) => (managedPlanStoreActive() ? readManagedPlanBody(cwd, id) : readLocalPlanBody(cwd, id))),
@@ -218,27 +250,25 @@ async function findLocalPlanEvidenceByIdInProject(cwd: string, planId: string): 
     return await withProjectRuntimeReadScope(async () => {
         const normalized = normalizePlanId(planId);
         if (!normalized) throw new Error("Plan ID cannot be empty");
-        const plans = await listLocalPlans(cwd);
-        const matches = plans.filter((plan) => {
-            if (plan.attrs.planId === normalized) return true;
-            const stripped = stripSequencePrefix(plan.attrs.planId || "");
-            return stripped === normalized;
-        });
+        const matches = await listRetainedWorkflowPlansById(cwd, normalized);
         if (matches.length > 1) {
             throw new Error(
                 `Duplicate planId values found for ${normalized}; repair plan front matter before continuing.`,
             );
         }
-        if (matches.length === 0) throw new Error(`Plan not found for planId: ${normalized}`);
+        if (matches.length === 0) throw new PlanNotFoundError(normalized);
         // Catalog entries can be Git snapshots. Resolve their document authority without writing or fetching.
-        const { plan: loaded } = await resolveRetainedPlanLocation(cwd, matches[0].name, { readOnly: true });
-        if (!loaded) throw new Error(`Plan not found for planId: ${normalized}`);
+        const { plan: loaded, archived } = await resolveRetainedPlanLocation(cwd, matches[0].name, { readOnly: true });
+        if (archived) throw new PlanNotFoundError(normalized);
+        if (!loaded) throw new Error("The saved Plan is no longer available.");
         const durableId = loaded.attrs.planId;
         if (!durableId) {
             throw new Error(
                 "Plan is missing durable planId metadata; adopt or repair it locally before remote action.",
             );
         }
+        if (durableId !== normalized && stripSequencePrefix(durableId) !== normalized)
+            throw new PlanAccessMismatchError("The saved document belongs to a different Plan.");
         return {
             planName: matches[0].name,
             name: matches[0].name,

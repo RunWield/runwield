@@ -170,6 +170,20 @@ export type PlanWorktreeExpectation =
           baseCommit: string;
       };
 
+/** Compare the recorded attempt and base generation independent of wire field order. */
+export function samePlanWorktreeExpectation(left: PlanWorktreeExpectation, right: PlanWorktreeExpectation): boolean {
+    if (left.kind === "none" || right.kind === "none") return left.kind === right.kind;
+    return (
+        left.id === right.id &&
+        left.planId === right.planId &&
+        left.status === right.status &&
+        left.branch === right.branch &&
+        left.baseBranch === right.baseBranch &&
+        left.baseRef === right.baseRef &&
+        left.baseCommit === right.baseCommit
+    );
+}
+
 export type PlanStatus = PlanFrontMatter["status"];
 
 export type PlanEvent =

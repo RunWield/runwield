@@ -1,3 +1,4 @@
+import { readRetainedApprovalControllerEvidence } from "@runwield/plans/live-review";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
@@ -13,7 +14,6 @@ import {
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
     recoverAcceptedPlanReview,
-    retainedApprovalControllerEvidence,
 } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import {
@@ -566,7 +566,8 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
         if (
             record.review &&
             ((record.review.approvalControllerEvidence
-                ? !plan || record.review.approvalControllerEvidence !== retainedApprovalControllerEvidence(plan.attrs)
+                ? !plan ||
+                  record.review.approvalControllerEvidence !== readRetainedApprovalControllerEvidence(plan.attrs)
                 : record.review.approvalControllerRevision !== undefined &&
                   record.review.approvalControllerRevision !== plan?.controllerRevision) ||
                 (record.review.approvalRevision !== undefined && record.review.approvalRevision !== plan?.revision)) &&
@@ -1465,7 +1466,7 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                         plan?.revision !== expectedRevision ||
                         (runApproval?.approvalControllerEvidence &&
                             runApproval.approvalControllerEvidence !==
-                                retainedApprovalControllerEvidence(plan.attrs)) ||
+                                readRetainedApprovalControllerEvidence(plan.attrs)) ||
                         (current.sequence &&
                             !runApproval?.approvalControllerEvidence &&
                             runApproval?.approvalControllerRevision !== plan.controllerRevision)
@@ -1899,7 +1900,7 @@ async function finishAttachedSequenceReview(
             ...next.review!,
             approvalControllerRevision: plan.controllerRevision,
             approvalRevision: approval.revision,
-            approvalControllerEvidence: retainedApprovalControllerEvidence(plan.attrs),
+            approvalControllerEvidence: readRetainedApprovalControllerEvidence(plan.attrs),
             approvalOperationId: submission.operationId,
         },
     };

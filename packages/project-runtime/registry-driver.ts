@@ -955,18 +955,41 @@ export async function readPlanActionWorktreeEvidence(
     if (inspected.readError) {
         return { kind: "unreadable", message: inspected.readError.message, entryIds: [] };
     }
-    const integrityIssue = inspected.integrityIssues[0];
-    if (integrityIssue) {
+    const entries = inspected.entries.filter((entry) => entry.planId === planId);
+    if (inspected.integrityIssues.length) {
+        const conflictingIds = new Set(
+            inspected.entries.filter((entry) => entry.planId !== planId).map(({ id }) => id),
+        );
+        const relatedIds = new Set(
+            entries.map(({ id }) => id).filter((id) => typeof id === "string" && id && !conflictingIds.has(id)),
+        );
+        const diagnosticIds = new Set(inspected.integrityIssues.flatMap(({ ids }) => ids));
+        const readableSchema = inspected.version === 1 || inspected.version === 2;
+        const entryIds = readableSchema
+            ? [
+                  ...new Set(
+                      entries
+                          .filter(
+                              ({ id, status }) =>
+                                  relatedIds.has(id) && (diagnosticIds.has(id) || isNonterminalWorktreeStatus(status)),
+                          )
+                          .map(({ id }) => id),
+                  ),
+              ]
+            : [];
+        const duplicateLive =
+            readableSchema &&
+            inspected.integrityIssues.some(
+                ({ kind, ids }) => kind === "duplicate_live_attempt" && ids.every((id) => relatedIds.has(id)),
+            );
         return {
             kind: "ambiguous",
-            message:
-                integrityIssue.kind === "duplicate_live_attempt"
-                    ? "RunWield found more than one unfinished worktree attempt and could not verify which one holds the saved Plan."
-                    : integrityIssue.message,
-            entryIds: integrityIssue.ids,
+            message: duplicateLive
+                ? "RunWield found more than one unfinished worktree attempt and could not verify which one holds the saved Plan."
+                : "Worktree registry evidence needs recovery before this Plan can continue.",
+            entryIds,
         };
     }
-    const entries = inspected.entries.filter((entry) => entry.planId === planId);
     const live = entries.filter((entry) => entry.status !== "planning" && isNonterminalWorktreeStatus(entry.status));
     if (live.length > 1) {
         return {

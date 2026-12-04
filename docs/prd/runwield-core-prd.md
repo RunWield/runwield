@@ -637,6 +637,8 @@ conditions for reconsideration. Routine choices receive brief treatment; individ
   controller/checkpoint/publication evidence. Missing, foreign or racing authority produces no committed batch.
 - Given interruption during a family import, passive ID/name/catalog reads expose the whole committed family or pending
   evidence, never a partial family; deliberate recovery completes it without touching original workflow authorities.
+- Given a pending import whose published documents match the retained batch, passive catalog and header reads report
+  one recovery issue for the batch. Changed documents, unrelated incomplete packages, and unsafe links remain visible.
 - Given an explicit package and an ordinary editor change, a metadata update preserves every document byte. A
   document save rejects an old document hash; a metadata update rejects an old metadata revision independently.
 - Given an Epic package renamed or archived, its ID, Session references, children and dependency IDs stay stable;
@@ -1046,7 +1048,13 @@ report's origin cannot be verified, the owner can open the current Plan and resu
 evidence. If a semantic repair report could not be checkpointed, a retry looks for the report for
 that exact repair before asking the Engineer to run again. New retained in-place handoffs carry an attempt ID in the controller and in the issued Session or Attached state.
 A Session with only a Plan admission can still read the admitted document during compaction while its owner and
-revision match.
+revision match. A saved execution or semantic repair handoff resumes only after validating its worktree evidence.
+For worktree execution, the marker and the current Plan must agree on the attempt. An in-place marker records
+explicitly that there is no worktree. Missing or malformed evidence leaves the handoff available for recovery.
+
+**Acceptance.** Reopen a prepared worktree execution or semantic repair whose marker omits the worktree or names a
+wrong attempt. The Session leaves the handoff pending and does not dispatch the Agent. A valid marker for the same
+attempt resumes, as does a valid in-place marker with explicit no-worktree evidence.
 
 **Reading an imported Plan during a run.** Given an unfinished run whose Plan was imported, reading its ID shows
 the latest edits in the original checkout. If that checkout is missing, a verified local Git snapshot can supply the
@@ -1057,6 +1065,10 @@ untouched.
 If the original checkout is unavailable and a verified snapshot cannot supply the request, RunWield reports
 that the source is unavailable and preserves its receipt for retry. A reachable checkout with a different owner
 still fails the identity check.
+
+**Linked checkout action evidence.** If another clone linked to the Project reads a Plan whose original registry
+cannot confirm a saved reservation, the action reports recovery for the known original attempt without using the
+clone's registry.
 
 **Editing an imported Plan during a run.** In local and manual-SSH use, the Project editor can save the body in the
 verified original checkout. RunWield checks the observed revision, including the source it came from, before saving
@@ -1823,12 +1835,23 @@ preserves work and stops the turn without creating Pair checkpoint state in auto
 Plans' catalog reads and validation continue. Loading the affected Plan reports the exact missing path and keeps all
 work, runtime state, and its Plan ID.
 
+**Requirement: Plan action lookup confirms absence.** An action lookup reports a missing Plan only after checking its
+applicable saved sources. Unavailable documents, missing package metadata, or a pending registry prevent confirming
+absence. Recovery keeps known attempt IDs for the requested Plan, including attempts still in planning. Looking up
+a Plan action leaves its files, refs, and runtime state unchanged.
+
 **Requirement: Continuation evidence does not wait on unrelated remotes.** Catalog and Plan action evidence reads use
 existing local Git snapshots and registered execution documents without fetching Epic branches. Remote refresh stays
 with the selected Epic's workflow preparation; continuing an existing implementation does not refresh other Epics.
 
 **Acceptance scenarios:**
 
+- Given a reopened Plan whose retained document is unavailable, reading its action evidence keeps the registered
+  attempt ID and reports recovery. Given a child saved only on a target branch, a pending registry keeps the child
+  lookup unavailable until the registry can be read.
+- Given saved package documents with missing metadata, the local lookup and the managed owner report unavailable
+  evidence. Given a retained Sequence with an inaccessible child directory, a lookup cannot confirm its child is
+  missing, and other saved Plans remain available to browse.
 - Given an implemented Plan with committed and uncommitted repairs, revising and approving it again continues in the
   same worktree with all repairs.
 - Given a restarted Session, approval finds the existing attempt; an explicitly abandoned attempt stays retired.

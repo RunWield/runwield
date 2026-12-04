@@ -69,6 +69,7 @@
     "packages/tools/user-interview.test.ts",
     "packages/workflow/delivery-report.test.ts",
     "packages/workflow/guided-review.test.ts",
+    "packages/workflow/plan-actions.test.ts",
     "packages/workflow/review-diff.test.ts",
     "packages/workflow/review-inspection.test.ts",
     "packages/workflow/review-outcome.test.ts",

@@ -187,6 +187,28 @@ export async function collectPlans(
     parseIssues?: PlanParseIssue[],
     documentOnly: boolean = false,
 ): Promise<void> {
+    await walkPlanDirectory(dir, prefix, results, parseIssues, documentOnly);
+}
+
+/** Record directories that cannot be searched when confirming an action's Plan ID. */
+export async function collectPlansForAction(
+    dir: string,
+    prefix: string[],
+    results: PlanListEntry[],
+    parseIssues: PlanParseIssue[],
+    unavailableDirectories: PlanFileIssueError[],
+): Promise<void> {
+    await walkPlanDirectory(dir, prefix, results, parseIssues, false, unavailableDirectories);
+}
+
+async function walkPlanDirectory(
+    dir: string,
+    prefix: string[],
+    results: PlanListEntry[],
+    parseIssues: PlanParseIssue[] | undefined,
+    documentOnly: boolean,
+    unavailableDirectories?: PlanFileIssueError[],
+): Promise<void> {
     for await (const entry of await fsReaddir(dir, { withFileTypes: true })) {
         const entryPath = join(dir, entry.name);
         const name = [...prefix, entry.name.replace(/\.md$/, "")].join("/");
@@ -205,10 +227,24 @@ export async function collectPlans(
                 continue;
             }
             if (prefix.length === 0 && isHiddenPlanName(entry.name)) continue;
-            await collectPlans(entryPath, [...prefix, entry.name], results, parseIssues, documentOnly);
+            await walkPlanDirectory(
+                entryPath,
+                [...prefix, entry.name],
+                results,
+                parseIssues,
+                documentOnly,
+                unavailableDirectories,
+            );
             continue;
         }
-        if (!entry.name.endsWith(".md")) continue;
+        if (!entry.name.endsWith(".md")) {
+            if (entry.isSymbolicLink() && !isHiddenPlanName(name)) {
+                unavailableDirectories?.push(
+                    new PlanFileIssueError(entryPath, "unreadable", "A saved Plan directory uses a symbolic link."),
+                );
+            }
+            continue;
+        }
         if (isEpicArtifactPlanName(name)) continue;
         if (!entry.isFile()) {
             parseIssues?.push({

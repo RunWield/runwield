@@ -1,14 +1,19 @@
+import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import {
     inspectProjectRuntimeReadAccess,
     ProjectRuntimeEntryRefusedError,
+    ProjectRuntimeReadPendingError,
     withProjectRuntimeReadScope,
     WORKFLOW_DETAILS_PENDING,
 } from "@runwield/project-runtime/layout";
+import { inspectCheckoutWorktreeRegistry } from "@runwield/project-runtime/retained-worktrees";
+import { projects } from "@runwield/projects";
 import {
     assertContainedProjectPath,
     collectPlans,
+    collectPlansForAction,
     documentDiagnostic,
     loadPlan,
     loadPlanFileStrict,
@@ -18,14 +23,17 @@ import {
     type PlanParseIssue,
 } from "./checkout-plan-read.ts";
 import {
+    canonicalizeStoredPlanName,
     comparePlansForList,
     isProjectPlan,
+    isSequencePlan,
     normalizePlanId,
     PlanFrontMatterParseError,
     PLANS_DIR_NAME,
     type PlanId,
 } from "./format.ts";
 import type { PlanFrontMatter } from "./document.ts";
+import { readLegacyEpicBranch } from "./epic-branch.ts";
 import { readLocalHomeStore } from "./local-plan-owner.ts";
 import { readManagedResourceCatalog } from "./managed-plan-catalog.ts";
 import { readManagedActivePlanDocument } from "./managed-plan-client.ts";
@@ -39,15 +47,22 @@ import type {
 import { listPlanPackageHeaders } from "./package-storage.ts";
 import { projectPlanCatalogFields, projectPlanDocumentFields, projectPlanFiles } from "./project-plan-files.ts";
 import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
-import { PlanAccessMismatchError, PlanNotFoundError, TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
+import {
+    PlanAccessMismatchError,
+    PlanNotFoundError,
+    RegisteredPlanDocumentUnavailableError,
+    RetainedPlanSearchUnavailableError,
+    TargetBranchSnapshotUnavailableError,
+} from "./store-errors.ts";
 import { stripSequencePrefix } from "./store-format.ts";
 import type { ProjectPlanCatalog, ProjectPlanDocument } from "./store.ts";
 import {
     findTargetBranchPlansByParent,
+    findTargetBranchPlansForAction,
     readTargetBranchPlanCatalogByParent,
     loadTargetPlan,
 } from "./target-plan-read.ts";
-import { listControllerDocumentWorktrees } from "./workflow-controller.ts";
+import { listControllerDocumentWorktrees, type ControllerDocumentWorktree } from "./workflow-controller.ts";
 
 /** Browse the admitted source. A display result can include per-document diagnostics. */
 export async function readProjectPlanDisplayCatalog(cwd: string): Promise<ProjectPlanCatalog> {
@@ -171,37 +186,92 @@ export async function listPlansWithTargetChildren(cwd: string, onlyEpic: string 
     return (await readPlansWithTargetChildren(cwd, onlyEpic, false)).plans;
 }
 
-/**
- * @param {string} cwd
- * @param {string | null} onlyEpic
- * @param {boolean} display
- */
-async function readPlansWithTargetChildren(cwd: string, onlyEpic: string | null, display: boolean) {
+/** Resolve retained ID matches only when the available target snapshots can establish absence. */
+export async function listRetainedWorkflowPlansById(cwd: string, planId: string): Promise<PlanListEntry[]> {
+    const {
+        plans,
+        unavailableTarget,
+        hasUnavailableDocuments,
+        unavailableDirectories = [],
+    } = await readPlansWithTargetChildren(cwd, null, false, planId);
+    const matches = plans.filter(({ attrs }) => matchesRetainedPlanId(attrs.planId, planId));
+    if (!matches.length) {
+        if (unavailableTarget) throw unavailableTarget;
+        if (hasUnavailableDocuments) throw new RetainedPlanSearchUnavailableError();
+        if (unavailableDirectories.length) throw unavailableDirectories[0];
+        const registry = await inspectCheckoutWorktreeRegistry(projects.checkout.primaryRoot(cwd));
+        if (registry.readError) throw registry.readError;
+        if (registry.integrityIssues.length) throw new Error(registry.integrityIssues[0].message);
+    }
+    return matches;
+}
+
+function matchesRetainedPlanId(stored: string | undefined, requested: string): boolean {
+    return stored === requested || stripSequencePrefix(stored || "") === requested;
+}
+
+/** Check path components from the root before walking the directory. */
+async function actionPlanDirectory(cwd: string, segments: string[] = []): Promise<string | undefined> {
+    let path = await realpath(cwd);
+    for (const segment of [...PLANS_DIR_NAME.split("/"), ...segments]) {
+        path = join(path, segment);
+        try {
+            if (!(await lstat(path)).isDirectory()) throw new Error("The saved Plan directory is unavailable.");
+        } catch (error) {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+            throw error;
+        }
+    }
+    return path;
+}
+
+async function readPlansWithTargetChildren(
+    cwd: string,
+    onlyEpic: string | null,
+    display: boolean,
+    actionPlanId?: string,
+) {
     return await withProjectRuntimeReadScope(async () => {
         const dir = join(cwd, PLANS_DIR_NAME);
         const results: Array<PlanListEntry> = [];
         const parseIssues: PlanParseIssue[] = [];
         const diagnostics: Map<string, PlanDocumentDiagnostic> = new Map();
-        try {
-            await assertContainedProjectPath(cwd, dir);
-            await collectPlans(dir, [], results, parseIssues);
-        } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        let hasUnavailableDocuments = false;
+        const unavailableDirectories: PlanFileIssueError[] = [];
+        let unavailableTarget: TargetBranchSnapshotUnavailableError | undefined;
+        if (actionPlanId) {
+            const directory = await actionPlanDirectory(cwd);
+            if (directory) await collectPlansForAction(directory, [], results, parseIssues, unavailableDirectories);
+        } else {
+            let hasPlansDirectory = false;
+            try {
+                await assertContainedProjectPath(cwd, dir);
+                hasPlansDirectory = true;
+            } catch (error) {
+                if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+            }
+            if (hasPlansDirectory) await collectPlans(dir, [], results, parseIssues);
         }
         const access = await inspectProjectRuntimeReadAccess(cwd);
         if (access.kind === "blocked") throw new ProjectRuntimeEntryRefusedError(access);
         if (access.kind === "pending") {
             if (!display && parseIssues.length) throw parseIssues[0].error;
+            if (actionPlanId && !results.some(({ attrs }) => matchesRetainedPlanId(attrs.planId, actionPlanId)))
+                throw new ProjectRuntimeReadPendingError();
             return { plans: results.sort(comparePlansForList), diagnostics: parseIssues.map(documentDiagnostic) };
         }
         const unavailableTargets = new Map<string | undefined, string>();
-        for (const projectPlan of [...results]) {
-            const targetBranch =
+        const boundNames = new Set<string>();
+        async function addTargetChildren(projectPlan: PlanListEntry) {
+            if (!isProjectPlan(projectPlan.attrs) || (onlyEpic !== null && projectPlan.name !== onlyEpic)) return;
+            const directTarget =
                 typeof projectPlan.attrs.targetBranch === "string" ? projectPlan.attrs.targetBranch.trim() : "";
-            if (!targetBranch || !isProjectPlan(projectPlan.attrs)) continue;
-            if (onlyEpic !== null && projectPlan.name !== onlyEpic) continue;
+            const targetBranch = actionPlanId
+                ? await readLegacyEpicBranch(projects.checkout.primaryRoot(cwd), projectPlan.name, projectPlan.attrs)
+                : directTarget;
+            if (!targetBranch) return;
             const repository = await probeGitRepository(cwd);
-            if (repository.state === "not_git") continue;
+            if (repository.state === "not_git") return;
             if (!repository.ok) throw new Error(repository.message);
             const parentDocument = `${PLANS_DIR_NAME}/${projectPlan.name}.md`;
             let targetChildren;
@@ -214,11 +284,17 @@ async function readPlansWithTargetChildren(cwd: string, onlyEpic: string | null,
                         const index = findCatalogPlanIndex(results, diagnostic.name, diagnostic.planId);
                         if (index >= 0) results.splice(index, 1);
                     }
-                } else targetChildren = await findTargetBranchPlansByParent(cwd, targetBranch, parentDocument);
+                } else {
+                    const findTargetChildren = actionPlanId
+                        ? findTargetBranchPlansForAction
+                        : findTargetBranchPlansByParent;
+                    targetChildren = await findTargetChildren(cwd, targetBranch, parentDocument);
+                }
             } catch (error) {
                 if (error instanceof TargetBranchSnapshotUnavailableError) {
+                    unavailableTarget ??= error;
                     unavailableTargets.set(projectPlan.name, `${WORKFLOW_DETAILS_PENDING} ${error.message}`);
-                    continue;
+                    return;
                 }
                 throw error;
             }
@@ -235,6 +311,7 @@ async function readPlansWithTargetChildren(cwd: string, onlyEpic: string | null,
                         `Target Plan ${child.name} has a different Plan ID. Your files have not been changed.`,
                     );
                 }
+                if (boundNames.has(child.name)) continue;
                 if (display) {
                     diagnostics.delete(child.name);
                     for (let i = parseIssues.length - 1; i >= 0; i--) {
@@ -250,14 +327,33 @@ async function readPlansWithTargetChildren(cwd: string, onlyEpic: string | null,
                 else results[index] = item;
             }
         }
+        if (!actionPlanId) for (const plan of [...results]) await addTargetChildren(plan);
         const attempts = await listControllerDocumentWorktrees(cwd);
         for (const attempt of attempts) {
-            if (attempts.filter((entry) => entry.planName === attempt.planName).length !== 1) continue;
+            boundNames.add(attempt.planName);
+            if (attempts.filter((entry) => entry.planName === attempt.planName).length !== 1) {
+                if (actionPlanId) {
+                    const error = new RegisteredPlanDocumentUnavailableError({
+                        ...attempt,
+                        documentUnavailable: "more than one attempt names the saved document",
+                    });
+                    if (matchesRetainedPlanId(attempt.planId, actionPlanId)) throw error;
+                    hasUnavailableDocuments = true;
+                }
+                continue;
+            }
             let execution;
             try {
-                execution = attempt.documentUnavailable
-                    ? null
-                    : await loadPlan(attempt.path, `${PLANS_DIR_NAME}/${attempt.planName}.md`);
+                if (actionPlanId) {
+                    const checked = await readRegisteredActionDocument(attempt);
+                    if (checked instanceof RegisteredPlanDocumentUnavailableError) {
+                        if (matchesRetainedPlanId(attempt.planId, actionPlanId)) throw checked;
+                        hasUnavailableDocuments = true;
+                        execution = null;
+                    } else execution = checked;
+                } else {
+                    execution = attempt.documentUnavailable ? null : await loadPlan(attempt.path, attempt.planName);
+                }
             } catch (error) {
                 if (!display || !(error instanceof PlanFrontMatterParseError)) throw error;
                 const index = findCatalogPlanIndex(results, attempt.planName, attempt.planId);
@@ -300,7 +396,27 @@ async function readPlansWithTargetChildren(cwd: string, onlyEpic: string | null,
             else results[index] = item;
             const issueIndex = parseIssues.findIndex((issue) => issue.name === attempt.planName);
             if (issueIndex >= 0) parseIssues.splice(issueIndex, 1);
+            if (actionPlanId && isSequencePlan(execution.attrs)) {
+                const { segments } = canonicalizeStoredPlanName(attempt.planName);
+                const directory = await actionPlanDirectory(attempt.path, segments);
+                const children: PlanListEntry[] = [];
+                if (directory)
+                    await collectPlansForAction(directory, segments, children, parseIssues, unavailableDirectories);
+                for (const child of children) {
+                    if (
+                        child.attrs.parentPlan !== attempt.planName ||
+                        !matchesRetainedPlanId(child.attrs.planId, actionPlanId)
+                    )
+                        continue;
+                    const index = results.findIndex(
+                        (plan) => plan.name === child.name && plan.attrs.planId === child.attrs.planId,
+                    );
+                    if (index >= 0) results[index] = child;
+                    else results.push(child);
+                }
+            }
         }
+        if (actionPlanId) for (const plan of [...results]) await addTargetChildren(plan);
         if (!display && parseIssues.length > 0) {
             const issue = parseIssues[0];
             if (issue.error instanceof Error) throw issue.error;
@@ -313,8 +429,35 @@ async function readPlansWithTargetChildren(cwd: string, onlyEpic: string | null,
         for (const issue of parseIssues) {
             if (!diagnostics.has(issue.name)) diagnostics.set(issue.name, documentDiagnostic(issue));
         }
-        return { plans: results.sort(comparePlansForList), diagnostics: [...diagnostics.values()] };
+        return {
+            plans: results.sort(comparePlansForList),
+            diagnostics: [...diagnostics.values()],
+            unavailableTarget,
+            hasUnavailableDocuments,
+            unavailableDirectories,
+        };
     });
+}
+
+async function readRegisteredActionDocument(attempt: ControllerDocumentWorktree) {
+    if (attempt.documentUnavailable) return new RegisteredPlanDocumentUnavailableError(attempt);
+    try {
+        const active = await loadPlan(attempt.path, attempt.planName);
+        if (active && (!attempt.planId || active.attrs.planId === attempt.planId)) return active;
+        if (!active) {
+            const archived = await loadPlan(attempt.path, `archived/${attempt.planName}`);
+            if (archived && (!attempt.planId || archived.attrs.planId === attempt.planId)) return null;
+        }
+        return new RegisteredPlanDocumentUnavailableError({
+            ...attempt,
+            documentUnavailable: "the saved document is missing or has a different Plan ID",
+        });
+    } catch (cause) {
+        return new RegisteredPlanDocumentUnavailableError(
+            { ...attempt, documentUnavailable: "the document could not be read" },
+            { cause },
+        );
+    }
 }
 
 /**
