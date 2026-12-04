@@ -1720,8 +1720,9 @@ publication attempt. When the repair Agent's completion is accepted, Git verific
 automatically, whether the Agent staged or committed the resolutions.
 
 **Requirement: Continue in the right place after publication.** After a Plan publishes, follow-up messages go to
-Engineer in the primary checkout, including after a Session restart. When a published child has an active parent Epic
-continuation, the Epic continuation selects the next Agent.
+Engineer in the primary checkout, including after a Session restart. Commands also run in the current primary
+checkout when committed Session history binds the removed execution checkout to the confirmed delivery. When a
+published child has an active parent Epic continuation, the Epic continuation selects the next Agent.
 
 **Requirement: Clean up after confirmed publication.** Cleanup finishes when the target branch still contains the
 published commits, even after later commits and after temporary checkouts are gone. Leftover checkout files are saved
@@ -1758,6 +1759,11 @@ after publication is an explicit user choice.
 - Given publication succeeded and leftover files have lost their Git registration, cleanup saves the whole directory to
   a named folder and reports it.
 - Given a delivered Plan whose worktree is gone, restarting its Session continues follow-ups in the primary checkout.
+- Given a renamed primary checkout and a closed repair Session whose committed handoff or sealed predecessor identifies
+  its delivered execution, restarting the Session runs shell commands in the renamed checkout while preserving the
+  transcript's historical location. The Session keeps that evidence across compaction. If the target no longer
+  contains the delivery or the saved Session cannot identify its execution, it reports that the checkout is
+  unavailable before starting a shell. Restoring the delivery lets the same Session run commands again.
 
 Remote setup repair and connected-only process cleanup follow [Remote connection](#remote-connection).
 Interrupted workflow recovery follows [Workflow completion and automatic recovery](#workflow-completion-and-automatic-recovery),
@@ -3622,6 +3628,8 @@ clone link, fresh processes discover the same local Sessions through their origi
 Project and Session IDs, segments, committed generations, Plan Associations, settings, and archive state remain intact.
 Continuation uses a verified current checkout for tools and historical cwd for transcript validation. An active execution
 or repair segment retains its existing execution binding until normal workflow recovery authorizes a change.
+Plan publication keeps the verified Project owner throughout delivery, including after cleanup removes a linked
+execution checkout. An independently admitted submodule keeps its own Project and Plans inside a superproject.
 Without a selected checkout, a planning segment keeps its recorded worktree cwd; its storage Project's root does not
 replace that cwd. A planning segment recorded at the Project root follows that root's verified move binding.
 
@@ -3641,6 +3649,8 @@ retargeted aliases do not grant access. Moves without prior identity/root eviden
   preserving its intermediate historical cwd, original storage path, and transcript bytes.
 - Given a planning segment recorded in a worktree but stored under the primary Project, adoption and repair rollover
   retain the worktree cwd. Adopting a Project-root planning segment after a verified move uses the moved root.
+- Given a Session resumed during worktree execution, resuming Plan validation through publication and cleanup presents
+  verified delivery in that Session and leaves it ready for the next message in the primary checkout.
 - Given an active writer during move admission, the binding waits without blocking the writer's own Project entry.
   After settlement, retry resolves the original bundle; aliases contend on its same native writer lock.
 - Given Workspace relinking, registration retains its ID and enabled/disabled/removed policy. Removing Workspace SQLite

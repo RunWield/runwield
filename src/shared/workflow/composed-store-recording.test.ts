@@ -7,7 +7,7 @@ import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
-import { realpath, writeFile, stat, lstat, rm, rename } from "node:fs/promises";
+import { realpath, writeFile, readFile, stat, lstat, rm, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -17,6 +17,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import type { HostTurnValidationResult, ValidationHostResume } from "@runwield/workflow/host-contract";
+import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
@@ -26,16 +27,30 @@ const driver = new URL("./testing/composed-validation-process.ts", import.meta.u
 const sessionDriver = new URL("./testing/composed-session-process.ts", import.meta.url).pathname;
 interface SessionObservation {
     path: string;
+    predecessorPath?: string;
     sessionId: string;
     projectId: string;
     cwd?: string;
     historicalCwd?: string;
     contention?: string;
 }
-async function sessionCommand(command: string, root: string, locator: string): Promise<SessionObservation> {
+async function sessionCommand(
+    command: string,
+    root: string,
+    locator: string,
+    argument?: ActiveExecutionWorkflow | string,
+    ...target: string[]
+): Promise<SessionObservation> {
     const result = await captureForegroundProcess(process.execPath, {
         cwd: root,
-        args: [sessionDriver, command, root, locator],
+        args: [
+            sessionDriver,
+            command,
+            root,
+            locator,
+            ...(argument ? [typeof argument === "string" ? argument : JSON.stringify(argument)] : []),
+            ...target,
+        ],
     });
     equal(result.code, 0, new TextDecoder().decode(result.stderr));
     return JSON.parse(new TextDecoder().decode(result.stdout).trim().split("\n").at(-1)!);
@@ -50,6 +65,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         await git(root, ["remote", "add", "origin", remote]);
         await git(root, ["config", "branch.main.remote", "origin"]);
         await git(root, ["config", "branch.main.merge", "refs/heads/main"]);
+        const originalHead = await git(remote, ["rev-parse", "refs/heads/main"]);
         setExactProjectCustomSetting("plans", { deliveryCopies: false }, root);
         setExactProjectCustomSetting("workRecords", { deliveryCopies: false }, root);
         setExactProjectCustomSetting("codereview", "none", root);
@@ -111,7 +127,10 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         const validatedCommit = await git(workflow.executionCwd!, ["rev-parse", "HEAD"]);
         let resume: ValidationHostResume | undefined;
         const historicalCwd = await realpath(workflow.executionCwd!);
-        const savedSession = await sessionCommand("create", root, workflow.executionCwd!);
+        const savedSession = await sessionCommand("create", root, historicalCwd, workflow);
+        const sessionWithHandoff = await sessionCommand("create-handoff", root, historicalCwd, workflow);
+        const sessionWithoutProof = await sessionCommand("create", root, historicalCwd);
+        const ambiguousSession = await sessionCommand("create-ambiguous", root, historicalCwd, workflow);
         let recordId = "";
         for (let turn = 0; turn < 5; turn++) {
             let result: HostTurnValidationResult;
@@ -207,6 +226,53 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         equal(await git(remote, ["rev-parse", "main"]), publishedHead);
         await rejects(stat(workflow.executionCwd!), { code: "ENOENT" });
         await rename(root, moved);
+        const deliverySessions = [sessionWithHandoff, savedSession];
+        const allSavedSessions = [...deliverySessions, sessionWithoutProof, ambiguousSession];
+        const readSealedPredecessors = () =>
+            Promise.all(
+                allSavedSessions.map(({ predecessorPath, path }) => {
+                    ok(predecessorPath && predecessorPath !== path);
+                    return readFile(predecessorPath);
+                }),
+            );
+        const sealedPredecessors = await readSealedPredecessors();
+        const targetRef = "refs/heads/main";
+        const marker = join(moved, "shell-ran");
+        const runShell = async (
+            saved: SessionObservation,
+            command: "shell" | "shell-compact" | "shell-live-rewind" | "reject",
+            ...target: string[]
+        ) => {
+            const observation = await sessionCommand(command, moved, saved.path, marker, ...target);
+            equal(observation.sessionId, saved.sessionId);
+            equal(observation.projectId, saved.projectId);
+            if (command === "reject") {
+                await rejects(lstat(marker), { code: "ENOENT" });
+            } else {
+                equal(await readFile(marker, "utf8"), "ran");
+                await rm(marker);
+            }
+        };
+        await runShell(sessionWithHandoff, "shell-compact");
+        await runShell(savedSession, "shell-live-rewind", remote, targetRef, publishedHead, originalHead);
+        const refusedTranscripts = await Promise.all(
+            [sessionWithoutProof, ambiguousSession].map(({ path }) => readFile(path)),
+        );
+        await runShell(sessionWithoutProof, "reject");
+        await runShell(ambiguousSession, "reject");
+        deepEqual(
+            await Promise.all([sessionWithoutProof, ambiguousSession].map(({ path }) => readFile(path))),
+            refusedTranscripts,
+        );
+        const deliveredTranscripts = await Promise.all(deliverySessions.map(({ path }) => readFile(path)));
+        await git(remote, ["update-ref", targetRef, originalHead, publishedHead]);
+        try {
+            for (const saved of deliverySessions) await runShell(saved, "reject");
+            deepEqual(await Promise.all(deliverySessions.map(({ path }) => readFile(path))), deliveredTranscripts);
+        } finally {
+            await git(remote, ["update-ref", targetRef, publishedHead, originalHead]);
+        }
+        for (const saved of deliverySessions) await runShell(saved, "shell");
         const holder = spawn(process.execPath, [sessionDriver, "hold", moved, savedSession.path], {
             cwd: moved,
             stdio: ["pipe", "pipe", "pipe"],
@@ -238,6 +304,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         equal(continued.projectId, savedSession.projectId);
         equal(continued.cwd, moved);
         equal(continued.historicalCwd, historicalCwd);
+        deepEqual(await readSealedPredecessors(), sealedPredecessors);
         equal((await listWorkRecords(moved))[0].attrs.recordId, recordId);
         const indexOptions = { mnemotecaPort: createWorkRecordMnemotecaFixture() };
         const rebuilt = await workRecordIndex.rebuild(moved, indexOptions);

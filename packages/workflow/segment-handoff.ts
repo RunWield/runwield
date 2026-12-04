@@ -200,6 +200,8 @@ export interface WorkflowSegmentHandoffs {
     prepareRepair(args: BuildSemanticRepairContinuationArgs): SemanticRepairSegmentContinuation;
     /** Classify a saved marker and verify a pending launch against the current Plan and checkout. */
     resolvePending(args: ResolveSegmentHandoff): Promise<ResolvedPendingSegmentHandoff>;
+    /** Decode the recorded handoff without authorizing a pending launch. */
+    readRecorded(payload: SegmentHandoffPayload): SegmentHandoffContinuation | undefined;
     /** Inspect the saved transcript after its marker for evidence of the first dispatched turn. */
     wasDispatched(marker: PendingSegmentMarker): boolean;
     /** Recognize the same execution in two saved workflow snapshots. */
@@ -470,6 +472,10 @@ export const workflowSegmentHandoffs: WorkflowSegmentHandoffs = {
     prepareExecution: buildExecutionSegmentContinuation,
     prepareRepair: buildSemanticRepairSegmentContinuation,
     resolvePending: resolvePendingSegmentHandoff,
+    readRecorded(payload) {
+        const parsed = parseContinuation(payload);
+        return parsed.kind === "ok" ? parsed.continuation : undefined;
+    },
     wasDispatched: segmentHandoffWasDispatched,
     matchesExecutionAttempt,
     executionReviewOperation,
