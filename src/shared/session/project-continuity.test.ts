@@ -1,3 +1,4 @@
+import { liveSession } from "@runwield/session-runtime/live/host";
 import { projects } from "@runwield/projects";
 import { createHash } from "node:crypto";
 import { projectPath, lockPath, manifestPath } from "@runwield/session-files";
@@ -18,7 +19,6 @@ import {
     sessionDirForRoot,
 } from "@runwield/session-runtime/persistence/host";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
-import { listRecentResumableSessions } from "./session-resume-list.ts";
 
 import { writeJsonAtomically } from "@runwield/resources/fs";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -27,7 +27,7 @@ const repository = defineCommittedGitFixture();
 const storeModule = import.meta.resolve("@runwield/session-runtime/persistence");
 const rootModule = import.meta.resolve("@runwield/session-runtime/persistence/host");
 const identityModule = import.meta.resolve("@runwield/projects");
-const resumeModule = new URL("./session-resume-list.ts", import.meta.url).href;
+const resumeModule = import.meta.resolve("@runwield/session-runtime/live/host");
 const projectionModule = import.meta.resolve("@runwield/session-runtime/transcript");
 
 async function withHome(body: (home: string) => Promise<void>) {
@@ -135,14 +135,14 @@ for (const kind of ["Git", "non-Git"] as const) {
                     `
                     import { projects } from ${JSON.stringify(identityModule)};
                     import { openLocalFileSessionStore } from ${JSON.stringify(storeModule)};
-                    import { listRecentResumableSessions } from ${JSON.stringify(resumeModule)};
+                    import { liveSession } from ${JSON.stringify(resumeModule)};
                     import { openPersistedRootSession } from ${JSON.stringify(rootModule)};
                     import { captureTranscriptEvidence } from ${JSON.stringify(projectionModule)};
                     const root = ${JSON.stringify(moved)};
                     const admission = await projects.checkout.admit(root);
                     if (admission.kind !== 'existing') throw Error(JSON.stringify(admission));
                     const store = openLocalFileSessionStore();
-                    const listed = await listRecentResumableSessions(root, store);
+                    const listed = await liveSession.listResumable(root, store);
                     if (listed.length !== 1) throw Error('Expected one Session: ' + JSON.stringify(listed));
                     const session = store.findSessionByLocator({ transcriptPath: listed[0].path });
                     const proof = store.acquireSessionActivation({ runwieldSessionId: session.runwieldSessionId, projectId: session.projectId, ownerInstanceId: 'child', ownerProcessKind: 'test', expectedGeneration: 0, phase: 'preparing' });
@@ -207,13 +207,13 @@ test("accepted clones share both original stores while pending and declined clon
             const pending = await projects.checkout.admit(two);
             ok(pending.kind === "pending");
             const store = openLocalFileSessionStore();
-            equal((await listRecentResumableSessions(two, store)).length, 1);
+            equal((await liveSession.listResumable(two, store)).length, 1);
             equal(
                 (await projects.checkout.admit(three, { choice: { kind: "new", candidates: pending.candidates } }))
                     .kind,
                 "existing",
             );
-            equal((await listRecentResumableSessions(three, store)).length, 0);
+            equal((await liveSession.listResumable(three, store)).length, 0);
             const refreshed = await projects.checkout.admit(two);
             ok(refreshed.kind === "pending");
             equal(
@@ -229,7 +229,7 @@ test("accepted clones share both original stores while pending and declined clon
                 "existing",
             );
             deepEqual(
-                (await listRecentResumableSessions(two, store)).map((item) => item.path).sort(),
+                (await liveSession.listResumable(two, store)).map((item) => item.path).sort(),
                 [first.path, second.path].sort(),
             );
             deepEqual(
@@ -396,7 +396,7 @@ test("an active Session can admit a new worktree without waiting on its unchange
                 store.releaseUnchangedActivation(proof);
                 await admission;
             }
-            equal((await listRecentResumableSessions(worktree, store))[0]?.path, saved.path);
+            equal((await liveSession.listResumable(worktree, store))[0]?.path, saved.path);
         } finally {
             store.close();
             await rm(root, { recursive: true, force: true });
@@ -684,7 +684,7 @@ test("missing established storage and a reused old root cannot create replacemen
             await mkdir(root);
             const store = openLocalFileSessionStore();
             throws(() => store.ensureRuntimeProject({ root }), /another Project identity/);
-            await rejects(listRecentResumableSessions(root, store), /another Project identity/);
+            await rejects(liveSession.listResumable(root, store), /another Project identity/);
             const directory = dirname(saved.path);
             const detached = `${directory}-detached`;
             await rename(directory, detached);
@@ -791,7 +791,7 @@ test("multi-segment history, archive state, Plan association and sealed bytes su
             ok(admitted.kind === "existing");
             await rename(root, moved);
             equal((await projects.checkout.admit(moved)).kind, "existing");
-            equal((await listRecentResumableSessions(moved, store)).length, 0);
+            equal((await liveSession.listResumable(moved, store)).length, 0);
             const byCore = store.getSessionById(saved.session.runwieldSessionId, admitted.identity.projectId);
             equal(byCore?.projectId, saved.project.projectId);
             deepEqual(store.readSessionManifest(saved.session.runwieldSessionId, saved.project.projectId), before);
@@ -801,7 +801,7 @@ test("multi-segment history, archive state, Plan association and sealed bytes su
                 1,
             );
             store.unarchiveSession(saved.session.runwieldSessionId, admitted.identity.projectId);
-            equal((await listRecentResumableSessions(moved, store)).length, 1);
+            equal((await liveSession.listResumable(moved, store)).length, 1);
             deepEqual(store.listSessionTranscriptSegments(saved.session.runwieldSessionId), before.segments);
             equal(store.listSessionPlanAssociations(saved.session.runwieldSessionId).length, 1);
             ok((await readFile(saved.path)).equals(bytes));
@@ -843,7 +843,7 @@ test("committed binding reads are passive and corrupt locators cannot redirect h
                 (await store.listProjectSessions(canonicalId, { catalog: false })).sessions[0].projectId,
                 canonicalId,
             );
-            equal((await listRecentResumableSessions(root, store)).length, 1);
+            equal((await liveSession.listResumable(root, store)).length, 1);
             deepEqual(await snapshot(join(home, ".wld")), before);
             equal(store.inspectSessionActivation(saved.session.runwieldSessionId).generation?.projectId, canonicalId);
             const archived = store.archiveSession(saved.session.runwieldSessionId, saved.project.projectId);
@@ -857,7 +857,7 @@ test("committed binding reads are passive and corrupt locators cannot redirect h
             const damaged = JSON.parse(record);
             damaged.storageLocators[0].sessionDirectory = join(home, "unrelated-similar-name");
             await writeFile(recordFile, JSON.stringify(damaged));
-            await rejects(listRecentResumableSessions(root, store), /Invalid Project storage locator/);
+            await rejects(liveSession.listResumable(root, store), /Invalid Project storage locator/);
             equal(await readFile(recordFile, "utf8"), JSON.stringify(damaged));
             store.close();
         } finally {
@@ -943,14 +943,14 @@ test("linked worktrees share history once, while a retargeted alias and another 
             await symlink(root, alias, "dir");
             const store = openLocalFileSessionStore();
             deepEqual(
-                (await listRecentResumableSessions(alias, store)).map((item) => item.path).sort(),
+                (await liveSession.listResumable(alias, store)).map((item) => item.path).sort(),
                 [first.path, second.path].sort(),
             );
             equal((await projects.checkout.admit(alias)).kind, "existing");
             equal((await store.listProjectSessions(first.project.projectId, { catalog: false })).sessions.length, 2);
             await rm(alias);
             await symlink(foreign, alias, "dir");
-            equal((await listRecentResumableSessions(alias, store)).length, 0);
+            equal((await liveSession.listResumable(alias, store)).length, 0);
             await mkdir(otherHome);
             deepEqual(
                 projects.storage.inspect(root, {

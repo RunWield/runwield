@@ -1,3 +1,4 @@
+import { liveSession } from "../live/host.ts";
 import type { FileActivationProof } from "@runwield/session-runtime/persistence";
 import { sessionDirForCheckout } from "../persistence/file-session-storage.ts";
 import {
@@ -18,7 +19,6 @@ import {
 
 import { RuntimeEventTypes } from "../events.ts";
 import { captureTranscriptEvidence } from "../session-transcript-projection.ts";
-import { openLiveSessionConnection } from "../../../src/shared/session/live-session-connection.ts";
 import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { parseProviderModel } from "@runwield/pi-ai";
 
@@ -677,12 +677,7 @@ export class RuntimeManagedOperations {
         if (shouldEmitBusyEvents) this.events.beginBusyOperation(sessionId);
         try {
             const liveEvents = this.events.beginLiveCapture(sessionId);
-            closeLiveConnection = await openLiveSessionConnection(
-                this,
-                hostedSession,
-                activeProof.operationId,
-                liveEvents,
-            );
+            closeLiveConnection = await liveSession.open(this, hostedSession, activeProof.operationId, liveEvents);
             const pendingIntent = hostedSession.getPendingManagedTurnIntent?.() || {};
             let generationSegment = null;
             if (state.generation) {

@@ -6,7 +6,7 @@ import type {
     RuntimeValidationProgress,
     WorkflowContext,
 } from "@runwield/session-runtime/events";
-import type { LiveSessionInfo } from "../../../shared/session/live-session-connection.ts";
+import type { LiveSessionInfo } from "@runwield/session-runtime/live/projection";
 import type { SessionSidebarTab } from "../../../shared/session/session-sidebar.ts";
 import type { WorkflowPresentationAction } from "../../../shared/workflow/workflow-presentation.ts";
 import type { PlanFrontMatter } from "@runwield/plans/format";

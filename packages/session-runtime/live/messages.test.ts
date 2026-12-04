@@ -1,10 +1,10 @@
-import { assertEquals } from "../../testing/assertions.ts";
+import { deepStrictEqual as assertEquals } from "node:assert/strict";
 import { test } from "node:test";
 import {
     buildActiveConversationStatusMessage,
     buildActiveConversationSubmissionMessage,
     buildConversationRestoredMessage,
-} from "./session-user-messages.ts";
+} from "./messages.ts";
 
 test("session messages describe an active terminal without internal terms", () => {
     assertEquals(

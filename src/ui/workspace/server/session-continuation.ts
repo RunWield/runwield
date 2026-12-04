@@ -1,3 +1,4 @@
+import { liveSession } from "@runwield/session-runtime/live/host";
 import type { SequenceReviewDecision, SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import type { PlanReviewImages } from "@runwield/session-runtime/persistence";
@@ -15,7 +16,7 @@ import type {
     SessionRuntimeEvent,
     ImageAttachment,
 } from "@runwield/session-runtime/events";
-import type { LiveSessionInfo } from "../../../shared/session/live-session-connection.ts";
+import type { LiveSessionInfo } from "@runwield/session-runtime/live/projection";
 import type { BrowserNotificationPolicy } from "../../../shared/session/notification-content.ts";
 import type { OwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import type { PlanReviewVersion } from "@runwield/plans/lifecycle";
@@ -59,13 +60,7 @@ export interface LiveCodeReviewOptions {
 /* @module ui/workspace/server/session-continuation */
 
 import { mergePlanAssociations } from "@runwield/session-runtime/events";
-import { appendLiveSessionEvent } from "../../../shared/session/live-session-events.ts";
-import {
-    projectLiveSessionInfo,
-    readLiveSessionConnection,
-    subscribeLiveSessionAttention,
-    waitForSessionActivationSettlement,
-} from "../../../shared/session/live-session-connection.ts";
+import { appendLiveSessionEvent, projectLiveSessionInfo } from "@runwield/session-runtime/live/projection";
 import { createHash } from "node:crypto";
 import {
     clearMascotEnabledCache,
@@ -890,7 +885,7 @@ export class WorkspaceSessionContinuationService {
         if (this.closed || !operation?.remote || !operation.runwieldSessionId) return;
         let stream = this.remoteNotificationStreams.get(operationId);
         if (!stream) {
-            stream = subscribeLiveSessionAttention(operation.runwieldSessionId, operationId, (event) => {
+            stream = liveSession.subscribeAttention(operation.runwieldSessionId, operationId, (event) => {
                 this.notifyAttention(operation, event);
             });
             this.remoteNotificationStreams.set(operationId, stream);
@@ -1147,7 +1142,7 @@ export class WorkspaceSessionContinuationService {
             );
             if (!liveInfo && state === "active" && inspected.activation?.operationId) {
                 try {
-                    liveInfo = (await readLiveSessionConnection(runwieldSessionId, inspected.activation.operationId))
+                    liveInfo = (await liveSession.read(runwieldSessionId, inspected.activation.operationId))
                         .sessionInfo;
                 } catch {
                     // Committed information remains available when the running surface cannot be reached.
@@ -1344,7 +1339,7 @@ export class WorkspaceSessionContinuationService {
                     throw error;
                 }
             }
-            await waitForSessionActivationSettlement(this.store, options.runwieldSessionId);
+            await liveSession.waitForSettlement(this.store, options.runwieldSessionId);
             const settled = this.store.inspectSessionActivation(options.runwieldSessionId).activation;
             if (settled?.state !== "idle" || settled.fence !== inspected.activation.fence) {
                 throw new Error("This Session changed before it could be archived. Refresh and try again.");
@@ -1367,7 +1362,7 @@ export class WorkspaceSessionContinuationService {
     async cancelOperation(options: OperationOptions) {
         const operation = this.operations.get(options.operationId);
         if (operation?.remote && operation.runwieldSessionId) {
-            await readLiveSessionConnection(operation.runwieldSessionId, options.operationId, { action: "cancel" });
+            await liveSession.read(operation.runwieldSessionId, options.operationId, { action: "cancel" });
             return { ok: true };
         }
         if (!operation?.runtimeSessionId) throw new Error("No running turn to stop.");
@@ -1386,7 +1381,7 @@ export class WorkspaceSessionContinuationService {
         const activation = this.store.inspectSessionActivation(operation.runwieldSessionId).activation;
         if (activation?.state !== "active" || !activation.operationId) return { ok: true, queued: false };
         await this.watchRemoteNotifications(activation.operationId, operation);
-        return await readLiveSessionConnection(operation.runwieldSessionId, activation.operationId, {
+        return await liveSession.read(operation.runwieldSessionId, activation.operationId, {
             action: "steer",
             inputSurface: "workspace",
             requestId: options.requestId,
@@ -2525,7 +2520,7 @@ export class WorkspaceSessionContinuationService {
         approvalImages?: PlanReviewImages,
     ) {
         if (operation.remote && operation.canRecordPlanReviewSubmission) {
-            await readLiveSessionConnection(operation.runwieldSessionId!, options.operationId, {
+            await liveSession.read(operation.runwieldSessionId!, options.operationId, {
                 action: action === "record" ? "record_plan_review_submission" : "release_plan_review_submission",
                 interactionId: options.interactionId,
                 submission,
@@ -3268,7 +3263,7 @@ export class WorkspaceSessionContinuationService {
         }
         let live;
         try {
-            live = await readLiveSessionConnection(runwieldSessionId, operationId);
+            live = await liveSession.read(runwieldSessionId, operationId);
         } catch {
             // The writer lock distinguishes an opening Session from an interrupted one.
             const recovered = await this.recoverPendingWorkspacePlanReview(session, projectId);
@@ -3298,7 +3293,7 @@ export class WorkspaceSessionContinuationService {
             this.registerInteraction(operationId, live.interaction, {
                 resolve: async (response) => {
                     await this.watchRemoteNotifications(operationId, this.operations.get(operationId));
-                    await readLiveSessionConnection(runwieldSessionId, operationId, {
+                    await liveSession.read(runwieldSessionId, operationId, {
                         action: "answer",
                         inputSurface: "workspace",
                         interactionId,
@@ -3306,12 +3301,14 @@ export class WorkspaceSessionContinuationService {
                     });
                 },
                 reject: () => {
-                    void readLiveSessionConnection(runwieldSessionId, operationId, {
-                        action: "answer",
-                        inputSurface: "workspace",
-                        interactionId,
-                        response: { outcome: "canceled" },
-                    }).catch(() => {});
+                    void liveSession
+                        .read(runwieldSessionId, operationId, {
+                            action: "answer",
+                            inputSurface: "workspace",
+                            interactionId,
+                            response: { outcome: "canceled" },
+                        })
+                        .catch(() => {});
                 },
             });
         }

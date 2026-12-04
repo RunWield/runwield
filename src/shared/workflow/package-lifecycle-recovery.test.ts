@@ -43,9 +43,8 @@ import {
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
     recoverPlanReviewResult,
-    restorePlanReviewVersion,
-    serializePlanReviewVersion,
 } from "../../plan-store/lifecycle-review.ts";
+import { restorePlanReviewVersion, serializePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";
 import { importPlanPackages } from "../../plan-store/import-packages.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";

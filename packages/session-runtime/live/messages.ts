@@ -14,20 +14,20 @@ function ownerLocation(kind?: SessionOwnerKind): string {
 }
 
 export function buildActiveConversationSubmissionMessage(kind?: SessionOwnerKind): string {
-    return `This conversation is still running in ${
-        ownerLocation(kind)
-    }. Continue there, or wait for its current turn to finish before sending here.`;
+    return `This conversation is still running in ${ownerLocation(
+        kind,
+    )}. Continue there, or wait for its current turn to finish before sending here.`;
 }
 
 export function buildActiveConversationStatusMessage(kind?: SessionOwnerKind): string {
-    return `This conversation is running in ${
-        ownerLocation(kind)
-    }. Messages sent here will queue until its current turn finishes.`;
+    return `This conversation is running in ${ownerLocation(
+        kind,
+    )}. Messages sent here will queue until its current turn finishes.`;
 }
 
 export function buildConversationRestoredMessage(kind?: SessionOwnerKind): string {
     if (!kind) return "Conversation restored.";
-    return `Conversation restored in read-only mode because it is still running in ${
-        ownerLocation(kind)
-    }. Continue there, or wait for its current turn to finish; this screen will become available automatically.`;
+    return `Conversation restored in read-only mode because it is still running in ${ownerLocation(
+        kind,
+    )}. Continue there, or wait for its current turn to finish; this screen will become available automatically.`;
 }

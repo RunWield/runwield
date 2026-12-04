@@ -6,7 +6,7 @@ affectedPaths:
     - "src/acp/session-map.ts"
     - "src/acp/interaction-mapper.ts"
     - "src/cmd/acp/index.ts"
-    - "src/shared/session/live-session-connection.ts"
+    - "packages/session-runtime/live/connection.ts"
     - "src/shared/session/runtime/lifecycle.ts"
     - "src/shared/session/runtime/lifecycle-loading.ts"
     - "packages/"
@@ -119,7 +119,7 @@ runAcpCommand (src/cmd/acp/index.ts)
 - **Operation-scoped writer lock.** `acquireSessionActivation` (`file-session-control.ts`) holds the lock only during a
   managed operation. A second process can `session/load` while the first works. Its prompt waits as
   `managed_operation_in_progress` and is delivered when the lock frees (`deliverWhenAvailable`).
-- **Cross-process control.** `openLiveSessionConnection` (`src/shared/session/live-session-connection.ts`) opens a
+- **Cross-process control.** `openLiveSessionConnection` (`packages/session-runtime/live/connection.ts`) opens a
   private local socket for each managed operation. It offers buffered events, the pending interaction, steer, answer,
   and cancel. Workspace already controls TUI-run Sessions through it. ACP uses it only to cancel in `session/delete`.
 
@@ -158,7 +158,7 @@ When no operation is running, `session/resume` restores the Session without repl
 - `src/cmd/acp/index.ts` — stay alive after stdin closes until owned operations settle, then exit.
 - `src/shared/session/runtime/lifecycle.ts` — a detach path beside `closeSessionWhenIdle`.
 - `src/shared/session/runtime/lifecycle-loading.ts` — resume a Session that another process is running.
-- `src/shared/session/live-session-connection.ts` — a live update subscription; a version field; refusal of unknown
+- `packages/session-runtime/live/connection.ts` — a live update subscription; a version field; refusal of unknown
   versions.
 - `src/acp/interaction-mapper.ts` — present a question pending in another process and route the answer back.
 - `src/acp/session-map.ts` — map a resumed Session to its remote operation.
@@ -171,7 +171,7 @@ When no operation is running, `session/resume` restores the Session without repl
 
 ## Reuse Opportunities
 
-- `src/shared/session/live-session-connection.ts` — answer, steer, cancel across processes.
+- `packages/session-runtime/live/connection.ts` — answer, steer, cancel across processes.
 - `deliverWhenAvailable` in `src/acp/server.ts` — prompts sent while another process holds the lock.
 - `src/acp/interaction-mapper.ts` — form elicitation, chat fallback, and the `reviewUrl` metadata.
 - `docs/plans/runwield-package-architecture.md` step 8 — the `packages/acp` boundary.

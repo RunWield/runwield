@@ -199,6 +199,8 @@ The root of `@runwield/session-runtime` defines the shared session operations. I
 | Output                  | `subscribeSessionEvents(sessionId, listener)`                                                  |
 | Input requested by Core | `setInteractionAdapter()` and `requestInteraction()`                                           |
 
+Native Runtime and Workspace hosts use [live transport and Session availability](plans/runwield-package-architecture/session-live-transport.md). Workspace's browser uses the projection contract. TUI and ACP continue to use the Runtime for saved Sessions and work already running on another surface.
+
 Snapshot field names keep two different workflow concepts explicit: `workflowContext` is the persisted
 routing/complexity/declared-Plan context intended for consumers, while `activeExecutionWorkflow` is the live execution
 state. Execution start seeds the current transcript segment with the normalized footer context, root transcript-segment

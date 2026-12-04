@@ -84,6 +84,7 @@
         "./workflow-observations": "./workflow-observations.ts",
         "./workflow-controller": "./workflow-controller.ts",
         "./live-review": "./live-review.ts",
+        "./retained-plan-review": "./retained-plan-review.ts",
         "./catalog-lifecycle": "./catalog-lifecycle.ts",
         "./controller-state": "./controller-state.ts",
         "./work-records": "./work-records.ts",

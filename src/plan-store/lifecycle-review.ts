@@ -13,19 +13,20 @@ import type {
     SequenceReviewPresentation,
 } from "@runwield/plans/lifecycle";
 import {
-    decodeLegacyPlanReviewSource,
     individualReviewFreshness,
     retainedReviewTextRevision,
     reviewOperationForDocument,
-    RetainedPlanReviewVersions,
-    sequenceReviewBody,
     sequenceReviewMatchesDisplay,
     type IndividualReviewSource,
-    type LegacyPlanReviewMetadata,
-    type ReviewSourceOwner,
     type SequenceReviewDocument,
     type SerializedPlanReviewVersion,
 } from "@runwield/plans/live-review";
+import {
+    presentSequenceMember,
+    retainedPlanReviewVersions,
+    reviewOwner,
+    type InternalProjectPlanReviewEventResult,
+} from "@runwield/plans/retained-plan-review";
 import { currentRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import type { ProjectId } from "@runwield/projects";
@@ -89,18 +90,6 @@ interface PlanReviewPreparation {
     renderMarkdown?: boolean;
 }
 
-export interface InternalProjectPlanReviewEventResult extends ProjectPlanReviewEventResult {
-    approvalControllerRevision?: number;
-    managedSequenceOperationId?: string;
-    sequence?: {
-        planId: string;
-        planName: string;
-        approval?: NonNullable<SequenceReviewResult["workflowOutcome"]>["approval"];
-        images?: NonNullable<SequenceReviewResult["workflowOutcome"]>["images"];
-        planAttrs?: NonNullable<SequenceReviewResult["workflowOutcome"]>["triageMeta"];
-    };
-}
-
 interface RefreshedPlanReviewVersion {
     displayedVersion: PlanReviewVersion;
     documentRevision: string;
@@ -141,50 +130,6 @@ function reviewDecisionDigest(
             decision: { ...decision, approved: !conversationTurn && decision.approved === true, conversationTurn },
         }),
     );
-}
-
-const retainedVersions = new RetainedPlanReviewVersions<InternalProjectPlanReviewEventResult>();
-
-/** Transfer the same prepared source through the private live Session connection. */
-export function serializePlanReviewVersion(reference: PlanReviewVersion): SerializedPlanReviewVersion | undefined {
-    return retainedVersions.serialize(reference);
-}
-
-/** Rebind trusted source from another process to the receiving Session. */
-export function restorePlanReviewVersion(
-    version: SerializedPlanReviewVersion,
-    runwieldSessionId: string,
-): PlanReviewVersion | undefined {
-    return retainedVersions.restore(version, runwieldSessionId);
-}
-
-/** Adopt older private socket metadata only when it proves the original reviewed source. */
-export function restoreLegacyPlanReviewVersion(
-    meta: LegacyPlanReviewMetadata,
-    runwieldSessionId: string,
-    interactionId?: string,
-) {
-    const owner = meta.cwd && reviewOwner(meta.cwd);
-    const version = owner && decodeLegacyPlanReviewSource(meta, owner, runwieldSessionId, interactionId);
-    const displayedVersion = version ? restorePlanReviewVersion(version, runwieldSessionId) : undefined;
-    return {
-        displayedVersion,
-        ...(version &&
-            version.source.kind === "sequence" && {
-                sequenceDocuments: version.source.documents.map(presentSequenceMember),
-            }),
-    };
-}
-
-function reviewOwner(cwd: string): ReviewSourceOwner | undefined {
-    const identity = checkoutPlanIdentity(cwd);
-    if (!identity) return undefined;
-    return {
-        projectId: identity.projectId,
-        personalOwner: identity.personalOwner.identity,
-        executionAccountHome: identity.executionAccountHome,
-        repositoryId: identity.repositoryId,
-    };
 }
 
 function reviewIdentity(cwd: string, plan: { planId?: string; revision: string }, runwieldSessionId?: string) {
@@ -254,7 +199,7 @@ export async function preparePlanReviewVersion(
         };
         if (!packageInput || packageInput.reviewDocumentsRevision)
             review.reviewDocumentRevision = individualReviewFreshness(review);
-        const displayedVersion = retainedVersions.retain({
+        const displayedVersion = retainedPlanReviewVersions.retain({
             ...identity,
             retainedCheckout: currentRetainedCheckoutSource(),
             source: { kind: "individual", review },
@@ -274,7 +219,7 @@ export async function prepareSequenceReviewVersion(
     const parent = current[0];
     if (!sequenceReviewMatchesDisplay(current, documents))
         throw new Error("A Plan changed before the Sequence review opened. Refresh the complete review.");
-    return retainedVersions.retain({
+    return retainedPlanReviewVersions.retain({
         ...reviewIdentity(cwd, parent, runwieldSessionId),
         retainedCheckout: currentRetainedCheckoutSource(),
         source: {
@@ -286,7 +231,7 @@ export async function prepareSequenceReviewVersion(
 
 /** The browser can echo this revision without receiving retained review evidence. */
 export function planReviewDocumentRevision(reference: PlanReviewVersion): string | undefined {
-    const version = retainedVersions.serialize(reference);
+    const version = retainedPlanReviewVersions.serialize(reference);
     if (!version) return undefined;
     if (version.source.kind === "sequence") return sequenceReviewDocumentRevision(version.source.documents);
     const review = version.source.review;
@@ -365,7 +310,10 @@ export async function refreshPlanReviewVersion(
             if (revision === originalRevision) return { displayedVersion: original, documentRevision: revision };
             const { operationId } = reviewOperationForDocument(version, revision);
             return {
-                displayedVersion: retainedVersions.retain({ ...retainedVersions.serialize(prepared)!, operationId }),
+                displayedVersion: retainedPlanReviewVersions.retain({
+                    ...retainedPlanReviewVersions.serialize(prepared)!,
+                    operationId,
+                }),
                 documentRevision: revision,
             };
         };
@@ -373,7 +321,7 @@ export async function refreshPlanReviewVersion(
         if (source.kind === "sequence") {
             const documents = await snapshotSequenceReview(version.cwd, source.documents[0].planName);
             const parent = documents[0];
-            const prepared = retainedVersions.retain({
+            const prepared = retainedPlanReviewVersions.retain({
                 ...reviewIdentity(version.cwd, parent, runwieldSessionId),
                 retainedCheckout: version.retainedCheckout,
                 source: { kind: "sequence", documents },
@@ -403,7 +351,7 @@ export async function refreshPlanReviewVersion(
             ...options,
             runwieldSessionId,
         });
-        const latest = retainedVersions.serialize(prepared.displayedVersion)!;
+        const latest = retainedPlanReviewVersions.serialize(prepared.displayedVersion)!;
         if (latest.source.kind !== "individual") throw new Error(staleReview().feedback);
         const latestReview = latest.source.review;
         if (source.review.reviewEvidence?.status !== latestReview.reviewEvidence?.status) {
@@ -428,7 +376,7 @@ export async function refreshPlanReviewVersion(
             if (legacyRevisionCoversReview(source.review) && legacyRevisionCoversReview(latestReview)) {
                 revision = options.legacyDocumentRevision;
                 delete latestReview.reviewDocumentRevision;
-                displayed = retainedVersions.retain(latest);
+                displayed = retainedPlanReviewVersions.retain(latest);
             } else if (!latestReview.reviewDocumentRevision) {
                 throw new Error(
                     "The owner could not verify the displayed Plan input. Your draft was kept. Reopen the review.",
@@ -458,10 +406,6 @@ export async function snapshotSequenceReviewPresentation(cwd: string, planName: 
     return (await snapshotSequenceReview(cwd, planName)).map(presentSequenceMember);
 }
 
-function presentSequenceMember({ packageInput, ...document }: SequenceReviewDocument): SequenceReviewPresentation {
-    return { ...document, body: sequenceReviewBody(document.plan, Boolean(packageInput)) };
-}
-
 function staleReview(): ProjectPlanReviewEventResult {
     return {
         approved: false,
@@ -473,7 +417,7 @@ function staleReview(): ProjectPlanReviewEventResult {
 export function getPlanReviewOperationReference(
     displayedVersion: PlanReviewVersion,
 ): PlanReviewOperationReference | undefined {
-    return retainedVersions.operation(displayedVersion);
+    return retainedPlanReviewVersions.operation(displayedVersion);
 }
 
 /** Identify the original source of an active Session review. */
@@ -751,9 +695,9 @@ async function recoverPlanReviewOperation(
 }
 
 function checkedVersion(projectId: ProjectId, cwd: string, planId: PlanId, displayedVersion: PlanReviewVersion) {
-    const sourceCheckout = retainedVersions.checkout(displayedVersion);
+    const sourceCheckout = retainedPlanReviewVersions.checkout(displayedVersion);
     if (!sourceCheckout) return undefined;
-    return retainedVersions.matching(
+    return retainedPlanReviewVersions.matching(
         displayedVersion,
         projectId,
         planId,

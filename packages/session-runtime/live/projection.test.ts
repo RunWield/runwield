@@ -1,7 +1,7 @@
-import { assertEquals } from "../../testing/assertions.ts";
+import { deepStrictEqual as assertEquals } from "node:assert/strict";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { appendLiveSessionEvent } from "./live-session-events.ts";
+import { appendLiveSessionEvent } from "./projection.ts";
 import { createSessionRuntimeEvent, type SessionRuntimeEvent } from "@runwield/session-runtime/events";
 
 test("live observation excludes saved replay and coalesces streaming text", () => {

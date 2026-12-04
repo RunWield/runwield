@@ -73,8 +73,8 @@ async function main() {
                 ...(receipted && planId === documents[1].planId && { feedback: "Retained child feedback." }),
             }));
             if (receipted) {
-                const { applyProjectPlanReviewEvent, restorePlanReviewVersion } =
-                    await import("../../plan-store/lifecycle-review.ts");
+                const { applyProjectPlanReviewEvent } = await import("../../plan-store/lifecycle-review.ts");
+                const { restorePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
                 if (!serialized) throw new Error("The retained review version is unavailable.");
                 const displayedVersion = restorePlanReviewVersion(serialized, "retained-restart-test");
                 if (!displayedVersion) throw new Error("The retained review Session version could not be restored.");

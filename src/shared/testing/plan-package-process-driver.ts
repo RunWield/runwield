@@ -427,8 +427,9 @@ try {
             case "recover-accepted-review-execution": {
                 const input = request.acceptedIndividualReview;
                 if (!input) throw new Error("Missing the accepted individual review.");
-                const { acceptPlanReview, recoverAcceptedPlanReview, restorePlanReviewVersion } =
+                const { acceptPlanReview, recoverAcceptedPlanReview } =
                     await import("../../plan-store/lifecycle-review.ts");
+                const { restorePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
                 const cwd = request.identity.checkoutRoot;
                 const name = current?.kind === "loaded" ? current.metadata.name : "one";
                 const run = async () => {
@@ -494,7 +495,7 @@ try {
                 if (!current || current.kind !== "loaded") throw new Error("Missing package");
                 if (request.command === "sequence" && request.localSequenceReview) {
                     const { version, decision, sessionId } = request.localSequenceReview;
-                    const { restorePlanReviewVersion } = await import("../../plan-store/lifecycle-review.ts");
+                    const { restorePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
                     const { applySequencePlanReviewForWorkflow } =
                         await import("../../plan-store/project-lifecycle.ts");
                     const displayed = restorePlanReviewVersion(version, sessionId);

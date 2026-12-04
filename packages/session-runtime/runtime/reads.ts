@@ -1,3 +1,4 @@
+import { liveSession } from "../live/host.ts";
 import {
     findPlanAssociatedSessions,
     verifyPlanAssociatedSession,
@@ -15,7 +16,7 @@ import {
     listPromptTemplates,
     listSkills,
 } from "../../../src/shared/session/session.ts";
-import { buildActiveConversationSubmissionMessage } from "../../../src/shared/session/session-user-messages.ts";
+import { buildActiveConversationSubmissionMessage } from "../live/messages.ts";
 import {
     classifyRootSessionLocator,
     getRootSessionBranchEntries,
@@ -40,7 +41,6 @@ import {
     type SessionExport,
     type SessionExportTimelineEvent,
 } from "../session-export.ts";
-import { listRecentResumableSessions } from "../../../src/shared/session/session-resume-list.ts";
 import { buildSessionContextReport } from "../session-context-report.ts";
 import { deriveWorkflowContextFromExecutionWorkflow } from "../workflow-context-session.ts";
 import { dirname, isAbsolute } from "node:path";
@@ -652,7 +652,7 @@ export class RuntimeReads {
             }));
         }
         const sessionStore = this.services.sessionStoreOwner.ensure();
-        return await listRecentResumableSessions(cwd, sessionStore);
+        return await liveSession.listResumable(cwd, sessionStore);
     }
 
     async inspectUnmanagedResumableSession(options: { cwd: string; sessionId: string; sessionPath?: string }) {

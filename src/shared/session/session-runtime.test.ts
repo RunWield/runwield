@@ -29,7 +29,7 @@ import type { AgentMessageHandler, AgentHandler } from "./agent-handler.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { LastPlanReviewReference } from "@runwield/session-runtime/persistence";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
-import { serializePlanReviewVersion } from "../../plan-store/lifecycle-review.ts";
+import { serializePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { delimiter } from "node:path";
 import {
     writeWorkflowBinaryFixtures,

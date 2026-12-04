@@ -39,8 +39,8 @@ import {
     presentPlanReviewResult,
     recoverRefreshedSequenceReview,
     refreshPlanReviewVersion,
-    type InternalProjectPlanReviewEventResult,
 } from "./lifecycle-review.ts";
+import { type InternalProjectPlanReviewEventResult } from "@runwield/plans/retained-plan-review";
 import { checkRevision, openPlanStoreForCheckout, requirePlanId, requireRevision } from "./project-plans.ts";
 
 type ReviewEvent = ApplyProjectPlanReviewEvent["event"];

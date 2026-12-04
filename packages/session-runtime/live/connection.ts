@@ -1,10 +1,10 @@
+/** Temporary access to the running agent from another surface on the same machine. */
 import { platform } from "node:process";
 import { chmod } from "node:fs/promises";
-/** Temporary access to the running agent from another surface on the same machine. */
 import { createHash } from "node:crypto";
 import { createServer as createSocketServer, type Socket } from "node:net";
 import { createServer, request as httpRequest, type ServerResponse } from "node:http";
-import { getHomeDir } from "../../constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 
 import type {
     ImageAttachment,
@@ -12,23 +12,21 @@ import type {
     RuntimeAttentionRequestedEvent,
     RuntimeQueuedMessage,
     SessionRuntimeEvent,
-} from "@runwield/session-runtime/events";
-import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
-import type { SessionRuntime, SteerSessionResult } from "@runwield/session-runtime";
-import type { InteractiveSessionRuntime } from "@runwield/session-runtime/services";
-import {
-    recordHostedPlanReviewSubmission,
-    type ActiveInteractionRecord,
-    type HostedSession,
-} from "@runwield/session-runtime/host";
+} from "../events.ts";
+import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "../interactions.ts";
+import type { SessionRuntime, SteerSessionResult } from "../contract.ts";
+import type { LocalFileSessionStore, PlanReviewImages } from "../persistence.ts";
+import { projectLiveSessionInfo, type LiveSessionInfo } from "./projection.ts";
+import { recordHostedPlanReviewSubmission } from "../interaction-broker.ts";
+import type { ActiveInteractionRecord, HostedSession } from "../hosted-session.ts";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
-import type { PlanReviewImages } from "@runwield/session-runtime/persistence";
 import type { LegacyPlanReviewMetadata, SerializedPlanReviewVersion } from "@runwield/plans/live-review";
 import {
+    projectSequenceReviewDocument,
     restoreLegacyPlanReviewVersion,
     restorePlanReviewVersion,
     serializePlanReviewVersion,
-} from "../../plan-store/lifecycle-review.ts";
+} from "@runwield/plans/retained-plan-review";
 
 type LiveSessionCommand = {
     action: "answer" | "cancel" | "steer" | "record_plan_review_submission" | "release_plan_review_submission";
@@ -43,38 +41,6 @@ type LiveSessionCommand = {
 };
 type SteeringReceipt = { input: string; result: Promise<SteerSessionResult> };
 type LiveSessionCommandResult = { ok: boolean; queued?: boolean; error?: string };
-export type LiveSessionInfo = Pick<
-    NonNullable<ReturnType<InteractiveSessionRuntime["getSessionSnapshot"]>>,
-    | "name"
-    | "sessionStats"
-    | "contextUsage"
-    | "systemContextTokens"
-    | "activeAgent"
-    | "activeModel"
-    | "thinkingLevel"
-    | "workflowContext"
-    | "activeExecutionWorkflow"
-    | "planAssociations"
->;
-/** Only user-facing Session state crosses the live observation boundary. */
-export function projectLiveSessionInfo(
-    snapshot: ReturnType<InteractiveSessionRuntime["getSessionSnapshot"]>,
-): LiveSessionInfo | null {
-    if (!snapshot) return null;
-    return {
-        name: snapshot.name,
-        sessionStats: snapshot.sessionStats,
-        contextUsage: snapshot.contextUsage,
-        systemContextTokens: snapshot.systemContextTokens,
-        activeAgent: snapshot.activeAgent,
-        activeModel: snapshot.activeModel,
-        thinkingLevel: snapshot.thinkingLevel,
-        workflowContext: snapshot.workflowContext,
-        activeExecutionWorkflow: snapshot.activeExecutionWorkflow,
-        planAssociations: snapshot.planAssociations,
-    };
-}
-
 type LiveSessionSnapshot = {
     operationId: string;
     events: SessionRuntimeEvent[];
@@ -109,7 +75,7 @@ function projectPreviousReviewEvents(event: SessionRuntimeEvent): SessionRuntime
         ...event,
         review: {
             ...review,
-            sequenceDocuments: sequenceDocuments?.map(({ packageInput: _input, ...document }) => document),
+            sequenceDocuments: sequenceDocuments?.map(projectSequenceReviewDocument),
         },
     };
 }
@@ -119,8 +85,10 @@ function socketPath(sessionId: string, operationId: string) {
     return platform === "win32" ? `\\\\.\\pipe\\runwield-${key}` : `/tmp/runwield-${key}.sock`;
 }
 
-export type LiveSessionRuntime = Pick<SessionRuntime, "steerSession" | "cancelSession" | "subscribeSessionEvents"> &
-    Pick<InteractiveSessionRuntime, "getSessionSnapshot" | "getQueuedMessages">;
+type LiveSessionRuntime = Pick<SessionRuntime, "steerSession" | "cancelSession" | "subscribeSessionEvents"> & {
+    getSessionSnapshot(sessionId: string): LiveSessionInfo | null;
+    getQueuedMessages(sessionId: string): RuntimeQueuedMessage[];
+};
 
 export async function openLiveSessionConnection(
     runtime: LiveSessionRuntime,
@@ -395,7 +363,7 @@ export function subscribeLiveSessionAttention(
 
 /** Wait for the authoritative writer to release its operation before a metadata mutation. */
 export async function waitForSessionActivationSettlement(
-    store: import("@runwield/session-runtime/persistence").LocalFileSessionStore,
+    store: LocalFileSessionStore,
     sessionId: string,
 ): Promise<void> {
     const deadline = Date.now() + 30_000;

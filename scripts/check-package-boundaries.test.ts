@@ -651,3 +651,31 @@ test("production callers cannot use raw worktree test drivers", async (context) 
     assert.match(lint(source, "src/worker.ts")[0].message, /only to qualification and test code/);
     assert.deepEqual(lint(source, "src/worker.test.ts"), []);
 });
+
+test("Session live transport stays in the package and off the Workspace islands", async (context) => {
+    const runtime = "packages/session-runtime";
+    const host = `${runtime}/live/host.ts`;
+    const island = "src/ui/workspace/islands/Session.tsx";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./live/host": "./live/host.ts", "./live/projection": "./live/projection.ts" },
+        }),
+        [host]: 'import "../../../src/transport.ts";',
+        [`${runtime}/live/projection.ts`]: "export type Snapshot = string;",
+        "src/transport.ts": "export {};",
+        [island]: [
+            'import "@runwield/session-runtime/live/host";',
+            'import type { Snapshot } from "@runwield/session-runtime/live/projection";',
+        ].join("\n"),
+    });
+
+    assert.deepEqual(lintRepository(), [
+        { file: host, line: 1, message: "Session live transport and availability cannot import root src/." },
+        {
+            file: island,
+            line: 1,
+            message: "Workspace islands use the browser-safe Session live projection and messages entries.",
+        },
+    ]);
+});
