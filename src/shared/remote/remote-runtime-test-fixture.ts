@@ -35,18 +35,19 @@ import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { startRemoteControlService } from "./control.ts";
 import { writeManagedStoreSshFixture } from "./managed-store-ssh-fixture.ts";
-import { RemoteSessionControl } from "./session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import {
     type RemoteSessionControlRequest,
     type RemoteSessionControlResponse,
     type RemoteSessionRequest,
-} from "./session-protocol.ts";
+} from "@runwield/session-runtime/remote";
 import {
     type RuntimeClientCommand,
     type RuntimeClientInput,
     type RuntimeClientReport,
     type RuntimeReviewConfiguration,
 } from "./remote-runtime-test-client.ts";
+import type { ResolvedRemoteTarget } from "./target.ts";
 import process from "node:process";
 
 const repositories = defineCommittedGitFixture({ "sentinel.txt": "remote initial\n" });
@@ -215,6 +216,10 @@ async function startProcess(
         },
     };
 }
+interface SourceRuntimeFixture extends RuntimeFixture {
+    target: ResolvedRemoteTarget;
+}
+
 interface RemoteRuntimeFixtureOptions extends RuntimeCommandFixtureOptions {
     planSource?: RuntimeClientInput["planSource"];
 }
@@ -228,7 +233,7 @@ export function withRetainedRemoteRuntimeFixture(
 }
 
 export async function withRemoteRuntimeFixture(
-    run: (fixture: RuntimeFixture) => Promise<void>,
+    run: (fixture: SourceRuntimeFixture) => Promise<void>,
     options: RemoteRuntimeFixtureOptions = {},
 ) {
     await withRuntimeCommandFixture(
@@ -283,29 +288,30 @@ export async function withRemoteRuntimeFixture(
                 // The enclosing runtime fixture holds the process lock and restores PATH.
                 process.env.PATH = [transportBin, process.env.PATH].join(delimiter);
             }
+            const target: ResolvedRemoteTarget = {
+                host: {
+                    hostname: "remote-runtime.example",
+                    user: "tester",
+                    port: 22,
+                    hostKeyFingerprint: "SHA256:runtime",
+                },
+                cwd: remoteProject,
+                home: remoteHome,
+                os: "Linux",
+                arch: "x86_64",
+                gitRoot: remoteProject,
+                gitDir: join(remoteProject, ".git"),
+                gitCommonDir: join(remoteProject, ".git"),
+                primaryRoot: remoteProject,
+                isWorktree: false,
+            };
             const startService = () =>
                 startRemoteControlService(
                     identity,
                     {
                         baseDir: store.path,
                         targetLabel: `fixture:${remoteProject}`,
-                        target: {
-                            host: {
-                                hostname: "remote-runtime.example",
-                                user: "tester",
-                                port: 22,
-                                hostKeyFingerprint: "SHA256:runtime",
-                            },
-                            cwd: remoteProject,
-                            home: remoteHome,
-                            os: "Linux",
-                            arch: "x86_64",
-                            gitRoot: remoteProject,
-                            gitDir: join(remoteProject, ".git"),
-                            gitCommonDir: join(remoteProject, ".git"),
-                            primaryRoot: remoteProject,
-                            isWorktree: false,
-                        },
+                        target,
                     },
                     memoryCollection,
                     review.origin,
@@ -391,6 +397,7 @@ export async function withRemoteRuntimeFixture(
                 }
                 await run({
                     ...local,
+                    target,
                     review,
                     browserRequests,
                     remoteProject,

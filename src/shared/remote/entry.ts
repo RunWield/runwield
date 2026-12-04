@@ -73,7 +73,7 @@ export async function runRemotePreflight(): Promise<void> {
 
 export interface RemoteInteractiveConfig {
     view: import("../../ui/tui/remote-connection-view.ts").RemoteConnectionViewConfig;
-    connection: import("./session-control-client.ts").RemoteSessionControlConnection;
+    connection: import("@runwield/session-runtime/remote").RemoteSessionControlConnection;
     resources: import("./personal-resources.ts").RemotePersonalResources;
     cwd: string;
     memoryCollection: string;
@@ -143,7 +143,7 @@ export async function runRemoteView(): Promise<void> {
         stopTUI = tuiModule.stopTUI;
         for (const signal of signals) process.on(signal, end);
         process.chdir(config.cwd);
-        const { RemoteSessionControl } = await import("./session-control-client.ts");
+        const { RemoteSessionControl } = await import("@runwield/session-runtime/remote");
         const { createRemoteBrowserPort } = await import("./browser-bridge.ts");
         const { startInteractiveSession } = await import("../../ui/tui/chat-session.ts");
         const browser = createRemoteBrowserPort(config.connection);

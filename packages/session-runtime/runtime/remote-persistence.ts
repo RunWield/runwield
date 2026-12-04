@@ -1,17 +1,18 @@
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { reconcileRemoteWorkflow } from "../../../src/shared/session/workflow-context-recovery.ts";
 import { isRuntimeRootSessionManager } from "./support.ts";
-import { reasonForCandidate } from "../../../src/shared/session/plan-session-lookup.ts";
+import { reasonForCandidate } from "../plan-session-lookup.ts";
 import { restoreExecutionWorkflow } from "../../../src/shared/session/execution-workflow-recovery.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { readPersistedTutorialContext } from "../tutorial-context-session.ts";
 import { readPersistedWorkflowContext } from "../workflow-context-session.ts";
-import type {
-    RemotePlanSessionQuery,
-    RemoteRolloverOptions,
-    RemoteRolloverReceipt,
-    RemoteSessionRecords,
-} from "../../../src/shared/remote/session-protocol.ts";
+import {
+    REMOTE_SESSION_IDENTITY_ENTRY,
+    type RemotePlanSessionQuery,
+    type RemoteRolloverOptions,
+    type RemoteRolloverReceipt,
+    type RemoteSessionRecords,
+} from "../remote/protocol.ts";
 import type { FileEntry } from "@earendil-works/pi-coding-agent";
 import type { HostedSession, ManagedSessionMetadata } from "../host.ts";
 import {
@@ -21,8 +22,7 @@ import {
 import { summarizeProjectedEntries } from "../session-transcript-projection.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
-import { REMOTE_SESSION_IDENTITY_ENTRY } from "../../../src/shared/remote/session-protocol.ts";
-import { RemoteSessionControl } from "../../../src/shared/remote/session-control-client.ts";
+import type { RemoteSessionControl } from "../remote/control-client.ts";
 import type { RemoteSessionSaveBridge } from "../../../src/shared/remote/session-save-bridge.ts";
 
 interface RemoteIdentity {

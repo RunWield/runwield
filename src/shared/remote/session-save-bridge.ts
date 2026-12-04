@@ -19,8 +19,16 @@ import {
     type RemoteSessionConnection,
     type RemoteSessionRequest,
     type RemoteSessionResponse,
+    hasRemoteSessionAttachmentFields,
     validateSessionRequest,
-} from "./session-protocol.ts";
+} from "@runwield/session-runtime/remote";
+
+export interface SessionWorkerRequest {
+    connection: RemoteSessionConnection;
+    payload: string;
+    result: SharedArrayBuffer;
+    fault: SharedArrayBuffer;
+}
 
 /** Strict synchronous saves. A dedicated Worker owns network progress; each request has its own shared slot. */
 export class RemoteSessionSaveBridge {
@@ -120,13 +128,7 @@ export class RemoteSessionSaveBridge {
     readPlanReviewAttachment(reference: RemotePlanReviewAttachmentQuery): ImageAttachment {
         const { contents } = this.request("plan-review-attachment-read", JSON.stringify(reference));
         const image: ImageAttachment = JSON.parse(contents);
-        if (
-            !image ||
-            Object.keys(image).sort().join(",") !== "base64,mimeType" ||
-            typeof image.base64 !== "string" ||
-            image.base64.length > MAX_PLAN_REVIEW_IMAGE_BASE64 ||
-            typeof image.mimeType !== "string"
-        )
+        if (!hasRemoteSessionAttachmentFields(image) || image.base64.length > MAX_PLAN_REVIEW_IMAGE_BASE64)
             return this.fail(new Error("Invalid laptop Plan review attachment"));
         this.#reviewAttachments.set(reference.ref, {
             reference,

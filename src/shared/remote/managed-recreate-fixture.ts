@@ -5,7 +5,7 @@ import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "../../cmd/load-p
 import type { PlanSessionSurface } from "../../cmd/load-plan/plan-session-types.ts";
 import { createSilentUiApi } from "../../ui/tui/api.ts";
 import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
-import { RemoteSessionControl } from "./session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import type { RemoteInteractiveConfig } from "./entry.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 

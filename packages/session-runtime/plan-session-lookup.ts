@@ -1,12 +1,9 @@
-/**
- * @module shared/session/plan-session-lookup
- * Reverse lookup from a durable Plan ID to Sessions that recorded that Plan.
- */
+/** Reverse lookup from a durable Plan ID to Sessions that recorded that Plan. */
 
 import { dirname } from "node:path";
-import type { ManifestPlanAssociation } from "@runwield/session-runtime/transcript";
-import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
-import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
+import type { ManifestPlanAssociation } from "./plan-association.ts";
+import type { LocalFileSessionStore } from "./persistence/file-session-store-types.ts";
+import { projectAggregateTranscript } from "./session-transcript-manifest.ts";
 
 export interface PlanAssociatedSession {
     runwieldSessionId: string;
@@ -41,11 +38,11 @@ export function reasonForCandidate(
 }
 
 export async function findPlanAssociatedSessions(
-    sessionStore: FileSessionStore,
+    sessionStore: LocalFileSessionStore,
     { cwd, planId }: { cwd: string; planId: string },
 ): Promise<PlanAssociatedSession[]> {
     const project = sessionStore.ensureRuntimeProject({ root: cwd });
-    const listedSessions: Awaited<ReturnType<FileSessionStore["listProjectSessions"]>>["sessions"] = [];
+    const listedSessions: Awaited<ReturnType<LocalFileSessionStore["listProjectSessions"]>>["sessions"] = [];
     for (let page = 0; ; page += 1) {
         const listed = await sessionStore.listProjectSessions(project.projectId, {
             catalog: false,
@@ -105,7 +102,7 @@ export async function findPlanAssociatedSessions(
 }
 
 export async function verifyPlanAssociatedSession(
-    sessionStore: FileSessionStore,
+    sessionStore: LocalFileSessionStore,
     candidate: PlanAssociatedSession,
 ): Promise<{ ok: true } | { ok: false; reason: "degraded" }> {
     const session = sessionStore.getSessionById(candidate.runwieldSessionId);

@@ -8,7 +8,7 @@ import {
  * Transactional Session Transcript Segment Rollover orchestration.
  */
 
-import { REMOTE_SESSION_IDENTITY_ENTRY } from "../remote/session-protocol.ts";
+import { REMOTE_SESSION_IDENTITY_ENTRY, type RemoteRolloverResult } from "@runwield/session-runtime/remote";
 import type { ManagedSessionMetadata } from "@runwield/session-runtime/host";
 import type { FileActivationProof, LocalFileSessionStore } from "@runwield/session-runtime/persistence";
 
@@ -21,7 +21,7 @@ import {
     recordTutorialContext,
 } from "@runwield/session-runtime/transcript";
 import type { TutorialContext } from "@runwield/session-runtime/events";
-import type { SegmentHandoffPayload } from "../workflow/execution-segment-handoff.ts";
+import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
 
 type RolloverKind = "execution" | "semantic_repair";
 
@@ -60,17 +60,10 @@ type RollSessionTranscriptSegmentOptions = {
     now?: () => string;
 };
 
-export type SegmentRolloverResult = {
+export interface SegmentRolloverResult extends RemoteRolloverResult {
     successorProof?: FileActivationProof;
-    runwieldSessionId: string;
-    projectId: string;
-    predecessorSegmentId: string;
-    successorSegmentId: string;
-    piSessionId: string;
     transcriptPath: string;
-    generation: number;
-    continuation: SegmentHandoffPayload;
-};
+}
 
 export type OrphanRolloverCandidate = {
     runwieldSessionId: string;

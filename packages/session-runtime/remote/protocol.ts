@@ -1,12 +1,18 @@
+/** File-free, operation-scoped messages on the existing authenticated control channel. */
 import type { FileEntry } from "@earendil-works/pi-coding-agent";
 import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
 
-/** File-free, operation-scoped messages on the existing authenticated control channel. */
-import type { PlanAssociatedSession } from "../session/plan-session-lookup.ts";
-import type { ManifestPlanAssociation } from "@runwield/session-runtime/transcript";
-import type { TranscriptEvidence } from "@runwield/session-runtime/persistence";
+import type { PlanAssociatedSession } from "../plan-session-lookup.ts";
+import type { ManifestPlanAssociation } from "../plan-association.ts";
+import type { SessionExport } from "../session-export.ts";
+import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
+import type {
+    LastPlanReviewReference,
+    RegisterSessionArtifactOptions,
+    TranscriptEvidence,
+} from "../persistence/file-session-store-types.ts";
 
-import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";
+import { MAX_SESSION_BYTES } from "../persistence/session-jsonl.ts";
 export const MAX_SESSION_SNAPSHOT_BYTES = MAX_SESSION_BYTES * 6 + 4096;
 export const MAX_PLAN_REVIEW_IMAGE_BASE64 = Math.ceil(MAX_REVIEW_IMAGE_BYTES / 3) * 4;
 export const MAX_PLAN_REVIEW_IMAGE_PART = 4 * 1024 * 1024;
@@ -59,19 +65,25 @@ export interface RemotePlanReviewAppend {
 export interface RemoteRolloverOptions {
     kind: "execution" | "semantic_repair";
     transcriptCwd?: string;
-    continuation: import("../workflow/execution-segment-handoff.ts").SegmentHandoffPayload;
+    continuation: SegmentHandoffPayload;
     expectedGeneration?: number | null;
     lineageGroupKey?: string | null;
 }
-export type RemoteRolloverResult = Omit<
-    import("../session/segment-rollover.ts").SegmentRolloverResult,
-    "transcriptPath" | "successorProof"
->;
+export interface RemoteRolloverResult {
+    runwieldSessionId: string;
+    projectId: string;
+    predecessorSegmentId: string;
+    successorSegmentId: string;
+    piSessionId: string;
+    generation: number;
+    continuation: SegmentHandoffPayload;
+}
 export interface RemoteRolloverReceipt {
     operation: string;
     result: RemoteRolloverResult;
 }
 export interface RemotePlanSession extends PlanAssociatedSession {
+    transcriptPath: "";
     verified: boolean;
 }
 export interface RemotePlanSessionQuery {
@@ -82,15 +94,12 @@ export interface RemoteSessionRecords {
     /** Present when the laptop has verified the Session's Project binding. */
     projectId?: import("@runwield/projects").ProjectId;
     planSessions: RemotePlanSession[];
-    lastPlanReview: import("@runwield/session-runtime/persistence").LastPlanReviewReference | null;
+    lastPlanReview: LastPlanReviewReference | null;
     planAssociations: ManifestPlanAssociation[];
 }
-export type RemoteArtifactOptions = Omit<
-    import("@runwield/session-runtime/persistence").RegisterSessionArtifactOptions,
-    "idFactory" | "now"
->;
+export type RemoteArtifactOptions = Omit<RegisterSessionArtifactOptions, "idFactory" | "now">;
 export type RemotePlanReview = Pick<
-    import("@runwield/session-runtime/persistence").LastPlanReviewReference,
+    LastPlanReviewReference,
     | "planId"
     | "planName"
     | "planningAgentName"
@@ -144,7 +153,7 @@ export interface RemoteSessionSummary {
 export interface RemoteSessionControlResponse {
     operation?: string;
     sessions?: RemoteSessionSummary[];
-    exported?: import("../session/session-export.ts").SessionExport;
+    exported?: SessionExport;
 }
 
 export function validateSessionControlRequest(input: RemoteSessionControlRequest): void {
@@ -174,13 +183,6 @@ export function validateSessionControlRequest(input: RemoteSessionControlRequest
         if (keys === "kind" || (keys === "kind,sessionId" && input.sessionId && validId(input.sessionId))) return;
     }
     throw new Error("Invalid Session control request");
-}
-
-export interface SessionWorkerRequest {
-    connection: RemoteSessionConnection;
-    payload: string;
-    result: SharedArrayBuffer;
-    fault: SharedArrayBuffer;
 }
 
 export function validateSessionRequest(input: RemoteSessionRequest): void {

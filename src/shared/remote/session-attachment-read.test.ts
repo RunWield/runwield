@@ -12,7 +12,7 @@ import { assertEquals, assertRejects, assertThrows } from "../../testing/asserti
 import { dirname, join } from "node:path";
 import { makeControlFixture, makeSessionFixture, within } from "./session-save-test-fixture.ts";
 import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";
-import { type RemoteSessionResponse } from "./session-protocol.ts";
+import { type RemoteSessionResponse, type SessionAttachmentData } from "@runwield/session-runtime/remote";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import process from "node:process";
 
@@ -150,13 +150,13 @@ test("attachment read retries return the same path-free receipt and reject confl
         const upload = f.owner.handle(
             f.request("attachment", 1, JSON.stringify({ base64: "AQIDBA==", mimeType: "image/jpeg" })),
         );
-        const image: ImageAttachment = JSON.parse(upload.contents);
+        const image: SessionAttachmentData = JSON.parse(upload.contents);
         const read = f.request("attachment-read", 2, image.ref);
         const first = f.owner.handle(read);
         assertEquals(JSON.parse(first.contents), image);
         assertEquals(first.evidence, upload.evidence);
         // A saved response remains stable even if the underlying file changes before a retry.
-        await fsWriteFile(join(imageDirectory(f), `${image.ref?.slice(11)}.jpg`), new Uint8Array([9]));
+        await fsWriteFile(join(imageDirectory(f), `${image.ref.slice(11)}.jpg`), new Uint8Array([9]));
         assertEquals(f.owner.handle(read), first);
         assertThrows(
             () => f.owner.handle({ ...read, contents: `attachment:${crypto.randomUUID()}` }),

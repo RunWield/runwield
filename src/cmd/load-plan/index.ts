@@ -92,7 +92,7 @@ import type { CommandContext } from "../registry.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import { buildPlanRecoveryUserMessage, buildValidationRecoveryNotice } from "@runwield/workflow/decisions";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
-import { findPlanAssociatedSessions, verifyPlanAssociatedSession } from "../../shared/session/plan-session-lookup.ts";
+import { findPlanAssociatedSessions, verifyPlanAssociatedSession } from "@runwield/session-runtime/transcript";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
 

@@ -44,6 +44,7 @@
     "packages/projects/identity.test.ts",
     "packages/projects/registration.test.ts",
     "packages/session-runtime/plan-association.test.ts",
+    "packages/session-runtime/remote-payloads.test.ts",
     "packages/session-runtime/segment-persistence.test.ts",
     "packages/session-runtime/session-agent-selection.test.ts",
     "packages/session-runtime/session-context-report.test.ts",

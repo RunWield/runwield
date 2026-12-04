@@ -20,14 +20,18 @@ import type { SettingsUpdate } from "./settings-bridge.ts";
 import { readSystemClipboardImage } from "../../ui/tui/clipboard.ts";
 import { validateClipboardImage } from "./clipboard-bridge.ts";
 import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";
-import { type RemoteSessionRequest, validateSessionRequest } from "./session-protocol.ts";
+import {
+    validateSessionControlRequest,
+    validateSessionRequest,
+    type RemoteSessionControlRequest,
+    type RemoteSessionRequest,
+} from "@runwield/session-runtime/remote";
 import {
     getRemoteSessionOwner,
     releaseRemoteSessionOperation,
     type RemoteSessionOwner,
 } from "../session/file-session-store.ts";
 import { LaptopSessionControl, type LaptopSessionTarget } from "./laptop-session-control.ts";
-import { type RemoteSessionControlRequest, validateSessionControlRequest } from "./session-protocol.ts";
 
 import { applyLaptopGlobalSettingsUpdate, readLaptopGlobalSettingsSnapshot } from "../settings.ts";
 

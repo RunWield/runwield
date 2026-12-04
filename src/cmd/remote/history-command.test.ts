@@ -8,7 +8,7 @@ import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts
 import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { startRemoteControlService } from "../../shared/remote/control.ts";
-import { RemoteSessionControl } from "../../shared/remote/session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import process from "node:process";
 
 test("remote sessions opens committed laptop history offline while its writer remains owned", async () => {

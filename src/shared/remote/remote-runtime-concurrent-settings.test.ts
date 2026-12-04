@@ -14,7 +14,7 @@ import { configureRemotePersonalResources } from "./personal-resources.ts";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
 import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
 import { configureRemoteMemoryConnection } from "./memory-bridge.ts";
-import { RemoteSessionControl } from "./session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { processLines } from "./remote-runtime-lines.ts";
 import { type RuntimeClientInput } from "./remote-runtime-test-client.ts";
 import { type RuntimeFixture, within, withRemoteRuntimeFixture } from "./remote-runtime-test-fixture.ts";

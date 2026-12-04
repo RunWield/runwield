@@ -4,7 +4,7 @@ import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { type RemoteSessionRequest } from "./session-protocol.ts";
+import { type RemoteSessionRequest } from "@runwield/session-runtime/remote";
 import { deferred, makeControlFixture, within } from "./session-save-test-fixture.ts";
 import { verificationClient } from "./session-save-verification-fixture.ts";
 import { makeSaveModelRuntime } from "./session-save-agent-fixture.ts";

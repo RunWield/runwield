@@ -23,7 +23,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { startRemoteControlService } from "./control.ts";
-import { RemoteSessionControl } from "./session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { processLines } from "./remote-runtime-lines.ts";
 import { customEntry, makeControlFixture } from "./session-save-test-fixture.ts";
 import type { RuntimeClientCommand, RuntimeClientReport } from "./remote-runtime-test-client.ts";

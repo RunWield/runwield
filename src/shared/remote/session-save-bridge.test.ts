@@ -27,7 +27,7 @@ import {
     type RemotePlanReviewImagePart,
     type RemoteSessionRequest,
     type RemoteSessionResponse,
-} from "./session-protocol.ts";
+} from "@runwield/session-runtime/remote";
 import process from "node:process";
 
 type ControlFixture = Awaited<ReturnType<typeof makeControlFixture>>;

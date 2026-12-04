@@ -17,7 +17,7 @@ import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
 import { configureRemoteMemoryConnection } from "./memory-bridge.ts";
 import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
 import { configureRemoteMcpConnection } from "./mcp-bridge.ts";
-import { RemoteSessionControl, type RemoteSessionControlConnection } from "./session-control-client.ts";
+import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
 import { createPlanWrittenTool } from "../../tools/plan-written.ts";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
@@ -109,7 +109,7 @@ export interface RuntimeClientCommand {
     agentName?: string;
     planId?: string;
     planName?: string;
-    candidate?: import("../session/plan-session-lookup.ts").PlanAssociatedSession;
+    candidate?: import("@runwield/session-runtime/transcript").PlanAssociatedSession;
     tutorial?: TutorialContextUpdate;
     initialTutorial?: TutorialContext;
     segmentKind?: "execution" | "semantic_repair";
@@ -155,7 +155,7 @@ export interface RuntimeClientReport {
     snapshots?: RuntimeClientSnapshot[];
     closed?: boolean;
     preparedModelOverride?: string;
-    candidates?: import("../session/plan-session-lookup.ts").PlanAssociatedSession[];
+    candidates?: import("@runwield/session-runtime/transcript").PlanAssociatedSession[];
     planAssociations?: import("@runwield/session-runtime/transcript").PlanAssociation[];
     reviewCount?: number;
     reviewKind?: string;

@@ -1,5 +1,15 @@
 import type { PlanRuntimeAgent } from "@runwield/workflow/decisions";
-import type { PlanActionEvidence } from "./plan-actions.ts";
+import type { JsonValue } from "@runwield/parsing/jsonc";
+import type { ReviewLedger } from "@runwield/plans/controller-state";
+import type {
+    ExecutionSegmentContinuation,
+    HandoffExecutionOwner,
+    HandoffImage,
+    PlanActionEvidence,
+    SegmentHandoffContinuation,
+    SegmentHandoffPayload,
+    SemanticRepairSegmentContinuation,
+} from "@runwield/workflow/segment-handoff";
 import { loadPlanActionEvidence } from "./plan-actions.ts";
 
 export type HandoffRejectionKind = "refresh_required" | "recovery_required";
@@ -9,65 +19,11 @@ export type HandoffRejection = {
     message: string;
 };
 
-export type HandoffImage = { base64: string; mimeType: string };
-
-type JsonScalar = string | number | boolean | null;
-type JsonValue = JsonScalar | JsonValue[] | { [key: string]: JsonValue };
-type SegmentExecutionState = { executionCwd?: string; baselineTree?: string };
-type SegmentReviewLedger = import("@runwield/plans/controller-state").ReviewLedger;
-
-/**
- * Who resumes a handed-off segment. New markers name a runtime Plan executor;
- * `engineer` is accepted so a marker written before the split still resumes.
- */
-export type HandoffExecutionOwner = PlanRuntimeAgent | "engineer";
-
 const HANDOFF_EXECUTION_OWNERS: ReadonlySet<string> = new Set<HandoffExecutionOwner>([
     "engineer",
     "plan-engineer",
     "frontend-engineer",
 ]);
-
-export type ExecutionSegmentContinuation = {
-    version: 1;
-    kind: "execution";
-    session: { runwieldSessionId: string; stableSessionId?: string };
-    plan: { planId: string; planName: string; approvedRevision: string; approvedStatus: string; markdown: string };
-    approval: { feedback?: string; images: HandoffImage[]; imageSegmentId?: string };
-    reviewOperationId?: string;
-    preparedEvidence: PlanActionEvidence;
-    activeWorkflow: import("@runwield/workflow/state").ActiveExecutionWorkflow;
-    /** Runtime Agent that resumes the segment. `engineer` only appears in markers written before the Plan Engineer split. */
-    executionOwner: HandoffExecutionOwner;
-    collaboration: { style: "autonomous" | "pair"; recommendation: "autonomous" | "pair" };
-};
-
-export type SemanticRepairSegmentContinuation = {
-    version: 1;
-    kind: "semantic_repair";
-    session: { runwieldSessionId: string; stableSessionId?: string };
-    plan: { planId: string; planName: string; approvedRevision: string; approvedStatus: string; markdown: string };
-    preparedEvidence: PlanActionEvidence;
-    activeWorkflow: import("@runwield/workflow/state").ActiveExecutionWorkflow;
-    /** Runtime Agent that resumes the segment. `engineer` only appears in markers written before the Plan Engineer split. */
-    executionOwner: HandoffExecutionOwner;
-    repair: {
-        semanticRound: number;
-        repairGeneration: string;
-        reviewLedger: JsonValue | SegmentReviewLedger;
-        repairBaselineTree?: string;
-        lastRepairReport?: string;
-        executionState: JsonValue | SegmentExecutionState;
-        ciState: JsonValue;
-        priorRepairClaims: string[];
-        diffText: string;
-        findingsSection: string;
-    };
-};
-
-export type SegmentHandoffContinuation = ExecutionSegmentContinuation | SemanticRepairSegmentContinuation;
-
-export type SegmentHandoffPayload = JsonValue | SegmentHandoffContinuation;
 
 export type PendingSegmentMarker = {
     payload: SegmentHandoffPayload;
@@ -114,7 +70,7 @@ export type BuildSemanticRepairContinuationArgs = {
     executionOwner: PlanRuntimeAgent;
     semanticRound: number;
     repairGeneration: string;
-    reviewLedger: JsonValue | SegmentReviewLedger;
+    reviewLedger: JsonValue | ReviewLedger;
     repairBaselineTree?: string;
     lastRepairReport?: string;
     executionState?: JsonValue;

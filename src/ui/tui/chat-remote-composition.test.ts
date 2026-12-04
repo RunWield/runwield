@@ -16,7 +16,7 @@ import { openFileSessionStore } from "../../shared/session/file-session-store.ts
 import { listProjectsFromDisk, getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 
 import { startRemoteControlService } from "../../shared/remote/control.ts";
-import { RemoteSessionControl } from "../../shared/remote/session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { createInteractiveTuiComposition } from "./interactive-tui-composition.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.js";
 

@@ -1,14 +1,13 @@
-import type { ManifestPlanAssociation } from "@runwield/session-runtime/transcript";
 /** Adapter-neutral, lossless export of one committed Session. */
-import type { SessionArtifactReference, FileSessionManifest } from "@runwield/session-runtime/persistence";
-import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
+import type { ManifestPlanAssociation } from "./plan-association.ts";
+import type { SessionArtifactReference, FileSessionManifest } from "./persistence/file-session-store-types.ts";
+import type { SessionRuntimeEvent } from "./events.ts";
 import {
     readVerifiedTranscriptSegments,
     projectSegmentReplayEvents,
-    type TranscriptEntry,
     type VerifiedTranscriptSegment,
-} from "@runwield/session-runtime/transcript";
-import { summarizeProjectedEntries } from "@runwield/session-runtime/transcript";
+} from "./session-transcript-manifest.ts";
+import { summarizeProjectedEntries, type TranscriptEntry } from "./session-transcript-projection.ts";
 
 export type SessionExportSegment = {
     ordinal: number;

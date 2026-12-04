@@ -10,7 +10,7 @@ import { listManifests } from "@runwield/session-runtime/persistence/testing";
 import { listProjectsFromDisk } from "@runwield/session-runtime/persistence/host";
 import { composedRemoteFixture } from "./composed-store-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
-import { RemoteSessionControl } from "./session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import type { ResolvedRemoteTarget } from "./target.ts";
 import { listSavedRemoteSessions } from "./laptop-session-control.ts";
 
