@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { ValidationCheckpoint } from "../validation-checkpoint.ts";
 import {
     compareChildPlansByOrder,
     isPlannedChangeClassification,
@@ -47,4 +49,21 @@ export function isTerminalWorkRecordParent(attrs: WorkRecordParentState): boolea
             attrs.epicCompletionMode === "done_enough") ||
         attrs.status === "user_verified"
     );
+}
+
+export function recordingCheckpoint(source: WorkRecordSource): ValidationCheckpoint | undefined {
+    return (
+        (source.deliveryCheckpoint === undefined ? source.attrs.validationCheckpoint : source.deliveryCheckpoint) ??
+        undefined
+    );
+}
+
+export function recordingAttemptKey(source: WorkRecordSource): string {
+    const checkpoint = recordingCheckpoint(source);
+    const delivery = source.recordingAttemptId ?? source.attrs.publicationReceipt?.publishedCommit;
+    const completion = source.attrs.verifiedAt ?? source.attrs.userVerifiedAt;
+    const operation = delivery ?? (checkpoint ? [checkpoint.attemptId, checkpoint.generation] : completion);
+    return createHash("sha256")
+        .update(JSON.stringify([source.planId, operation]))
+        .digest("hex");
 }

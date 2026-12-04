@@ -18,6 +18,11 @@ const publicationRecovery = "packages/plans/publication-recovery.ts";
 const publicationInput = "packages/plans/publication-input.ts";
 const projectStoreBinding = "packages/plans/project-store-binding.ts";
 const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
+const checkoutWorkRecords = "packages/plans/checkout-work-records.ts";
+const checkoutWorktreeRegistry = "packages/plans/checkout-worktree-registry.ts";
+const workRecordStore = "packages/plans/work-record-store.ts";
+const preparedWorkRecord = "packages/plans/prepared-work-record.ts";
+const workRecordSupersession = "packages/plans/work-record-supersession.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
 const projectStoreCollections = "packages/plans/project-store-collections.ts";
 const workRecordIndex = "packages/plans/work-record-index.ts";
@@ -76,6 +81,7 @@ const workflowScopeMembers = [
 const familyLockMembers = [...workflowScopeMembers, "packageWorkflowLocks", "selectedPackage"];
 const scopeImportsByOwner: Readonly<Record<string, readonly string[]>> = {
     [checkoutWorkflowReference]: ["currentPackageProject"],
+    [checkoutPublication]: ["currentPackageProject", "currentPackageSelection", "samePackageWorkflowOwner"],
     [projectWorkflowAccess]: ["preparePackageWorkflow", "PackageWorkflowSelection"],
     [checkoutPlanLocations]: [
         "currentPackageProject",
@@ -123,6 +129,7 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/remote-operations.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
     "src/plan-store/retained-recording.ts": ["withWorkRecordMutation"],
     "src/plan-store/retention.ts": ["withWorkRecordMutation"],
+    "src/shared/remote/managed-store-non-git.test.ts": ["withWorkRecordOwner"],
     "src/shared/publication-lifecycle.test.ts": ["withWorkRecordOwner"],
     "src/shared/work-records/generation.ts": ["currentWorkRecordOwner", "workRecordFiles"],
     "src/shared/work-records/import.ts": [
@@ -133,19 +140,26 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     [workRecordIndexStorage]: ["workRecordOwnerLayout"],
     "src/shared/work-records/package-import.test.ts": ["withWorkRecordOwner", "workRecordOwnerLayout"],
     "src/shared/work-records/package-index.test.ts": ["withWorkRecordOwner"],
-    "src/shared/work-records/package-recording.ts": [
+    [preparedWorkRecord]: [
         "currentWorkRecordOwner",
         "requireOwnedWorkRecordFiles",
         "withWorkRecordMutation",
+        "workRecordFiles",
     ],
+    "src/shared/work-records/package-recording.ts": ["requireOwnedWorkRecordFiles"],
     "src/shared/work-records/package-store.test.ts": [
         "withWorkRecordMutation",
         "withWorkRecordOwner",
         "workRecordFiles",
         "workRecordOwnerLayout",
     ],
-    "src/shared/work-records/store.ts": ["ownedWorkRecordFiles", "withWorkRecordMutation", "workRecordFiles"],
-    "src/shared/work-records/supersession.ts": ["currentWorkRecordOwner", "withWorkRecordMutation"],
+    [workRecordStore]: [
+        "ownedWorkRecordFiles",
+        "requireOwnedWorkRecordFiles",
+        "withWorkRecordMutation",
+        "workRecordFiles",
+    ],
+    [workRecordSupersession]: ["currentWorkRecordOwner", "withWorkRecordMutation"],
     "src/shared/work-records/work-records.test.ts": ["workRecordFiles"],
     "src/shared/workflow/package-project.integration.test.ts": ["currentWorkRecordOwner"],
     "src/shared/workflow/package-work-record-delivery.integration.test.ts": ["withWorkRecordOwner"],
@@ -180,7 +194,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     [checkoutPlanWrites]: {
         "src/plan-store.ts": [
             "inspectWritableCheckoutPlan",
-            "restoreRetainedCheckoutPlan",
+            "saveRestoredPlan",
             "saveRetainedCheckoutPlan",
             "saveRetainedCheckoutBodyById",
             "planIssueMessage",
@@ -188,7 +202,12 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "prepareStoredPlan",
             "writePlanMarkdownWithRevision",
         ],
-        "src/plan-store.test.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevisionLocked"],
+        [publishedRecordingSource]: ["saveRestoredPlan"],
+        "src/plan-store.test.ts": ["saveRestoredPlan", "updatePlanFrontMatter", "writePlanMarkdownWithRevisionLocked"],
+        "src/plan-store-locks.test.ts": ["saveRestoredPlan"],
+        "src/shared/workflow/controller-registry.integration.test.ts": ["saveRestoredPlan"],
+        "src/shared/workflow/state-transition.test.ts": ["saveRestoredPlan"],
+        "src/shared/workflow/validation-test-helpers.ts": ["saveRestoredPlan"],
         "src/plan-store/agent-files.ts": [
             "createRetainedAgentPlanFile",
             "inspectWritableCheckoutPlan",
@@ -207,7 +226,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/sibling-scopes.ts": ["updatePlanFrontMatter"],
         "src/plan-store/transitions.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
         [checkoutPublication]: ["updatePlanFrontMatter"],
-        "src/shared/testing/plan-state-fixture.ts": ["updatePlanFrontMatter"],
+        "src/shared/testing/plan-state-fixture.ts": ["saveRestoredPlan", "updatePlanFrontMatter"],
         [checkoutExecutionDocuments]: ["writePlanMarkdownWithRevision"],
     },
     [checkoutMarkdown]: {
@@ -318,6 +337,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/shared/workflow/epic-integration.ts": ["workflowEpicArtifacts"],
         "src/shared/workflow/package-lifecycle.integration.test.ts": ["workflowEpicArtifacts"],
         "src/shared/workflow/validation-publication.ts": ["workflowEpicArtifacts"],
+        "src/shared/work-records/auto-generation.test.ts": ["workflowEpicArtifacts"],
         "src/tools/qa-checklist-generated.ts": ["workflowEpicArtifacts"],
     },
     [projectWorkflowAccess]: {
@@ -429,7 +449,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "readManagedExecution",
             "readManagedRetainedExecution",
         ],
-        "src/plan-store/diagnostics.ts": ["readManagedRetainedExecution"],
+        [checkoutWorktreeRegistry]: ["readManagedRetainedExecution"],
         "src/plan-store/doctor.ts": ["readManagedRetainedExecution"],
         "packages/plans/managed-plan-review.ts": [
             "managedLocator",
@@ -544,7 +564,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [projectStoreCollections]: ["createManagedProjectWorkRecord", "listManagedWorkRecords"],
         [managedPlanAdapter]: ["listManagedWorkRecords"],
         [workRecordSearch]: ["searchManagedWorkRecords"],
-        "src/plan-store/recording.ts": ["listManagedWorkRecords"],
+        [workRecordStore]: ["listManagedWorkRecords"],
     },
     [projectStoreCollections]: {
         [projectPlanAuthoring]: ["bindProjectPlanStoreCollections"],
@@ -555,26 +575,22 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/project-work-records.test.ts": ["workRecordCollections"],
         "src/shared/remote/composed-store-process.ts": ["workRecordCollections"],
         "src/shared/remote/managed-store-client.ts": ["workRecordCollections"],
-        "src/shared/work-records/supersession.ts": ["workRecordCollections"],
+        [workRecordSupersession]: ["workRecordCollections"],
         "src/ui/tui/tutorial-guidance.ts": ["workRecordCollections"],
         "src/ui/workspace/package-surface-qa.ts": ["workRecordCollections"],
         "src/ui/workspace/server/project-artifacts.ts": ["workRecordCollections"],
         "src/ui/workspace/server/workspace-search.ts": ["workRecordCollections"],
     },
     [publishedRecordingSource]: {
-        "src/plan-store/project-service.ts": ["retainPublishedWorkRecordSource"],
-        "src/plan-store/publication.ts": ["retainPublishedWorkRecordSource"],
-        "src/plan-store/recording-source-repair.ts": [
+        [checkoutWorkRecords]: [
+            "assertPublishedWorkRecordRetry",
             "inspectPublishedWorkRecordSource",
-            "readRestoredCheckoutWorkRecordSource",
-        ],
-        "src/shared/workflow/validation-publication.ts": ["retainPublishedWorkRecordSource"],
-        "src/ui/workspace/delivery-record-retry.integration.test.ts": [
-            "inspectPublishedWorkRecordSource",
+            "preparePublishedWorkRecordSource",
             "retainPublishedWorkRecordSource",
         ],
     },
     [managedPublication]: {
+        [checkoutWorkRecords]: ["settleManagedPublication"],
         [checkoutPublication]: [
             "assertManagedPublicationOwner",
             "freezeManagedPublicationPolicy",
@@ -649,6 +665,11 @@ const receiptDrivers = new Set([
 ]);
 const publicStoreErrors = new Set(["PlanNotFoundError", "StalePlanBodyError", "StalePlanWriteError"]);
 const privateMembers = new Set([
+    checkoutWorkRecords,
+    checkoutWorktreeRegistry,
+    workRecordStore,
+    preparedWorkRecord,
+    workRecordSupersession,
     managedRetainedLocation,
     checkoutPlanReadAccess,
     transitionRecovery,
@@ -775,6 +796,7 @@ const ownerTypeImports: Readonly<Record<string, NamedTypeImports>> = {
 };
 const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     [projectStoreService]: ["projectPlanAuthoring", "authorCheckoutPlan"],
+    [checkoutPlanWrites]: ["saveLocalPlan"],
     [projectPlansAdapter]: ["bindProjectPlanStoreOperations"],
     [projectStoreSurface]: ["bindProjectPlanStoreOperations"],
     "src/plan-store.ts": ["saveLocalPlan", "saveLocalPulledPlan"],
@@ -822,7 +844,8 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/workflows.ts": ["inspectLocalHomeStore"],
     "src/plan-store.ts": ["inspectLocalHomeStore", "withLocalProjectAction", "readLocalHomeStore"],
     "src/shared/testing/plan-controller-fixture.ts": ["inspectLocalHomeStore"],
-    "src/shared/work-records/store.ts": ["withLocalProjectAction", "readLocalHomeStore"],
+    [workRecordStore]: ["withLocalProjectAction", "readLocalHomeStore"],
+    [checkoutWorkRecords]: ["withLocalProjectAction"],
     "src/ui/tui/testing/published-plan-fixture.ts": ["inspectLocalHomeStore"],
     "src/ui/tui/testing/scenario-runner.ts": ["inspectLocalHomeStore"],
     "src/ui/workspace/package-review-links.test.ts": ["withLocalProjectAction"],
@@ -833,7 +856,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/cmd/plans/index.ts": ["readLocalHomeStore"],
     "src/cmd/plans/prune.test.ts": ["readLocalHomeStore"],
     "src/plan-store/archive-retention.ts": ["readLocalHomeStore"],
-    "src/plan-store/diagnostics.ts": ["readLocalHomeStore"],
+    [checkoutWorktreeRegistry]: ["readLocalHomeStore"],
     "src/plan-store/documents.ts": ["readLocalHomeStore"],
     "src/plan-store/remote-operations.test.ts": ["readLocalHomeStore"],
     "src/plan-store/resources.ts": ["readLocalHomeStore"],
@@ -1552,6 +1575,26 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Import checkout Plan publication directly from the Plans entry point.",
+                });
+            return;
+        }
+        if (
+            target === checkoutWorkRecords ||
+            target === checkoutWorktreeRegistry ||
+            target === workRecordStore ||
+            target === preparedWorkRecord ||
+            target === workRecordSupersession
+        ) {
+            const entry = target.slice("packages/plans/".length, -".ts".length);
+            if (
+                !file.startsWith("packages/plans/") &&
+                (specifier !== `@runwield/plans/${entry}` ||
+                    (target === checkoutWorkRecords && !isAllowedNamedImport(node, ["checkoutWorkRecords"])))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import the checkout registry or Work Record operations through its Plans entry point.",
                 });
             return;
         }

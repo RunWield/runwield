@@ -20,9 +20,9 @@ import { withWorkRecordMutation } from "@runwield/plans/work-record-files";
 import {
     readPreparedPackageRecord,
     reservePreparedPackageRecord,
-    generatePreparedPackageRecord,
     settlePreparedRecord,
-} from "../shared/work-records/package-recording.ts";
+} from "@runwield/plans/prepared-work-record";
+import { generatePreparedPackageRecord } from "../shared/work-records/package-recording.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 interface RetainedRecordingOwner {
     owner: HomeProjectOwner;
@@ -174,12 +174,12 @@ export async function settleRetainedRecord(
         if (!context.preparation?.record) return undefined;
         if (context.proof.retainedPublicationPolicy?.workRecords) {
             const frozen = context.preparation.record;
-            const { approveWorkRecord } = await import("../shared/work-records/lifecycle.ts");
+            const { approveWorkRecord } = await import("@runwield/plans/work-records");
             const parsed = workRecords.documents.parse(frozen.text);
             const expected = workRecords.documents.format(approveWorkRecord(parsed.attrs), parsed.body);
             if (!context.recordCopy || context.recordCopy.path !== frozen.path || context.recordCopy.text !== expected)
                 throw new Error("Retained delivered record differs from its canonical preparation.");
-            const { retainWorkRecordLocation, workRecordDigest } = await import("../shared/work-records/import.ts");
+            const { retainWorkRecordLocation, workRecordDigest } = await import("@runwield/plans/work-record-store");
             await retainWorkRecordLocation(parsed.attrs.recordId, {
                 kind: "copy",
                 sourcePath: join(launch.cwd, context.recordCopy.path),

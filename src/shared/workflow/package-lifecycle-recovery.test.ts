@@ -104,6 +104,38 @@ test("retained in-place handoffs persist and reopen the exact attempt or accepta
                 "Exact in-place completion.",
             );
 
+            const current = await checkoutPlanDocuments.open(root).load("ordinary");
+            ok(current);
+            await seedPlanState(
+                root,
+                "ordinary",
+                {
+                    status: "ready_for_work",
+                    inPlaceAttemptId: null,
+                },
+                {},
+                { expectedRevision: current.revision },
+            );
+            const next = await (await ordinary.open()).startOrResume({ executionCheckout: root });
+            ok(next.state.inPlaceAttemptId);
+            ok(next.state.inPlaceAttemptId !== started.state.inPlaceAttemptId);
+            await next.acceptCompletion({ executionReport: "Completed a fresh in-place execution." });
+            const nextPlan = await checkoutPlanDocuments.open(root).load("ordinary");
+            ok(nextPlan);
+            await seedPlanState(
+                root,
+                "ordinary",
+                {
+                    status: "verified",
+                    deliveryEvidence: { version: 1, mode: "non_git_in_place" },
+                },
+                {},
+                { expectedRevision: nextPlan.revision },
+            );
+            const stale = await started.advanceHostValidation();
+            equal(stale.kind, "failed");
+            if (stale.kind === "failed") ok(/in-place attempt changed/i.test(stale.reason));
+
             const historical = await prepare("approved");
             const reviewOperationId = crypto.randomUUID();
             const approved = await (

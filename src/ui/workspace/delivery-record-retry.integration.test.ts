@@ -1,13 +1,9 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import {
-    inspectPublishedWorkRecordSource,
-    retainPublishedWorkRecordSource,
-} from "@runwield/plans/published-recording-source";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { holdPlanFixtureLock, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
-import { preparePublishedWorkRecordSource } from "../../plan-store/index.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { existsSync } from "node:fs";
@@ -46,7 +42,7 @@ for (const missing of [false, true]) {
                     await git(root, ["add", "docs"]);
                     await git(root, ["commit", "-m", "sealed delivery"]);
                     const commit = await git(root, ["rev-parse", "HEAD"]);
-                    await retainPublishedWorkRecordSource(root, {
+                    await checkoutWorkRecords.retainPublishedSource(root, {
                         ...createPublicationAttempt({
                             attemptId: "receipt",
                             planId: "delivered-id",
@@ -70,7 +66,7 @@ for (const missing of [false, true]) {
                     if (missing) {
                         await fsRm(checkoutPath);
                         assertEquals(
-                            (await inspectPublishedWorkRecordSource(root, "delivered"))?.kind,
+                            (await checkoutWorkRecords.inspectPublishedSource(root, "delivered"))?.kind,
                             "restore-checkout",
                         );
                         await assertRejects(() => fsReadFile(checkoutPath), Error, "ENOENT");
@@ -141,7 +137,9 @@ async function assertCompetingPlanSurvives(root: string, checkoutPath: string) {
     try {
         await Promise.race([locked.promise, holder]);
         const { planCatalogLockPath } = resolveProjectRuntimeLayout(root).selected;
-        const preparation = preparePublishedWorkRecordSource(root, "delivered").catch((error: Error) => error);
+        const preparation = checkoutWorkRecords
+            .preparePublishedSource(root, "delivered")
+            .catch((error: Error) => error);
         const competingPlan = "---\nplanId: competing-plan\n---\n# Concurrent edit\n";
         try {
             // The preparation asks for the catalog lock only after observing the missing Plan.

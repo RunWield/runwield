@@ -1,3 +1,4 @@
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { workRecords } from "@runwield/plans/work-records";
 import { test } from "node:test";
@@ -7,7 +8,7 @@ import { join } from "node:path";
 import { recordingFixture } from "./testing/package-recording-fixture.ts";
 import { read } from "../testing/plan-package-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { listWorkRecords } from "../work-records/store.ts";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { git } from "../git-test-fixture.ts";
 
@@ -69,7 +70,7 @@ test("pending records require proof and no-copy recovery survives execution clea
         const head = await git(f.remote, ["rev-parse", "main"]);
         await git(f.root, ["worktree", "remove", "--force", f.workflow.executionCwd!]);
         await f.scope(async () => {
-            const { replaceWorkRecord } = await import("../work-records/store.ts");
+            const { replaceWorkRecord } = await import("@runwield/plans/work-record-store");
             const record = (await listWorkRecords(f.root))[0];
             await replaceWorkRecord(
                 f.root,
@@ -119,7 +120,6 @@ test("pending retry refuses lost target proof and damaged retained input, then r
         const delivered = await git(f.remote, ["rev-parse", "main"]);
         await f.scope(async () => {
             const { retryWorkRecordForPlan } = await import("../work-records/auto-generation.ts");
-            const { preparePublishedWorkRecordSource } = await import("../../plan-store/index.ts");
             const { createWorkRecordMnemotecaFixture } =
                 await import("../work-records/test-fixtures/mnemoteca-port.ts");
             const args = {
@@ -134,7 +134,7 @@ test("pending retry refuses lost target proof and damaged retained input, then r
             equal(refused.status, "failed", JSON.stringify(refused));
             equal((await listWorkRecords(f.root))[0].attrs.status, "pending_verification");
             await git(f.remote, ["update-ref", "refs/heads/main", delivered]);
-            const source = await preparePublishedWorkRecordSource(f.root, "one");
+            const source = await checkoutWorkRecords.preparePublishedSource(f.root, "one");
             ok(source);
             const bytes = await fs.readFile(source.path);
             await fs.writeFile(source.path, "damaged retained input");

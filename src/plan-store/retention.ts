@@ -19,10 +19,10 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { collectArchivedPlanUnits, type ArchivedPlanUnit } from "./archive-retention.ts";
 import { selectArchivedPlansForPrune, type ArchiveRetentionPolicy } from "./retention-selection.ts";
 import { getPlanArchiveRetentionPolicy, getWorkRecordRetentionPolicy } from "../shared/settings.ts";
-import { deleteWorkRecord, listLocalWorkRecords } from "../shared/work-records/store.ts";
-import { unfinishedRecordingPins } from "../shared/work-records/package-recording.ts";
+import { deleteWorkRecord, listLocalWorkRecords } from "@runwield/plans/work-record-store";
+import { unfinishedRecordingPins } from "@runwield/plans/prepared-work-record";
 import { withWorkRecordMutation } from "@runwield/plans/work-record-files";
-import { forgetWorkRecordLocations, readWorkRecordLocations } from "../shared/work-records/import.ts";
+import { forgetWorkRecordLocations, readWorkRecordLocations } from "@runwield/plans/work-record-store";
 import { deleteArchivedPlanUnit } from "../plan-store.ts";
 import { withPlanCatalogLock } from "@runwield/plans/checkout-locks";
 import {

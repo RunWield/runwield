@@ -11,7 +11,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { withPlanExecutionAdmission } from "../../plan-store/index.ts";
 import { type PlanAccess } from "@runwield/plans/checkout-access";
 
-import { prepareWorktreeRegistry } from "../../plan-store/index.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import {
     prepareExecutionSetup,

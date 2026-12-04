@@ -16,19 +16,17 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
+import { findWorkRecordById, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import {
     acquireRecoveryLock,
     acquireSupersessionLock,
     applyWorkRecordSupersession,
     confirmWorkRecordSupersession,
-    findWorkRecordById,
-    generateWorkRecordForSource,
     listWorkRecordSupersessionProposals,
-    previewWorkRecordBackfill,
     rejectWorkRecordSupersession,
     WorkRecordSupersessionRollbackError,
-    restoreWorkRecordDocument,
-} from "./index.ts";
+} from "@runwield/plans/work-record-supersession";
+import { generateWorkRecordForSource, previewWorkRecordBackfill } from "./index.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 

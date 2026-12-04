@@ -44,7 +44,7 @@ import {
     resolveProjectRuntimeLayout,
 } from "@runwield/project-runtime/layout";
 import { inspectWorktreeRegistry, withWorktreeRegistryLock } from "@runwield/project-runtime/test-fixtures";
-import { prepareWorktreeRegistry } from "../plan-store/index.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import {
     advancePublicationAttempt,
     createPublicationAttempt,

@@ -11,7 +11,7 @@ import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { preparePlanController } from "../../../src/plan-store/index.ts";
 import { readPersistedWorkflowContext } from "../workflow-context-session.ts";
 
-import { prepareWorktreeRegistry } from "../../../src/plan-store/index.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
 /** A delivered execution keeps its transcript origin, but resumes in the registered project. */

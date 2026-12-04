@@ -1,7 +1,8 @@
+import { formatWorkRecordRetryCommand } from "../work-records/auto-generation.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readPublishedDeliverySources, readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
-import { retainPublishedWorkRecordSource } from "@runwield/plans/published-recording-source";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
 import { preparePlanInPlacePublication } from "../../plan-store/index.ts";
@@ -10,7 +11,6 @@ import { settlePackageInPlace } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { stat as fsStat } from "node:fs/promises";
-import { completeInPlaceWorkRecord } from "../work-records/in-place-completion.ts";
 import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
 import { runHostRecorder } from "./validation-host-recorder.ts";
 import { syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
@@ -39,7 +39,6 @@ import { isPlannedChangeClassification } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
 import { logValidationFailure } from "./validation-state-errors.ts";
 
-import { resolveTargetedWorkRecordSource } from "../work-records/auto-generation.ts";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
@@ -344,11 +343,23 @@ async function runLockedPublicationPhase(
             context.projectRoot,
         );
         if (manualQa.kind === "blocked") return manualQa.outcome;
+        const recording =
+            args.hostTurn &&
+            !checkoutPlanAccess.hasCanonicalAccess() &&
+            isPlannedChangeClassification(args.triageMeta?.classification)
+                ? await runHostRecorder(args, context.executionCwd || context.projectRoot, true)
+                : undefined;
+        const workRecordSource = context.nonGitInPlace
+            ? recording?.recordingPlanId && recording.recordingPlanId !== args.triageMeta.planId
+                ? { planId: recording.recordingPlanId, recordId: recording.recordId }
+                : await checkoutWorkRecords.bindRetainedInPlaceSource(
+                      context.executionCwd || context.projectRoot,
+                      args.planName,
+                  )
+            : undefined;
         const deliveryEvidence: DeliveryEvidence = context.nonGitInPlace
-            ? { version: 1, mode: "non_git_in_place" }
+            ? { version: 1, mode: "non_git_in_place", ...(workRecordSource && { workRecordSource }) }
             : null;
-        if (args.hostTurn && !checkoutPlanAccess.hasCanonicalAccess())
-            await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot, true);
         await recordLifecycleEvent(args, context.projectRoot, "validation_passed", "reviewed", undefined, {
             executionMode: context.nonGitInPlace ? "non_git_in_place" : undefined,
             deliveryEvidence,
@@ -357,14 +368,24 @@ async function runLockedPublicationPhase(
         });
         if (await preparePlanInPlacePublication(context.projectRoot, args.planName)) {
             await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot, true);
-            await settlePackageInPlace(context.projectRoot, args.planName, args.workRecordMnemotecaPort);
+            if (!args.triageMeta.planId) throw new Error("In-place delivery requires its selected Plan ID.");
+            await settlePackageInPlace(
+                context.projectRoot,
+                args.planName,
+                args.workRecordMnemotecaPort,
+                args.triageMeta.planId,
+            );
             return { recorded: true, result: await buildVerifiedResult(args, context.projectRoot) };
         }
         if (args.hostTurn) {
-            await completeInPlaceWorkRecord(
+            await checkoutWorkRecords.settleInPlace(
                 context.executionCwd || context.projectRoot,
                 args.planName,
                 args.workRecordMnemotecaPort,
+                {
+                    expectedPlanId: args.triageMeta.planId,
+                    expectedAttemptId: args.triageMeta.inPlaceAttemptId ?? undefined,
+                },
             );
         } else await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot);
         return { recorded: true, result: await buildVerifiedResult(args, context.projectRoot) };
@@ -808,7 +829,7 @@ async function runLockedPublicationPhase(
                 "candidate_sealing",
                 async () => await syncEpicChildPlanDeviations(context.executionCwd, args.planName),
             );
-            const { source: recordSource } = await resolveTargetedWorkRecordSource(
+            const { source: recordSource } = await checkoutWorkRecords.resolveSource(
                 context.executionCwd,
                 args.planName,
                 true,
@@ -976,7 +997,10 @@ export async function runPostVerificationHandoffs(
 ): Promise<void> {
     if (!isPlannedChangeClassification(args.triageMeta?.classification) && !checkoutPlanAccess.hasCanonicalAccess())
         return;
-    if (args.hostTurn) return await runHostRecorder(args, projectRoot, pendingPublication);
+    if (args.hostTurn) {
+        await runHostRecorder(args, projectRoot, pendingPublication);
+        return;
+    }
     await args.session.runPostVerificationHandoffs({
         planName: args.planName,
         planContent: args.planContent,
@@ -994,13 +1018,13 @@ export async function buildVerifiedResult(
 ): Promise<ValidationPhaseResult> {
     const workRecordFailed = publication
         ? await openPublication(projectRoot).resume(publication).workRecordFailed()
-        : (await resolveTargetedWorkRecordSource(projectRoot, args.planName)).source?.attrs.workRecord?.status ===
+        : (await checkoutWorkRecords.resolveSource(projectRoot, args.planName)).source?.attrs.workRecord?.status ===
           "failed";
-    if (workRecordFailed && publication) await retainPublishedWorkRecordSource(projectRoot, publication);
+    if (workRecordFailed && publication) await checkoutWorkRecords.retainPublishedSource(projectRoot, publication);
     const message =
         buildValidationUserMessage({ kind: "verified", planName: args.planName, targetBranch }) +
         (workRecordFailed
-            ? " Work Record failed. Retry this Plan from the completion menu or use wld wr retry <plan-name>. The wld wr backfill command regenerates missing or failed records across completed Plans."
+            ? ` Work Record failed. Retry this delivery from the completion menu or run ${formatWorkRecordRetryCommand(args.planName)}.`
             : "");
     // The run is over, so its position must not outlive it — a Plan reopened later
     // has to start from what the Plan durably says, not from where this one ended.
@@ -1012,7 +1036,7 @@ export async function buildVerifiedResult(
     const local = sealed ? undefined : await checkoutPlanDocuments.open(projectRoot).load(args.planName);
     const recordingOwner =
         sealed?.workRecordOwner ||
-        (!publication ? (await resolveTargetedWorkRecordSource(projectRoot, args.planName)).source : undefined);
+        (!publication ? (await checkoutWorkRecords.resolveSource(projectRoot, args.planName)).source : undefined);
     const deliveredAttrs = sealed?.delivered.attrs || local?.attrs || args.triageMeta;
     const evidence = await writeDeliveryEvidenceArtifacts(
         projectRoot,

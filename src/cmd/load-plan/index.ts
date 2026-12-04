@@ -7,7 +7,7 @@ import { isCurrentPlan } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
-import { prepareWorktreeRegistry } from "../../plan-store/index.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import process from "node:process";
 import {
     confirmMissingManagedProjectDirectory,

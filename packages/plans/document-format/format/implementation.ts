@@ -684,7 +684,24 @@ export function normalizeDeliveryEvidence(value: PlanMetadataValue): DeliveryEvi
     if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
     const evidence = value as Record<string, PlanMetadataValue>;
     if (evidence.version !== 1) return undefined;
-    if (evidence.mode === "non_git_in_place") return { version: 1, mode: "non_git_in_place" };
+    if (evidence.mode === "non_git_in_place") {
+        const source = evidence.workRecordSource;
+        if (!source || typeof source !== "object" || Array.isArray(source))
+            return { version: 1, mode: "non_git_in_place" };
+        const planId = "planId" in source ? source.planId : undefined;
+        const recordId = "recordId" in source ? source.recordId : undefined;
+        return {
+            version: 1,
+            mode: "non_git_in_place",
+            ...(typeof planId === "string" &&
+                planId.trim() && {
+                    workRecordSource: {
+                        planId: planId.trim(),
+                        ...(typeof recordId === "string" && recordId.trim() && { recordId: recordId.trim() }),
+                    },
+                }),
+        };
+    }
     if (evidence.mode === "worktree_merge") {
         const executionCommit = evidence.executionCommit;
         const targetBranch = evidence.targetBranch;

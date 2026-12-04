@@ -17,7 +17,7 @@ import {
 } from "@runwield/workflow/plan-actions";
 import { preparePlanWorkflow } from "./preparation.ts";
 import { applyObservedPlanEvent } from "./project-lifecycle.ts";
-import { prepareWorktreeRegistry } from "./worktree-identities.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 
 /** Prepare the journal and commit the Workflow's action through the public lifecycle. */
 export async function executePlanAction(projectRoot: string, request: PlanActionRequest): Promise<PlanActionResult> {

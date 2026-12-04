@@ -21,7 +21,7 @@ import { setCustomSetting } from "../settings.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
-import { preparePublishedWorkRecordSource } from "../../plan-store/index.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { executePlan } from "./plan-executor.ts";
 import { runWorkflowValidationToStableBoundary } from "./validation.ts";
@@ -165,7 +165,7 @@ for (const autoMerge of [false, true]) {
                         false,
                     );
                     assertEquals(await listEntries(root), []);
-                    const delivered = await preparePublishedWorkRecordSource(root, "Full Delivery Name");
+                    const delivered = await checkoutWorkRecords.preparePublishedSource(root, "Full Delivery Name");
                     assert(delivered);
                     assertEquals(delivered.attrs.status, "verified");
                     assertEquals(delivered.attrs.targetBranch, "scratch");

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { projects, type ProjectIdentity } from "@runwield/projects";
 import {
     findReusableCheckoutWorktree,
@@ -27,7 +28,7 @@ import {
     settleManagedPublication,
 } from "./managed-publication.ts";
 import { readPublishedDeliverySources } from "./published-sources.ts";
-import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
+import { currentPackageProject, currentPackageSelection, samePackageWorkflowOwner } from "./project-workflow-scope.ts";
 import { readLocalHomeStore } from "./local-plan-owner.ts";
 import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog } from "./project-workflow-access.ts";
 import type { PackagePublicationManifest } from "./store.ts";
@@ -618,54 +619,118 @@ interface LocalInPlaceDelivery {
     manifest: PackagePublicationManifest;
 }
 
-async function settlePackageInPlace(
-    planName: string,
-    legacyPolicy?: ExecutionPublicationPolicy,
-): Promise<LocalInPlaceDelivery | undefined> {
+/** Recheck the caller against the admitted non-Git checkout before changing delivery or recording. */
+async function assertInPlaceCheckout(cwd: string, planName: string, planId: string): Promise<void> {
     if (managedPlanStoreActive()) {
-        await settleManagedInPlace(planName);
-        return undefined;
+        const selection = currentManagedPlanSelection();
+        const live = await managedPlanClientAccess(cwd, false);
+        const admitted = await managedPlanClientAccess(managedExecutionRoot(), false);
+        if (
+            !live ||
+            !admitted ||
+            live.checkout.checkoutId !== admitted.checkout.checkoutId ||
+            (selection &&
+                (selection.planId !== planId ||
+                    selection.planName !== planName ||
+                    !sameProjectStoreBinding(selection.binding, live.owner.binding)))
+        )
+            throw new PlanAccessMismatchError("In-place delivery belongs to another managed checkout or Plan.");
+        return;
     }
     const selection = currentPackageSelection();
-    if (!selection) throw new Error("In-place completion requires explicit Plan admission.");
+    if (!selection || selection.planId !== planId)
+        throw new PlanAccessMismatchError("In-place delivery requires its admitted Plan.");
+    if (projects.home.isOwner(selection.identity)) {
+        projects.home.assertStoreIdentity(selection.identity);
+        if (resolve(cwd) !== resolve(projects.home.storeLocation(selection.identity)))
+            throw new PlanAccessMismatchError("In-place delivery belongs to another personal store.");
+        return;
+    }
+    const caller = projects.checkout.inspect(cwd, { context: selection.identity });
+    if (caller.kind === "invalid") throw caller.cause ?? new Error(caller.message);
+    if (
+        caller.kind !== "existing" ||
+        !samePackageWorkflowOwner(selection.identity, caller.identity) ||
+        caller.identity.checkoutId !== selection.identity.checkoutId
+    )
+        throw new PlanAccessMismatchError("In-place delivery belongs to another checkout.");
+}
+
+interface InPlacePackageClaim {
+    planId: string;
+    attemptId?: string;
+    policy?: ExecutionPublicationPolicy;
+    receipt?: PackagePublicationReference;
+}
+
+async function settlePackageInPlace(
+    cwd: string,
+    planName: string,
+    claim: InPlacePackageClaim,
+): Promise<LocalInPlaceDelivery | undefined> {
+    await assertInPlaceCheckout(cwd, planName, claim.planId);
+    if (managedPlanStoreActive()) {
+        await settleManagedInPlace(cwd, planName, claim.planId, claim.attemptId, claim.receipt);
+        return undefined;
+    }
+    const selection = currentPackageSelection()!;
     const root = projects.home.storeLocation(selection.identity);
-    const selected = await selectedPackage(planName);
-    const attemptId = selected.metadata.workflow?.attempt?.attemptId;
-    const completed = selected.metadata.workflow?.delivery;
-    if (!attemptId && completed?.mode !== "non_git_in_place")
-        throw new Error("In-place completion requires its bound execution attempt.");
-    const source = attemptId
-        ? await sealPackagePublication(planName, attemptId, "", "", false, legacyPolicy)
-        : completed!.source;
-    const plan = await selectedPackage(planName);
-    const controller = await projectPlanFiles.forOwner(selection.identity).readController(plan);
-    if (controller.deliveryEvidence?.mode !== "non_git_in_place" || controller.executionMode !== "non_git_in_place")
-        throw new Error("In-place completion requires explicit non-Git evidence.");
-    const verifiedAt =
-        completed?.source.attemptId === source.attemptId ? completed.verifiedAt : new Date().toISOString();
-    if (!attemptId) await planPublicationRecovery.verifyRecordingDelivery(root, source);
-    const manifest = await readPlanPackagePublication(selection.identity, source);
-    await settlePackageParent(manifest, verifiedAt);
-    if (attemptId)
-        await updatePackageWorkflowMetadata(
-            planName,
-            { status: "verified", verifiedAt, validationCheckpoint: null },
-            undefined,
-            {
-                ...plan.metadata.workflow,
-                publication: source,
-                attempt: undefined,
-                delivery: {
-                    source,
-                    validatedCommit: "",
-                    publishedCommit: "",
-                    targetBranch: "",
-                    mode: "non_git_in_place",
-                    verifiedAt,
+    const target = { planId: claim.planId, expectedName: planName };
+    return await packageWorkflowLocks([target], async () => {
+        const selected = await selectedPackage(target);
+        const attempt = selected.metadata.workflow?.attempt;
+        const completed = selected.metadata.workflow?.delivery;
+        const controller = await projectPlanFiles.forOwner(selection.identity).readController(selected);
+        if (controller.deliveryEvidence?.mode !== "non_git_in_place" || controller.executionMode !== "non_git_in_place")
+            throw new Error("In-place completion requires explicit non-Git evidence.");
+        if (claim.receipt && (attempt || !samePackagePublicationReference(completed?.source, claim.receipt)))
+            throw new PlanAccessMismatchError("The recorded in-place delivery changed.");
+        if (claim.attemptId && claim.attemptId !== (attempt?.attemptId ?? completed?.source.attemptId))
+            throw new PlanAccessMismatchError("The recorded in-place attempt changed.");
+        if (attempt) {
+            if (attempt.executionMode !== "non_git_in_place")
+                throw new PlanAccessMismatchError("The Plan is bound to a different execution mode.");
+            const original = inspectPackageAttemptOwner(selection.identity, claim.planId, attempt);
+            if (original && original.checkoutId !== projects.home.requireCheckout(selection.identity).checkoutId)
+                throw new PlanAccessMismatchError("In-place delivery belongs to another execution checkout.");
+        } else if (
+            completed?.mode !== "non_git_in_place" ||
+            selected.metadata.definition.status !== "verified" ||
+            controller.verifiedAt !== completed.verifiedAt ||
+            !samePackagePublicationReference(selected.metadata.workflow?.publication, completed.source)
+        ) {
+            throw new Error("The in-place delivery has no matching current receipt.");
+        }
+        const source = attempt
+            ? await sealPackagePublication(planName, attempt.attemptId, "", "", false, claim.policy)
+            : completed!.source;
+        const verifiedAt = attempt ? new Date().toISOString() : completed!.verifiedAt;
+        if (!attempt) await planPublicationRecovery.verifyRecordingDelivery(root, source);
+        const manifest = await readPlanPackagePublication(selection.identity, source);
+        await settlePackageParent(manifest, verifiedAt);
+        if (attempt) {
+            const plan = await selectedPackage(target);
+            await updatePackageWorkflowMetadata(
+                target,
+                { status: "verified", verifiedAt, validationCheckpoint: null },
+                undefined,
+                {
+                    ...plan.metadata.workflow,
+                    publication: source,
+                    attempt: undefined,
+                    delivery: {
+                        source,
+                        validatedCommit: "",
+                        publishedCommit: "",
+                        targetBranch: "",
+                        mode: "non_git_in_place",
+                        verifiedAt,
+                    },
                 },
-            },
-        );
-    return { root, reference: source, manifest };
+            );
+        }
+        return { root, reference: source, manifest };
+    });
 }
 
 /** Refuse an inapplicable package reference before publication can change Git. */

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { restoreWorkRecordDocument } from "../shared/work-records/index.ts";
+import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import type { WorkRecordFrontMatter } from "@runwield/plans/work-records";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { createWorkRecordMnemotecaFixture } from "../shared/work-records/test-fixtures/mnemoteca-port.ts";

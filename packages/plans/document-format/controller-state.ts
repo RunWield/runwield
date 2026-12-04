@@ -23,6 +23,8 @@ export type WorktreeDeliveryEvidence = {
 export type NonGitDeliveryEvidence = {
     version: 1;
     mode: "non_git_in_place";
+    /** The eligible recording owner and record bound before the delivering Plan became verified. */
+    workRecordSource?: { planId: string; recordId?: string };
 };
 
 export type PublicationObservation = {

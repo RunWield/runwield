@@ -1,3 +1,4 @@
+import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
@@ -11,7 +12,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
-import { savePlanProse, readRecordingPublication, listOwnedWorkRecords } from "../../plan-store/index.ts";
+import { savePlanProse, readRecordingPublication } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
@@ -138,7 +139,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
                         });
                     });
                     ok(result.kind === "host_request" && result.request.kind === "recorder", JSON.stringify(result));
-                    equal((await listOwnedWorkRecords(root)).length, 0);
+                    equal((await listWorkRecords(root)).length, 0);
                 } finally {
                     child.kill("SIGKILL");
                     await exited;
@@ -166,7 +167,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         ok(recordId);
         equal((await checkoutPlanDocuments.open(root).load("delivery"))?.attrs.status, "verified");
         await rejects(stat(workflow.executionCwd!), { code: "ENOENT" });
-        equal((await listOwnedWorkRecords(root)).length, 0);
+        equal((await listWorkRecords(root)).length, 0);
         equal(await git(remote, ["show", "main:sentinel.ts"]), 'export const delivered = "original";');
         const publishedHead = await git(remote, ["rev-parse", "main"]);
         ok(!(await git(remote, ["log", "--format=%B", "main"])).includes("RunWield-Publication-Attempt:"));
@@ -197,7 +198,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
             }),
         );
         equal(result.status, "generated", JSON.stringify(result));
-        const records = await listOwnedWorkRecords(root);
+        const records = await listWorkRecords(root);
         equal(records.length, 1);
         equal(records[0].attrs.recordId, recordId);
         equal(records[0].attrs.status, "approved");
@@ -237,7 +238,7 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         equal(continued.projectId, savedSession.projectId);
         equal(continued.cwd, moved);
         equal(continued.historicalCwd, historicalCwd);
-        equal((await listOwnedWorkRecords(moved))[0].attrs.recordId, recordId);
+        equal((await listWorkRecords(moved))[0].attrs.recordId, recordId);
         const indexOptions = { mnemotecaPort: createWorkRecordMnemotecaFixture() };
         const rebuilt = await workRecordIndex.rebuild(moved, indexOptions);
         equal(rebuilt.added, 1);

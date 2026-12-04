@@ -23,9 +23,9 @@ import {
     readWorkRecord,
     replaceWorkRecord,
     deleteWorkRecord,
-} from "./store.ts";
+} from "@runwield/plans/work-record-store";
 import { recordAttrs, recordBody } from "./test-fixtures/package-records.ts";
-import { applyWorkRecordSupersession } from "./supersession.ts";
+import { applyWorkRecordSupersession } from "@runwield/plans/work-record-supersession";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 import { importPlans } from "../../plan-store/index.ts";
 import { retryWorkRecordForPlan } from "./auto-generation.ts";
@@ -465,7 +465,7 @@ test("retention prunes records exactly at and before the cutoff while preserving
 test("the personal store reserves one Work Record identity for each recording attempt", async () => {
     const f = await packageFixture();
     try {
-        const { reservePreparedPackageRecord } = await import("./package-recording.ts");
+        const { reservePreparedPackageRecord } = await import("@runwield/plans/prepared-work-record");
         await withWorkRecordOwner(f.root, f.identity, async () => {
             const [first, replay] = await Promise.all([
                 reservePreparedPackageRecord("concurrent-attempt"),
@@ -505,7 +505,7 @@ test("a new Recorder pin survives earlier confirmation and its release restores 
     try {
         const { previewRecordRetention, confirmRetention } = await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("../settings.ts");
-        const { reservePreparedPackageRecord } = await import("./package-recording.ts");
+        const { reservePreparedPackageRecord } = await import("@runwield/plans/prepared-work-record");
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
         await withWorkRecordOwner(f.root, f.identity, async () => {
             const reserved = {
@@ -549,7 +549,8 @@ test("retry after canonical unlink clears the old index and copy locations befor
     try {
         const { previewRecordRetention, confirmRetention } = await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("../settings.ts");
-        const { importWorkRecords, readWorkRecordLocations } = await import("./import.ts");
+        const { readWorkRecordLocations } = await import("@runwield/plans/work-record-store");
+        const { importWorkRecords } = await import("./import.ts");
         const options = { mnemotecaPort: createWorkRecordMnemotecaFixture() };
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
         await withWorkRecordOwner(f.root, f.identity, async () => {
@@ -653,7 +654,7 @@ test("interrupted confirmation resumes its original set and skips unsafe, moved 
         const { previewRecordRetention, confirmPruneRequest, pendingPruneRequest } =
             await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("../settings.ts");
-        const { retainWorkRecordLocation, workRecordDigest } = await import("./import.ts");
+        const { retainWorkRecordLocation, workRecordDigest } = await import("@runwield/plans/work-record-store");
         const port = createWorkRecordMnemotecaFixture();
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
         await withWorkRecordOwner(f.root, f.identity, async () => {

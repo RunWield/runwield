@@ -4,7 +4,8 @@ Plans owns the source read after sealing and after cleanup. Workflow and its hos
 evidence to report delivery and resume a saved publication. The delivery transaction still owns target verification,
 the saved upstream, and cleanup. At the managed boundary, the production client uses the existing Project Store queries.
 The SSH service dispatches source reads with the authenticated store owner, including when the laptop has no checkout.
-The remote proof command and the process harness call the same Plans read as the local host.
+The remote proof command and the process harness call the same Plans read as the local host. The checkout entry point
+also owns the current recording family, historical retry, and in-place settlement.
 
 | Operation | Caller and contract |
 | --- | --- |
@@ -12,8 +13,13 @@ The remote proof command and the process harness call the same Plans read as the
 | `readOwnerDeliverySources(owner, reference, confirmed)` | The SSH service and Plans use the verified store identity. Reads the frozen family and its matching current or historical receipt. A confirmed request requires that receipt. A candidate can provide frozen input for recording preparation before publication. |
 | `readPublishedRecordMarkdown(checkout, attempt, path)` | Completion reporting and the remote proof command provide the published commit and one flat Markdown path under `docs/work-records/`. Returns its sealed prepared or copied bytes for the matching package receipt, or decoded Markdown from the recorded Git commit for a historical delivery. An ineligible or absent path returns `null`. |
 | `publishedWorkRecordFailed(checkout, attempt)` | Workflow determines whether historical recording failed using the Plan paths in the artifact commit and the eligible Epic in that tree. Package recording has its own settlement. This branch checks the retained copy input before returning. |
-| `retainPublishedWorkRecordSource(checkout, attempt)` | Settlement calls this after publication proof. Plans retains the matching package recording reference or preserves the historical Git commit and controller receipt. Managed settlement uses the existing owner command. |
-| `preparePublishedWorkRecordSource(checkout, planName)` | The deliberate Recorder retry action reads frozen prose and the current owner’s backlink and revision. The package’s restricted inspection returns a ready source, a historical checkout restoration request, or `null`. An application adapter handles the restoration and asks Plans to reread the exact restored Plan before returning a writable revision. |
+| `checkoutWorkRecords.retainPublishedSource(checkout, attempt)` | Settlement calls this after publication proof. Plans retains the matching package recording reference or preserves the historical Git commit and controller receipt. Managed settlement uses the existing owner command. |
+| `checkoutWorkRecords.readActiveSource(checkout, planName)` | Read the requested Plan directly. Recorder preparation uses this for the executing child’s current checkpoint when its Plan ID matches the sealed delivery. |
+| `checkoutWorkRecords.resolveSource(checkout, planName, pendingPublication)` | Resolve the recording owner for automatic generation and Workflow reporting. Active and archived children are collected through the selected Plan owner. A child resolves to its terminal Epic, including the reviewed done-enough case during preparation. |
+| `checkoutWorkRecords.inspectPublishedSource(checkout, planName)` | Inspect frozen publication evidence and the writable backlink revision without recreating missing files. |
+| `checkoutWorkRecords.preparePublishedSource(checkout, planName)` | A deliberate Recorder retry reads frozen prose and the current owner’s backlink and revision. A missing historical checkout document is restored under the existing catalog and Plan locks with an atomic create-if-absent. Plans rechecks the restored identity and preserves any competing document. |
+| `checkoutWorkRecords.bindRetainedInPlaceSource(checkout, planName)` | Keep the original Epic identity when ordinary retained validation verifies a child before the Recorder runs. A later reservation belongs to that child attempt. |
+| `checkoutWorkRecords.settleInPlace(checkout, planName, mnemoteca, options)` | Finish an admitted non-Git package delivery or reconcile previously verified delivery. Plans checks the requesting checkout and Plan ID against the admitted owner. A saved Workflow supplies its durable attempt ID. Local and managed package replay require the current delivery receipt. An admitted retained checkout verifies the Plan, its recording owner, and the record’s provenance before approval. |
 
 The observation paths use saved evidence. Historical Plan reads use the artifact commit, while historical Work Record
 Markdown uses the published commit. Package reads use the input ID and digest with the owner, repository, Plan, and
@@ -21,13 +27,24 @@ attempt bindings. The package historical receipt chain allows a later attempt to
 source. A deliberate recording retry continues to recheck the publication authority through
 [Plan publication recovery](publication-recovery.md).
 
-The application adapter remains because the legacy checkout writer prepares migration of old registry entries using
-Plan identity evidence, initializes controller state, and requests a Workspace index refresh. It first asks Plans to
-inspect without writing. If the historical path is missing, the existing writer acquires catalog and Plan locks,
-rejects a concurrent claimant, and installs the document with an atomic create-if-absent. Plans checks the restored
-identity and reads the current backlink revision. Once the legacy checkout writer and registry preparation are owned by
-packages, Plans can perform this action directly and remove the adapter.
+The checkout owner reconciles older worktree registry rows from Plan identity evidence before historical restoration.
+The checked writer initializes controller state and requests a Workspace search refresh when it creates the missing Plan.
+Native record approval requests the same refresh when the Markdown changes. The prepared package owner retains copy
+locations and settles declared supersession before approval. The same retained checkout record lock serializes approval,
+replacement, deletion, and supersession. The retained child’s delivery evidence records the Epic and reserved Work Record IDs,
+including when the Recorder fails after reservation. An explicit retry checks those IDs against the original Epic
+and keeps the reservation keyed to the child’s in-place attempt. The retry command shown on failure names the
+delivered child so it opens that reservation. Where recording begins after verification, the
+durable Epic identity and that attempt’s recorded Work Record reservation establish the link together.
+An older child can use a matching record ID from its own backlink or Recorder checkpoint. A shared Epic name alone
+carries no approval authority. Package settlement holds the canonical record writer lock through index repair.
+Package reporting uses the frozen delivery to identify the recording owner.
+If recording initially failed, replay reports a successful backlink only when its record ID matches the
+original attempt’s durable Recorder reservation. Retry stops before recording when a different delivery of the
+same Epic owns its current backlink. Replay preserves the frozen manifest. A managed replay repairs
+the index on the personal owner. Recorder turns remain with the host.
+
 [Observation implementation](../../../packages/plans/published-sources.ts) ·
-[Recording source implementation](../../../packages/plans/published-recording-source.ts) ·
-[Checkout repair adapter](../../../src/plan-store/recording-source-repair.ts) ·
+[Checkout recording and settlement](../../../packages/plans/checkout-work-records.ts) ·
+[Historical recording source](../../../packages/plans/published-recording-source.ts) ·
 [Managed client](../../../packages/plans/managed-publication.ts)

@@ -498,6 +498,21 @@ acceptance complete through the laptop owner. The owner checks the reserved atte
 retains non-Git Delivery Evidence, and approves the canonical Work Record without inventing a Git commit or target.
 Recording retries reuse the accepted record. A different attempt cannot settle the Plan or replace its evidence.
 
+**Acceptance: Retained non-Git recording recovery.** Given a child’s verified in-place delivery and a terminal Epic,
+resuming approves the Epic’s prepared Work Record using its recorded provenance. If index synchronization fails after
+approval, a retry uses the same canonical Markdown and repairs the derived index. A changed checkout, Plan, attempt,
+or record provenance leaves the record untouched. A terminal Epic that takes the original owner’s name cannot supply
+a replacement record. Older child deliveries without a proven record link leave the current Epic’s pending record
+untouched. Canonical in-place recovery requires the current delivery receipt. A saved handle from an older attempt
+cannot report or repair a newer delivery. Concurrent supersession and index repair leave one derived entry for the
+current canonical record.
+
+**Acceptance: Resume a recovered in-place Work Record.** Given a verified in-place delivery whose Recorder initially
+failed, a successful recording retry uses the saved source and reserved record ID. Reopening the same delivery reports
+the linked Work Record and preserves the original delivery evidence. Ordinary Core validation records the original
+Epic before post-verification recording begins. A delayed retry uses that child attempt’s reservation. Replacing the
+Epic or changing its linked Work Record cannot redirect the retry.
+
 **Acceptance: Publication policy and proof cross hosts.** Given different laptop and execution settings, the attempt
 freezes the execution repository's independent Plan-copy and Work Record-copy choices before publication. Later settings
 changes do not replace them. Lifecycle and record confidence remain pending until an independent execution-host probe

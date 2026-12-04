@@ -1,3 +1,4 @@
+import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
 import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { StalePlanWriteError } from "@runwield/plans/store";
@@ -29,13 +30,7 @@ import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/tes
 import { readControllerRecord, writeControllerState } from "@runwield/plans/workflow-controller";
 import { type PlanFrontMatter } from "@runwield/plans";
 import { updatePlanFrontMatter, writePlanMarkdownWithRevisionLocked } from "@runwield/plans/checkout-plan-writes";
-import {
-    ensurePlansDir,
-    getPlansDir,
-    updateArchivedPlanFrontMatter,
-    savePlan as saveNamedPlan,
-    saveRestoredPlan as savePlan,
-} from "./plan-store.ts";
+import { ensurePlansDir, getPlansDir, updateArchivedPlanFrontMatter, savePlan as saveNamedPlan } from "./plan-store.ts";
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import {
     canonicalPlanStatus,

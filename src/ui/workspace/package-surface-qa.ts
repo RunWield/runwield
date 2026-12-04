@@ -8,7 +8,7 @@ import { packageFixture, create } from "../../shared/testing/plan-package-fixtur
 import { readPlanPackage } from "@runwield/plans/package-storage";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
-import { restoreWorkRecordDocument } from "../../shared/work-records/store.ts";
+import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { recordAttrs, recordBody } from "../../shared/work-records/test-fixtures/package-records.ts";
 import {
     prepareSequenceReviewPresentation,

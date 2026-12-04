@@ -1,27 +1,26 @@
-import { withLocalProjectAction, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import type { HostRecorderState } from "@runwield/plans/controller-state";
+import { createHash } from "node:crypto";
+import { withLocalProjectAction, readLocalHomeStore } from "./local-plan-owner.ts";
 import {
     workRecordFiles,
+    requireOwnedWorkRecordFiles,
+    type WorkRecordLocation,
+    type WorkRecordLocations,
     type ListWorkRecordsOptions,
     type WorkRecordCreation,
     type WriteWorkRecordOptions,
     ownedWorkRecordFiles,
-    withWorkRecordMutation,
-} from "@runwield/plans/work-record-files";
-import type { WorkRecordFrontMatter, WorkRecordResource } from "@runwield/plans/work-records";
-import {
-    readOwnedWorkRecord as readWorkRecord,
-    listOwnedWorkRecords as listWorkRecords,
-} from "../../plan-store/index.ts";
+} from "./work-record-files.ts";
+import type { WorkRecordFrontMatter, WorkRecordResource } from "./work-records.ts";
+import { basename } from "node:path";
+import { listManagedWorkRecords } from "./managed-work-records.ts";
+import { managedPersonalStoreActive, managedPlanStoreActive } from "./managed-project-connection.ts";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
-
-export { readWorkRecord, listWorkRecords };
 
 function localFiles(cwd: string) {
     return ownedWorkRecordFiles() ?? workRecordFiles.forCheckout(cwd);
 }
 
-export async function readLocalWorkRecord(cwd: string, fileName: string): Promise<WorkRecordResource> {
+async function readLocalWorkRecord(cwd: string, fileName: string): Promise<WorkRecordResource> {
     const owned = ownedWorkRecordFiles();
     if (owned) return await owned.read(fileName);
     return await readLocalHomeStore(
@@ -59,11 +58,11 @@ export async function readWorkRecordCreation(cwd: string, attemptId: string): Pr
 export async function beginWorkRecordCreation(
     cwd: string,
     attemptId: string,
-    checkpoint?: HostRecorderState,
+    expectedRecordId?: string,
 ): Promise<WorkRecordCreation> {
     const creation = await withLocalProjectAction(cwd, async () => {
         const files = localFiles(cwd);
-        if (checkpoint) await files.restoreRecordingCheckpoint(attemptId, checkpoint);
+        if (expectedRecordId) await files.reserveRecordingIdentity(attemptId, expectedRecordId);
         return await files.beginRecordingCreation(attemptId);
     });
     return withSearchRefresh(cwd, creation);
@@ -97,12 +96,18 @@ export async function restoreWorkRecordDocument(
     options: WriteWorkRecordOptions = {},
 ): Promise<WorkRecordResource> {
     return await withLocalProjectAction(cwd, () =>
-        withWorkRecordMutation(async () => {
+        withLocalWorkRecordMutation(cwd, async () => {
             const record = await localFiles(cwd).restoreRecord(attrs, body, options);
             await requestWorkspaceSearchRefresh(cwd);
             return record;
         }),
     );
+}
+
+/** Serialize preparation settlement with other writers in the selected native record store. */
+export async function withLocalWorkRecordMutation<T>(cwd: string, run: () => Promise<T>): Promise<T> {
+    if (managedPlanStoreActive()) throw new Error("Work Record writes require the managed personal owner.");
+    return await withLocalProjectAction(cwd, () => localFiles(cwd).mutate(run));
 }
 
 export async function replaceWorkRecord(
@@ -111,7 +116,7 @@ export async function replaceWorkRecord(
     markdown: string,
 ): Promise<WorkRecordResource> {
     return await withLocalProjectAction(cwd, () =>
-        withWorkRecordMutation(async () => {
+        withLocalWorkRecordMutation(cwd, async () => {
             const record = await localFiles(cwd).replace(current, markdown);
             await requestWorkspaceSearchRefresh(cwd);
             return record;
@@ -121,9 +126,38 @@ export async function replaceWorkRecord(
 
 export async function deleteWorkRecord(cwd: string, current: WorkRecordResource): Promise<void> {
     await withLocalProjectAction(cwd, () =>
-        withWorkRecordMutation(async () => {
+        withLocalWorkRecordMutation(cwd, async () => {
             await localFiles(cwd).delete(current);
             await requestWorkspaceSearchRefresh(cwd);
         }),
     );
+}
+
+/** Canonical record retrieval uses the same personal owner as Plans. */
+export async function listWorkRecords(cwd: string, options: ListWorkRecordsOptions = {}) {
+    return managedPersonalStoreActive() ? await listManagedWorkRecords(cwd) : await listLocalWorkRecords(cwd, options);
+}
+export async function readWorkRecord(cwd: string, fileName: string): Promise<WorkRecordResource> {
+    if (!managedPersonalStoreActive()) return await readLocalWorkRecord(cwd, fileName);
+    if (basename(fileName) !== fileName || !fileName.endsWith(".md"))
+        throw new Error("Work Record requires a flat Markdown filename.");
+    const record = (await listWorkRecords(cwd)).find((entry) => basename(entry.path) === fileName);
+    if (!record) throw new Error(`Work Record not found: ${fileName}`);
+    return record;
+}
+
+export function workRecordDigest(markdown: string): string {
+    return createHash("sha256").update(markdown).digest("hex");
+}
+export async function readWorkRecordLocations(recordId: string): Promise<WorkRecordLocations | null> {
+    return await requireOwnedWorkRecordFiles().readLocations(recordId);
+}
+
+export async function retainWorkRecordLocation(recordId: string, location: WorkRecordLocation): Promise<void> {
+    await requireOwnedWorkRecordFiles().retainLocation(recordId, location);
+}
+
+/** Called under the record mutation lock after pruning the canonical identity. */
+export async function forgetWorkRecordLocations(recordId: string) {
+    await requireOwnedWorkRecordFiles().forgetLocations(recordId);
 }

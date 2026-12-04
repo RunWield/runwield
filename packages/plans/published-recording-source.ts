@@ -1,6 +1,7 @@
+import { saveRestoredPlan } from "./checkout-plan-writes.ts";
 import { effectiveDeliveryBranch } from "@runwield/workflow-publication-format";
 import { loadPlan } from "./checkout-plan-read.ts";
-import { isChildFeaturePlan, isProjectPlan } from "./format.ts";
+import { isChildFeaturePlan, isProjectPlan, type PlanFrontMatter } from "./format.ts";
 import { loadPackageWorkflowPlan, selectedPackage, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
 import { readManagedPlan } from "./managed-plan-client.ts";
 import { managedPlanStoreActive } from "./managed-project-connection.ts";
@@ -31,7 +32,35 @@ interface CheckoutRecordingRepair {
 }
 
 type PublishedWorkRecordSource =
-    { kind: "ready"; source: WorkRecordSource } | ({ kind: "restore-checkout" } & CheckoutRecordingRepair);
+    | { kind: "ready"; source: WorkRecordSource }
+    | { kind: "conflicting-record" }
+    | ({ kind: "restore-checkout" } & CheckoutRecordingRepair);
+
+function conflictsWithPublishedRetry(source: WorkRecordSource, workRecord: PlanFrontMatter["workRecord"]): boolean {
+    return Boolean(
+        source.attrs.workRecord?.status === "failed" &&
+        workRecord &&
+        (workRecord.status !== "failed" || workRecord.recordId) &&
+        (!source.reservedRecordId || workRecord.recordId !== source.reservedRecordId),
+    );
+}
+
+function withCanonicalBacklink(
+    source: WorkRecordSource,
+    workRecord: PlanFrontMatter["workRecord"],
+    documentRevision: WorkRecordSource["documentRevision"],
+): PublishedWorkRecordSource {
+    if (conflictsWithPublishedRetry(source, workRecord)) return { kind: "conflicting-record" };
+    return { kind: "ready", source: { ...source, documentRevision, attrs: { ...source.attrs, workRecord } } };
+}
+
+const conflictingRetryMessage =
+    "The recording owner already links a different Work Record. This delivery’s record was not changed.";
+
+/** Recheck the admitted writing owner before reserving or generating for a published attempt. */
+export function assertPublishedWorkRecordRetry(source: WorkRecordSource, workRecord: PlanFrontMatter["workRecord"]) {
+    if (conflictsWithPublishedRetry(source, workRecord)) throw new Error(conflictingRetryMessage);
+}
 
 /** Inspect source and backlink evidence without recreating a missing checkout Plan. */
 export async function inspectPublishedWorkRecordSource(
@@ -45,14 +74,7 @@ export async function inspectPublishedWorkRecordSource(
         if (!source) return null;
         const current = await readManagedPlan(root, source.planId);
         if (!current) throw new Error("Recording owner is unavailable.");
-        return {
-            kind: "ready",
-            source: {
-                ...source,
-                documentRevision: current.revision,
-                attrs: { ...source.attrs, workRecord: current.attrs.workRecord },
-            },
-        };
+        return withCanonicalBacklink(source, current.attrs.workRecord, current.revision);
     }
     const selection = currentPackageSelection();
     if (selection) {
@@ -64,15 +86,15 @@ export async function inspectPublishedWorkRecordSource(
         const source = sources.workRecordOwner;
         if (recordingSource && source?.planId !== selected.metadata.planId)
             throw new Error("Retained recording source belongs to another recording owner.");
-        if (source) {
-            const owner = await readPlanPackage(selection.identity, { planId: source.planId });
-            if (owner.kind !== "loaded") throw new Error(owner.message);
-            source.name = owner.metadata.name;
-            const writable = await loadPackageWorkflowPlan({ planId: source.planId });
-            source.documentRevision = writable.revision;
-            source.attrs.workRecord = writable.attrs.workRecord;
-        }
-        return source ? { kind: "ready", source } : null;
+        if (!source) return null;
+        const owner = await readPlanPackage(selection.identity, { planId: source.planId });
+        if (owner.kind !== "loaded") throw new Error(owner.message);
+        const writable = await loadPackageWorkflowPlan({ planId: source.planId });
+        return withCanonicalBacklink(
+            { ...source, name: owner.metadata.name },
+            writable.attrs.workRecord,
+            writable.revision,
+        );
     }
     const local = await loadPlan(root, planName);
     const view = await inspectControllerView(root, { planName, planId: local?.attrs.planId }, {});
@@ -97,16 +119,23 @@ export async function inspectPublishedWorkRecordSource(
     return { kind: "ready", source: await checkoutRecordingSource(root, receipt.commit, source, current) };
 }
 
-/** Complete source assembly following deliberate restoration by the checkout writer. */
-export async function readRestoredCheckoutWorkRecordSource(
+/** Prepare the exact published input and restore a missing historical checkout Plan when needed. */
+export async function preparePublishedWorkRecordSource(
     root: string,
-    repair: CheckoutRecordingRepair,
-): Promise<WorkRecordSource> {
-    const writable = await loadPlan(root, repair.source.name);
+    planName: string,
+): Promise<WorkRecordSource | null> {
+    const published = await inspectPublishedWorkRecordSource(root, planName);
+    if (!published) return null;
+    if (published.kind === "ready") return published.source;
+    if (published.kind === "conflicting-record") throw new Error(conflictingRetryMessage);
+
+    const { source, commit } = published;
+    await saveRestoredPlan(root, source.name, source.body, source.attrs);
+    const writable = await loadPlan(root, source.name);
     if (!writable) throw new Error("The delivered Plan could not be prepared for its Work Record backlink.");
-    if (writable.attrs.planId !== repair.source.planId)
+    if (writable.attrs.planId !== source.planId)
         throw new Error("A different Plan now uses the delivered Plan's path. Its record was not changed.");
-    return await checkoutRecordingSource(root, repair.commit, repair.source, writable);
+    return await checkoutRecordingSource(root, commit, source, writable);
 }
 
 async function checkoutRecordingSource(

@@ -4,7 +4,7 @@ import { equal, ok } from "node:assert/strict";
 import { recordingFixture } from "./testing/package-recording-fixture.ts";
 import { read } from "../testing/plan-package-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { listWorkRecords } from "../work-records/store.ts";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { git } from "../git-test-fixture.ts";
 

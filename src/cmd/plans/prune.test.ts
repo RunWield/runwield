@@ -10,7 +10,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { archivePlan, listFixturePlanHistory } from "../../shared/testing/plan-query-fixture.ts";
 
 import { setCustomSetting } from "../../shared/settings.ts";
-import { restoreWorkRecordDocument } from "../../shared/work-records/store.ts";
+import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { workRecords, type WorkRecordFrontMatter } from "@runwield/plans/work-records";
 import { runPlansPruneCommand } from "./prune.ts";
 import { type PlanCommandFixture, withPlanCommandFixture } from "./plans-command-test-fixture.ts";

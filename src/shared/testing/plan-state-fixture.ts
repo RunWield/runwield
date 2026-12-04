@@ -5,8 +5,7 @@ import { projects, type ProjectStoreIdentity } from "@runwield/projects";
  * Consumer journeys use these only to arrange evidence; exercise behavior through plan-store/index.ts.
  * This module is an explicit test-only member of the Plan persistence boundary, never a production API.
  */
-import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
-import { saveRestoredPlan } from "../../plan-store.ts";
+import { saveRestoredPlan, updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 export { recordPlanEvent } from "../../plan-store/events.ts";
 import { readControllerRecord, writeControllerState } from "@runwield/plans/workflow-controller";
 

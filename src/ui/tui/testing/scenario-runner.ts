@@ -2962,7 +2962,7 @@ async function runComposedTuiScenarioInScope(
                                             : controller?.state || null,
                                 });
                             }
-                            const { listWorkRecords } = await import("../../../shared/work-records/store.ts");
+                            const { listWorkRecords } = await import("@runwield/plans/work-record-store");
                             const records = await listWorkRecords(getCwd(), { createDir: false }).catch(() => []);
                             return {
                                 runtimeSnapshot: captureComposition.runtime.getSessionSnapshot(

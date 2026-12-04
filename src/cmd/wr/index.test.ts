@@ -1,3 +1,5 @@
+import { captureForegroundProcess } from "@runwield/resources/process";
+import { fileURLToPath } from "node:url";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { projects } from "@runwield/projects";
@@ -10,7 +12,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 
 import { workRecords, type WorkRecordFrontMatter } from "@runwield/plans/work-records";
-import { findWorkRecordById, listWorkRecords, restoreWorkRecordDocument } from "../../shared/work-records/index.ts";
+import { findWorkRecordById, listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { createWorkRecordMnemotecaFixture } from "../../shared/work-records/test-fixtures/mnemoteca-port.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runWorkRecordsCommand, type WorkRecordCommandOptions } from "./index.ts";
@@ -67,8 +69,8 @@ async function writeSupersessionFixture(projectRoot: string): Promise<void> {
     );
 }
 
-async function saveVerifiedPlan(projectRoot: string): Promise<void> {
-    await seedPlan(projectRoot, "standalone", "# Standalone\n\n## Plan\n\nBuild the fixture feature.", {
+async function saveVerifiedPlan(projectRoot: string, name = "standalone"): Promise<void> {
+    await seedPlan(projectRoot, name, "# Standalone\n\n## Plan\n\nBuild the fixture feature.", {
         planId: "plan-standalone",
         classification: "PLANNED_CHANGE",
         complexity: "LOW",
@@ -444,6 +446,48 @@ test("wld wr retry regenerates only its completed Plan and is idempotent", async
         assertEquals((await listWorkRecords(projectRoot)).length, 1);
     });
 });
+
+for (const planName of ["-release", "--help", "-h"]) {
+    test(`wld wr retry accepts the literal Plan name ${planName} after --`, async () => {
+        await withRuntimeCommandFixture("wr-delimited-retry-", async ({ projectRoot, setModelMessages }) => {
+            process.chdir(projectRoot);
+            await saveVerifiedPlan(projectRoot, planName);
+            setModelMessages([
+                fauxAssistantMessage(
+                    fauxToolCall("work_record_completed", {
+                        title: "Retried record",
+                        summary: "Regenerated the selected record.",
+                    }),
+                ),
+            ]);
+            const options = { mnemotecaPort: createWorkRecordMnemotecaFixture() };
+            assertStringIncludes(await captureCommand(["retry", "--help"], options), "wr retry [--] <plan-name>");
+            assertEquals(await listWorkRecords(projectRoot), []);
+            assertStringIncludes(await captureCommand(["retry", "--", planName], options), "Work Record generated");
+            const plan = await checkoutPlanDocuments.open(projectRoot).load(planName);
+            const [record] = await listWorkRecords(projectRoot);
+            assertEquals(plan?.attrs.workRecord?.recordId, record.attrs.recordId);
+
+            const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
+            const invoke = (...args: string[]) =>
+                captureForegroundProcess(process.execPath, {
+                    args: [cli, "wr", "retry", ...args],
+                    cwd: projectRoot,
+                });
+            const literal = await invoke("--", planName);
+            assertEquals(literal.code, 0, new TextDecoder().decode(literal.stderr));
+            assertStringIncludes(new TextDecoder().decode(literal.stdout), "existing_backlink");
+            if (planName === "--help") {
+                const help = await invoke("--help");
+                assertEquals(help.code, 0);
+                assertStringIncludes(new TextDecoder().decode(help.stdout), "wr retry [--] <plan-name>");
+                const missing = await invoke("--");
+                assertEquals(missing.code, 1);
+                assertStringIncludes(new TextDecoder().decode(missing.stderr), "Usage: wld wr retry");
+            }
+        });
+    });
+}
 
 test("listing, preview and decline preserve an imported record and its committed copy until confirmation", async () => {
     await withRuntimeCommandFixture("wr-prune-", async ({ projectRoot }) => {

@@ -8,7 +8,7 @@ import { EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
 import { join } from "node:path";
 import { getHomeDir } from "../../constants.ts";
 import { prepareIndexRuntime } from "./delivery-test-fixture.ts";
-import { listWorkRecords } from "../work-records/store.js";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { crash } from "./delivery-recovery-test-fixture.ts";
 

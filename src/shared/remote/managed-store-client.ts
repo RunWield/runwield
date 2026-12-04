@@ -709,7 +709,7 @@ async function executeManagedFixture() {
             if ((await checkoutPlanDocuments.open(input.cwd).load("public-tool"))?.attrs.status !== "verified")
                 throw new Error("Laptop Plan did not receive confirmed remote Git publication.");
         });
-        const { readWorkRecord } = await import("../work-records/store.ts");
+        const { readWorkRecord } = await import("@runwield/plans/work-record-store");
         const { basename } = await import("node:path");
         const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
         const recordId = (await checkoutPlanDocuments.open(input.cwd).load("public-tool"))?.attrs.workRecord?.recordId;

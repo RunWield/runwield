@@ -219,7 +219,8 @@ export async function archivePlansByStatus(
         throw new Error(`Unknown Plan status for bulk archive: ${status}`);
     }
 
-    if (!managedPlanStoreActive()) await (await import("./worktree-identities.ts")).prepareWorktreeRegistry(cwd);
+    if (!managedPlanStoreActive())
+        await (await import("@runwield/plans/checkout-worktree-registry")).prepareWorktreeRegistry(cwd);
     const { preparePlanWorkflow } = await import("./preparation.ts");
     for (const plan of await checkoutPlanDocuments.open(cwd).list()) await preparePlanWorkflow(cwd, plan.name);
     const plans = await checkoutPlanDocuments.open(cwd).list();

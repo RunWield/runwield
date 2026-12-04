@@ -1,9 +1,9 @@
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { getExecutionPublicationPolicy } from "../shared/settings.ts";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { readOwnerDeliverySources } from "@runwield/plans/published-sources";
-import { retainPublishedWorkRecordSource } from "@runwield/plans/published-recording-source";
 import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
 import { inspectLocalHomeStore, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
@@ -64,12 +64,12 @@ import {
 
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import {
-    generatePreparedPackageRecord,
     inspectPreparedPackageRecord,
     reservePreparedPackageRecord,
-    settlePreparedPackageRecord,
-} from "../shared/work-records/package-recording.ts";
-import { findWorkRecordById } from "../shared/work-records/store.ts";
+    settlePreparedRecord,
+} from "@runwield/plans/prepared-work-record";
+import { generatePreparedPackageRecord } from "../shared/work-records/package-recording.ts";
+import { findWorkRecordById } from "@runwield/plans/work-record-store";
 import { workRecordFiles } from "@runwield/plans/work-record-files";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
@@ -1877,6 +1877,11 @@ export class PreparedProjectStore {
                                 if (!sources.workRecordOwner || sources.workRecordOwner.planId !== command.planId)
                                     throw new Error("Recording requires its retained parent owner.");
                                 const workRecordOwner = sources.workRecordOwner;
+                                if (delivery.metadata.workflow?.delivery)
+                                    checkoutWorkRecords.assertPublishedRetry(
+                                        workRecordOwner,
+                                        current.metadata.workflow?.workRecord,
+                                    );
                                 const checkpoint = (await packageController(delivery)).validationCheckpoint;
                                 const deliveryCheckpoint =
                                     checkpoint?.attemptId === command.attemptId ? checkpoint : null;
@@ -1952,6 +1957,10 @@ export class PreparedProjectStore {
                                 const sources = await readOwnerDeliverySources(owner, reference, true);
                                 if (sources.workRecordOwner?.planId !== command.planId)
                                     throw new Error("Work Record belongs to a different recording owner.");
+                                checkoutWorkRecords.assertPublishedRetry(
+                                    sources.workRecordOwner,
+                                    current.metadata.workflow?.workRecord,
+                                );
                                 const saved = await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                     generatePreparedPackageRecord(
                                         this.cwd,
@@ -2020,6 +2029,8 @@ export class PreparedProjectStore {
                                         this.cwd,
                                         plan.metadata.name,
                                         SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                                        command.planId,
+                                        command.attemptId,
                                     ),
                                 );
                             } else if (command.kind === "settle-publication") {
@@ -2033,13 +2044,13 @@ export class PreparedProjectStore {
                                             this.cwd,
                                             command.reference,
                                         );
-                                        const warning = await settlePreparedPackageRecord(
+                                        const warning = await settlePreparedRecord(
                                             this.cwd,
                                             retained,
                                             SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                                         );
                                         if (warning) throw new Error(warning);
-                                        await retainPublishedWorkRecordSource(this.cwd, {
+                                        await checkoutWorkRecords.retainPublishedSource(this.cwd, {
                                             phase: "publication_verified",
                                             packageInput: command.reference,
                                             planName: plan.metadata.name,
@@ -2057,11 +2068,11 @@ export class PreparedProjectStore {
                                 await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                                     planPublicationRecovery.withConfirmedDelivery(proof, async () => {
                                         await checkoutPlanPublication.settle(this.cwd, proof);
-                                        await retainPublishedWorkRecordSource(this.cwd, {
+                                        await checkoutWorkRecords.retainPublishedSource(this.cwd, {
                                             ...proof,
                                             phase: "publication_verified",
                                         });
-                                        const warning = await settlePreparedPackageRecord(
+                                        const warning = await settlePreparedRecord(
                                             this.cwd,
                                             manifest,
                                             SYSTEM_WORK_RECORD_MNEMOTECA_PORT,

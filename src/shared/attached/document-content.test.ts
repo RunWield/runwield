@@ -6,7 +6,7 @@ import { setCustomSetting, getDeliveryCopyPolicy } from "../settings.ts";
 import { packageFixture, create, read, tree } from "../testing/plan-package-fixture.ts";
 import { savePlanDocument } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { restoreWorkRecordDocument } from "../work-records/store.ts";
+import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { recordAttrs, recordBody } from "../work-records/test-fixtures/package-records.ts";
 import { EVIDENCE, reachPlanning, planWrittenInput, runOperation, readRecordBytes } from "./attached-test-fixture.ts";
 import type { AttachedJsonObject, AttachedReadOperationName } from "./operations.ts";

@@ -1,3 +1,4 @@
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
@@ -16,7 +17,6 @@ import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies
 import { readRetainedExecutionPlan, recoverSealedPlanFormatting } from "../../src/plan-store/index.ts";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { resolveTargetedWorkRecordSource } from "../../src/shared/work-records/auto-generation.ts";
 import { gitStatusPaths } from "@runwield/project-runtime/git-runtime-safety";
 import { isRunWieldOwnedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { retirePublicationForRevalidation, updatePublication } from "@runwield/project-runtime/publication-registry";
@@ -130,7 +130,7 @@ async function sourceNeedsRevalidation(attempt: PublicationAttempt, head: string
     if (attempt.phase !== "candidate_sealed") return paths.some((path) => !isRunWieldOwnedRuntimePath(path));
     // A Recorder wait permits only its exact record and lifecycle/backlink edits,
     // not new implementation files or changes to the reviewed Plan's prose.
-    const { source } = await resolveTargetedWorkRecordSource(attempt.executionCwd, attempt.planName, true);
+    const { source } = await checkoutWorkRecords.resolveSource(attempt.executionCwd, attempt.planName, true);
     const planPaths = new Set([`docs/plans/${attempt.planName}.md`, ...(source ? [source.relativePath] : [])]);
     let recordPath = source?.attrs.workRecord?.path;
     const recorder = source?.attrs.validationCheckpoint?.hostRecorder;

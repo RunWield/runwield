@@ -1,13 +1,13 @@
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { readPlanPackagePublicationForCheckout } from "@runwield/plans/package-storage";
 import { settleManagedPublication } from "@runwield/plans/managed-publication";
-import { retainPublishedWorkRecordSource } from "@runwield/plans/published-recording-source";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { getExecutionPublicationPolicy } from "../shared/settings.ts";
-import { settlePreparedPackageRecord } from "../shared/work-records/package-recording.ts";
+import { settlePreparedRecord } from "@runwield/plans/prepared-work-record";
 import { planRecordingSourceRoot } from "./recording.ts";
 
 /** Settings are resolved at the execution host and retained by Plans before Recorder work. */
@@ -24,20 +24,13 @@ export async function settlePackageInPlace(
     root: string,
     planName: string,
     mnemotecaPort: WorkRecordMnemotecaPort,
+    expectedPlanId: string,
+    expectedAttemptId?: string,
 ): Promise<void> {
-    const delivery = await checkoutPlanPublication.settleInPlace(
-        planName,
-        getExecutionPublicationPolicy(planRecordingSourceRoot(root)),
-    );
-    if (!delivery) return;
-    const { manifest, reference, root: ownerRoot } = delivery;
-    const warning = await settlePreparedPackageRecord(ownerRoot, manifest, mnemotecaPort);
-    if (warning) throw new Error(warning);
-    await retainPublishedWorkRecordSource(ownerRoot, {
-        phase: "publication_verified",
-        packageInput: reference,
-        planName,
-        planId: manifest.planId,
+    await checkoutWorkRecords.settleInPlace(root, planName, mnemotecaPort, {
+        expectedPlanId,
+        expectedAttemptId,
+        publicationPolicy: getExecutionPublicationPolicy(planRecordingSourceRoot(root)),
     });
 }
 
@@ -52,8 +45,8 @@ export async function settlePlanPublicationRecording(
         await settleManagedPublication(root, attempt.packageInput);
         return undefined;
     }
-    await retainPublishedWorkRecordSource(root, attempt);
-    return await settlePreparedPackageRecord(
+    await checkoutWorkRecords.retainPublishedSource(root, attempt);
+    return await settlePreparedRecord(
         root,
         await readPlanPackagePublicationForCheckout(root, attempt.packageInput),
         mnemotecaPort,

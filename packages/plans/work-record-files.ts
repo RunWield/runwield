@@ -226,8 +226,8 @@ function forOwner(owner: ProjectStoreIdentity) {
         async readRecordingCreation(attemptId: string) {
             return (await retained.readRecordingCreation(attemptId))?.recordId ?? null;
         },
-        restoreRecordingCheckpoint(attemptId: string, checkpoint: HostRecorderState) {
-            return retained.reserveRecordingCreation(attemptId, checkpoint.recordId);
+        reserveRecordingIdentity(attemptId: string, recordId: string) {
+            return retained.reserveRecordingCreation(attemptId, recordId);
         },
         async beginRecordingCreation(attemptId: string) {
             const preparation = await retained.reserveRecordingCreation(attemptId);
@@ -283,6 +283,10 @@ function forCheckout(cwd: string) {
         return retainedFiles(identity, internal);
     }
 
+    function mutate<Result>(run: () => Promise<Result>): Promise<Result> {
+        return checkoutRetainedFiles().mutate(run);
+    }
+
     const workRecords: Pick<ProjectWorkRecords, "list" | "read"> = {
         list: () => listDocuments(canonical),
         async read(recordId) {
@@ -297,8 +301,8 @@ function forCheckout(cwd: string) {
         async readRecordingCreation(attemptId: string) {
             return (await checkoutRetainedFiles().readRecordingCreation(attemptId))?.recordId ?? null;
         },
-        restoreRecordingCheckpoint(attemptId: string, checkpoint: HostRecorderState) {
-            return checkoutRetainedFiles().reserveRecordingCreation(attemptId, checkpoint.recordId);
+        reserveRecordingIdentity(attemptId: string, recordId: string) {
+            return checkoutRetainedFiles().reserveRecordingCreation(attemptId, recordId);
         },
         async beginRecordingCreation(attemptId: string) {
             const retained = checkoutRetainedFiles();
@@ -312,9 +316,11 @@ function forCheckout(cwd: string) {
                 }),
             );
         },
-        restoreRecord: canonical.restoreRecord,
-        replace: canonical.replace,
-        delete: canonical.delete,
+        mutate,
+        restoreRecord: (...args: Parameters<typeof canonical.restoreRecord>) =>
+            mutate(() => canonical.restoreRecord(...args)),
+        replace: (...args: Parameters<typeof canonical.replace>) => mutate(() => canonical.replace(...args)),
+        delete: (current: WorkRecordResource) => mutate(() => canonical.delete(current)),
     };
 }
 

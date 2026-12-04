@@ -1,15 +1,20 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
-import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
+import { projects } from "@runwield/projects";
+import {
+    prepareRegistryForMigration,
+    prepareRegistryFromPlanEvidence,
+} from "@runwield/project-runtime/registry-maintenance";
+
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { readLocalHomeStore } from "./local-plan-owner.ts";
+import { managedPlanStoreActive } from "./managed-project-connection.ts";
+import { currentPackageProject } from "./project-workflow-scope.ts";
+import { readManagedRetainedExecution } from "./managed-plan-client.ts";
 
 import { readdir as fsReaddir, readFile as fsReadFile } from "node:fs/promises";
 /** Read-only identity evidence for repairing a registry that cannot route normal reads. */
 import { join } from "node:path";
-import { getPlansDir } from "../plan-store.ts";
-import { type PlanFrontMatter } from "@runwield/plans";
-import { parsePlanFrontMatter, isEpicArtifactPlanName } from "@runwield/plans/format";
+import { type PlanFrontMatter } from "./document.ts";
+import { parsePlanFrontMatter, isEpicArtifactPlanName, PLANS_DIR_NAME } from "./format.ts";
 
 interface DiagnosticAttempt {
     id: string;
@@ -28,7 +33,7 @@ interface PlanIdentityDocument {
 
 async function readDocuments(root: string, prefix: string[] = []): Promise<PlanIdentityDocument[]> {
     const documents: PlanIdentityDocument[] = [];
-    const directory = join(getPlansDir(root), ...prefix);
+    const directory = join(root, PLANS_DIR_NAME, ...prefix);
     try {
         for await (const entry of await fsReaddir(directory, { withFileTypes: true })) {
             if (entry.isDirectory() && !entry.name.endsWith(".md")) {
@@ -112,4 +117,12 @@ async function inspectDocumentsInProject(
         }
     }
     return documents;
+}
+
+/** Reconcile older registry records against the active Plan store's identity evidence. */
+export async function prepareWorktreeRegistry(projectRoot: string) {
+    const registry = await prepareRegistryForMigration(projectRoot);
+    if (registry.kind === "ready") return registry.entries;
+    const evidence = await inspectPlanIdentityDocuments(projects.checkout.primaryRoot(projectRoot), registry.entries);
+    return await prepareRegistryFromPlanEvidence(projectRoot, evidence);
 }

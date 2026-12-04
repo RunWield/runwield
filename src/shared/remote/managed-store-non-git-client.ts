@@ -1,3 +1,4 @@
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { ProjectStoreClient, type ProjectStoreBinding } from "@runwield/plans/project-store-wire";
@@ -15,7 +16,6 @@ import { processLines } from "./remote-runtime-lines.ts";
 import { activateRemoteProjectOwner } from "./managed-project-owner.ts";
 import type { RemoteInteractiveConfig } from "./entry.ts";
 import {
-    preparePublishedWorkRecordSource,
     openPlanStoreForCheckout,
     readPlanRecordingContext,
     readRecordingPublication,
@@ -35,6 +35,7 @@ import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-m
 const lines = processLines(stdinStream());
 const input: Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> & {
     foreignAttempt?: PlanExecutionContext;
+    evidencePort: number;
 } = JSON.parse((await lines.read()).value || "{}");
 await lines.cancel();
 const clear = await activateRemoteProjectOwner(input);
@@ -227,7 +228,30 @@ try {
             (await checkoutPlanDocuments.open(input.cwd).load("in-place"))?.attrs.verifiedAt,
             completed?.attrs.verifiedAt,
         );
-        const source = await preparePublishedWorkRecordSource(input.cwd, "in-place");
+        const recordId = completed?.attrs.workRecord?.recordId;
+        ok(recordId);
+        const indexEvidence = async (method: "DELETE" | "POST") => {
+            const response = await fetch(`http://127.0.0.1:${input.evidencePort}`, {
+                method,
+                body: JSON.stringify({ binding, recordId }),
+            });
+            equal(response.status, 200, await response.clone().text());
+            return await response.json();
+        };
+        equal(await indexEvidence("DELETE"), 1);
+        const recovered = await checkoutWorkRecords.settleInPlace(
+            input.cwd,
+            "in-place",
+            {
+                run() {
+                    throw new Error("Managed Work Record recovery must index on the personal owner.");
+                },
+            },
+            { expectedPlanId: reviewed.attrs.planId },
+        );
+        equal(recovered?.recordId, recordId);
+        equal(await indexEvidence("POST"), 1);
+        const source = await checkoutWorkRecords.preparePublishedSource(input.cwd, "in-place");
         equal(source?.body, "# In-place result\n");
         equal(source?.attrs.status, "verified");
         const store = openPlanStoreForCheckout(input.cwd);

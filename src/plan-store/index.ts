@@ -29,8 +29,6 @@ export {
     recordIntegrationNotes,
     type EpicReviewContext,
 } from "./epic-context.ts";
-export { prepareWorktreeRegistry } from "./worktree-identities.ts";
-export { inspectPlanIdentityDocuments } from "./diagnostics.ts";
 
 export {
     preparePlanController,
@@ -38,7 +36,6 @@ export {
     preparePlanPublication,
     preparePlanDependencies,
 } from "./preparation.ts";
-export { preparePublishedWorkRecordSource } from "./recording-source-repair.ts";
 
 export { reservePlanExecution, readFrozenPlanExecutionDocuments, type PlanExecutionHost } from "./workflows.ts";
 
@@ -158,8 +155,6 @@ export { renamePlan } from "./names.ts";
 export { PreparedProjectStore } from "./project-service.ts";
 
 export { receiveManagedRuntimeTransfer, acknowledgeManagedRuntimeRetirement } from "./runtime-adoption.ts";
-
-export { readOwnedWorkRecord, listOwnedWorkRecords } from "./recording.ts";
 
 export { savePlanBodyById } from "./checkout-mutations.ts";
 

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture as withBaseRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
-import { listWorkRecords } from "../work-records/index.ts";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 
 // These cases exercise recording a retained checkout completion, before package delivery receipts existed.

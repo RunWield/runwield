@@ -1,5 +1,10 @@
+import { projects } from "@runwield/projects";
+import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
+import { workRecordIndex } from "@runwield/plans/work-record-index";
+import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { test } from "node:test";
-import { equal, ok, rejects } from "node:assert/strict";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, chmod, stat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -53,6 +58,26 @@ sys.exit(result.returncode)
     });
     const endpoint = `http://127.0.0.1:${control.port}`;
     const headers = { Authorization: `Bearer ${control.credential}` };
+    const evidenceServer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(request) {
+            const { binding, recordId }: { binding: ProjectStoreBinding; recordId: string } = await request.json();
+            const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+            const cwd = projects.home.storeLocation(owner);
+            return await projects.home.withOwner(owner, () =>
+                withWorkRecordOwner(cwd, owner, async () => {
+                    const options = { mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT };
+                    const before = await inspectWorkRecordIndex.documentIds(cwd, recordId, options);
+                    if (request.method === "DELETE") {
+                        equal(await workRecordIndex.prune(cwd, recordId, options), undefined);
+                        deepEqual(await inspectWorkRecordIndex.documentIds(cwd, recordId, options), []);
+                    }
+                    return Response.json(before.length);
+                }),
+            );
+        },
+    });
     let healthTimer: ReturnType<typeof setInterval> | undefined;
     try {
         for (const action of ["handshake", "readiness"]) {
@@ -81,6 +106,7 @@ sys.exit(result.returncode)
                 JSON.stringify({
                     cwd: root,
                     foreignAttempt,
+                    evidencePort: evidenceServer.port,
                     connection: { port: control.port, credential: control.credential },
                     resources: {
                         globalRoot: mountedResources,
@@ -108,6 +134,7 @@ sys.exit(result.returncode)
             await rejects(stat(path), { code: "ENOENT" });
         return completed.savedAttempt;
     } finally {
+        evidenceServer.stop(true);
         if (healthTimer) clearInterval(healthTimer);
         await control.close();
         if (previousPath === undefined) delete process.env.PATH;

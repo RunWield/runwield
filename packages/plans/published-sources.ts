@@ -23,6 +23,7 @@ import {
 } from "./published-source-evidence.ts";
 import { attachEpicChildren, buildActiveWorkRecordSource, isTerminalWorkRecordParent } from "./work-records/sources.ts";
 import { workRecords, type PublishedDeliverySources, type WorkRecordSource } from "./work-records.ts";
+import { readReservedPackageRecordId } from "./prepared-work-record.ts";
 import { inspectControllerView } from "./workflow-controller.ts";
 
 function isDeliveredParent(attempt: DeliverySourceAttempt, name: string, attrs: PlanFrontMatter): boolean {
@@ -153,8 +154,11 @@ export async function readOwnerDeliverySources(
                 status: (delivered || completedParent) && proved ? "verified" : metadata.definition.status,
             } as PlanFrontMatter,
         });
-        if (manifest.recordingOutcome && metadata.planId === recordingOwnerId)
+        if (manifest.recordingOutcome && metadata.planId === recordingOwnerId) {
             source.attrs.workRecord = manifest.recordingOutcome;
+            if (proved && manifest.recordingOutcome.status === "failed")
+                source.reservedRecordId = await readReservedPackageRecordId(owner, reference.attemptId);
+        }
         if (manifest.preparedRecord) {
             const record = workRecords.documents.parse(manifest.preparedRecord.text);
             if (record.attrs.provenance?.sourcePlans?.includes(metadata.planId))

@@ -3,7 +3,6 @@ import { readManagedRecordingContext, settleManagedPublication } from "@runwield
 import { readLocalArchivedPlan } from "@runwield/plans/project-plan-catalog";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type { PlanRecordingContext } from "@runwield/plans/work-records";
-import { listManagedWorkRecords } from "@runwield/plans/managed-work-records";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
@@ -11,15 +10,15 @@ import { managedPersonalStoreActive, managedExecutionRoot } from "@runwield/plan
 import { generateManagedPreparedRecord, verifyManagedRecording } from "./managed.ts";
 import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
 import {
-    generatePreparedPackageRecord as generateLocalPreparedRecord,
-    settlePreparedPackageRecord as settleLocalPreparedRecord,
     readPreparedPackageRecord,
-} from "../shared/work-records/package-recording.ts";
+    settlePreparedRecord as settleLocalPreparedRecord,
+} from "@runwield/plans/prepared-work-record";
+import { generatePreparedPackageRecord as generateLocalPreparedRecord } from "../shared/work-records/package-recording.ts";
 /** Plan-side recording evidence. Work Record content and publication remain with their owners. */
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { preparePublishedWorkRecordSource } from "./recording-source-repair.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 
@@ -52,7 +51,7 @@ export async function readRecordingPublication(cwd: string, planName: string, re
     const selection = currentPackageSelection();
     if (!selection) throw new Error("Recording requires admitted Plan authority.");
     await planPublicationRecovery.verifyRecordingDelivery(cwd, reference);
-    await preparePublishedWorkRecordSource(cwd, planName);
+    await checkoutWorkRecords.preparePublishedSource(cwd, planName);
     return await readPlanPackagePublication(selection.identity, reference);
 }
 
@@ -145,40 +144,20 @@ export async function generatePlanPreparedRecord(
         : await generateLocalPreparedRecord(cwd, source, attemptId, options);
 }
 export async function settlePlanPreparedRecord(
-    ...args: Parameters<typeof settleLocalPreparedRecord>
+    cwd: string,
+    manifest: import("@runwield/plans/store").PackagePublicationManifest,
+    mnemotecaPort: import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort,
 ): ReturnType<typeof settleLocalPreparedRecord> {
     if (managedPersonalStoreActive()) {
         const reference = (
             await readManagedRecordingContext(
-                args[1].members.find((member) => member.metadata.planId === args[1].planId)!.metadata.name,
+                manifest.members.find((member) => member.metadata.planId === manifest.planId)!.metadata.name,
                 false,
             )
         )?.publishedReference;
         if (!reference) throw new Error("Prepared record has no confirmed delivery.");
-        await settleManagedPublication(args[0], reference);
+        await settleManagedPublication(cwd, reference);
         return undefined;
     }
-    return await settleLocalPreparedRecord(...args);
-}
-
-/** Canonical record retrieval uses the same personal owner as Plans. */
-export async function listOwnedWorkRecords(
-    cwd: string,
-    options: import("@runwield/plans/work-record-files").ListWorkRecordsOptions = {},
-) {
-    const { listLocalWorkRecords } = await import("../shared/work-records/store.ts");
-    return managedPersonalStoreActive() ? await listManagedWorkRecords(cwd) : await listLocalWorkRecords(cwd, options);
-}
-export async function readOwnedWorkRecord(
-    cwd: string,
-    fileName: string,
-): Promise<import("@runwield/plans/work-records").WorkRecordResource> {
-    const { readLocalWorkRecord } = await import("../shared/work-records/store.ts");
-    if (!managedPersonalStoreActive()) return await readLocalWorkRecord(cwd, fileName);
-    const { basename } = await import("node:path");
-    if (basename(fileName) !== fileName || !fileName.endsWith(".md"))
-        throw new Error("Work Record requires a flat Markdown filename.");
-    const record = (await listOwnedWorkRecords(cwd)).find((entry) => basename(entry.path) === fileName);
-    if (!record) throw new Error(`Work Record not found: ${fileName}`);
-    return record;
+    return await settleLocalPreparedRecord(cwd, manifest, mnemotecaPort);
 }
