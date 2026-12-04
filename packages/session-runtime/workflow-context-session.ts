@@ -20,7 +20,11 @@ import { toolRegistry } from "@runwield/tools";
 
 import type { SessionEntry, SessionHeader, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
+import type {
+    PendingSegmentMarker,
+    SegmentHandoffEntry,
+    SegmentHandoffPayload,
+} from "@runwield/workflow/segment-handoff";
 import type {
     ValidationProgressRecord as RuntimeValidationProgress,
     WorkflowProgressFact,
@@ -80,18 +84,6 @@ export interface WorkflowTriageContextDetails {
     summary?: JsonValue;
 }
 
-export interface PersistedSessionEntrySummary {
-    type?: string;
-    role?: string;
-    customType?: string;
-}
-
-export interface PendingSegmentContinuationEntry {
-    payload: SegmentHandoffPayload;
-    entryIndex: number;
-    entries: PersistedSessionEntrySummary[];
-}
-
 interface RawWorkflowContext {
     routingIntent?: JsonValue;
     complexity?: JsonValue;
@@ -123,7 +115,7 @@ interface RawWorkflowPublication {
 
 type WorkflowContextData = WorkflowContext | RawWorkflowContext | JsonValue | undefined;
 
-interface PersistedCustomSessionEntry extends PersistedSessionEntrySummary {
+interface PersistedCustomSessionEntry extends SegmentHandoffEntry {
     data?: WorkflowContextData | SessionSegmentLineageEvidence | SegmentHandoffPayload;
 }
 
@@ -397,7 +389,7 @@ export function readPersistedPendingSegmentContinuation(
 
 export function readPersistedPendingSegmentContinuationEntry(
     sessionManager: Pick<LineageSessionManager, "getBranch" | "getEntries"> | undefined | null,
-): PendingSegmentContinuationEntry | null {
+): PendingSegmentMarker | null {
     try {
         const entries = getSessionEntries(sessionManager);
         for (let i = entries.length - 1; i >= 0; i--) {
@@ -407,7 +399,7 @@ export function readPersistedPendingSegmentContinuationEntry(
                     payload: continuation,
                     entryIndex: i,
                     entries: entries.map((entry) => {
-                        const item = (entry || {}) as PersistedSessionEntrySummary;
+                        const item = (entry || {}) as SegmentHandoffEntry;
                         return { type: item.type, role: item.role, customType: item.customType };
                     }),
                 };

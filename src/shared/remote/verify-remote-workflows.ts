@@ -680,7 +680,7 @@ async function main(): Promise<void> {
                         successor: reloaded.piSessionId || "",
                         lineage: segments.map((s) => s.kind),
                     });
-                    const script = scriptReviewAndRecord(f, journey === "delivery");
+                    const script = scriptReviewAndRecord(f, journey === "delivery" ? 1 : 0);
                     if (journey.startsWith("publication")) publicationCut = true;
                     await client.send({ kind: "workflow-validate" });
                     if (journey === "validation-cut") {

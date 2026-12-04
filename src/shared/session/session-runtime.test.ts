@@ -94,7 +94,7 @@ import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts"
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost, mcpFixtureServer } from "../mcp/integration-fixture.ts";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
-import { buildSemanticRepairSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import { agentRegistry } from "@runwield/agents";
 import { getHomeDir } from "../../constants.ts";
@@ -945,7 +945,7 @@ async function exerciseRepairCompactionFollowUp(disconnect: boolean) {
                     initialImages: [{ base64: btoa("img"), mimeType: "image/png" }],
                 });
                 assertEquals(imagePreflight.ok, true, JSON.stringify(imagePreflight));
-                const continuation = buildSemanticRepairSegmentContinuation({
+                const continuation = workflowSegmentHandoffs.prepareRepair({
                     runwieldSessionId: acquired.session.runwieldSessionId,
                     planId,
                     planName: "repair-follow-up",

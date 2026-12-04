@@ -1,3 +1,4 @@
+import { scriptReviewAndRecord } from "../remote/remote-runtime-workflows-fixture.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -30,7 +31,7 @@ import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwi
 import { getLockHostname } from "@runwield/resources/locks";
 import { seedPlanState } from "../testing/plan-state-fixture.ts";
 import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
-import { buildSemanticRepairSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
@@ -61,6 +62,7 @@ test("a dispatched semantic repair retries its exact report while a newer report
             const validationGeneration = crypto.randomUUID();
             const repairGeneration = crypto.randomUUID();
             const unrelatedGeneration = crypto.randomUUID();
+            const unrelatedAttempt = crypto.randomUUID();
             const checkpoint = makeValidationCheckpoint({
                 attemptId: "in-place",
                 generation: validationGeneration,
@@ -97,7 +99,7 @@ test("a dispatched semantic repair retries its exact report while a newer report
                 const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "engineer" });
                 const managed = runtime.getSessionSnapshot(sessionId)?.managed;
                 assertExists(managed);
-                const continuation = buildSemanticRepairSegmentContinuation({
+                const continuation = workflowSegmentHandoffs.prepareRepair({
                     runwieldSessionId: managed.runwieldSessionId,
                     planId,
                     planName,
@@ -126,6 +128,7 @@ test("a dispatched semantic repair retries its exact report while a newer report
                     },
                 ]);
                 let unrelatedId: string | null = null;
+                let wrongAttemptId: string | null = null;
                 const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event) => {
                     if (event.type !== RuntimeEventTypes.TOOL_END || event.toolName !== "task_completed" || unrelatedId)
                         return;
@@ -140,6 +143,14 @@ test("a dispatched semantic repair retries its exact report while a newer report
                         agentName: "reviewer-feedback-engineer",
                         report: "Done.",
                         timestampMs: Date.now() + 1,
+                    });
+                    hosted.setActiveExecutionWorkflow({ ...workflow, inPlaceAttemptId: unrelatedAttempt });
+                    wrongAttemptId = recordAcceptedTaskCompletion({
+                        hostedSession: hosted,
+                        toolCallId: "unrelated-attempt-same-repair",
+                        agentName: "reviewer-feedback-engineer",
+                        report: "Do not accept the other attempt's report.",
+                        timestampMs: Date.now() + 2,
                     });
                     hosted.setActiveExecutionWorkflow(workflow);
                 });
@@ -156,12 +167,15 @@ test("a dispatched semantic repair retries its exact report while a newer report
                 unsubscribe();
                 assertEquals(repairTurns, 1, JSON.stringify(first));
                 assertExists(unrelatedId);
+                assertExists(wrongAttemptId);
                 const pending = readPending();
                 const original = pending.find(
-                    ({ workflow }) => workflow?.validationRepairGeneration === repairGeneration,
+                    ({ workflow }) =>
+                        workflow?.validationRepairGeneration === repairGeneration &&
+                        workflow?.inPlaceAttemptId !== unrelatedAttempt,
                 );
                 assertExists(original?.completionId);
-                assertEquals(pending.length, 2);
+                assertEquals(pending.length, 3);
                 const stillOwned = await checkoutPlanDocuments.open(projectRoot).load(planName);
                 assertExists(stillOwned);
                 assertEquals(stillOwned.attrs.validationCheckpoint, checkpoint);
@@ -184,8 +198,10 @@ test("a dispatched semantic repair retries its exact report while a newer report
                 await runtime.runValidation(sessionId, { planName });
                 assertEquals(repairTurns, 1);
                 assertEquals(
-                    readPending().map(({ completionId }) => completionId),
-                    [unrelatedId],
+                    readPending()
+                        .map(({ completionId }) => completionId)
+                        .sort(),
+                    [unrelatedId, wrongAttemptId].sort(),
                 );
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
@@ -195,7 +211,7 @@ test("a dispatched semantic repair retries its exact report while a newer report
     );
 });
 
-for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compaction"]) {
+for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compaction", "overlap"]) {
     test(`first-command validation survives repair ${interruption} and accepts continue in the worktree`, async () => {
         await withRuntimeCommandFixture("deferred-validation-repair-", async (fixture) => {
             const { setModelResponseFactories, settingsPath } = fixture;
@@ -205,7 +221,13 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
             const root = await repository.checkout();
             const worktreeRoot = await fsMkdtemp(join(tmpdir(), "deferred-repair-tree-"));
             const store = openFileSessionStore();
-            const runtime = createSessionRuntime({ sessionStore: store });
+            const host = new SessionHost();
+            const runtime = new InteractiveSessionRuntime({
+                sessionStore: store,
+                sessionHost: host,
+                ownerProcessKind: "test",
+                ownerInstanceId: crypto.randomUUID(),
+            });
             try {
                 await withRetainedPlanFixture(root, async () => {
                     const name = "interrupted-repair";
@@ -290,7 +312,7 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
                                 });
                                 return fauxAssistantMessage(fauxText("Inspecting the missing guard.".repeat(100)));
                             }
-                            if (interruption === "stop") {
+                            if (interruption === "stop" || interruption === "overlap") {
                                 return fauxAssistantMessage(fauxText("Inspecting the missing guard."));
                             }
                             const responseText =
@@ -302,6 +324,14 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
                                 errorMessage: "Unexpected EOF",
                             });
                         },
+                        ...(interruption === "overlap"
+                            ? [
+                                  () => {
+                                      repairs++;
+                                      return fauxAssistantMessage(fauxText("Inspecting the same missing guard."));
+                                  },
+                              ]
+                            : []),
                         ...(interruption === "disconnect_compaction"
                             ? [
                                   () =>
@@ -311,11 +341,36 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
                               ]
                             : []),
                     ]);
-                    const result = await runtime.runValidation(id, {
+                    const validation = {
                         planName: name,
                         planContent: body,
                         triageMeta: { ...ready.attrs, revision: ready.revision },
-                    });
+                    };
+                    const calls = { competing: null as ReturnType<typeof runtime.runValidation> | null };
+                    if (interruption === "overlap") {
+                        const session = host.getSession(id);
+                        assertExists(session);
+                        const publish = session.setManagedMetadata.bind(session);
+                        session.setManagedMetadata = (metadata) => {
+                            publish(metadata);
+                            if (
+                                metadata &&
+                                !calls.competing &&
+                                store.getCurrentSessionSegment(metadata.runwieldSessionId)?.kind === "semantic_repair"
+                            ) {
+                                // Start the competing real operation as soon as the rollover publishes
+                                // the successor, before the initial call can launch its repair.
+                                calls.competing = runtime.runValidation(id, validation);
+                                void calls.competing.catch(() => {});
+                            }
+                        };
+                    }
+                    let result = await runtime.runValidation(id, validation);
+                    if (interruption === "overlap") {
+                        assertExists(calls.competing);
+                        const competing = await calls.competing;
+                        if (competing?.kind === "paused") result = competing;
+                    }
                     assertEquals(repairs, 1, JSON.stringify(result));
                     assertExists(result);
                     assertEquals(result.kind, "paused");
@@ -679,3 +734,72 @@ for (const entrypoint of ["prompt", "validation"] as const) {
         });
     });
 }
+
+test("two consecutive managed repairs release each segment before running the next review", async () => {
+    await withRuntimeCommandFixture("two-managed-repairs-", async ({ setModelResponseFactories }) => {
+        const root = await repository.checkout();
+        const worktreeRoot = await fsMkdtemp(join(tmpdir(), "consecutive-repair-tree-"));
+        const store = openFileSessionStore();
+        const runtime = createSessionRuntime({ sessionStore: store });
+        try {
+            await withRetainedPlanFixture(root, async () => {
+                const planName = "two-repairs";
+                const planId = "two-repairs-plan";
+                const markdown = "# Consecutive repairs\n\nDeliver the requested sentinel.\n";
+                await setCustomSetting("verification_command", "bun --version", "project", root);
+                await setCustomSetting("codereview", "none", "project", root);
+                await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: false }, "project", root);
+                await seedPlan(root, planName, markdown, {
+                    planId,
+                    classification: "PLANNED_CHANGE",
+                    status: "validated_ci",
+                    executionAgent: "engineer",
+                    targetBranch: "main",
+                });
+                await git(root, ["add", "."]);
+                await git(root, ["commit", "-m", "Save reviewed Plan"]);
+                const baselineTree = await git(root, ["rev-parse", "HEAD^{tree}"]);
+                const tree = await createTestWorktreeAttempt({ projectRoot: root, worktreeRoot, planName, planId });
+                await fsWriteFile(join(tree.path, "sentinel.txt"), "first draft\n");
+                const plan = await checkoutPlanDocuments.open(tree.path).load(planName);
+                assertExists(plan);
+                await seedPlan(
+                    tree.path,
+                    planName,
+                    markdown,
+                    {
+                        ...plan.attrs,
+                        executionMode: "worktree",
+                        executionBaselineTree: baselineTree,
+                        worktreeId: tree.id,
+                        worktreePath: tree.path,
+                        worktreeBranch: tree.branch,
+                        worktreeBaseBranch: "main",
+                    },
+                    { expectedRevision: plan.revision },
+                );
+                const { sessionId } = await runtime.createSession({ cwd: root, agentName: "engineer" });
+                const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+                assertExists(managed);
+                const model = scriptReviewAndRecord({ setModelResponseFactories }, 2);
+                const result = await runtime.runValidation(sessionId, { planName });
+                assertEquals(result?.kind, "verified", JSON.stringify(result));
+                assertEquals(model.reviews(), 3);
+                assertEquals(model.repairs(), 2);
+                const segments = store.listSessionTranscriptSegments(managed.runwieldSessionId);
+                assertEquals(
+                    segments.map(({ kind }) => kind),
+                    ["planning", "semantic_repair", "semantic_repair"],
+                );
+                assertEquals(segments[2].lineageParentSegmentId, segments[1].segmentId);
+                assertEquals(store.inspectSessionActivation(managed.runwieldSessionId).activation?.state, "idle");
+                assertEquals(await git(root, ["show", "main:sentinel.txt"]), "remote delivered");
+            });
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+            store.close();
+            await fsRm(worktreeRoot, { recursive: true });
+            await fsRm(root, { recursive: true });
+        }
+    });
+});

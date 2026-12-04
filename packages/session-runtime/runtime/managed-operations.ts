@@ -677,6 +677,7 @@ export class RuntimeManagedOperations {
         );
         hostedSession.setManagedOperationCapability(capability);
         let hydrated = false;
+        let transcriptPath = managed.transcriptPath;
         let closeLiveConnection = null;
         let cleanupTurnStart = () => {};
         const shouldEmitBusyEvents = options.emitBusyEvents !== false;
@@ -692,6 +693,7 @@ export class RuntimeManagedOperations {
                         .listSessionTranscriptSegments(managed.runwieldSessionId)
                         .find((segment) => segment.segmentId === state.generation?.currentSegmentId) || null;
                 if (!generationSegment) throw new Error("Committed generation current segment is absent from manifest");
+                transcriptPath = generationSegment.transcriptPath;
                 const currentEvidence = await captureTranscriptEvidence({
                     transcriptPath: generationSegment.transcriptPath,
                     transcriptCwd: generationSegment.transcriptCwd,
@@ -749,7 +751,6 @@ export class RuntimeManagedOperations {
             const transcriptProjectSessionDir = transcriptProjectRoot
                 ? sessionDirForCheckout(this.services.sessionStore.path, transcriptProjectRoot)
                 : "";
-            const transcriptPath = generationSegment?.transcriptPath || managed.transcriptPath;
             const managedProjectSessionDir =
                 generationSegment &&
                 transcriptProjectSessionDir &&
@@ -868,6 +869,9 @@ export class RuntimeManagedOperations {
             );
             const nextManaged = {
                 ...managed,
+                transcriptPath,
+                piSessionId: generationSegment?.piSessionId || managed.piSessionId,
+                currentSegmentId: generationSegment?.segmentId ?? managed.currentSegmentId,
                 generation: nextGeneration,
                 acknowledgedGeneration: nextGeneration,
                 name: hostedSession.getRootSessionManager?.()?.getSessionName?.() || managed.name || null,
@@ -885,9 +889,9 @@ export class RuntimeManagedOperations {
             this.turns.reconcileBackgroundResultConsumption(hostedSession);
             hostedSession.dehydrateManagedSession();
             this.queues.removeAllQueueSourceSubscriptions(sessionId);
-            await syncTranscriptFileAndParent(managed.transcriptPath);
+            await syncTranscriptFileAndParent(transcriptPath);
             const evidence = await captureTranscriptEvidence({
-                transcriptPath: managed.transcriptPath,
+                transcriptPath,
                 transcriptCwd: hostedSession.cwd,
             });
             this.services.sessionStore.publishGenerationAndRelease(activeProof, {
@@ -895,7 +899,7 @@ export class RuntimeManagedOperations {
                 byteLength: evidence.byteLength,
                 terminalEntryId: evidence.terminalEntryId,
                 digestHex: evidence.digestHex,
-                currentSegmentId: managed.currentSegmentId,
+                currentSegmentId: nextManaged.currentSegmentId,
             });
             hostedSession.setManagedMetadata(nextManaged);
             await this.sync.synchronizeManagedSession(sessionId, { emitEvents: false });
@@ -914,7 +918,7 @@ export class RuntimeManagedOperations {
             } else {
                 let uncertaintyRecorded = false;
                 try {
-                    await syncTranscriptFileAndParent(managed.transcriptPath);
+                    await syncTranscriptFileAndParent(transcriptPath);
                     this.services.sessionStore.markSessionUncertain(activeProof, {
                         reason: error instanceof Error ? error.message : String(error),
                     });

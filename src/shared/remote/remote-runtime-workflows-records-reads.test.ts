@@ -9,7 +9,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../testing/assertions.ts";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
-import { buildExecutionSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { createValidationProgress, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -107,7 +107,7 @@ async function seedLaptopRecords(
         appendExecutionWorkflowSnapshot(manager, activeWorkflow);
         recordPendingSegmentContinuation(
             manager,
-            buildExecutionSegmentContinuation({
+            workflowSegmentHandoffs.prepareExecution({
                 runwieldSessionId: id,
                 planId: "laptop-only-plan",
                 planName: "laptop-only",

@@ -39,7 +39,7 @@ import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { executePlan, executePreparedPlanSegmentHandoff } from "./plan-executor.ts";
 import { ReviewInspection } from "@runwield/workflow/state";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
-import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 
 type InteractionHandler = (request: RuntimeInteractionRequest) => RuntimeInteractionResponse;
 
@@ -214,7 +214,7 @@ test("a legacy segment handoff announces Plan Engineer before resuming", async (
                 const prepared = await loadPlanActionEvidence(projectRoot, planId);
                 if (prepared.kind !== "success") throw new Error(prepared.message);
                 const continuation = {
-                    ...buildExecutionSegmentContinuation({
+                    ...workflowSegmentHandoffs.prepareExecution({
                         runwieldSessionId: fixture.hostedSession.id,
                         planId,
                         planName: "legacy-handoff",

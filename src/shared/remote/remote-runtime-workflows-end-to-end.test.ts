@@ -30,18 +30,19 @@ test("remote planning, forwarded browser review and Unix socket approval, isolat
         const workflow = await executeDelivery(f, client);
         assert(workflow.executionCwd !== f.remoteProject);
         assert(workflow.executionCwd?.includes(f.remoteHome));
-        const model = scriptReviewAndRecord(f, true);
+        const model = scriptReviewAndRecord(f, 2);
         await client.send({ kind: "workflow-validate" });
         const validated = await readWorkflowResult(client);
         assertEquals(validated.result?.kind, "verified", JSON.stringify(validated));
-        assertEquals(model.reviews(), 2);
+        assertEquals(model.reviews(), 3);
+        assertEquals(model.repairs(), 2);
         assertEquals(model.recordings(), 1, "The real in-memory Recorder must finish through the laptop model bridge");
         assertEquals(
             model.checklists(),
             1,
             "The real in-memory Manual QA agent must finish through the laptop model bridge",
         );
-        assertEquals(await ciRuns(f), 2);
+        assertEquals(await ciRuns(f), 3);
         const deliveredBranch = workflow.triageMeta?.deliveryBranch || "main";
         assertEquals(await git(upstream, ["show", `${deliveredBranch}:sentinel.txt`]), "remote delivered");
         const tree = await git(upstream, ["ls-tree", "-r", "--name-only", deliveredBranch]);
@@ -49,7 +50,7 @@ test("remote planning, forwarded browser review and Unix socket approval, isolat
         const segments = f.store.listSessionTranscriptSegments(id);
         assertEquals(
             segments.map((segment) => segment.kind),
-            ["planning", "execution", "semantic_repair"],
+            ["planning", "execution", "semantic_repair", "semantic_repair"],
         );
         const saved = (await f.control.list(id))[0].contents || "";
         assert(saved.includes('"status":"fix_confirmed"'));
