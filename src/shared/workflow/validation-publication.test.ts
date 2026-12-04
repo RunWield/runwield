@@ -382,7 +382,10 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                 assertEquals(final?.validationProgress?.checks.merge, "passed");
                                 assertEquals(final?.validationProgress?.workRecordFailed, true);
                                 assertStringIncludes(final?.message || "", "Work Record failed");
-                                assertStringIncludes(final?.message || "", "wld wr backfill");
+                                assertStringIncludes(
+                                    final?.message || "",
+                                    epic ? "run wld wr retry epic/01-child." : "run wld wr retry completed.",
+                                );
                                 assertEquals(final?.validationProgress?.workRecordPlanName, planName);
                                 if (remote && remoteRoot) {
                                     const primaryHead = await git(projectRoot, ["rev-parse", "HEAD"]);
@@ -428,6 +431,11 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                         mnemotecaPort: createWorkRecordMnemotecaFixture(),
                                     });
                                     assertEquals(again.reason, "existing_backlink");
+                                    assertEquals(again.recordId, retried.recordId);
+                                    assertEquals(
+                                        (await listWorkRecords(projectRoot)).map(({ attrs }) => attrs.recordId),
+                                        [retried.recordId],
+                                    );
                                 }
                             } finally {
                                 hostedSession.dispose();
