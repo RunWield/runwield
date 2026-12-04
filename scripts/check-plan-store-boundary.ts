@@ -26,6 +26,8 @@ const publishedRecordingSource = "packages/plans/published-recording-source.ts";
 const recordingAdapter = "src/plan-store/recording.ts";
 const workflowObservations = "packages/plans/workflow-observations.ts";
 const activePlanCatalog = "packages/plans/active-plan-catalog.ts";
+const checkoutPlanWrites = "packages/plans/checkout-plan-writes.ts";
+const checkoutMarkdown = "packages/plans/checkout-markdown.ts";
 const checkoutPlanRead = "packages/plans/checkout-plan-read.ts";
 const targetPlanRead = "packages/plans/target-plan-read.ts";
 const projectPlanArtifacts = "packages/plans/project-plan-artifacts.ts";
@@ -164,6 +166,60 @@ const checkoutDocumentFiles = "packages/plans/checkout-plan-document-files.ts";
 const checkoutDocumentCatalog = "packages/plans/checkout-plan-documents.ts";
 const checkoutMutations = "src/plan-store/checkout-mutations.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+    [checkoutPlanWrites]: {
+        "src/plan-store.ts": [
+            "inspectWritableCheckoutPlan",
+            "restoreRetainedCheckoutPlan",
+            "saveRetainedCheckoutPlan",
+            "saveRetainedCheckoutBodyById",
+            "planIssueMessage",
+            "prepareControllerMetadata",
+            "prepareStoredPlan",
+            "writePlanMarkdownWithRevision",
+        ],
+        "src/plan-store.test.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevisionLocked"],
+        "src/plan-store/agent-files.ts": [
+            "createRetainedAgentPlanFile",
+            "inspectWritableCheckoutPlan",
+            "writePlanMarkdownWithRevisionLocked",
+        ],
+        "src/plan-store/approval-readiness.ts": ["updateRetainedPlanFrontMatter"],
+        "src/plan-store/decomposition.ts": ["writePlanMarkdownWithRevision"],
+        "src/plan-store/definition.ts": ["updatePlanFrontMatter"],
+        "src/plan-store/documents.ts": ["saveRetainedCheckoutProse", "writePlanMarkdownWithRevisionLocked"],
+        "src/plan-store/epic-context.ts": ["writePlanMarkdownWithRevisionLocked"],
+        "src/plan-store/events.ts": ["updatePlanFrontMatter", "updateRetainedPlanFrontMatter"],
+        "src/plan-store/execution-recovery.ts": ["updatePlanFrontMatter"],
+        "src/plan-store/formatting-recovery.ts": ["writePlanMarkdownWithRevision"],
+        "src/plan-store/recovery.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
+        "src/plan-store/resolution.ts": ["updatePlanFrontMatter"],
+        "src/plan-store/sibling-scopes.ts": ["updatePlanFrontMatter"],
+        "src/plan-store/transitions.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
+        "src/plan-store/validation.ts": ["updatePlanFrontMatter"],
+        "src/shared/testing/plan-state-fixture.ts": ["updatePlanFrontMatter"],
+        "src/shared/workflow/execution-plan-file.ts": ["writePlanMarkdownWithRevision"],
+    },
+    [checkoutMarkdown]: {
+        [checkoutPlanWrites]: [
+            "writeExactCheckoutArtifact",
+            "writeExactRetainedPlanMarkdown",
+            "writeObservedCheckoutMarkdown",
+        ],
+        [checkoutPlanRead]: ["readCheckoutMarkdown", "CheckoutReadIssue"],
+        "packages/plans/checkout-rollback.ts": [
+            "getRecordedPlanWriteRevision",
+            "getRecordedPlanWriteFrontMatterRevision",
+            "writeRetainedPlanMarkdown",
+        ],
+        "packages/plans/individual-review.ts": ["writeRetainedPlanMarkdown"],
+        "packages/plans/project-plan-documents.ts": ["readCheckoutMarkdown", "writeObservedCheckoutMarkdown"],
+        "packages/plans/retained-sequence-journal.ts": [
+            "readExactRetainedPlanMarkdown",
+            "writeExactRetainedPlanMarkdown",
+        ],
+        "packages/plans/sequence-review.ts": ["readExactRetainedPlanMarkdown", "writeExactRetainedPlanMarkdown"],
+        "packages/plans/transition-journal.ts": ["getRecordedPlanWriteRevision"],
+    },
     [checkoutDocumentFiles]: {
         [checkoutDocumentCatalog]: ["checkoutPlanDocumentFiles"],
         "src/plan-store.ts": ["checkoutPlanDocumentFiles"],
@@ -177,6 +233,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [checkoutDocumentCatalog]: ["bindCheckoutPlanRead", "readWorkflowPlanStrict"],
     },
     [projectPlanCatalog]: {
+        [checkoutPlanWrites]: ["findPlanById"],
         [projectPlansAdapter]: ["readActiveProjectPlan"],
         "src/plan-store/checkout-presentation.ts": ["readProjectPlanDisplayCatalog"],
         "src/plan-store/planning-source.ts": [
@@ -220,7 +277,6 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store.ts": [
             "ARCHIVED_DIR_NAME",
             "assertNoDuplicatePlanIds",
-            "findPlanById",
             "groupExistingPlanIds",
             "listPlanResources",
             "listPlans",
@@ -561,7 +617,6 @@ const privateMembers = new Set([
     checkoutPlanRead,
     targetPlanRead,
     "packages/plans/checkout-locks.ts",
-    "packages/plans/checkout-markdown.ts",
     "packages/plans/individual-review.ts",
     "packages/plans/sequence-review.ts",
     "packages/plans/lifecycle-metadata.ts",
@@ -693,6 +748,7 @@ const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     "src/ui/workspace/workspace-passive-reads.test.ts": ["authorCheckoutPlan"],
 };
 const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
+    [checkoutPlanWrites]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     "packages/plans/transition-journal.ts": ["inspectLocalHomeStore"],
     [projectPlanAuthoring]: ["inspectLocalHomeStore"],
     [projectPlansAdapter]: ["withLocalProjectAction"],
@@ -739,6 +795,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     [workRecordSearch]: ["readLocalHomeStore"],
 };
 const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
+    [checkoutPlanWrites]: ["projectPlanDocuments"],
     "packages/plans/individual-review.ts": ["projectPlanDocuments"],
     "packages/plans/sequence-review.ts": ["projectPlanDocuments"],
     [projectStoreService]: ["projectPlanDocuments", "PlanDocumentView", "PreparedPlanDocumentEdit"],

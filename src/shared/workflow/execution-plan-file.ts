@@ -7,7 +7,8 @@ import { lstat as fsLstat, mkdir as fsMkdir, readFile as fsReadFile } from "node
  */
 
 import { dirname, join, relative, sep as SEPARATOR } from "node:path";
-import { getStoredPlanPath, writePlanMarkdownWithRevision } from "../../plan-store.ts";
+import { writePlanMarkdownWithRevision } from "@runwield/plans/checkout-plan-writes";
+import { getStoredPlanPath } from "../../plan-store.ts";
 import {
     getPlanRevisionForText,
     mergeFrontMatterText,

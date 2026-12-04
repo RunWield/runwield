@@ -2727,7 +2727,7 @@ async function runComposedTuiScenarioInScope(
                     if (!loaded) throw new Error(`Cannot seed worktree for missing Plan ${planName}`);
                     const { createTestWorktreeAttempt } = await import("../../../shared/worktree-test-helpers.ts");
                     const { updateEntry } = await import("@runwield/project-runtime/test-fixtures");
-                    const { updatePlanFrontMatter } = await import("../../../plan-store.ts");
+                    const { seedPlanState } = await import("../../../shared/testing/plan-state-fixture.ts");
                     const entry = await createTestWorktreeAttempt({
                         projectRoot: getCwd(),
                         planName,
@@ -2824,10 +2824,10 @@ async function runComposedTuiScenarioInScope(
                             : {}),
                         ...(isObject(typed.attrs) ? typed.attrs : {}),
                     };
-                    await updatePlanFrontMatter(getCwd(), planName, seededPlanUpdates, loaded.attrs, {
+                    await seedPlanState(getCwd(), planName, seededPlanUpdates, loaded.attrs, {
                         expectedRevision: loaded.revision,
                     });
-                    await updatePlanFrontMatter(entry.path, planName, seededPlanUpdates, executionPlan.attrs, {
+                    await seedPlanState(entry.path, planName, seededPlanUpdates, executionPlan.attrs, {
                         expectedRevision: executionPlan.revision,
                     });
                     if (legacyStrandedPublication) {
@@ -2849,11 +2849,11 @@ async function runComposedTuiScenarioInScope(
                         throw new Error(`Cannot set invalid primary Plan status: ${status}`);
                     const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot update missing primary Plan ${planName}`);
-                    const { updatePlanFrontMatter } = await import("../../../plan-store.ts");
+                    const { seedPlanState } = await import("../../../shared/testing/plan-state-fixture.ts");
                     const clearWorktreeEvidence = typed.clearWorktreeEvidence === true;
                     const clearPrimaryWorktreeEvidence =
                         clearWorktreeEvidence || typed.clearPrimaryWorktreeEvidence === true;
-                    await updatePlanFrontMatter(
+                    await seedPlanState(
                         getCwd(),
                         planName,
                         {

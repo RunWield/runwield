@@ -19,9 +19,9 @@ import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
-import { updatePlanFrontMatter } from "../../plan-store.ts";
+import { seedPlanState as updatePlanFrontMatter } from "../testing/plan-state-fixture.ts";
 
-import { savePlan } from "../../plan-store.ts";
+import { saveRestoredPlan as savePlan } from "../../plan-store.ts";
 import { getTransitionJournalPath, type TransitionJournalEffect } from "@runwield/plans/transition-journal";
 import {
     runArchiveTransition,

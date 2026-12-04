@@ -12,7 +12,7 @@ import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-lock
 import { injectFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./plan-store/index.ts";
 
-import { savePlan } from "./plan-store.ts";
+import { saveRestoredPlan as savePlan } from "./plan-store.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 
 async function promptly<T>(operation: Promise<T>): Promise<T> {

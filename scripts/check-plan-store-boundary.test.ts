@@ -43,8 +43,10 @@ test("Plan boundary permits public operations, pure formatting and explicit priv
         0,
     );
     equal(
-        inspectPlanStoreImports("src/plan-store/events.ts", 'import { updatePlanFrontMatter } from "../plan-store.js";')
-            .length,
+        inspectPlanStoreImports(
+            "src/plan-store/events.ts",
+            'import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";',
+        ).length,
         0,
     );
     equal(
@@ -52,6 +54,28 @@ test("Plan boundary permits public operations, pure formatting and explicit priv
             .length,
         1,
     );
+});
+
+test("only named checkout write adapters can import their assigned write operations", () => {
+    const entry = "@runwield/plans/checkout-plan-writes";
+    for (const [file, source] of [
+        ["src/plan-store/events.ts", `import { updatePlanFrontMatter } from "${entry}";`],
+        ["src/plan-store/agent-files.ts", `import { writePlanMarkdownWithRevisionLocked } from "${entry}";`],
+    ]) {
+        equal(inspectPlanStoreImports(file, source).length, 0, source);
+    }
+    for (const [file, source] of [
+        ["src/plan-store/agent-files.ts", `import { updateRetainedPlanFrontMatter } from "${entry}";`],
+        ["src/ui/workspace/example.ts", `import { updatePlanFrontMatter } from "${entry}";`],
+        ["src/plan-store/index.ts", `export { updatePlanFrontMatter } from "${entry}";`],
+        ["src/plan-store/events.ts", `await import("${entry}");`],
+        [
+            "src/plan-store/transitions.ts",
+            'import { writeObservedCheckoutMarkdown } from "../../packages/plans/checkout-markdown.ts";',
+        ],
+    ]) {
+        equal(inspectPlanStoreImports(file, source).length, 1, source);
+    }
 });
 
 test("managed wire messages can only import named data types from private Plan storage", () => {
@@ -282,7 +306,6 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
         "publication-files",
         "project-plan-files",
         "package-storage",
-        "checkout-markdown",
         "checkout-locks",
         "checkout-rollback",
         "checkout-plan-read",

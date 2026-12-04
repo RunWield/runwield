@@ -24,7 +24,7 @@ import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { retainedPlanReviewReceiptDirectory } from "@runwield/plans/sequence-review";
 import { applyManagedProjectLifecycleEvent, recordProjectPlanEvent } from "./events.ts";
 import type { InternalProjectPlanReviewEventResult } from "@runwield/plans/retained-plan-review";
-import { updateRetainedPlanFrontMatter } from "../plan-store.ts";
+import { updateRetainedPlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { buildPlanEventUpdates, type PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { loadPlanActionEvidence, SAVED_APPROVAL_CHANGED } from "../shared/workflow/plan-actions.ts";
 import type { WorkflowControllerState } from "@runwield/plans/controller-state";

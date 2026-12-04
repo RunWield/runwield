@@ -15,7 +15,7 @@ import { projectManagedEpic } from "./managed.ts";
  * Verification Plan, which the Integration Reviewer reads as places to look.
  */
 
-import { writePlanMarkdownWithRevisionLocked } from "../plan-store.ts";
+import { writePlanMarkdownWithRevisionLocked } from "@runwield/plans/checkout-plan-writes";
 import {
     compareChildPlansByOrder,
     isEpicPlan,

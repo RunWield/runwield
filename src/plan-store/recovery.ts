@@ -14,7 +14,8 @@ import {
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { type PlanFrontMatter } from "@runwield/plans";
-import { updatePlanFrontMatter, getStoredPlanPath, writePlanMarkdownWithRevision } from "../plan-store.ts";
+import { updatePlanFrontMatter, writePlanMarkdownWithRevision } from "@runwield/plans/checkout-plan-writes";
+import { getStoredPlanPath } from "../plan-store.ts";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { buildPlanEventUpdates, type PlanStatus } from "@runwield/plans/lifecycle";
 import { writeControllerState } from "@runwield/plans/workflow-controller";

@@ -1,6 +1,7 @@
 import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { StalePlanWriteError } from "@runwield/plans/store";
+import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { defineCommittedGitFixture, git } from "./shared/git-test-fixture.ts";
@@ -24,20 +25,21 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "./testing/assertions.ts";
 import { dirname, join } from "node:path";
 import { getRunWieldRuntimeDir, PROJECT_INTERNAL_RUNTIME_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
-import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
-import { readControllerRecord } from "@runwield/plans/workflow-controller";
+import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
+import { readControllerRecord, writeControllerState } from "@runwield/plans/workflow-controller";
 import { type PlanFrontMatter } from "@runwield/plans";
+import { updatePlanFrontMatter, writePlanMarkdownWithRevisionLocked } from "@runwield/plans/checkout-plan-writes";
 import {
     ensurePlansDir,
     getPlansDir,
     updateArchivedPlanFrontMatter,
-    updatePlanFrontMatter,
-    updatePlanStatus,
-    savePlan,
+    savePlan as saveNamedPlan,
+    saveRestoredPlan as savePlan,
 } from "./plan-store.ts";
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import {
     canonicalPlanStatus,
+    getPlanRevisionForText,
     hashPlanBody,
     injectFrontMatter,
     parsePlanFrontMatter,
@@ -51,8 +53,10 @@ import {
     createPulledCollaborationPlan,
     ensurePlanIdentity,
     onboardExternalPlan,
+    operatePlanFile,
     saveChildFeaturePlans,
     savePlanBodyById,
+    savePlanProse,
     updatePlanCollaborationMetadata,
 } from "./plan-store/index.ts";
 import {
@@ -78,23 +82,90 @@ async function assertMissing(path: string) {
     await assertRejects(() => fsStat(path), Error, "ENOENT");
 }
 
-test("controller-only updates preserve a formatted validated Plan byte for byte", async () => {
+test("controller-only updates preserve historical Plan bytes and supersede embedded runtime fields", async () => {
     const cwd = await makeTempDirectory({ prefix: "validated-plan-controller-" });
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             const path = join(cwd, "docs/plans/p.md");
             await fsMkdir(join(cwd, "docs/plans"), { recursive: true });
             const markdown =
-                '---\nplanId: "controller-only-plan"\nclassification: "PLANNED_CHANGE"\nstatus: "validated"\naffectedPaths:\n    - "src/example.ts"\ndependencies:\n    - "previous-plan"\ntargetBranch: "main"\n---\n# Already formatted\n';
+                '---\nplanId: "controller-only-plan"\nclassification: "PLANNED_CHANGE"\nstatus: "validated"\naffectedPaths:\n    - "src/example.ts"\ndependencies:\n    - "previous-plan"\ntargetBranch: "main"\nvalidationCiAttempts: 92\nvalidationSemanticRounds: 4\nfailureReason: "old failure"\n---\n# Already formatted\n';
             await fsWriteFile(path, markdown);
             const plan = await checkoutPlanDocuments.open(cwd).load("p");
             assert(plan);
-            await updatePlanFrontMatter(cwd, "p", { validationCiAttempts: 1 }, plan.attrs, {
-                expectedRevision: plan.revision,
-                expectedControllerRevision: plan.controllerRevision,
-            });
+            assertEquals(plan.controllerRevision, 0);
+            const attrs = await updatePlanFrontMatter(
+                cwd,
+                "p",
+                { validationCiAttempts: 1, failureReason: undefined },
+                plan.attrs,
+                { expectedRevision: plan.revision, expectedControllerRevision: plan.controllerRevision },
+            );
+            assertEquals(attrs.validationCiAttempts, 1);
+            assertEquals(attrs.failureReason, undefined);
             assertEquals(await fsReadFile(path, "utf8"), markdown);
-            assertEquals((await checkoutPlanDocuments.open(cwd).load("p"))?.attrs.validationCiAttempts, 1);
+            const reloaded = await checkoutPlanDocuments.open(cwd).load("p");
+            assert(reloaded);
+            assertEquals(reloaded.revision, plan.revision);
+            assertEquals(reloaded.attrs.validationCiAttempts, 1);
+            assertEquals(reloaded.attrs.validationSemanticRounds, 4);
+            assertEquals(reloaded.attrs.failureReason, undefined);
+        } finally {
+            await fsRm(cwd, { recursive: true });
+        }
+    });
+});
+
+test("first checked write rejects an intervening controller record with revision one", async () => {
+    const cwd = await makeTempDirectory({ prefix: "stale-legacy-plan-controller-" });
+    await withRetainedPlanFixture(cwd, async () => {
+        try {
+            const planId = "stale-legacy-plan";
+            const path = join(cwd, "docs/plans/p.md");
+            await fsMkdir(dirname(path), { recursive: true });
+            const markdown = injectFrontMatter("# Legacy Plan\n", {
+                planId,
+                status: "implemented",
+                validationCiAttempts: 92,
+            });
+            await fsWriteFile(path, markdown);
+            const before = await checkoutPlanDocuments.open(cwd).load("p");
+            assert(before);
+            assertEquals(before.controllerRevision, 0);
+
+            const winner = await writeControllerState(
+                cwd,
+                { planId, planName: "p" },
+                { validationCiAttempts: 7 },
+                { expectedRevision: before.controllerRevision },
+            );
+            assertEquals(winner.revision, 1);
+
+            await assertRejects(
+                () =>
+                    writeControllerState(
+                        cwd,
+                        { planId, planName: "p" },
+                        { validationCiAttempts: 92 },
+                        { initializeOnly: true, expectedRevision: before.controllerRevision },
+                    ),
+                StaleControllerWriteError,
+            );
+
+            await assertRejects(
+                () =>
+                    updatePlanFrontMatter(cwd, "p", { validationCiAttempts: 1 }, before.attrs, {
+                        expectedRevision: before.revision,
+                        expectedControllerRevision: before.controllerRevision,
+                    }),
+                StaleControllerWriteError,
+            );
+            const fresh = await checkoutPlanDocuments.open(cwd).load("p");
+            assert(fresh);
+            assertEquals(fresh.controllerRevision, winner.revision);
+            assertEquals(fresh.attrs.validationCiAttempts, 7);
+            assertEquals(fresh.markdown, markdown);
+            assertEquals(fresh.revision, before.revision);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -171,10 +242,16 @@ async function updatePlanStatusForTest(
     options: import("./plan-store.ts").PlanWriteOptions = {},
 ) {
     const plan = await checkoutPlanDocuments.open(cwd).load(planName);
-    return await updatePlanStatus(cwd, planName, status, recoveryAttrs, {
-        ...options,
-        expectedRevision: options.expectedRevision || plan?.revision,
-    });
+    await updatePlanFrontMatter(
+        cwd,
+        planName,
+        { ...recoveryAttrs, status },
+        {},
+        {
+            ...options,
+            expectedRevision: options.expectedRevision || plan?.revision,
+        },
+    );
 }
 
 /**
@@ -599,11 +676,16 @@ testWithFs("body-only save preserves front matter bytes and markdown body fideli
             const saved = await savePlanBodyByIdForTest(cwd, "body-id", nextBody, loaded.bodyHash);
             const after = await fsReadFile(join(cwd, `docs/plans/body.md`), "utf8");
 
-            assertEquals(after, frontMatter.replace("worktreeStatus: active\n", "") + nextBody);
+            assertEquals(after, frontMatter + nextBody);
             assertEquals(saved.body, nextBody);
             assertEquals(saved.bodyHash, await hashPlanBody(nextBody));
             assertEquals(parsePlanFrontMatter(after).attrs.status, "in_progress");
-            assertEquals(parsePlanFrontMatter(after).attrs.worktreeStatus, undefined);
+            assertEquals(parsePlanFrontMatter(after).attrs.worktreeStatus, "active");
+            const prose = "# Named prose edit\n";
+            const proseRevision = await savePlanProse(cwd, "body", prose, saved.revision);
+            assertEquals(await fsReadFile(join(cwd, "docs/plans/body.md"), "utf8"), frontMatter + prose);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("body"))?.revision, proseRevision);
+            await assertRejects(() => savePlanProse(cwd, "body", "# Stale prose", saved.revision), StalePlanWriteError);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -1386,7 +1468,9 @@ testWithFs("saveChildFeaturePlans creates draft child FEATURE plans with order a
                     { name: "project-breakdown-epic/load-child-features", action: "created" },
                 ],
             );
+            assert(results[0].metadata.planId);
             assertEquals(results[0].metadata, {
+                planId: results[0].metadata.planId,
                 classification: "PLANNED_CHANGE",
                 status: "draft",
                 parentPlan: "project-breakdown-epic",
@@ -1403,6 +1487,7 @@ testWithFs("saveChildFeaturePlans creates draft child FEATURE plans with order a
             const first = await checkoutPlanDocuments
                 .open(cwd)
                 .load("project-breakdown-epic/preserve-epic-and-child-metadata");
+            assertEquals(first?.attrs.planId, results[0].metadata.planId);
             assertEquals(first?.attrs.classification, "PLANNED_CHANGE");
             assertEquals(first?.attrs.status, "draft");
             assertEquals(first?.attrs.parentPlan, "project-breakdown-epic");
@@ -2167,34 +2252,218 @@ function lockedPlanFrontMatter(overrides = {}) {
     };
 }
 
+testWithFs("a denied historical shared Plan write preserves its missing controller", async () => {
+    const cwd = await makeTempDirectory({ prefix: "runwield-historical-shared-" });
+    await withRetainedPlanFixture(cwd, async () => {
+        try {
+            const planId = "historical-shared-plan";
+            const identity = { planId, planName: "locked" };
+            const path = join(cwd, "docs/plans/locked.md");
+            await fsMkdir(dirname(path), { recursive: true });
+            const markdown = injectFrontMatter("## Plan\n\nOriginal", {
+                ...lockedPlanFrontMatter(),
+                planId,
+                validationCiAttempts: 7,
+            });
+            await fsWriteFile(path, markdown);
+            const before = await checkoutPlanDocuments.open(cwd).load(identity.planName);
+            assert(before);
+            assertEquals(before.controllerRevision, 0);
+            assertEquals(await readControllerRecord(cwd, identity), null);
+
+            await assertRejects(
+                () =>
+                    updatePlanFrontMatter(cwd, identity.planName, { validationCiAttempts: 8 }, before.attrs, {
+                        expectedRevision: before.revision,
+                        expectedControllerRevision: before.controllerRevision,
+                    }),
+                SharedPlanLockError,
+            );
+            await assertRejects(
+                () => saveNamedPlan(cwd, identity.planName, "# Changed", {}, { expectedRevision: before.revision }),
+                SharedPlanLockError,
+            );
+            await assertRejects(
+                () => savePlanProse(cwd, identity.planName, "# Changed", before.revision),
+                SharedPlanLockError,
+            );
+            await assertRejects(() => operatePlanFile(cwd, { path, mode: "prepare-edit" }), SharedPlanLockError);
+            await assertRejects(
+                () => operatePlanFile(cwd, { path, mode: "edit", oldText: "Original", newText: "Changed" }),
+                SharedPlanLockError,
+            );
+            assertEquals((await operatePlanFile(cwd, { path, mode: "read" }))?.content, markdown);
+            const body = await checkoutPlanDocuments.open(cwd).bodyById(planId);
+            await assertRejects(
+                () => savePlanBodyById(cwd, planId, "# Changed", body.bodyHash, { expectedRevision: before.revision }),
+                SharedPlanLockError,
+            );
+            assertEquals(await fsReadFile(path, "utf8"), markdown);
+            assertEquals(await readControllerRecord(cwd, identity), null);
+            const after = await checkoutPlanDocuments.open(cwd).load(identity.planName);
+            assert(after);
+            assertEquals(after.revision, before.revision);
+            assertEquals(after.controllerRevision, before.controllerRevision);
+
+            // The same document may still hold the historical lock after a controller takes ownership.
+            const released = await writeControllerState(
+                cwd,
+                identity,
+                { validationCiAttempts: 7 },
+                {
+                    expectedRevision: after.controllerRevision,
+                },
+            );
+            const saved = await updatePlanFrontMatter(
+                cwd,
+                identity.planName,
+                { validationCiAttempts: 8 },
+                {},
+                { expectedRevision: after.revision, expectedControllerRevision: released.revision },
+            );
+            assertEquals(saved.validationCiAttempts, 8);
+            assertEquals(await fsReadFile(path, "utf8"), markdown);
+        } finally {
+            await fsRm(cwd, { recursive: true });
+        }
+    });
+});
+
+testWithFs("a controller-backed shared Plan denial preserves pending recovery and the document", async () => {
+    const cwd = await archiveAttemptFixture.checkout();
+    await withRetainedPlanFixture(cwd, async () => {
+        try {
+            const identity = { planId: "recovering-shared-plan", planName: "locked" };
+            const path = join(cwd, "docs/plans/locked.md");
+            await fsMkdir(dirname(path), { recursive: true });
+            const markdown = injectFrontMatter("# Original\n", { planId: identity.planId });
+            await fsWriteFile(path, markdown);
+            const previous = await writeControllerState(cwd, identity, lockedPlanFrontMatter(), {
+                recovery: { worktreeId: "retired-recovery" },
+            });
+            const date = "2026-01-01T00:00:00.000Z";
+            const baseCommit = await git(cwd, ["rev-parse", "HEAD"]);
+            await addEntry(cwd, {
+                ...identity,
+                id: "settled-attempt",
+                path: join(cwd, "settled"),
+                branch: "worktree/settled",
+                baseBranch: "main",
+                baseRef: "main",
+                baseCommit,
+                status: "abandoned",
+                createdAt: date,
+                updatedAt: date,
+            });
+            const plan = await checkoutPlanDocumentFiles.inspect(path);
+            assert(plan.kind === "loaded");
+            assert(plan.pendingControllerRepairs.includes("clear_obsolete_recovery"));
+            await assertRejects(
+                () =>
+                    updatePlanFrontMatter(cwd, identity.planName, { validationCiAttempts: 1 }, plan.attrs, {
+                        expectedRevision: plan.revision,
+                        expectedControllerRevision: plan.controllerRevision,
+                    }),
+                SharedPlanLockError,
+            );
+            await assertRejects(
+                () => saveNamedPlan(cwd, identity.planName, "# Changed", {}, { expectedRevision: plan.revision }),
+                SharedPlanLockError,
+            );
+            assertEquals(await readControllerRecord(cwd, identity), previous);
+            assertEquals(await fsReadFile(path, "utf8"), markdown);
+        } finally {
+            await fsRm(cwd, { recursive: true });
+        }
+    });
+});
+
+testWithFs("retained agent file creation assigns Plan IDs and preserves raw Epic artifacts", async () => {
+    const cwd = await makeTempDirectory({ prefix: "runwield-retained-agent-files-" });
+    await withRetainedPlanFixture(cwd, async () => {
+        try {
+            const requestedId = "caller-supplied-plan-id";
+            const path = join(cwd, "docs/plans/new.md");
+            const ordinaryPath = join(cwd, "docs/plans/ordinary.md");
+            const artifact = join(cwd, "docs/plans/epic/manual-qa.md");
+            await operatePlanFile(cwd, {
+                path,
+                mode: "write",
+                content: injectFrontMatter("# New Plan\n", { planId: requestedId }),
+            });
+            await operatePlanFile(cwd, { path: ordinaryPath, mode: "write", content: "# Ordinary Plan\n" });
+            const rawArtifact = "---\nsummary: Artifact summary\ncustom: [a, b]\n---\n# Manual QA\n";
+            await operatePlanFile(cwd, { path: artifact, mode: "write", content: rawArtifact });
+            const first = await checkoutPlanDocuments.open(cwd).load("new");
+            const second = await checkoutPlanDocuments.open(cwd).load("ordinary");
+            assert(first?.attrs.planId && first.attrs.planId !== requestedId);
+            assert(second?.attrs.planId && second.attrs.planId !== first.attrs.planId);
+            assertEquals((await checkoutPlanDocuments.open(cwd).byId(first.attrs.planId)).path, path);
+            await assertRejects(
+                () =>
+                    operatePlanFile(cwd, {
+                        path,
+                        mode: "edit",
+                        oldText: first.attrs.planId,
+                        newText: requestedId,
+                    }),
+                Error,
+                "Core owns the Plan ID",
+            );
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("new"))?.attrs.planId, first.attrs.planId);
+            await assertRejects(
+                () => operatePlanFile(cwd, { path, mode: "write", content: "# Would overwrite" }),
+                Error,
+                "Refusing to overwrite an existing Plan",
+            );
+            assertEquals(await fsReadFile(artifact, "utf8"), rawArtifact);
+            const staleRevision = await getPlanRevisionForText(rawArtifact);
+            await operatePlanFile(cwd, { path: artifact, mode: "edit", oldText: "Manual QA", newText: "Checks" });
+            const winner = rawArtifact.replace("Manual QA", "Checks");
+            await assertRejects(
+                () =>
+                    writePlanMarkdownWithRevisionLocked(
+                        cwd,
+                        "epic/manual-qa",
+                        artifact,
+                        rawArtifact.replace("Manual QA", "Stale"),
+                        staleRevision,
+                    ),
+                StalePlanWriteError,
+            );
+            assertEquals(await fsReadFile(artifact, "utf8"), winner);
+        } finally {
+            await fsRm(cwd, { recursive: true });
+        }
+    });
+});
+
 testWithFs("locked shared plans reject normal save/status/front matter/body writes without mutation", async () => {
     const cwd = await makeTempDirectory({ prefix: "runwield-fixture-" });
     return await withRetainedPlanFixture(cwd, async () => {
         const path = await savePlan(cwd, "locked", "## Plan\n\nOriginal", lockedPlanFrontMatter());
         const before = await fsReadFile(path, "utf8");
 
-        await assertRejects(() => savePlan(cwd, "locked", "## Plan\n\nChanged"), SharedPlanLockError);
+        await assertRejects(() => saveNamedPlan(cwd, "locked", "## Plan\n\nChanged"), SharedPlanLockError);
         await assertRejects(() => updatePlanStatusForTest(cwd, "locked", "approved"), SharedPlanLockError);
         await assertRejects(
             () => updatePlanFrontMatterForTest(cwd, "locked", { summary: "Changed" }),
             SharedPlanLockError,
         );
 
-        await fsWriteFile(
-            path,
-            injectFrontMatter("## Plan\n\nOriginal", { ...lockedPlanFrontMatter(), planId: "plan-1" }),
-        );
+        const originalController = await readControllerRecord(cwd, { planName: "locked" });
+        assertEquals(originalController?.state.collaborationBodyHash, "previous-body-hash");
+        const raw = injectFrontMatter("## Plan\n\nOriginal", { ...lockedPlanFrontMatter(), planId: "plan-1" });
+        await fsWriteFile(path, raw);
         const bodyResource = await checkoutPlanDocuments.open(cwd).bodyById("plan-1");
         await assertRejects(
             () => savePlanBodyByIdForTest(cwd, "plan-1", "## Plan\n\nChanged", bodyResource.bodyHash),
             SharedPlanLockError,
         );
-        assertEquals((await fsReadFile(path, "utf8")).includes("Changed"), false);
+        assertEquals(await fsReadFile(path, "utf8"), raw);
         assertEquals(before.includes("collaborationBodyHash:"), false);
-        assertEquals(
-            (await readControllerRecord(cwd, { planName: "locked", planId: "plan-1" }))?.state.collaborationBodyHash,
-            "previous-body-hash",
-        );
+        assertEquals(await readControllerRecord(cwd, { planName: "locked", planId: "plan-1" }), null);
+        assertEquals(await readControllerRecord(cwd, { planName: "locked" }), originalController);
     });
 });
 
@@ -2299,10 +2568,70 @@ testWithFs("saveChildFeaturePlans rejects stale expected child revisions", async
     });
 });
 
+testWithFs("retained named authoring assigns fresh IDs and ignores identity overrides on edits", async () => {
+    const cwd = await makeTempDirectory({ prefix: "runwield-retained-named-identity-" });
+    await withRetainedPlanFixture(cwd, async () => {
+        try {
+            const counterfeit = "counterfeit-id";
+            const path = await saveNamedPlan(cwd, "named", "# Named", { planId: counterfeit, status: "draft" });
+            const original = await checkoutPlanDocuments.open(cwd).load("named");
+            assert(original?.attrs.planId && original.attrs.planId !== counterfeit);
+            await saveNamedPlan(cwd, "anonymous", "# Without an incoming ID");
+            const anonymous = await checkoutPlanDocuments.open(cwd).load("anonymous");
+            assert(anonymous?.attrs.planId && anonymous.attrs.planId !== original.attrs.planId);
+            const created = await saveChildFeaturePlans(cwd, "epic", [
+                {
+                    title: "First",
+                    summary: "Child",
+                    order: 1,
+                    affectedPaths: [],
+                    dependencies: [],
+                    content: injectFrontMatter("# Child", { planId: counterfeit }),
+                },
+            ]);
+            const child = await checkoutPlanDocuments.open(cwd).load(created[0].name);
+            assert(child?.attrs.planId && child.attrs.planId !== counterfeit);
+            assertEquals(child.attrs.planId, created[0].metadata.planId);
+            await saveNamedPlan(
+                cwd,
+                "named",
+                "# Revised",
+                { planId: child.attrs.planId },
+                {
+                    expectedRevision: original.revision,
+                },
+            );
+            assertEquals((await checkoutPlanDocuments.open(cwd).byId(original.attrs.planId)).path, path);
+            assertEquals((await checkoutPlanDocuments.open(cwd).byId(child.attrs.planId)).path, created[0].path);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("named"))?.body, "# Revised");
+            await archivePlan(cwd, "named", { force: true });
+            const restored = await restoreArchivedPlan(cwd, "named");
+            assertEquals(restored.attrs.planId, original.attrs.planId);
+
+            const pulled = await createPulledCollaborationPlan(cwd, {
+                preferredName: "restored",
+                body: "# Original saved body",
+                attrs: { ...lockedPlanFrontMatter(), planId: "published-known-id" },
+            });
+            assertEquals(pulled.attrs.planId, "published-known-id");
+            assertEquals((await checkoutPlanDocuments.open(cwd).byId("published-known-id")).path, pulled.path);
+        } finally {
+            await fsRm(cwd, { recursive: true });
+        }
+    });
+});
+
 testWithFs("saveChildFeaturePlans rejects overwriting locked child plans", async () => {
     const cwd = await makeTempDirectory({ prefix: "runwield-fixture-" });
     return await withRetainedPlanFixture(cwd, async () => {
-        await savePlan(cwd, "epic/01-child", "## Child\n\nOriginal", lockedPlanFrontMatter());
+        const identity = { planId: "locked-child", planName: "epic/01-child" };
+        const path = join(cwd, "docs/plans/epic/01-child.md");
+        await fsMkdir(dirname(path), { recursive: true });
+        const markdown = injectFrontMatter("## Child\n\nOriginal", {
+            ...lockedPlanFrontMatter(),
+            planId: identity.planId,
+        });
+        await fsWriteFile(path, markdown);
         await assertRejects(
             () =>
                 saveChildFeaturePlans(cwd, "epic", [
@@ -2319,7 +2648,8 @@ testWithFs("saveChildFeaturePlans rejects overwriting locked child plans", async
         );
         const loaded = await checkoutPlanDocuments.open(cwd).load("epic/01-child");
         if (!loaded) throw new Error("Expected child Plan to exist");
-        assertStringIncludes(loaded.body, "Original");
+        assertEquals(await fsReadFile(path, "utf8"), markdown);
+        assertEquals(await readControllerRecord(cwd, identity), null);
     });
 });
 

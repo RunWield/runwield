@@ -1061,13 +1061,23 @@ still fails the identity check.
 **Editing an imported Plan during a run.** In local and manual-SSH use, the Project editor can save the body in the
 verified original checkout. RunWield checks the observed revision, including the source it came from, before saving
 and checks any body hash supplied to the Project store or registered document API. The checkout editor supplies both
-its displayed revision and body hash. The edit preserves lifecycle metadata and the imported package. A local Git
-snapshot is read-only.
+its displayed revision and body hash. The edit preserves the original checkout front matter byte for byte,
+including historical runtime fields, and preserves the imported package. A local Git snapshot is read-only.
 
 **Acceptance.** Open an unfinished imported Plan in the Project editor and save a body change. The resumed workflow
 sees the new text in the original checkout. If two saves use the same revision, the first change makes the other
 revision stale. If the checkout or branch no longer matches the original, the save fails. If the checkout disappears,
 the verified snapshot remains readable. Save attempts neither recreate the checkout nor change Git refs or the package.
+
+**Controller-only updates to a retained Plan.** Recording or clearing validation bookkeeping updates the controller
+evidence while keeping the original document bytes and revision. This applies to older documents that still carry
+embedded runtime fields. The first checked update can import those fields and apply the bookkeeping in one
+operation. Current controller state takes precedence over the embedded fields. If another controller update has
+committed since the caller read the Plan, the caller must read again before updating.
+
+**Acceptance.** Given a retained Plan with a retry count and old failure reason embedded in Markdown, record
+a new count and clear the failure reason through workflow bookkeeping. Reopening the Plan shows the new count
+and no failure reason, with the same Markdown bytes and document revision.
 
 **Acceptance: Recover a missing checkout at its registered location.** When a workflow resumes and Git still records
 the physical checkout location, RunWield can rebuild the checkout from verified Git evidence if the saved path still

@@ -2,16 +2,15 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments, type PlanBodyResource } from "@runwield/plans/checkout-plan-documents";
 import {
     loadPlan,
-    loadPlanFileStrict,
     loadPlanStrict,
     getPlanDocumentRoot,
-    planControllerLocation,
     PlanFileIssueError,
+    storedCheckoutPlanLocation,
+    storedCheckoutPlanPath,
 } from "@runwield/plans/checkout-plan-read";
 import {
     ARCHIVED_DIR_NAME,
     assertNoDuplicatePlanIds,
-    findPlanById,
     groupExistingPlanIds,
     listPlans,
     getArchivedPlanLocation,
@@ -20,18 +19,26 @@ import {
     projectRelativePath,
 } from "@runwield/plans/project-plan-catalog";
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
-import { writeObservedCheckoutMarkdown } from "@runwield/plans/checkout-markdown";
+import {
+    inspectWritableCheckoutPlan,
+    restoreRetainedCheckoutPlan,
+    saveRetainedCheckoutPlan,
+    saveRetainedCheckoutBodyById,
+    planIssueMessage,
+    prepareControllerMetadata,
+    prepareStoredPlan,
+    writePlanMarkdownWithRevision,
+} from "@runwield/plans/checkout-plan-writes";
 import { inspectLocalHomeStore, readLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type { PlanResource } from "@runwield/plans/project-plan-catalog";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import type { ChildPlanWriteOptions } from "@runwield/plans/authoring";
-import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
-import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
-import { projects } from "@runwield/projects";
+import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import { type PlanFrontMatter, type PlanFrontMatterInput, type PlanFrontMatterWithCustomFields } from "@runwield/plans";
 
 import type { MoveEpicArtifactResult } from "@runwield/plans/artifact-files";
@@ -90,27 +97,8 @@ type OnboardExternalPlanOptions = { idGenerator?: () => string; now?: () => Date
 
 type OnboardExternalPlanResult = { resource: PlanResource; onboarded: boolean };
 
-interface StoredPlanName {
-    name: string;
-    segments: string[];
-}
-
-interface StoredPlanLocation extends StoredPlanName {
-    filePath: string;
-}
-
-interface PlanFileIssue {
-    message?: string;
-    error?: Error;
-    path?: string;
-}
-
 export interface PlanWriteOptions extends ChildPlanWriteOptions {
     collaborationLockBypass?: symbol;
-    retainedReviewExecution?: Pick<
-        NonNullable<PlanFrontMatter["retainedReviewExecution"]>,
-        "reviewOperationId" | "attemptId"
-    >;
     onChildPlanWritten?: (result: SavedChildFeaturePlan) => Promise<void> | void;
 }
 
@@ -120,7 +108,9 @@ export interface ChildPlanWritePrecondition {
     planId?: string;
 }
 
-interface ValidatedChildPlan extends Pick<StoredPlanLocation, "name" | "filePath"> {
+interface ValidatedChildPlan {
+    name: string;
+    filePath: string;
     child: ChildFeaturePlanDescriptor;
 }
 
@@ -150,26 +140,21 @@ export interface BulkArchivePlansResult {
 import {
     canonicalizeStoredPlanName,
     PLAN_FRONT_MATTER_KEY_ORDER,
-    getDeclaredPlanStatus,
     resolvePlanExecutionPolicy,
     isPlanId,
     normalizePlanId,
     injectFrontMatter,
     parsePlanFrontMatter,
     planDocumentMarkdown,
-    splitPlanMarkdownBody,
     mergeFrontMatterText,
     hashPlanBody,
     getPlanRevisionForText,
     isTerminalArchivableStatus,
     isRecoverableWorktreeStatus,
     isHiddenPlanName,
-    isProjectPlan,
     normalizeTicketReferences,
-    assertNotReservedEpicArtifactPlanName,
     PLANS_DIR_NAME,
     COLLABORATION_FRONT_MATTER_KEYS,
-    COLLABORATION_STATE_REMOTE_CANONICAL,
     normalizeCollaborationFrontMatter,
 } from "@runwield/plans/format";
 
@@ -214,9 +199,7 @@ import {
  * External plans (missing front matter) get sensible defaults applied.
  */
 
-import { extractYaml, test as hasFrontMatter } from "./shared/front-matter.ts";
-
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
 import { toolRegistry } from "@runwield/tools";
@@ -225,16 +208,13 @@ import { prepareWorktreeRegistry } from "./plan-store/index.ts";
 
 import { writePlanDocumentAndController } from "./plan-store/transitions.ts";
 
-import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
-
-import { effectivePlanLifecycleAttrs, pickControllerState, stripRuntimeFields } from "@runwield/plans/controller-state";
+import { pickControllerState } from "@runwield/plans/controller-state";
 
 import {
     assertControllerDocumentAvailable,
     bindControllerPlanIdentity,
     finishControllerPlanIdentity,
     listControllerDocumentWorktrees,
-    prepareControllerView,
     writeControllerState,
 } from "@runwield/plans/workflow-controller";
 
@@ -269,16 +249,6 @@ export async function ensurePlansDir(cwd: string): Promise<string> {
 }
 
 /**
- * @param {string} cwd
- * @param {string} planName
- * @returns {{ name: string, segments: string[], filePath: string }}
- */
-function getStoredPlanLocation(cwd: string, planName: string): StoredPlanLocation {
-    const { name, segments } = canonicalizeStoredPlanName(planName);
-    return { name, segments, filePath: join(getPlansDir(cwd), ...segments) + ".md" };
-}
-
-/**
  * Resolve the canonical stored path for a Project Plan without reading it.
  *
  * @param {string} cwd
@@ -286,7 +256,7 @@ function getStoredPlanLocation(cwd: string, planName: string): StoredPlanLocatio
  * @returns {string}
  */
 export function getStoredPlanPath(cwd: string, planName: string): string {
-    return getStoredPlanLocation(cwd, planName).filePath;
+    return storedCheckoutPlanPath(cwd, planName);
 }
 
 function pickKnownPlanFrontMatter(attrs: PlanFrontMatterInput): PlanFrontMatterInput {
@@ -297,156 +267,6 @@ function pickKnownPlanFrontMatter(attrs: PlanFrontMatterInput): PlanFrontMatterI
         }
     }
     return picked;
-}
-
-/** Explicit write preparation must not use a pending read projection for guards.
- * @param {string} filePath
- * @param {PlanFrontMatter} attrs
- */
-async function prepareControllerMetadata(filePath: string, attrs: PlanFrontMatter) {
-    const location = planControllerLocation(filePath);
-    if (!location) throw new Error(`Not a stored Plan path: ${filePath}`);
-    const view = await prepareControllerView(
-        location.cwd,
-        { planId: attrs.planId, planName: location.planName },
-        attrs,
-    );
-    return {
-        attrs: effectivePlanLifecycleAttrs(attrs, view.state, view.publicationConfirmed),
-        controllerRevision: view.revision,
-    };
-}
-
-/** @param {string} filePath */
-async function preparePlanFileStrict(filePath: string) {
-    const parsed = await loadPlanFileStrict(filePath, true);
-    if (parsed.kind !== "loaded") return parsed;
-    return { ...parsed, ...(await prepareControllerMetadata(filePath, parsed.attrs)) };
-}
-
-/** @param {string} cwd @param {string} planName */
-async function prepareStoredPlan(cwd: string, planName: string) {
-    const plan = await loadPlan(cwd, planName);
-    if (!plan) return null;
-    return { ...plan, ...(await prepareControllerMetadata(plan.path, parsePlanFrontMatter(plan.markdown).attrs)) };
-}
-
-/** @param {unknown} result */
-function planIssueMessage(result: PlanFileIssue | null | undefined) {
-    const issue: PlanFileIssue = result || {};
-    return issue.message || issue.error?.message || issue.path || "Plan file issue";
-}
-
-/**
- * Atomically replace an existing Plan after verifying its byte revision.
- * @param {string} filePath
- * @param {string} nextMarkdown
- * @param {string|undefined} expectedRevision
- * @returns {Promise<string>}
- */
-export async function writePlanMarkdownWithRevision(
-    filePath: string,
-    nextMarkdown: string,
-    expectedRevision: string | undefined,
-): Promise<string> {
-    const precondition =
-        expectedRevision === undefined ? undefined : { expectedRevision, current: await loadPlanFileStrict(filePath) };
-    return await writeObservedCheckoutMarkdown(filePath, nextMarkdown, precondition);
-}
-
-/**
- * Run a revision-checked Plan markdown write while holding the canonical Plan lock.
- * Use this for Agent structured file edits that edit Plan markdown directly.
- *
- * @param {string} cwd
- * @param {string} planName
- * @param {string} filePath
- * @param {string} nextMarkdown
- * @param {string|undefined} expectedRevision
- * @returns {Promise<string>}
- */
-export async function writePlanMarkdownWithRevisionLocked(
-    cwd: string,
-    planName: string,
-    filePath: string,
-    nextMarkdown: string,
-    expectedRevision: string | undefined,
-    source?: "generated-epic-projection",
-): Promise<string> {
-    return await readLocalHomeStore(
-        cwd,
-        async () => {
-            const project = currentPackageProject();
-            if (project) {
-                if (source === "generated-epic-projection") {
-                    return await packageWorkflowLocks([planName], async () => {
-                        const current = await loadPackageWorkflowPlan(planName);
-                        if (resolve(filePath) !== resolve(current.path))
-                            throw new Error("Plan path does not match its canonical owner.");
-                        if (expectedRevision !== undefined && current.revision !== expectedRevision)
-                            throw new StalePlanWriteError(expectedRevision, current.revision);
-                        const { saveReviewedPlanDocument } = await import("./plan-store/documents.ts");
-                        await saveReviewedPlanDocument(planName, current.markdown, nextMarkdown);
-                        return (await loadPackageWorkflowPlan(planName)).revision;
-                    });
-                }
-                return await projectPlanDocuments
-                    .forOwner(project)
-                    .writeMarkdown(
-                        planName,
-                        { path: filePath, markdown: nextMarkdown, expectedRevision },
-                        currentPackageSelection(),
-                    );
-            }
-            return await withPlanLock(
-                cwd,
-                planName,
-                async () => await writePlanMarkdownWithRevision(filePath, nextMarkdown, expectedRevision),
-            );
-        },
-        () => {
-            throw new Error(`Plan not found: ${planName}`);
-        },
-    );
-}
-
-/**
- * @param {string} markdown
- * @returns {string | undefined}
- */
-function leadingFrontMatterCandidate(markdown: string): string | undefined {
-    const lines = markdown.split(/\r?\n/);
-    if (lines[0] !== "---") return undefined;
-    const bodyStart = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(line));
-    return lines.slice(1, bodyStart === -1 ? lines.length : bodyStart).join("\n");
-}
-
-/**
- * @param {string} markdown
- * @returns {boolean}
- */
-function hasRemoteCanonicalCollaborationMarker(markdown: string): boolean {
-    const frontMatter = leadingFrontMatterCandidate(markdown);
-    if (frontMatter === undefined) return false;
-    return frontMatter
-        .split("\n")
-        .some((line) => /^\s*["']?collaborationState["']?\s*:\s*["']?remote_canonical["']?(?:\s+#.*)?\s*$/.test(line));
-}
-
-/**
- * @param {string} markdown
- * @param {PlanWriteOptions} [options]
- */
-function assertPlanMarkdownWriteAllowed(markdown: string, options: PlanWriteOptions = {}) {
-    try {
-        const { attrs } = parsePlanFrontMatter(markdown);
-        assertSharedPlanWriteAllowed(attrs, options);
-    } catch (error) {
-        if (error instanceof Error && error.name === "SharedPlanLockError") throw error;
-        if (hasRemoteCanonicalCollaborationMarker(markdown)) {
-            assertSharedPlanWriteAllowed({ collaborationState: COLLABORATION_STATE_REMOTE_CANONICAL }, options);
-        }
-    }
 }
 
 // ─── Save / Load / List ──────────────────────────────────────────────
@@ -576,7 +396,7 @@ export async function saveChildFeaturePlans(
     for (const [index, rawChild] of children.entries()) {
         const child = validateChildFeaturePlanDescriptor(rawChild);
         const childPlanName = childNames[index];
-        const { name, filePath, segments } = getStoredPlanLocation(cwd, childPlanName);
+        const { name, path: filePath, segments } = storedCheckoutPlanLocation(cwd, childPlanName);
         if (segments.length !== 2 || segments[0] !== parentPlanName) {
             throw new Error(`Invalid child plan name: ${childPlanName}`);
         }
@@ -596,9 +416,8 @@ export async function saveChildFeaturePlans(
         let action: ChildPlanWritePrecondition["action"] = "created";
         /** @type {string | undefined} */
         let childExpectedRevision = options.expectedRevisions?.[name] || options.expectedRevision;
-        const existingChild = currentPackageProject()
-            ? await loadPlanStrict(cwd, name)
-            : await preparePlanFileStrict(filePath);
+        const observed = await inspectWritableCheckoutPlan(filePath, options);
+        const existingChild = observed.kind === "loaded" ? await loadPlanStrict(cwd, name) : observed;
         if (existingChild.kind === "loaded") {
             assertSharedPlanWriteAllowed(existingChild.attrs, options);
             if (existingChild.attrs.status !== "draft") {
@@ -694,7 +513,7 @@ export async function saveChildFeaturePlans(
                 // Best-effort preservation; savePlan will surface unreadable-file errors.
             }
         }
-        const path = await savePlan(
+        const { path, planId } = await saveRetainedCheckoutPlan(
             cwd,
             name,
             child.content,
@@ -706,6 +525,7 @@ export async function saveChildFeaturePlans(
             },
             { ...options, expectedRevision: childExpectedRevision },
         );
+        if (planId) metadata.planId = planId;
         const result = { name, path, title: child.title, action, dependencies, metadata };
         results.push(result);
         await options.onChildPlanWritten?.(result);
@@ -733,76 +553,22 @@ export async function savePlan(
 ): Promise<string> {
     const localPath = await saveLocalPlan(cwd, planName, content, fmOverrides, options);
     if (localPath !== null) return localPath;
-    assertNotReservedEpicArtifactPlanName(planName);
     await prepareWorktreeRegistry(cwd);
-    return await withPlanCatalogLock(
-        cwd,
-        async () =>
-            await withPlanLock(cwd, planName, async () => {
-                const dir = await ensurePlansDir(cwd);
-                const { filePath, segments } = getStoredPlanLocation(cwd, planName);
-                const existing = await preparePlanFileStrict(filePath);
-                if (existing.kind === "loaded") assertSharedPlanWriteAllowed(existing.attrs, options);
-                else if (existing.kind === "malformed") {
-                    assertPlanMarkdownWriteAllowed(existing.markdown, options);
-                    throw existing.error;
-                } else if (existing.kind !== "not_found") {
-                    throw new PlanFileIssueError(
-                        filePath,
-                        existing.kind,
-                        planIssueMessage(existing) || `Plan is not writable: ${filePath}`,
-                    );
-                }
-                if (segments.length > 1) {
-                    await fsMkdir(join(dir, ...segments.slice(0, -1)), { recursive: true });
-                }
-                if (existing.kind === "loaded" && options.expectedRevision === undefined) {
-                    throw new StalePlanWriteError("required", existing.revision);
-                }
-                const withFm = injectFrontMatter(content, {
-                    ...(existing.kind === "loaded" && existing.attrs.planId ? { planId: existing.attrs.planId } : {}),
-                    ...fmOverrides,
-                });
-                const documentAttrs = parsePlanFrontMatter(withFm).attrs;
-                if (existing.kind === "loaded" && existing.revision !== options.expectedRevision) {
-                    throw new StalePlanWriteError(options.expectedRevision || "required", existing.revision);
-                }
-                // Import once from the authoritative copy; an ordinary document save
-                // can never overwrite workflow state with an old in-memory snapshot.
-                const controller = await prepareControllerView(
-                    cwd,
-                    { planName, planId: documentAttrs.planId },
-                    documentAttrs,
-                );
-                // Normalizing legacy CI status removes its phase from Markdown. Keep
-                // that already-passed gate durably before replacing the old document.
-                // Other saves still cannot overwrite controller state from a snapshot.
-                if (
-                    existing.kind === "loaded" &&
-                    getDeclaredPlanStatus(existing.markdown) === "validated_ci" &&
-                    documentAttrs.status === "implemented" &&
-                    controller.state.validationPhase === undefined
-                ) {
-                    await writeControllerState(
-                        cwd,
-                        { planName, planId: documentAttrs.planId },
-                        {
-                            validationPhase: "semantic",
-                        },
-                        {
-                            expectedRevision: controller.revision,
-                        },
-                    );
-                }
-                if (existing.kind === "not_found") {
-                    await atomicWriteTextFileIfAbsent(filePath, planDocumentMarkdown(withFm));
-                    await requestWorkspaceSearchRefresh(projects.checkout.primaryRoot(cwd));
-                } else {
-                    await writePlanMarkdownWithRevision(filePath, withFm, options.expectedRevision);
-                }
-                return filePath;
-            }),
-    );
+    return (await saveRetainedCheckoutPlan(cwd, planName, content, fmOverrides, options)).path;
+}
+
+/** Restore a known identity from saved checkout evidence. */
+export async function saveRestoredPlan(
+    cwd: string,
+    planName: string,
+    content: string,
+    fmOverrides: PlanFrontMatterInput = {},
+    options: PlanWriteOptions = {},
+): Promise<string> {
+    const localPath = await saveLocalPlan(cwd, planName, content, fmOverrides, options);
+    if (localPath !== null) return localPath;
+    await prepareWorktreeRegistry(cwd);
+    return await restoreRetainedCheckoutPlan(cwd, planName, content, fmOverrides, options);
 }
 
 /**
@@ -846,7 +612,7 @@ export async function saveNewPulledCollaborationPlan(
 ): Promise<CreatePulledCollaborationPlanResult> {
     let path = await saveLocalPulledPlan(cwd, planName, options.body, options.attrs);
     if (path === null) {
-        path = await savePlan(cwd, planName, options.body, options.attrs, {
+        path = await saveRestoredPlan(cwd, planName, options.body, options.attrs, {
             collaborationLockBypass: COLLABORATION_LOCK_BYPASS.pull,
         });
         await updatePlanCollaborationMetadata(cwd, planName, options.attrs, COLLABORATION_LOCK_BYPASS.pull);
@@ -854,151 +620,6 @@ export async function saveNewPulledCollaborationPlan(
     const loaded = await loadPlan(cwd, planName);
     if (!loaded) throw new Error(`Failed to create pulled Plan: ${planName}`);
     return { planName, path, attrs: loaded.attrs, body: loaded.body, markdown: loaded.markdown };
-}
-
-/**
- * Update the status field in a plan's front matter.
- *
- * If the plan file exists but has malformed front matter,
- * this function self-heals by rewriting front matter using
- * provided recovery metadata and then applying the target status.
- *
- * @param {string} cwd
- * @param {string} planName
- * @param {PlanFrontMatter["status"]} status
- * @param {Partial<PlanFrontMatter>} [recoveryAttrs]
- * @param {PlanWriteOptions} [options]
- * @returns {Promise<void>}
- */
-export async function updatePlanStatus(
-    cwd: string,
-    planName: string,
-    status: PlanFrontMatter["status"],
-    recoveryAttrs: Partial<PlanFrontMatter> = {},
-    options: PlanWriteOptions = {},
-): Promise<void> {
-    await updatePlanFrontMatter(cwd, planName, { ...recoveryAttrs, status }, {}, options);
-}
-
-/**
- * Update arbitrary plan front matter fields while preserving the body.
- * Passing null for optional fields clears them.
- *
- * @param {string} cwd
- * @param {string} planName
- * @param {Partial<PlanFrontMatter>} updates
- * @param {Partial<PlanFrontMatter>} [recoveryAttrs]
- * @param {PlanWriteOptions} [options]
- * @returns {Promise<PlanFrontMatter>}
- */
-export async function updatePlanFrontMatter(
-    cwd: string,
-    planName: string,
-    updates: Partial<PlanFrontMatter>,
-    recoveryAttrs: Partial<PlanFrontMatter> = {},
-    options: PlanWriteOptions = {},
-): Promise<PlanFrontMatterWithCustomFields> {
-    if (checkoutPlanAccess.requiresWorkflow(cwd))
-        return await checkoutPlanAccess.withWorkflow(cwd, planName, () =>
-            updatePlanFrontMatter(cwd, planName, updates, recoveryAttrs, options),
-        );
-    if (currentPackageProject())
-        return await updatePackageWorkflowMetadata(planName, updates, options.expectedRevision);
-    return (await updateRetainedPlanFrontMatter(cwd, planName, updates, recoveryAttrs, options)).attrs;
-}
-
-/** The retained checkout event needs the revision written under its Plan lock. */
-export async function updateRetainedPlanFrontMatter(
-    cwd: string,
-    planName: string,
-    updates: Partial<PlanFrontMatter>,
-    recoveryAttrs: Partial<PlanFrontMatter>,
-    options: PlanWriteOptions,
-) {
-    return await withPlanLock(cwd, planName, async () => {
-        const result = await preparePlanFileStrict(getStoredPlanPath(cwd, planName));
-        if (result.kind === "not_found") throw new Error(`Plan not found: ${planName}`);
-        if (result.kind === "malformed") throw result.error;
-        if (result.kind !== "loaded") {
-            throw new PlanFileIssueError(
-                result.path,
-                result.kind,
-                planIssueMessage(result) || `Plan could not be updated: ${result.path}`,
-            );
-        }
-        if (options.expectedPlanId !== undefined && result.attrs.planId !== options.expectedPlanId)
-            throw new Error("Plan write source changed Plan ID.");
-        assertSharedPlanWriteAllowed(result.attrs, options);
-        if (options.expectedRevision === undefined) {
-            throw new Error(`Plan Front Matter update for ${planName} requires expectedRevision.`);
-        }
-        if (result.revision !== options.expectedRevision) {
-            throw new StalePlanWriteError(options.expectedRevision, result.revision);
-        }
-        const attrs = { ...recoveryAttrs, ...updates, updatedAt: updates.updatedAt ?? new Date().toISOString() };
-        const normalizedAttrs: PlanFrontMatterWithCustomFields = parsePlanFrontMatter(
-            injectFrontMatter(result.markdown, attrs),
-        ).attrs;
-        const previousValues = new Map(Object.entries(result.attrs));
-        const storedValues = new Map(
-            Object.entries(hasFrontMatter(result.markdown) ? extractYaml(result.markdown).attrs : {}),
-        );
-        const nextValues = new Map(Object.entries(normalizedAttrs));
-        /** @type {Partial<PlanFrontMatter>} */
-        const normalizedOverrides: PlanFrontMatterInput = {};
-        for (const key of Object.keys(attrs)) {
-            // Recovery attributes often contain the entire loaded Plan. Replacing
-            // unchanged fields reformats YAML lists and invalidates sealed commits
-            // during controller-only operations such as claiming a retry.
-            // Explicit document updates must compare against the stored value:
-            // parsing may already normalize a retired status that still needs
-            // to be repaired on disk. Recovery defaults are not explicit edits.
-            const previous = Object.hasOwn(updates, key) ? storedValues.get(key) : previousValues.get(key);
-            if (JSON.stringify(nextValues.get(key)) === JSON.stringify(previous)) continue;
-            /** @type {Record<string, unknown>} */ normalizedOverrides[key] =
-                /** @type {Record<string, unknown>} */ normalizedAttrs[key];
-        }
-        const changesDocument = Object.keys(stripRuntimeFields(updates)).some((key) => key !== "summary");
-        const withFm = planDocumentMarkdown(
-            changesDocument ? mergeFrontMatterText(result.markdown, normalizedOverrides) : result.markdown,
-        );
-        const retainedReviewExecution = options.retainedReviewExecution && {
-            ...options.retainedReviewExecution,
-            revision: await getPlanRevisionForText(withFm),
-            controllerRevision: result.controllerRevision + 1,
-        };
-        let revision: string;
-        if (retainedReviewExecution) {
-            const { settleRetainedReviewExecutionWrite } = await import("@runwield/plans/individual-review");
-            revision = await settleRetainedReviewExecutionWrite(cwd, planName, result.revision, {
-                markdown: withFm,
-                controllerState: pickControllerState({
-                    ...updates,
-                    updatedAt: attrs.updatedAt,
-                    retainedReviewExecution,
-                }),
-            });
-        } else {
-            await writeControllerState(
-                cwd,
-                { planName, planId: result.attrs.planId },
-                pickControllerState({ ...updates, updatedAt: attrs.updatedAt }),
-                {
-                    expectedRevision: options.expectedControllerRevision,
-                    ...(updates.worktreeId === null ? { recovery: null } : {}),
-                },
-            );
-            revision =
-                withFm === result.markdown
-                    ? result.revision
-                    : await writePlanMarkdownWithRevision(result.path, withFm, result.revision);
-        }
-        const { attrs: committedAttrs } = await prepareControllerMetadata(
-            result.path,
-            parsePlanFrontMatter(withFm).attrs,
-        );
-        return { attrs: committedAttrs, revision };
-    });
 }
 
 /**
@@ -1574,12 +1195,12 @@ export async function restoreArchivedPlan(
         if (revision !== options.expectedRevision) throw new StalePlanWriteError(options.expectedRevision, revision);
     }
     cwd = getPlanDocumentRoot(archived.path);
-    const destination = getStoredPlanLocation(cwd, archived.name);
+    const destination = storedCheckoutPlanLocation(cwd, archived.name);
     if (destination.segments[0] === ARCHIVED_DIR_NAME) {
         throw new Error("Restore destination must be an active Plan name, not archived/...");
     }
-    if (await fileExists(destination.filePath)) {
-        throw new Error(`Active Plan already exists: ${projectRelativePath(cwd, destination.filePath)}`);
+    if (await fileExists(destination.path)) {
+        throw new Error(`Active Plan already exists: ${projectRelativePath(cwd, destination.path)}`);
     }
 
     await prepareControllerMetadata(archived.path, parsePlanFrontMatter(archived.markdown).attrs);
@@ -1609,11 +1230,11 @@ export async function restoreArchivedPlan(
                         await getPlanRevisionForText(lockedArchived.markdown),
                     );
                 }
-                if (await fileExists(destination.filePath)) {
-                    throw new Error(`Active Plan already exists: ${projectRelativePath(cwd, destination.filePath)}`);
+                if (await fileExists(destination.path)) {
+                    throw new Error(`Active Plan already exists: ${projectRelativePath(cwd, destination.path)}`);
                 }
                 await fsMkdir(join(getPlansDir(cwd), ...destination.segments.slice(0, -1)), { recursive: true });
-                await atomicWriteTextFileIfAbsent(destination.filePath, markdown);
+                await atomicWriteTextFileIfAbsent(destination.path, markdown);
                 /** @type {MoveEpicArtifactResult[]} */
                 let movedArtifacts: MoveEpicArtifactResult[] = [];
                 let sourceRemoved = false;
@@ -1622,11 +1243,11 @@ export async function restoreArchivedPlan(
                         archived.attrs.classification === "PROJECT" && archived.name.split("/").length === 1
                             ? await moveCheckoutEpicArtifacts(cwd, archived.name, false)
                             : [];
-                    await syncDirectory(dirname(destination.filePath));
+                    await syncDirectory(dirname(destination.path));
                     await fsRm(archived.path);
                     sourceRemoved = true;
                     await syncDirectory(dirname(archived.path));
-                    await syncDirectory(dirname(destination.filePath));
+                    await syncDirectory(dirname(destination.path));
                     for (const artifact of movedArtifacts) await syncDirectory(dirname(artifact.toPath));
                 } catch (error) {
                     // Once the archive was removed, the destination is the only copy.
@@ -1635,14 +1256,14 @@ export async function restoreArchivedPlan(
                     for (const artifact of movedArtifacts.toReversed()) {
                         await fs.rename(artifact.toPath, artifact.fromPath).catch(() => {});
                     }
-                    await fsRm(destination.filePath).catch(() => {});
+                    await fsRm(destination.path).catch(() => {});
                     throw error;
                 }
                 return {
                     name: destination.name,
                     fromPath: archived.path,
-                    toPath: destination.filePath,
-                    relativePath: projectRelativePath(cwd, destination.filePath),
+                    toPath: destination.path,
+                    relativePath: projectRelativePath(cwd, destination.path),
                     attrs: parsePlanFrontMatter(markdown).attrs,
                     artifacts: movedArtifacts.map((artifact) => ({
                         fileName: artifact.fileName,
@@ -1898,47 +1519,10 @@ export async function savePlanBodyById(
         );
     }
     await prepareWorktreeRegistry(cwd);
-    return await withPlanCatalogLock(cwd, async () => {
-        const resource = await findPlanById(cwd, planId);
-        return await withPlanLock(getPlanDocumentRoot(resource.path), resource.planName || resource.name, async () => {
-            const selected = await findPlanById(cwd, planId);
-            if (selected.path !== resource.path) throw new StalePlanWriteError(resource.revision, selected.revision);
-            if (isProjectPlan(resource.attrs)) {
-                throw new Error("Epic Plan bodies are not editable in the workspace body editor.");
-            }
-            const result = await preparePlanFileStrict(resource.path);
-            if (result.kind === "malformed") throw result.error;
-            if (result.kind !== "loaded") {
-                throw new PlanFileIssueError(
-                    result.path,
-                    result.kind,
-                    planIssueMessage(result) || `Plan could not be saved: ${result.path}`,
-                );
-            }
-            const { attrs } = result;
-            assertSharedPlanWriteAllowed(attrs, options);
-            if (options.expectedRevision === undefined) {
-                throw new Error(`Plan body write for ${resource.planName || resource.name} requires expectedRevision.`);
-            }
-            if (result.revision !== options.expectedRevision) {
-                throw new StalePlanWriteError(options.expectedRevision, result.revision);
-            }
-            const { frontMatterBlock, body } = splitPlanMarkdownBody(result.markdown);
-            const currentBodyHash = await hashPlanBody(body);
-            if (currentBodyHash !== expectedBodyHash) {
-                throw new StalePlanBodyError(expectedBodyHash, currentBodyHash);
-            }
-
-            const nextMarkdown = planDocumentMarkdown(`${frontMatterBlock}${newBody}`);
-            await writePlanMarkdownWithRevision(result.path, nextMarkdown, result.revision);
-            return {
-                ...resource,
-                attrs,
-                body: newBody,
-                markdown: nextMarkdown,
-                revision: await getPlanRevisionForText(nextMarkdown),
-                bodyHash: await hashPlanBody(newBody),
-            };
-        });
+    return await saveRetainedCheckoutBodyById(cwd, planId, {
+        body: newBody,
+        expectedBodyHash,
+        expectedRevision: options.expectedRevision,
+        collaborationLockBypass: options.collaborationLockBypass,
     });
 }

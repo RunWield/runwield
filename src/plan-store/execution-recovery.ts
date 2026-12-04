@@ -3,7 +3,7 @@ import { managedPlanStoreActive } from "@runwield/plans/managed-project-connecti
 import { readManagedPlan } from "@runwield/plans/managed-plan-client";
 import { recoverManagedExecution } from "./managed.ts";
 /** Repairs bind execution evidence through the same Plan owner that persists normal transitions. */
-import { updatePlanFrontMatter } from "../plan-store.ts";
+import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";

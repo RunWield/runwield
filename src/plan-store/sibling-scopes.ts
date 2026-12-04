@@ -17,7 +17,7 @@ import { realpath as fsRealpath, rm as fsRm, writeFile as fsWriteFile } from "no
  * session can reshape it again. A started or finished sibling stays as it is.
  */
 
-import { updatePlanFrontMatter } from "../plan-store.ts";
+import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import {
     injectFrontMatter,

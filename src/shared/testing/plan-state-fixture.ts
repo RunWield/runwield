@@ -5,12 +5,13 @@ import { projects, type ProjectStoreIdentity } from "@runwield/projects";
  * Consumer journeys use these only to arrange evidence; exercise behavior through plan-store/index.ts.
  * This module is an explicit test-only member of the Plan persistence boundary, never a production API.
  */
-import { savePlan, updatePlanFrontMatter } from "../../plan-store.ts";
+import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
+import { saveRestoredPlan } from "../../plan-store.ts";
 export { recordPlanEvent } from "../../plan-store/events.ts";
 import { readControllerRecord, writeControllerState } from "@runwield/plans/workflow-controller";
 
-export async function seedPlan(...args: Parameters<typeof savePlan>) {
-    return await savePlan(...args);
+export async function seedPlan(...args: Parameters<typeof saveRestoredPlan>) {
+    return await saveRestoredPlan(...args);
 }
 /** Arrange a persisted lifecycle/checkpoint state without simulating the workflow that produced it. */
 export async function seedPlanState(...args: Parameters<typeof updatePlanFrontMatter>) {

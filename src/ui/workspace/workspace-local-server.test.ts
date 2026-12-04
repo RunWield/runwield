@@ -1,5 +1,10 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
+import {
+    planFixtureControllerPath,
+    seedPlanController,
+    seedPlanState,
+    seedPlan,
+} from "../../shared/testing/plan-state-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -30,6 +35,7 @@ import { createWorkRecordMnemotecaFixture } from "../../shared/work-records/test
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import {
     importUnfinishedPlanFixture,
+    withRetainedPlanFixture,
     withRetainedPlanReadFixture,
 } from "../../shared/testing/retained-plan-fixture.ts";
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
@@ -380,6 +386,59 @@ test("Workspace detail SSR fallback renders visible empty Plan body state", asyn
     }
 });
 
+test("Workspace retained body saves preserve historical front matter and reject stale observations", async () => {
+    const cwd = await fsMkdtemp(join(tmpdir(), "workspace-retained-body-"));
+    try {
+        await withRetainedPlanFixture(cwd, async () => {
+            const path = join(cwd, "docs/plans/retained.md");
+            const frontMatter =
+                "---\nplanId: retained-body-id\nstatus: draft\nvalidationCiAttempts: 4\n# Original note\n---\n";
+            await fsMkdir(dirname(path), { recursive: true });
+            await fsWriteFile(path, frontMatter + "# Original\n");
+            const identity = { planName: "retained", planId: "retained-body-id" };
+            await seedPlanController(cwd, identity, { validationCiAttempts: 4 });
+            const controllerPath = planFixtureControllerPath(cwd, identity);
+            const controllerBytes = await fsReadFile(controllerPath);
+            const before = await checkoutPlanDocuments.open(cwd).bodyById(identity.planId);
+            const app = createWorkspaceApp({
+                cwd,
+                token: "secret",
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            }).handler();
+            const save = (body: string, expectedBodyHash: string, expectedRevision: string) =>
+                app(
+                    new Request("http://localhost/api/plans/retained-body-id/body", {
+                        method: "POST",
+                        headers: { [PLAN_UI_TOKEN_HEADER]: "secret", "content-type": "application/json" },
+                        body: JSON.stringify({
+                            body,
+                            expectedBodyHash,
+                            expectedRevision,
+                        }),
+                    }),
+                );
+            const saved = await save("# Saved\n", before.bodyHash, before.revision);
+            assertEquals(saved.status, 200);
+            const savedBytes = Buffer.from(frontMatter + "# Saved\n");
+            const assertUnchanged = async () => {
+                assertEquals(await fsReadFile(path), savedBytes);
+                assertEquals(await fsReadFile(controllerPath), controllerBytes);
+            };
+            await assertUnchanged();
+            const latest = await checkoutPlanDocuments.open(cwd).bodyById(identity.planId);
+            assertEquals(latest.revision === before.revision, false);
+            assertEquals(latest.bodyHash === before.bodyHash, false);
+
+            assertEquals((await save("# Stale revision\n", latest.bodyHash, before.revision)).status, 409);
+            await assertUnchanged();
+            assertEquals((await save("# Stale hash\n", before.bodyHash, latest.revision)).status, 409);
+            await assertUnchanged();
+        });
+    } finally {
+        await fsRm(cwd, { recursive: true });
+    }
+});
+
 test("Workspace body-save API preserves canonical metadata rejects stale writes and requires token", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
@@ -388,7 +447,7 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
             summary: "Preserved definition",
         });
         const metadataPath = canonicalPath.replace(/context\.md$/, "plan.wld.json");
-        const beforeMetadata = await fsReadFile(metadataPath, "utf8");
+        const beforeMetadata = await fsReadFile(metadataPath);
         const loaded = await checkoutPlanDocuments.open(cwd).bodyById("api-id");
         const app = createWorkspaceApp({
             cwd,
@@ -422,22 +481,26 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
         assertEquals(saved.status, 200);
         const savedBody = await saved.json();
         assertEquals(typeof savedBody.bodyHash, "string");
-        assertEquals(await fsReadFile(canonicalPath, "utf8"), "# Saved\n");
-        assertEquals(await fsReadFile(metadataPath, "utf8"), beforeMetadata);
+        assertEquals(savedBody.plan.revision === loaded.revision, false);
+        const savedContent = await fsReadFile(canonicalPath);
+        assertEquals(savedContent.toString("utf8"), "# Saved\n");
+        assertEquals(await fsReadFile(metadataPath), beforeMetadata);
 
         const stale = await app(
             new Request("http://localhost/api/plans/api-id/body", {
                 method: "POST",
                 headers: { [PLAN_UI_TOKEN_HEADER]: "secret", "content-type": "application/json" },
                 body: JSON.stringify({
-                    body: "# Stale\n",
-                    expectedBodyHash: loaded.bodyHash,
+                    body: "# Stale revision\n",
+                    expectedBodyHash: savedBody.bodyHash,
                     expectedRevision: loaded.revision,
                 }),
             }),
         );
         assertEquals(stale.status, 409);
         assertStringIncludes((await stale.json()).error, "changed on disk");
+        assertEquals(await fsReadFile(canonicalPath), savedContent);
+        assertEquals(await fsReadFile(metadataPath), beforeMetadata);
 
         const staleHash = await app(
             new Request("http://localhost/api/plans/api-id/body", {
@@ -452,7 +515,8 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
         );
         assertEquals(staleHash.status, 409);
         assertEquals((await staleHash.json()).bodyHash, savedBody.bodyHash);
-        assertEquals(await fsReadFile(canonicalPath, "utf8"), "# Saved\n");
+        assertEquals(await fsReadFile(canonicalPath), savedContent);
+        assertEquals(await fsReadFile(metadataPath), beforeMetadata);
 
         await seedPlan(cwd, "epic", "# Epic\n", {
             planId: "epic-id",

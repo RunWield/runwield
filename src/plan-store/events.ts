@@ -37,7 +37,7 @@ import {
 import { preparePlanWorkflow } from "./preparation.ts";
 
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
-import { updatePlanFrontMatter, updateRetainedPlanFrontMatter } from "../plan-store.ts";
+import { updatePlanFrontMatter, updateRetainedPlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import {
     isPlannedChangeClassification,
     isProjectPlan,

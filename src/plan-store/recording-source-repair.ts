@@ -2,7 +2,7 @@ import {
     inspectPublishedWorkRecordSource,
     readRestoredCheckoutWorkRecordSource,
 } from "@runwield/plans/published-recording-source";
-import { savePlan } from "../plan-store.ts";
+import { saveRestoredPlan } from "../plan-store.ts";
 
 /** Prepare a published recording retry, restoring a missing legacy checkout Plan if needed. */
 export async function preparePublishedWorkRecordSource(root: string, planName: string) {
@@ -11,6 +11,6 @@ export async function preparePublishedWorkRecordSource(root: string, planName: s
     if (inspected.kind === "ready") return inspected.source;
 
     const source = inspected.source;
-    await savePlan(root, source.name, source.body, source.attrs);
+    await saveRestoredPlan(root, source.name, source.body, source.attrs);
     return await readRestoredCheckoutWorkRecordSource(root, inspected);
 }

@@ -96,9 +96,9 @@ export async function inspectPlanTextStrict(markdown: string, filePath: string, 
     return { ...parsed, body, ...(await withControllerMetadata(controllerPath, parsed.attrs)) };
 }
 
-function storedCheckoutPlanLocation(cwd: string, reference: string) {
+export function storedCheckoutPlanLocation(cwd: string, reference: string) {
     const { name, segments } = canonicalizeStoredPlanName(reference);
-    return { name, path: join(cwd, PLANS_DIR_NAME, ...segments) + ".md" };
+    return { name, segments, path: join(cwd, PLANS_DIR_NAME, ...segments) + ".md" };
 }
 
 export function storedCheckoutPlanPath(cwd: string, planName: string): string {

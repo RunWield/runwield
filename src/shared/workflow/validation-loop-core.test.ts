@@ -19,7 +19,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 
 import { setCustomSetting } from "../settings.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
@@ -28,6 +28,7 @@ import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { readCheckoutWorktree, readCheckoutWorktreeForPlan } from "@runwield/project-runtime/retained-worktrees";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
@@ -59,6 +60,7 @@ const footerExecutionRepo = defineGitFixture((repoPath) =>
             summary: "validation fixture",
             affectedPaths: [],
         });
+        await ensurePlanIdentity(repoPath, "footer-plan");
         await git(repoPath, ["add", "."]);
         await git(repoPath, ["commit", "-m", "fixture base"]);
     }),
@@ -817,40 +819,56 @@ test("validation recovers an unregistered execution checkout before selecting a 
             makeUi(),
         );
         try {
-            await ensurePlanIdentity(projectRoot, "footer-plan");
+            const primary = await checkoutPlanDocuments.open(projectRoot).load("footer-plan");
+            assertExists(primary);
+            const planId = primary.attrs.planId;
+            assertExists(planId);
+            assertEquals(primary.attrs.status, "ready_for_work");
+            const planPath = join("docs", "plans", "footer-plan.md");
+            const primaryBefore = await fsReadFile(join(projectRoot, planPath));
+            const baseCommit = await git(projectRoot, ["rev-parse", "HEAD"]);
             const baselineTree = await git(projectRoot, ["rev-parse", "HEAD^{tree}"]);
             const branch = "runwield/worktree/footer-plan-recovered";
+            const worktreeId = "recovered-validation-attempt";
             await git(projectRoot, ["worktree", "add", "-b", branch, executionCwd, "HEAD"]);
             await enterProjectRuntime(executionCwd);
             const executionPlan = await checkoutPlanDocuments.open(executionCwd).load("footer-plan");
+            assertExists(executionPlan);
+            assertEquals(executionPlan.attrs.planId, planId);
             await seedPlan(
                 executionCwd,
                 "footer-plan",
                 "# Implemented execution Plan\n",
                 {
-                    planId: "recovered-validation-plan",
                     classification: "PLANNED_CHANGE",
                     status: "implemented",
                 },
-                { expectedRevision: executionPlan?.revision },
+                { expectedRevision: executionPlan.revision },
             );
-            const primaryBefore = await fsReadFile(join(projectRoot, "docs/plans/footer-plan.md"), "utf8");
+            const savedExecution = parsePlanFrontMatter(await fsReadFile(join(executionCwd, planPath), "utf8"));
+            assertEquals(savedExecution.attrs.planId, planId);
+            assertEquals(savedExecution.attrs.status, "implemented");
+            assertEquals(savedExecution.attrs.worktreeId, undefined);
+            assertEquals(await readCheckoutWorktree(projectRoot, worktreeId), null);
+            assertEquals(await readCheckoutWorktreeForPlan(projectRoot, planId), null);
+            const staleTriage: TriageMeta = { planId, classification: "PLANNED_CHANGE", status: "ready_for_work" };
             let ciCwd = "";
             const result = await runValidationPhase({
                 hostedSession,
                 planName: "footer-plan",
                 planContent: "# Cached Plan",
-                triageMeta: { classification: "PLANNED_CHANGE", status: "ready_for_work" },
+                triageMeta: staleTriage,
                 executionContext: {
                     planName: "footer-plan",
-                    triageMeta: { classification: "PLANNED_CHANGE", status: "ready_for_work" },
+                    triageMeta: staleTriage,
                     projectRoot,
                     executionMode: "worktree",
                     executionCwd,
                     executionAgent: "engineer",
-                    worktreeId: "recovered-validation-attempt",
+                    worktreeId,
                     worktreeBranch: branch,
                     worktreeBaseBranch: "main",
+                    worktreeBaseCommit: baseCommit,
                     baselineTree,
                 },
                 semanticReviewPort: NO_ISOLATED_AGENT_PORT,
@@ -861,13 +879,23 @@ test("validation recovers an unregistered execution checkout before selecting a 
                     },
                 },
             });
-            assertEquals(ciCwd, await fsRealpath(executionCwd));
+            const canonicalExecutionCwd = await fsRealpath(executionCwd);
+            assertEquals(ciCwd, canonicalExecutionCwd);
             assertEquals(result.kind, "paused");
             assertEquals(result.continueValidation, true);
+            const receipt = await readCheckoutWorktree(projectRoot, worktreeId);
+            assertExists(receipt);
+            assertEquals(receipt.planId, planId);
+            assertEquals(receipt.planName, "footer-plan");
+            assertEquals(await fsRealpath(receipt.path), canonicalExecutionCwd);
+            assertEquals(receipt.branch, branch);
+            assertEquals(receipt.baseCommit, baseCommit);
+            assertEquals(receipt.executionBaselineTree, baselineTree);
             const recovered = await checkoutPlanDocuments.open(executionCwd).load("footer-plan");
+            assertEquals(recovered?.attrs.planId, planId);
             assertEquals(recovered?.attrs.validationPhase, "semantic");
-            assertEquals(recovered?.attrs.worktreeId, "recovered-validation-attempt");
-            assertEquals(await fsReadFile(join(projectRoot, "docs/plans/footer-plan.md"), "utf8"), primaryBefore);
+            assertEquals(recovered?.attrs.worktreeId, worktreeId);
+            assertEquals(await fsReadFile(join(projectRoot, planPath)), primaryBefore);
         } finally {
             hostedSession.dispose();
             await fsRm(projectRoot, { recursive: true });

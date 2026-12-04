@@ -198,7 +198,8 @@ export async function makeValidationProjectRoot(
     existingRoot?: string,
 ) {
     const root = existingRoot || (await fsMkdtemp(join(tmpdir(), "runwield-validation-root-")));
-    const { savePlan, ensurePlanIdentity, updatePlanFrontMatter } = await import("../../plan-store.ts");
+    const { saveRestoredPlan: savePlan, ensurePlanIdentity } = await import("../../plan-store.ts");
+    const { seedPlanState } = await import("../testing/plan-state-fixture.ts");
     const { pickControllerState } = await import("@runwield/plans/controller-state");
     await savePlan(root, planName, markdown, {
         classification: "PLANNED_CHANGE",
@@ -228,7 +229,7 @@ export async function makeValidationProjectRoot(
     const plan = await checkoutPlanDocuments.open(root).load(planName);
     if (!plan) throw new Error("Validation fixture Plan was not saved.");
     const supplied = parsePlanFrontMatter(injectFrontMatter(plan.markdown, { status: "in_progress", ...attrs })).attrs;
-    await updatePlanFrontMatter(
+    await seedPlanState(
         root,
         planName,
         {
