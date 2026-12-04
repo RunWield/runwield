@@ -619,6 +619,8 @@ and replays interrupted managed creation with the original identity and result. 
 
 #### Recorder generation and explicit retry
 
+[Proposed Work Record generation and retry contract](runwield-package-architecture/work-record-recording.md)
+
 Plans already resolves active and archived recording families, checks retained delivery evidence, restores a missing
 historical Plan through its checked writer, and settles prepared and in-place records. Reuse those operations. In-place
 settlement repairs a saved outcome. Explicit retry can start a Recorder for a missing or failed outcome.
