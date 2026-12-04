@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -513,7 +514,6 @@ for (const invalid of ["directory", "foreign-repository", "symlink", "document-s
         try {
             await withRetainedPlanFixture(root, async () => {
                 const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
-                const { resolveWorkflowPlanLocation } = await import("./plan-store/index.ts");
                 const { preparePlanController } = await import("./plan-store/index.ts");
                 const { assertAuthorizedPlanPath } = await import("./ui/workspace/server/project-artifacts.ts");
                 const { symlink } = await import("node:fs/promises");
@@ -549,7 +549,7 @@ for (const invalid of ["directory", "foreign-repository", "symlink", "document-s
                     "healthy Plans must remain available",
                 );
                 await rejects(
-                    () => resolveWorkflowPlanLocation(root, "ordinary", { readOnly: true }),
+                    () => checkoutPlanLocations.inspect(root, "ordinary"),
                     RegisteredPlanDocumentUnavailableError,
                 );
                 await rejects(() => preparePlanController(root, "ordinary"), RegisteredPlanDocumentUnavailableError);

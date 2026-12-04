@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { MANAGED_LIFECYCLE_DECISIONS } from "@runwield/plans/lifecycle";
@@ -48,7 +49,6 @@ import {
 import { SHARED_PLAN_LOCK_REPAIR, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 import { runPlanLifecycleEventTransition, type TransitionResult } from "./transitions.ts";
 import { type TransitionResource } from "@runwield/plans/checkout-locks";
-import { resolveWorkflowPlanLocation } from "./location.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { findCompletionSiblings, prepareCompletionSiblings } from "./index.ts";
 
@@ -511,7 +511,7 @@ async function recordPlanEventCommit(
     // The caller's project root locates the controller, not necessarily the Plan.
     // Resolve once before the transaction, then keep that document locked even
     // if the event retires its execution attempt.
-    const location = await resolveWorkflowPlanLocation(cwd, planName);
+    const location = await checkoutPlanLocations.resolve(cwd, planName);
     if (expectedPlanId !== undefined && location.plan?.attrs.planId !== expectedPlanId)
         throw new Error("Lifecycle event source changed Plan ID.");
     cwd = location.documentRoot;

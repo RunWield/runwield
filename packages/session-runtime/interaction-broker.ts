@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { emitHostedSessionRuntimeEvent } from "./event-publication.ts";
 import { RuntimeEventTypes } from "./events.ts";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "./interactions.ts";
@@ -136,13 +137,11 @@ async function requestHostedSessionInteractionInScope(
     const reviewCwd = reviewRequest?.cwd || hostedSession.cwd;
     const runwieldSessionId = hostedSession.getManagedMetadata?.()?.runwieldSessionId;
     if (reviewRequest?.sequenceDocuments && !reviewRequest.displayedVersion) {
-        const { prepareSequenceReviewVersion, resolveWorkflowPlanLocation } =
-            await import("../../src/plan-store/index.ts");
+        const { prepareSequenceReviewVersion } = await import("../../src/plan-store/index.ts");
         const [parent] = reviewRequest.sequenceDocuments;
         if (!parent) throw new Error("Review the Sequence and every child together.");
         const documentRoot =
-            reviewRequest.cwd ??
-            (await resolveWorkflowPlanLocation(reviewCwd, parent.planName, { readOnly: true })).documentRoot;
+            reviewRequest.cwd ?? (await checkoutPlanLocations.inspect(reviewCwd, parent.planName)).documentRoot;
         const displayedVersion = await prepareSequenceReviewVersion(
             documentRoot,
             parent.planName,
@@ -151,15 +150,14 @@ async function requestHostedSessionInteractionInScope(
         );
         interaction._meta = { ...reviewRequest, displayedVersion };
     } else if (reviewRequest && !reviewRequest.displayedVersion) {
-        const { preparePlanReviewVersion, resolveWorkflowPlanLocation } = await import("../../src/plan-store/index.ts");
+        const { preparePlanReviewVersion } = await import("../../src/plan-store/index.ts");
         const meta = reviewRequest;
         const planId = meta.reviewContainerPlanId || meta.planId || meta.triageMeta?.planId;
         const planName = meta.reviewContainerPlanName || meta.planName || planId;
         if (!planId || !planName) {
             throw new Error("The Plan identity changed before review. Reload the Plan and review again.");
         }
-        const planPath =
-            meta.planPath ?? (await resolveWorkflowPlanLocation(reviewCwd, planName, { readOnly: true })).plan?.path;
+        const planPath = meta.planPath ?? (await checkoutPlanLocations.inspect(reviewCwd, planName)).plan?.path;
         if (!planPath) throw new Error("The Plan could not be opened for review. Your files have not been changed.");
         const { displayedVersion, document, markdown } = await preparePlanReviewVersion(reviewCwd, planName, planPath, {
             triage: meta.triageMeta,

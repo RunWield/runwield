@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { holdPlanFixtureLock } from "../testing/plan-state-fixture.ts";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
@@ -26,7 +27,6 @@ import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { getCwd } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { runPlansArchiveCommand } from "../../cmd/plans/archive.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n" });
 
@@ -134,7 +134,7 @@ for (const target of ["demo", "document-plan"]) {
                 (await checkoutPlanDocuments.open(root).list()).some((plan) => plan.name === "demo"),
                 false,
             );
-            assertEquals((await resolveWorkflowPlanLocation(root, "demo")).plan, null);
+            assertEquals((await checkoutPlanLocations.resolve(root, "demo")).plan, null);
             const history = await checkoutPlanDocuments.open(root).archives();
             assertEquals(history.filter((plan) => plan.planId === "document-plan").length, 1);
             await restoreArchivedPlan(root, target);
@@ -182,7 +182,7 @@ for (const mode of ["single", "bulk"]) {
                         join(tree, "docs/plans/archived/demo.md"),
                     );
                     await runPlansArchiveCommand(["restore", "document-plan"]);
-                    assertEquals((await resolveWorkflowPlanLocation(root, "demo")).plan?.attrs.status, "verified");
+                    assertEquals((await checkoutPlanLocations.resolve(root, "demo")).plan?.attrs.status, "verified");
                     assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.markdown, primary.markdown);
                 } finally {
                     process.chdir(previousCwd);

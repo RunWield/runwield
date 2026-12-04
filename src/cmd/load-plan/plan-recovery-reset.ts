@@ -1,8 +1,8 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { createHash } from "node:crypto";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { resetPlanExecutionMetadata, restoreRecreatedPlanExecution } from "../../plan-store/index.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
 import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
@@ -252,7 +252,7 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
                 // A retained execution copy can have a different revision from
                 // the primary Plan snapshot that the recovery transaction owns.
                 if (recordedPathExists && displayedRevision) {
-                    const location = await resolveWorkflowPlanLocation(projectRoot, plan.planName, { readOnly: true });
+                    const location = await checkoutPlanLocations.inspect(projectRoot, plan.planName);
                     if (location.plan?.revision !== displayedRevision || location.plan.attrs.planId !== planId)
                         throw new Error(changedPlanMessage);
                 }

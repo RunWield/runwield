@@ -1,10 +1,10 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
 import { readPlanRecordingContinuation } from "./continuation.ts";
 import { readPlanDocumentLink, readPlanDocuments, savePlanDocument } from "./documents.ts";
-import { resolveWorkflowPlanLocation } from "./location.ts";
 import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
 
 import { assertReadablePlanResource, loadPlanDetail, readLocalPlanEditor } from "./resources.ts";
@@ -69,7 +69,7 @@ export function openRegisteredPlanDocuments(reference: string, registry: Project
         workflowContinuation: (planId: string) =>
             run(async (cwd) => {
                 const primary = await checkoutPlanDocuments.open(cwd).evidenceById(planId);
-                const { plan } = await resolveWorkflowPlanLocation(cwd, primary.planName, { readOnly: true });
+                const { plan } = await checkoutPlanLocations.inspect(cwd, primary.planName);
                 if (!plan || plan.attrs.planId !== primary.planId)
                     throw new Error("Plan evidence is unavailable. Refresh and try again.");
                 return {

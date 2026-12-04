@@ -99,12 +99,6 @@ export async function packageController(plan: LoadedPlanPackage): Promise<Workfl
     return await projectPlanFiles.forOwner(currentPackageProject()!).readController(plan);
 }
 
-export async function readPackageWorkflowGeneration(planName: PackagePlanTarget) {
-    return await projectPlanFiles
-        .forOwner(currentPackageProject()!)
-        .readWorkflowGeneration(planName, currentPackageSelection());
-}
-
 export class PackageExecutionContinuation extends Error {
     constructor(
         readonly binding: NonNullable<import("@runwield/plans/package-storage").PackageWorkflowEvidence["attempt"]>,

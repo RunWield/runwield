@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 
@@ -54,7 +55,6 @@ import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { recordWorkflowOutcome } from "../shared/workflow/outcome-observations.ts";
-import { resolveWorkflowPlanLocation } from "./location.ts";
 import type {
     ManagedRecreateIntent,
     MarkManagedRecreateEffect,
@@ -1342,7 +1342,7 @@ export async function runArchiveTransition<T>(
         return await withLocalProjectAction(opts.projectRoot, () => runArchiveTransition(opts));
     const source =
         opts.action === "archive"
-            ? (await resolveWorkflowPlanLocation(opts.projectRoot, opts.planName, { readOnly: true })).plan
+            ? (await checkoutPlanLocations.inspect(opts.projectRoot, opts.planName)).plan
             : await loadArchivedPlan(opts.projectRoot, opts.planName);
     const projectRoot = source ? getPlanDocumentRoot(source.path) : opts.projectRoot;
     return await runSemanticTransition({

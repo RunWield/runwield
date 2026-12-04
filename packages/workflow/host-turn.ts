@@ -1,5 +1,6 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
-import { readPlanPublicationReference, resolveWorkflowPlanLocation } from "../../src/plan-store/index.ts";
+import { readPlanPublicationReference } from "../../src/plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { createGitPort } from "../../src/shared/git-port.ts";
@@ -48,9 +49,7 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
             () => continueHostTurnValidation(args),
             args.expectedPlanId,
         );
-    const source = await resolveWorkflowPlanLocation(args.projectRoot, args.planName, {
-        readOnly: true,
-    });
+    const source = await checkoutPlanLocations.inspect(args.projectRoot, args.planName);
     if (args.expectedPlanId && source.plan && source.plan.attrs.planId !== args.expectedPlanId)
         throw new ValidationHostRejected("Plan selection does not match the requested Plan.");
 
@@ -133,9 +132,7 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
         return { kind: "host_request", request: result.hostRequest };
     }
     if (result.kind === "verified") {
-        const delivered = await resolveWorkflowPlanLocation(args.projectRoot, args.planName, {
-            readOnly: true,
-        });
+        const delivered = await checkoutPlanLocations.inspect(args.projectRoot, args.planName);
         return {
             kind: "verified",
             planName: args.planName,
@@ -267,7 +264,7 @@ export function createHostValidationAttempt(
     async function validateBinding(response?: ValidationHostResume) {
         if (response && validationAttemptId && response.identity.attemptId !== validationAttemptId)
             throw new ValidationHostRejected("The response belongs to a different execution attempt.");
-        const source = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+        const source = await checkoutPlanLocations.inspect(projectRoot, planName);
         const attrs = source.plan?.attrs;
         if (expectedPlanId && attrs && attrs.planId !== expectedPlanId)
             throw new ValidationHostRejected("Plan selection does not match the requested Plan.");

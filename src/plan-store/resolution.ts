@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments, type ResolvedCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
@@ -16,8 +17,8 @@ import { realpath as fsRealpath } from "node:fs/promises";
 import { updatePlanFrontMatter } from "../plan-store.ts";
 import { canonicalizeStoredPlanName, canonicalPlanStatus, getDeclaredPlanStatus } from "@runwield/plans/format";
 
-import { type MissingExecutionWorktreeRecovery } from "./location.ts";
-import { resolveWorkflowPlanLocation } from "./index.ts";
+import type { MissingExecutionWorktreeRecovery } from "../shared/workflow/execution-worktree-rescue.ts";
+
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { executionWorktreePathExists, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { prepareWorktreeRegistry } from "./worktree-identities.ts";
@@ -195,10 +196,7 @@ export async function resolvePlanWithPrimaryRecovery(
         return { plan: await checkoutPlanDocuments.open(projectRoot).resolve(planArg) };
     }
     await preparePlanWorkflow(projectRoot, name);
-    const location = await resolveWorkflowPlanLocation(projectRoot, name, {
-        loadFromTarget: true,
-        readOnly: true,
-    });
+    const location = await checkoutPlanLocations.inspect(projectRoot, name, { loadFromTarget: true });
     if (location.archived) {
         throw new Error(`This Plan is archived. Run wld plans archive restore ${name} before continuing it.`);
     }
@@ -240,7 +238,7 @@ export async function discoverPlanDocumentRoot(projectRoot: string, planArg: str
         const plan = await checkoutPlanDocuments.open(projectRoot).resolve(planArg);
         return { path: dirname(plan.path) };
     }
-    const location = await resolveWorkflowPlanLocation(projectRoot, name, { readOnly: true });
+    const location = await checkoutPlanLocations.inspect(projectRoot, name);
     return {
         path: location.documentRoot,
         missingExecutionCheckout: location.missingExecutionCheckout,

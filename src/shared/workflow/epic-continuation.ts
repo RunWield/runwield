@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanActionEvidence } from "@runwield/workflow/segment-handoff";
 import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";
@@ -36,7 +37,6 @@ import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-m
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -106,7 +106,7 @@ export async function resolveEpicContinuation({
     completedPlanName,
     completedStatus: knownCompletedStatus,
 }: ResolveEpicContinuationOptions): Promise<EpicContinuationResolution> {
-    const completedLocation = await resolveWorkflowPlanLocation(cwd, completedPlanName, { readOnly: true });
+    const completedLocation = await checkoutPlanLocations.inspect(cwd, completedPlanName);
     let completedAttrs = completedLocation.plan?.attrs;
     let completedDeclaredStatus =
         knownCompletedStatus ||
@@ -152,12 +152,10 @@ export async function resolveEpicContinuation({
         return { kind: "none", reason: "completed_plan_not_completed_child_feature", completedPlanName };
     }
     if (!parentPlanName) return { kind: "none", reason: "completed_plan_has_no_parent_epic", completedPlanName };
-    let parentLocation = await resolveWorkflowPlanLocation(cwd, parentPlanName, { readOnly: true });
+    let parentLocation = await checkoutPlanLocations.inspect(cwd, parentPlanName);
     if (!parentLocation.plan && projects.checkout.primaryRoot(cwd) !== cwd) {
         // A child's execution checkout is based on the Epic branch, which carries the children but not the Epic.
-        parentLocation = await resolveWorkflowPlanLocation(projects.checkout.primaryRoot(cwd), parentPlanName, {
-            readOnly: true,
-        });
+        parentLocation = await checkoutPlanLocations.inspect(projects.checkout.primaryRoot(cwd), parentPlanName);
     }
     const parent = parentLocation.plan;
     if (!parent) return { kind: "none", reason: "parent_epic_missing", completedPlanName, parentPlanName };

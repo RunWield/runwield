@@ -1,10 +1,10 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { retainUserVerifiedPlan, clearPlanRecoveryAfterCleanup } from "../../plan-store/index.ts";
 
 import { cleanupConfirmedCheckoutWorktree } from "./plan-recovery-discard.ts";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
 import { hasWorktreeContext, resolveRecoveryWorktree } from "./plan-recovery-worktree.ts";
 import type { HoldablePlan } from "./plan-hold.ts";
@@ -26,7 +26,7 @@ export async function completeUserVerification({
     session,
 }: CompleteUserVerificationOptions): Promise<boolean> {
     const primaryRoot = projects.checkout.primaryRoot(projectRoot);
-    const location = await resolveWorkflowPlanLocation(projectRoot, plan.planName);
+    const location = await checkoutPlanLocations.resolve(projectRoot, plan.planName);
     const accepted = location.plan;
     if (!accepted || accepted.attrs.status !== "user_verified") {
         throw new Error("User Verification must be recorded before completing the worktree.");

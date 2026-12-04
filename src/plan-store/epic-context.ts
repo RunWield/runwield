@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { projects } from "@runwield/projects";
@@ -25,7 +26,6 @@ import {
 
 import type { PlanFrontMatter } from "@runwield/plans";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { resolveWorkflowPlanLocation } from "./index.ts";
 import { prepareTargetBranchPlansByParent } from "../shared/workflow/planning-worktree.ts";
 import type { ReviewIntegrationNote } from "@runwield/tools";
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
@@ -101,7 +101,7 @@ export async function loadEpicReviewContext(
     const epicPlanName = typeof childAttrs?.parentPlan === "string" ? childAttrs.parentPlan.trim() : "";
     if (!epicPlanName) return null;
     const primaryRoot = projects.checkout.primaryRoot(projectRoot);
-    const epic = (await resolveWorkflowPlanLocation(primaryRoot, epicPlanName, { readOnly: true })).plan;
+    const epic = (await checkoutPlanLocations.inspect(primaryRoot, epicPlanName)).plan;
     if (!epic || !hasEpicBranch(epic.attrs)) return null;
     const objective = markdownSection(epic.markdown, "Objective") || "(The Epic has no Objective section.)";
     const siblings = (await epicChildren(primaryRoot, epicPlanName, epic.attrs)).map((child) => {

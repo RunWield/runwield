@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { recordWorkflowOutcome } from "../../shared/workflow/outcome-observations.ts";
 import { agentRegistry } from "@runwield/agents";
 
@@ -32,7 +33,6 @@ import {
 } from "./plan-recovery-discard.ts";
 import { transitionFailureError } from "./transition-failure.ts";
 import { detachPlanExecution } from "../../plan-store/index.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
 
 import { resetPlanExecutionMetadata } from "../../plan-store/index.ts";
@@ -543,7 +543,7 @@ export async function abandonRecoveryPlan(context: RecoveryActionContext): Promi
         false,
         "RunWield",
     );
-    const location = await resolveWorkflowPlanLocation(projectRoot, plan.planName, { readOnly: true });
+    const location = await checkoutPlanLocations.inspect(projectRoot, plan.planName);
     if (!location.plan) {
         uiAPI.appendSystemMessage(
             buildPlanRecoveryUserMessage({ kind: "abandon_definition_missing" }),

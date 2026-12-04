@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, holdPlanFixtureCatalogLock } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
@@ -17,7 +18,6 @@ import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { startWorkspaceServer } from "./server.ts";
 import { readPlanReviewImages } from "../../shared/session/image-attachments.ts";
 
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
@@ -465,7 +465,7 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                     });
                     assertEquals(progress.plan.status, "in_progress");
                     if (resumeStatus === "failed") {
-                        const location = await resolveWorkflowPlanLocation(root, "saved-plan");
+                        const location = await checkoutPlanLocations.resolve(root, "saved-plan");
                         await recordPlanEvent({
                             cwd: location.documentRoot,
                             planName: "saved-plan",

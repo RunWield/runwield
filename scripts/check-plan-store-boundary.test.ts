@@ -916,6 +916,10 @@ test("the public Plan store omits historical checkout query exports", async () =
         "listArchivedPlans",
         "loadArchivedPlan",
         "restoreArchivedPlan",
+        "checkoutPlanLocations",
+        "resolveWorkflowPlanLocation",
+        "needsSessionPlanningWorktree",
+        "recoverMissingExecutionWorktreesForPlanLoading",
         "deleteArchivedPlanUnit",
     ])
         equal(Object.hasOwn(store, name), false, name);

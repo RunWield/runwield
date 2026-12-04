@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
@@ -389,6 +390,9 @@ test("two linked clones racing execution retain one package attempt and one code
         deepEqual(continuation.binding, binding);
         equal(entries[0].planId, p.metadata.planId);
         const otherIdentity = binding!.repositoryId === f.identity.repositoryId ? linked.identity : f.identity;
+        const location = await checkoutPlanLocations.inspect(otherIdentity.checkoutRoot, p.metadata.name);
+        equal(location.registryRoot, otherIdentity.checkoutRoot);
+        equal(await checkoutPlanLocations.hasActiveExecutionCheckout(location), true);
         const project = openHostProjectWorkflows(otherIdentity.projectId, { admitted: otherIdentity });
         ok(plans.identity.isValid(p.metadata.planId));
         const workflow = project.forPlan(p.metadata.planId);
@@ -417,6 +421,8 @@ test("two linked clones racing execution retain one package attempt and one code
             /recorded execution attempt changed/i,
         );
         await settleDiscardedRecoveryAttempt(binding!.repositoryRoot, "one", p.metadata.planId, entries[0], true);
+        equal(location.plan?.attrs.worktreeId, entries[0].id);
+        equal(await checkoutPlanLocations.hasActiveExecutionCheckout(location), false);
         const current = await read(f.identity);
         const prepared = await preparePlanWorkflow(
             otherIdentity.checkoutRoot,

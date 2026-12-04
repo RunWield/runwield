@@ -1,4 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import {
     acknowledgeTaskCompletion,
     releaseTaskCompletion,
@@ -39,7 +40,7 @@ import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { runEngineerWithPlan, runEngineerWithSegmentHandoff } from "./engineer-runner.ts";
 import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
 import { emitLaunchingExecutionAgent } from "./execution-preparation-progress.ts";
-import { resolveWorkflowPlanLocation, retainedApprovedExecutionStillCurrent } from "../../plan-store/index.ts";
+import { retainedApprovedExecutionStillCurrent } from "../../plan-store/index.ts";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
@@ -138,7 +139,7 @@ async function executePlanInScope({
 
     async function tryLoadPlanForExecution() {
         try {
-            const location = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+            const location = await checkoutPlanLocations.inspect(projectRoot, planName);
             return { plan: location.plan, error: null };
         } catch (error) {
             return { plan: null, error };
@@ -689,7 +690,7 @@ export async function executeSingleEngineerPlan({
         });
         return { repairRequired: false, executionComplete: false, error: message };
     }
-    const preparedPlan = (await resolveWorkflowPlanLocation(executionContext.executionCwd, planName)).plan;
+    const preparedPlan = (await checkoutPlanLocations.resolve(executionContext.executionCwd, planName)).plan;
     if (!preparedPlan) {
         return {
             repairRequired: false,

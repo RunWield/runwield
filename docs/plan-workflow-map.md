@@ -36,7 +36,7 @@ the producer's turn to return before claiming its accepted event. That timing di
 | Accepted root tool calls and acknowledgements                                                           | Structured custom entries in the Session's JSONL storage                | Pending handoffs, not a replacement for Plan/controller truth. Isolated event delivery is in memory.                               |
 | Interrupted non-publication mutation                                                                    | Plans transition journal                                                | Which effects can be proved, completed, or rolled back. Publication uses its registry record instead.                              |
 
-Sources: [Plan location](../src/plan-store/location.ts),
+Sources: [Checkout Workflow Plan locations](plans/runwield-package-architecture/checkout-plan-locations.md),
 [controller storage](../packages/plans/workflow-controller.ts),
 [event storage](../packages/workflow/events.ts),
 [task completion receipts](../packages/workflow/completion-outbox.ts),

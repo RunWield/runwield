@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
@@ -239,13 +240,12 @@ export async function retainUserVerifiedPlan(
             return;
         });
     }
-    const { resolveWorkflowPlanLocation } = await import("./location.ts");
     const { runRecoveryTransition } = await import("./transitions.ts");
 
     const root = projects.checkout.primaryRoot(cwd);
     const location = projects.home.current()
         ? { documentRoot: cwd, plan: await checkoutPlanDocuments.open(cwd).load(name) }
-        : await resolveWorkflowPlanLocation(cwd, name);
+        : await checkoutPlanLocations.resolve(cwd, name);
     const accepted = location.plan;
     if (!accepted || accepted.attrs.status !== "user_verified" || accepted.revision !== expectedRevision)
         throw new Error("The accepted Plan changed. Reload it.");

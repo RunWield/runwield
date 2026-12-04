@@ -40,11 +40,6 @@ export {
 } from "../shared/workflow/execution-plan-file.ts";
 
 export {
-    resolveWorkflowPlanLocation,
-    needsSessionPlanningWorktree,
-    recoverMissingExecutionWorktreesForPlanLoading,
-} from "./location.ts";
-export {
     preparePlanController,
     preparePlanWorkflow,
     preparePlanPublication,

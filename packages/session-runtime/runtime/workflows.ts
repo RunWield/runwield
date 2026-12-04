@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { claimPendingValidationRepairCompletion } from "@runwield/workflow/completion-outbox";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { updateValidationProgress } from "@runwield/workflow/state";
@@ -523,9 +524,8 @@ export class RuntimeWorkflows {
         planningAgentName: string,
     ): Promise<import("@runwield/workflow/events").PlanWrittenEventPayload> {
         const session = this.services.sessionHost.requireSession(sessionId);
-        const { resolveWorkflowPlanLocation } = await import("../../../src/plan-store/index.ts");
         const { reopenSavedPlanReview } = await import("../../../src/cmd/load-plan/reopen-plan-review.ts");
-        const location = await resolveWorkflowPlanLocation(session.cwd, planName, { readOnly: true });
+        const location = await checkoutPlanLocations.inspect(session.cwd, planName);
         if (!location.plan?.attrs.planId) throw new Error(`Plan ${planName} is unavailable for review.`);
         const result = await reopenSavedPlanReview(
             runtime,
@@ -783,11 +783,8 @@ ${outcome.feedback || ""}`,
             const prepared = await this.runWorkflowOperation(session, "prepareExecutePlan", options, async () => {
                 session.getManagedOperationCapability?.()?.assertLive();
                 const { executePlan } = await import("../../../src/shared/workflow/workflow.ts");
-                const { resolveWorkflowPlanLocation } = await import("../../../src/plan-store/index.ts");
                 const { applyWorkflowPlanEvent } = await import("../../../src/plan-store/project-lifecycle.ts");
-                const location = await resolveWorkflowPlanLocation(session.cwd, options.planName || "", {
-                    readOnly: true,
-                });
+                const location = await checkoutPlanLocations.inspect(session.cwd, options.planName || "");
                 if (options.triageMeta?.planId && location.plan?.attrs.planId !== options.triageMeta.planId) {
                     throw new Error("Plan identity changed. Refresh before continuing execution.");
                 }
@@ -1028,8 +1025,7 @@ ${outcome.feedback || ""}`,
         }
         const result = await this.runWorkflowOperation(session, "runValidation", options, async () => {
             // Resume uses the current document authority, never an old sidebar snapshot's body or status.
-            const { resolveWorkflowPlanLocation } = await import("../../../src/plan-store/index.ts");
-            const { plan } = await resolveWorkflowPlanLocation(session.cwd, planName);
+            const { plan } = await checkoutPlanLocations.resolve(session.cwd, planName);
             if (!plan || !isValidationTriageMeta(plan.attrs)) {
                 throw new Error("The saved Plan is unavailable for validation.");
             }

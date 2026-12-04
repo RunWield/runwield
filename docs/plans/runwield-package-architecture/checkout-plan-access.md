@@ -96,3 +96,5 @@ The checkout command uses the discovery result for directory consent. Other host
 retain their restricted low-level calls where they already hold an explicit package binding.
 [Access implementation](../../../packages/plans/checkout-workflow-access.ts) · [Host adapter](../../../packages/plans/checkout-access-host.ts) ·
 [Storage and recovery](../../../packages/plans/project-workflow-access.ts)
+
+Use [Checkout Workflow Plan locations](checkout-plan-locations.md) to locate the selected document and its checkout authority.

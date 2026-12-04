@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /** Separate remote process: all Session, tool and save behavior is production code. */
 import { writeFile, stat } from "node:fs/promises";
@@ -41,7 +42,6 @@ import {
 } from "@runwield/session-runtime/transcript";
 import { runResumeCommand } from "../../cmd/resume/index.ts";
 import { requestLocalReviewInteraction } from "../session/local-review-interactions.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
@@ -288,7 +288,7 @@ async function runCommands() {
                     }),
                 );
             } else if (command.kind === "local-validation-recovery") {
-                const location = await resolveWorkflowPlanLocation(input.cwd, "remote-delivery");
+                const location = await checkoutPlanLocations.resolve(input.cwd, "remote-delivery");
                 if (!location.plan) throw new Error("Delivery Plan missing");
                 const local = new HostedSession({ id: crypto.randomUUID(), cwd: input.cwd });
                 try {
@@ -382,7 +382,7 @@ async function runCommands() {
                     },
                 });
                 const planName = command.planName || "remote-delivery";
-                const { plan } = await resolveWorkflowPlanLocation(input.cwd, planName);
+                const { plan } = await checkoutPlanLocations.resolve(input.cwd, planName);
                 if (!plan) throw new Error("Delivery Plan missing");
                 const evidence = await loadPlanActionEvidence(input.cwd, plan.attrs.planId || "");
                 if (evidence.kind !== "success") throw new Error(evidence.message);

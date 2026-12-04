@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 /** Subprocess fault injection at actual filesystem boundaries; package machinery remains real. */
@@ -658,29 +659,27 @@ try {
                 result = await store.listPlanPackages(request.identity, true);
                 break;
             case "workflow-location": {
-                const { resolveWorkflowPlanLocation } = await import("../../plan-store/index.ts");
-                const location = await resolveWorkflowPlanLocation(request.identity.checkoutRoot, request.name!, {
-                    readOnly: true,
-                });
-                const selection = "packageSelection" in location ? location.packageSelection : undefined;
-                result = {
-                    ...location.plan,
-                    selectionPlanId: selection?.planId,
-                    selectionRevision: selection?.expectedRevision,
-                };
+                const location = await checkoutPlanLocations.inspect(request.identity.checkoutRoot, request.name!);
+                result = location.plan;
+                if (request.boundary !== "change-workflow-generation") break;
+                const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
+                if (!location.access) throw new Error("No access to the located Plan.");
+                const admittedMarkdown = await checkoutPlanAccess.readAdmittedDocument(
+                    request.identity.checkoutRoot,
+                    location.access,
+                    request.name!,
+                );
+                result = { ...location.plan, admittedMarkdown };
                 break;
             }
             case "activated-workflow-location": {
-                const { resolveWorkflowPlanLocation } = await import("../../plan-store/index.ts");
                 const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
                 const name = request.name!;
                 result = await checkoutPlanAccess.withWorkflow(request.identity.checkoutRoot, name, async () => {
                     console.log("scope-admitted");
                     await waitForBarrier();
                     observeImportReader = true;
-                    const location = await resolveWorkflowPlanLocation(request.identity.checkoutRoot, name, {
-                        readOnly: true,
-                    });
+                    const location = await checkoutPlanLocations.inspect(request.identity.checkoutRoot, name);
                     return location.plan;
                 });
                 break;

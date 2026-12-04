@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { PreparedPlanImport } from "@runwield/plans/store";
 import type { ControllerRecord } from "@runwield/plans/controller-state";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
@@ -12,7 +13,6 @@ import { EPIC_ARTIFACT_FILE_NAMES, canonicalPlanStatus } from "@runwield/plans/f
 import { plans } from "@runwield/plans";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
-import { resolveWorkflowPlanLocation } from "./location.ts";
 import { WorkflowPlanDocumentUnavailable } from "@runwield/plans/retained-plan-location";
 import { controllerRecordPath, inspectControllerView, readControllerRecord } from "@runwield/plans/workflow-controller";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/retained-registry";
@@ -321,10 +321,7 @@ export async function preparePlanPackageImport(
         )
             throw error;
         const name = planName(relative(plansRoot, selection));
-        const located = await resolveWorkflowPlanLocation(identity.checkoutRoot, name, {
-            readOnly: true,
-            loadFromTarget: true,
-        });
+        const located = await checkoutPlanLocations.inspect(identity.checkoutRoot, name, { loadFromTarget: true });
         if (!located.plan || !located.publishedSnapshot)
             pending(`Selected Plan has no locally available target snapshot: ${name}`);
         const bytes = Buffer.from(located.plan.markdown);
@@ -428,8 +425,7 @@ export async function preparePlanPackageImport(
                     (entry) => entry.status !== "abandoned" && !isPublicationCleanupPending(entry.publication),
                 )
             ) {
-                const located = await resolveWorkflowPlanLocation(identity.checkoutRoot, name, {
-                    readOnly: true,
+                const located = await checkoutPlanLocations.inspect(identity.checkoutRoot, name, {
                     loadFromTarget: true,
                 });
                 const archivedPath =

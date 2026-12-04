@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import {
@@ -27,7 +28,6 @@ import { findWorkRecordById } from "./store.ts";
 import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
 import { isPlannedChangeClassification, isChildFeaturePlan, isProjectPlan } from "@runwield/plans/format";
 
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../settings.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { evaluateWorkRecordSource, generateWorkRecordForSource } from "./generation.ts";
@@ -69,7 +69,7 @@ function conciseError(value: Error | string): string {
 }
 
 async function loadActiveSource(cwd: string, name: string): Promise<WorkRecordSource | null> {
-    const { plan } = await resolveWorkflowPlanLocation(cwd, name, { readOnly: true });
+    const { plan } = await checkoutPlanLocations.inspect(cwd, name);
     return plan ? buildActiveWorkRecordSource(name, plan) : null;
 }
 

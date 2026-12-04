@@ -1,4 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { establishRetainedInPlaceAttempt } from "../../plan-store/index.ts";
 import { projects } from "@runwield/projects";
@@ -71,7 +72,6 @@ import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import { finishAcceptedRetainedExecutionStart, retainedApprovalControllerEvidence } from "../../plan-store/index.ts";
 
@@ -299,7 +299,9 @@ export async function reconcileExecutionPreparationLocation(
         };
     }
     await preparePlanWorkflow(projectRoot, planName);
-    return await resolveWorkflowPlanLocation(cwd, planName, options);
+    return options.readOnly
+        ? await checkoutPlanLocations.inspect(cwd, planName)
+        : await checkoutPlanLocations.resolve(cwd, planName);
 }
 
 export interface ExecutionStartOptions {

@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { projects } from "@runwield/projects";
@@ -41,7 +42,6 @@ import {
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
@@ -229,7 +229,7 @@ export async function readEpicDeliveryState(
 ): Promise<EpicDeliveryState | null> {
     if (!(await isGitRepository(projectRoot))) return null;
     const primaryRoot = projects.checkout.primaryRoot(projectRoot);
-    const location = await resolveWorkflowPlanLocation(primaryRoot, epicPlanName, { readOnly: true });
+    const location = await checkoutPlanLocations.inspect(primaryRoot, epicPlanName);
     const epic = location.plan;
     if (!epic || epic.attrs.classification !== "PROJECT" || epic.attrs.type === "sequence") return null;
     const canonical = checkoutPlanAccess.hasCanonicalAccess();
@@ -260,7 +260,7 @@ export async function readEpicDeliveryState(
         included.map(async (child) => {
             // A registered planning document or local closure can be newer than the branch draft.
             if (isIntegrationRepairChild(child.name)) {
-                const location = await resolveWorkflowPlanLocation(primaryRoot, child.name, { readOnly: true });
+                const location = await checkoutPlanLocations.inspect(primaryRoot, child.name);
                 const registeredDocument = location.documentRoot !== primaryRoot;
                 const localClosure =
                     child.attrs.status === "draft" && location.plan?.attrs.status === "closed_without_verification";
@@ -383,7 +383,7 @@ export async function reconcileEpicDelivery(projectRoot: string, epicPlanName: s
     const state = await readEpicDeliveryState(projectRoot, epicPlanName);
     if (!state) return { state: null, gateReady: false, gateRetryReady: false };
     const primaryRoot = projects.checkout.primaryRoot(projectRoot);
-    const epic = (await resolveWorkflowPlanLocation(primaryRoot, epicPlanName)).plan;
+    const epic = (await checkoutPlanLocations.resolve(primaryRoot, epicPlanName)).plan;
     if (!epic) return { state, gateReady: false, gateRetryReady: false };
     let status = epic.attrs.status;
 
@@ -889,7 +889,7 @@ export async function runEpicIntegrationGate(
     if (!state || (!reconciled.gateReady && !reconciled.gateRetryReady) || !state.head) {
         return { kind: "not_ready", reason: "Not every child of the Epic is delivered to the Epic branch yet." };
     }
-    const location = await resolveWorkflowPlanLocation(primaryRoot, epicPlanName);
+    const location = await checkoutPlanLocations.resolve(primaryRoot, epicPlanName);
     const epic = location.plan;
     if (!epic) return { kind: "not_ready", reason: `Epic not found: ${epicPlanName}` };
     const head = state.head;
@@ -964,7 +964,7 @@ export async function runEpicIntegrationGate(
                 repairDiff,
             );
             if (review.kind === "paused") return review;
-            const current = (await resolveWorkflowPlanLocation(primaryRoot, epicPlanName)).plan;
+            const current = (await checkoutPlanLocations.resolve(primaryRoot, epicPlanName)).plan;
             if (!current || current.attrs.status !== "implemented") {
                 return { kind: "not_ready", reason: "The Epic changed while the integration gate ran." };
             }
@@ -976,7 +976,7 @@ export async function runEpicIntegrationGate(
             }
             const repairDrafts = [];
             for (const child of state.children.filter((child) => child.openRepairDraft)) {
-                const location = await resolveWorkflowPlanLocation(primaryRoot, child.name, { readOnly: true });
+                const location = await checkoutPlanLocations.inspect(primaryRoot, child.name);
                 if (!location.plan || location.plan.attrs.status !== "draft") {
                     return {
                         kind: "not_ready",
@@ -1056,7 +1056,7 @@ export async function runEpicIntegrationGate(
                     : null;
             if (codeReview?.kind === "paused") return codeReview;
             // A human interaction can outlive the checked branch head too.
-            const latest = (await resolveWorkflowPlanLocation(primaryRoot, epicPlanName)).plan;
+            const latest = (await checkoutPlanLocations.resolve(primaryRoot, epicPlanName)).plan;
             if (
                 latest?.attrs.status !== "implemented" ||
                 JSON.stringify(latest.attrs.epicIntegrationReview) !== JSON.stringify(reviewState) ||

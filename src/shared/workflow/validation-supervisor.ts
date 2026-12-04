@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import {
     acknowledgeTaskCompletion,
@@ -44,7 +45,6 @@ import { executionRoles, validationUserMessage } from "@runwield/workflow/decisi
 import { resolvePhaseContext } from "./validation-context.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { PLAN_STATUSES } from "@runwield/plans/lifecycle";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import {
     hostReportReceipt,
     hostValidationPause,
@@ -122,7 +122,7 @@ async function validationPlanCwd(args: RunValidationAttemptArgs): Promise<string
     if (args.expectedWorktreeId && attempt?.id !== args.expectedWorktreeId)
         throw new ValidationHostRejected("The recorded execution attempt changed.");
     if (attempt) return attempt.path;
-    return (await resolveWorkflowPlanLocation(projectRoot, args.planName)).documentRoot;
+    return (await checkoutPlanLocations.resolve(projectRoot, args.planName)).documentRoot;
 }
 
 async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimResult> {

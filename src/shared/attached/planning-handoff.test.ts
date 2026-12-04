@@ -1,14 +1,17 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
-import { ok as assert, strictEqual as equal, deepStrictEqual } from "node:assert/strict";
+import { ok as assert, strictEqual as equal, deepStrictEqual, rejects } from "node:assert/strict";
 import { mkdir, writeFile, readFile, realpath, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { readAttachedAction } from "./coordinator.ts";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
-import { importPlans } from "../../plan-store/index.ts";
+import { importPlans, renamePlan } from "../../plan-store/index.ts";
+import { plans } from "@runwield/plans";
+import { openProjectPlanStore } from "@runwield/plans/store";
+import { prepareAttachedPlanning, resolvePlanningSelection } from "./planning.ts";
 
 import {
     activateInput,
@@ -75,8 +78,7 @@ test("native existing-child planning hands off an isolated authoritative documen
     assert(passive.ok);
     equal((await listEntries(root)).length, 0);
     equal(
-        (await resolveWorkflowPlanLocation(root, child.planName, { readOnly: true, loadFromTarget: true }))
-            .planningNotStarted,
+        (await checkoutPlanLocations.inspect(root, child.planName, { loadFromTarget: true })).planningNotStarted,
         true,
     );
     equal(await git(root, ["status", "--porcelain"]), before);
@@ -161,12 +163,48 @@ test("a moved checkout starts its selected child on the current target", async (
         await git(moved, ["add", "second-sibling.txt"]);
         await git(moved, ["commit", "-m", "Publish the next sibling"]);
         await git(moved, ["switch", "main"]);
-        const { prepareAttachedPlanning } = await import("./planning.ts");
-        await prepareAttachedPlanning(moved, child);
+        await prepareAttachedPlanning(moved, await resolvePlanningSelection(moved, child));
         equal(await readFile(join(cwd, "second-sibling.txt"), "utf8"), "published after planning\n");
     } finally {
         await rm(moved, { recursive: true, force: true });
     }
+});
+
+test("attached planning rejects a name rebound after inspection without changing worktrees", async () => {
+    const root = await checkoutWithImportedFamily();
+    const selected = await resolvePlanningSelection(root, child);
+    const documents = checkoutPlanDocuments.open(root);
+    const original = await documents.load(child.planName);
+    const replacement = await documents.load("epic/03-later");
+    assert(original && replacement);
+    await renamePlan(root, child.planId, "epic/02-renamed", original.revision);
+    await renamePlan(root, "child-three", child.planName, replacement.revision);
+    equal((await documents.load(child.planName))?.attrs.planId, "child-three");
+    const worktrees = await git(root, ["worktree", "list", "--porcelain"]);
+    await rejects(prepareAttachedPlanning(root, selected), /does not match the requested Plan name|changed/i);
+    deepStrictEqual(await listEntries(root), []);
+    equal(await git(root, ["worktree", "list", "--porcelain"]), worktrees);
+});
+
+test("attached planning rejects a changed revision of the inspected Plan before preparing its checkout", async () => {
+    const root = await checkoutWithImportedFamily();
+    const selected = await resolvePlanningSelection(root, child);
+    const observed = selected.location.plan;
+    assert(observed);
+    const checkout = projects.checkout.inspect(root);
+    const planId = plans.identity.parse(child.planId);
+    assert(checkout.kind === "existing" && planId);
+    const store = openProjectPlanStore(checkout.identity.projectId, { admitted: checkout.identity });
+    const edited = await store.editBody(planId, {
+        body: "# Edited after inspection\n",
+        expectedRevision: observed.revision,
+    });
+    equal(edited.planId, child.planId);
+    assert(edited.revision !== observed.revision);
+    const worktrees = await git(root, ["worktree", "list", "--porcelain"]);
+    await rejects(prepareAttachedPlanning(root, selected), /changed/i);
+    deepStrictEqual(await listEntries(root), []);
+    equal(await git(root, ["worktree", "list", "--porcelain"]), worktrees);
 });
 
 test("Plan submission cannot bypass missing target-backed planning preparation", async () => {
@@ -181,8 +219,7 @@ test("Plan submission cannot bypass missing target-backed planning preparation",
     assert(result.rejection.message.includes("Start planning"));
     equal((await listEntries(root)).length, 0);
     equal(
-        (await resolveWorkflowPlanLocation(root, child.planName, { readOnly: true, loadFromTarget: true }))
-            .planningNotStarted,
+        (await checkoutPlanLocations.inspect(root, child.planName, { loadFromTarget: true })).planningNotStarted,
         true,
     );
 });

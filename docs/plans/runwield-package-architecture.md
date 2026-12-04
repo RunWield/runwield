@@ -435,6 +435,8 @@ Workflow preparation owns remote refresh and resumption of unfinished imported e
 
 Plans owns checkout selection, workflow admission, saved attempt continuation, and request read scope. [Checkout Plan access](runwield-package-architecture/checkout-plan-access.md)
 
+Plans locates Workflow Plans for checkout hosts, with passive inspection and explicit action resolution. [Checkout Workflow Plan locations](runwield-package-architecture/checkout-plan-locations.md)
+
 Plans owns checkout-bound operational catalog and document reads for native, managed and retained sources. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md)
 
 Plans resolves the saved evidence and execution roots used by Workflow progress, Workspace activity, and the SSH owner batch. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)

@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -11,7 +12,6 @@ import { git } from "../git-test-fixture.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { readEpicDeliveryState, reconcileEpicDelivery, runEpicIntegrationGate } from "./epic-integration.ts";
 import {
     writePlan,
@@ -174,7 +174,7 @@ for (const oldFindings of [
             assertEquals(result.kind, "findings");
             if (result.kind !== "findings") throw new Error("Expected retry findings");
             assertEquals(result.repairChild.childPlanName, newestName);
-            const location = await resolveWorkflowPlanLocation(repo, newestName, { readOnly: true });
+            const location = await checkoutPlanLocations.inspect(repo, newestName);
             const after = location.plan;
             assertEquals(after?.markdown.split("---")[1], before?.markdown.split("---")[1]);
             assertStringIncludes(after?.body || "", head);
@@ -223,7 +223,7 @@ test("a passing retry can close a repair draft already published on the Epic bra
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(result.kind, "passed");
-        const closed = (await resolveWorkflowPlanLocation(repo, repairName, { readOnly: true })).plan;
+        const closed = (await checkoutPlanLocations.inspect(repo, repairName)).plan;
         assertEquals(closed?.attrs.status, "closed_without_verification");
         assertEquals(closed?.body, `${original?.body}\nKeep my local note.\n`);
         assertEquals((await reconcileEpicDelivery(repo, "epic")).state?.allSettled, true);
