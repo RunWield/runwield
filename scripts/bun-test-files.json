@@ -750,6 +750,7 @@
     "src/shared/worktree-registry-restore.test.ts",
     "src/shared/worktree-registry.test.ts",
     "src/shared/worktree-runtime-state-isolation.test.ts",
+    "src/testing/acp-schema.test.ts",
     "src/testing/assertions.test.ts",
     "src/testing/home-sandbox.test.ts",
     "src/testing/process-global-lock.test.ts",

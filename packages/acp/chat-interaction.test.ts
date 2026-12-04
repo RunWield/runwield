@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { deepStrictEqual as assertEquals, match as assertMatch } from "node:assert/strict";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import { formatChatQuestion, parseChatReply } from "./chat-interaction.ts";
 
@@ -15,7 +15,7 @@ test("interview chat only matches a unique exact label or displayed number", () 
             { value: "other", label: "Other" },
         ],
     };
-    assertStringIncludes(formatChatQuestion(interaction), "1. Same — recommended");
+    assertMatch(formatChatQuestion(interaction), /1\. Same — recommended/);
     assertEquals(parseChatReply(interaction, "2")?.value, "second");
     assertEquals(parseChatReply(interaction, "Same")?.otherText, "Same");
     assertEquals(parseChatReply(interaction, "99")?.otherText, "99");
@@ -34,7 +34,7 @@ const menu: RuntimeInteractionRequest = {
 };
 
 test("chat menus show descriptions and match only numbers or unique exact labels and values", () => {
-    assertStringIncludes(formatChatQuestion(menu), "1. Model — Fast");
+    assertMatch(formatChatQuestion(menu), /1\. Model — Fast/);
     for (const reply of ["1", " MODEL ", "Provider/Model"]) {
         assertEquals(parseChatReply(menu, reply)?.value, "provider/model");
     }
@@ -89,8 +89,8 @@ test("chat text requires nonblank text and treats cancel as text", () => {
 
 test("chat approvals provide yes and no and respect explicit acceptance metadata", () => {
     const approval: RuntimeInteractionRequest = { type: "approval", prompt: "Proceed?" };
-    assertStringIncludes(formatChatQuestion(approval), "1. Yes");
-    assertStringIncludes(formatChatQuestion(approval), "2. No");
+    assertMatch(formatChatQuestion(approval), /1\. Yes/);
+    assertMatch(formatChatQuestion(approval), /2\. No/);
     assertEquals(parseChatReply(approval, "yes"), { outcome: "accepted", value: true });
     assertEquals(parseChatReply(approval, "2"), { outcome: "canceled", value: false });
     assertEquals(
