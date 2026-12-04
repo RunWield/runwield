@@ -34,7 +34,8 @@ import { resolveEpicContinuation, runEpicChildContinuation } from "./epic-contin
 
 import { PlanningNotStartedError, resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import { findTargetBranchPlansByParent, preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
+import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
+import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 import { executePlan } from "./plan-executor.ts";
 import { executePlanAction, loadPlanActionEvidence } from "./plan-actions.ts";
 

@@ -4,7 +4,8 @@ import type { DoctorIssue } from "@runwield/plans/maintenance";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { inspectWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
 import { readControllerRecordAtPath, TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
-import { resolveExistingTargetSnapshot, prepareExistingTargetSnapshot } from "../shared/workflow/planning-target.ts";
+import { inspectTargetBranchPlansByParent, resolveExistingTargetSnapshot } from "@runwield/plans/project-plan-catalog";
+import { prepareExistingTargetSnapshot } from "../shared/workflow/planning-target.ts";
 import { inspectManagedOwner } from "./managed.ts";
 import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
 
@@ -56,10 +57,7 @@ import { reconcileTransitionRecoveryRecords, type TransitionReconciliation } fro
 import { buildEffectProver, listGitWorktreePaths, runGitLines } from "../shared/workflow/transition-recovery.ts";
 import { prepareWorktreeRegistry } from "./worktree-identities.ts";
 import { pruneMissingSettledAttempt, repairRegistryPlanIdentity } from "@runwield/project-runtime/registry-maintenance";
-import {
-    inspectTargetBranchPlansByParent,
-    prepareTargetBranchPlansByParent,
-} from "../shared/workflow/planning-worktree.ts";
+import { prepareTargetBranchPlansByParent } from "./index.ts";
 import { prepareControllerView } from "@runwield/plans/workflow-controller";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 

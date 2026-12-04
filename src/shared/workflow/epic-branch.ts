@@ -21,7 +21,7 @@ import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/i
 import { TargetBranchSnapshotUnavailableError, type PlanFrontMatter } from "@runwield/plans";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchRef, resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
-import { resolveExistingTargetSnapshot } from "./planning-target.ts";
+import { resolveExistingTargetSnapshot } from "@runwield/plans/project-plan-catalog";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { listPlanExecutionDocuments } from "@runwield/plans/checkout-execution";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";

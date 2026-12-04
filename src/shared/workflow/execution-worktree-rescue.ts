@@ -8,7 +8,7 @@ import {
 } from "@runwield/project-runtime/retained-worktrees";
 import { listPlanExecutionDocuments } from "@runwield/plans/checkout-execution";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { loadTargetPlan } from "./planning-worktree.ts";
+import { loadTargetPlan } from "@runwield/plans/project-plan-catalog";
 
 interface RegisteredExecutionAttempt {
     id: string;

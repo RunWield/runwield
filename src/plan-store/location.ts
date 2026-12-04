@@ -30,7 +30,7 @@ import {
     inspectControllerDocumentWorktrees,
     listControllerDocumentWorktrees,
 } from "@runwield/plans/workflow-controller";
-import { findTargetBranchPlan } from "../shared/workflow/planning-worktree.ts";
+import { findTargetBranchPlan } from "@runwield/plans/project-plan-catalog";
 import {
     readMissingExecutionPlan,
     type MissingExecutionWorktreeRecovery,

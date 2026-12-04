@@ -1,3 +1,4 @@
+import { readActiveProjectPlan, readProjectPlanDisplayCatalog } from "./active-plan-catalog.ts";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { projects, type ProjectId, type ProjectIdentity, type ProjectStoreIdentity } from "@runwield/projects";
@@ -490,6 +491,8 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
     return {
         ...binding,
         ...bindProjectPlanHistory(run),
+        list: () => run(readProjectPlanDisplayCatalog, "read"),
+        read: (id: PlanId) => run((cwd) => readActiveProjectPlan(cwd, requireBoundPlanId(id)), "read"),
         readArchived: (id: PlanId) => run((cwd) => readProjectArchivedPlan(cwd, requireBoundPlanId(id)), "read"),
         create,
         revise,

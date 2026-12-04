@@ -6,7 +6,12 @@ import process from "node:process";
 import { withProcessGlobalTestLock } from "./testing/process-global-lock.ts";
 import { dirname, join } from "node:path";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
-import { normalizePlanId, parsePlanTextStrict, planArtifactReference } from "@runwield/plans/format";
+import {
+    normalizePlanId,
+    parsePlanTextStrict,
+    planArtifactReference,
+    PlanFrontMatterParseError,
+} from "@runwield/plans/format";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { openPlanStoreForCheckout } from "./plan-store/index.ts";
 import {
@@ -27,7 +32,7 @@ import {
     WORKFLOW_DETAILS_PENDING,
 } from "@runwield/project-runtime/layout";
 import { inspectControllerView, writeControllerState } from "@runwield/plans/workflow-controller";
-import { loadTargetPlan } from "./shared/workflow/planning-worktree.ts";
+import { findTargetBranchPlan, loadTargetPlan } from "@runwield/plans/project-plan-catalog";
 
 function document(id: string, extra = "", body = "# Plan\n\nRésumé 世界 🧭\n") {
     return `---\n${id ? `planId: ${id}\n` : ""}classification: FEATURE\nstatus: ready_for_work\n${extra}---\n${body}`;
@@ -173,6 +178,93 @@ test("target snapshot identity and body reads use local Git bytes without filesy
     }
 });
 
+test("retained checkout lookups preserve filename suffixes and literal Plan directory prefixes", async () => {
+    const root = await fixture.checkout();
+    try {
+        await withRetainedPlanFixture(root, async () => {
+            for (const [name, planId] of [
+                ["release", "release-id"],
+                ["release.md", "release-md-id"],
+                ["docs/plans/release", "nested-release-id"],
+            ]) {
+                await writeDocument(root, name, document(planId, "", `# ${planId}\n`));
+            }
+            await git(root, ["add", "docs/plans"]);
+            await git(root, ["commit", "-m", "Store distinct Plan filenames"]);
+            await git(root, ["branch", "release-target"]);
+            const before = await snapshot(root);
+            for (const [reference, planId] of [
+                ["release.md", "release-id"],
+                ["release.md.md", "release-md-id"],
+                ["docs/plans/release.md.md", "release-md-id"],
+                ["docs/plans/docs/plans/release.md", "nested-release-id"],
+            ]) {
+                for (const plan of [
+                    await loadPlan(root, reference),
+                    await findTargetBranchPlan(root, "main", reference),
+                    await findTargetBranchPlan(root, "release-target", reference),
+                ]) {
+                    strictEqual(plan?.attrs.planId, planId);
+                    strictEqual(plan?.body, `# ${planId}\n`);
+                }
+            }
+            deepStrictEqual(await snapshot(root), before);
+        });
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test("the bound retained store reads target-only Plans and requires their exact legacy ID", async () => {
+    const root = await fixture.checkout();
+    try {
+        await withRetainedPlanFixture(root, async () => {
+            await git(root, ["remote", "add", "origin", `${root}-unavailable.git`]);
+            await writeDocument(root, "older", document(""));
+            await writeDocument(root, "first-prefixed", document("01-prefixed-id", "", "# First prefixed\n"));
+            strictEqual((await findPlanById(root, "prefixed-id")).planId, "01-prefixed-id");
+            await writeDocument(root, "second-prefixed", document("02-prefixed-id", "", "# Second prefixed\n"));
+            const store = openPlanStoreForCheckout(root);
+            ok(store);
+            const childId = normalizePlanId("child-id");
+            const firstId = normalizePlanId("01-prefixed-id");
+            const secondId = normalizePlanId("02-prefixed-id");
+            const alias = normalizePlanId("prefixed-id");
+            ok(childId && firstId && secondId && alias);
+
+            const before = await snapshot(root);
+            const catalog = await store.list();
+            strictEqual(catalog.resources.find(({ name }) => name === "older")?.planId, "");
+            const child = await store.read(childId);
+            strictEqual(child.relativePath, "docs/plans/epic/01-child.md");
+            ok(child.body.includes("Résumé 世界 🧭"));
+            const listed = catalog.resources.find(({ planId }) => planId === childId);
+            strictEqual(listed?.revision, child.revision);
+            strictEqual(listed?.body, child.body);
+            const first = await store.read(firstId);
+            const second = await store.read(secondId);
+            deepStrictEqual([first.planId, first.body], [firstId, "# First prefixed\n"]);
+            deepStrictEqual([second.planId, second.body], [secondId, "# Second prefixed\n"]);
+            await rejects(() => store.read(alias), PlanNotFoundError);
+            await rejects(() => findPlanById(root, alias), /Duplicate planId values found for prefixed-id/);
+            deepStrictEqual(await snapshot(root), before);
+
+            await writeDocument(root, "broken", "---\nplanId: [\n---\n# Broken\n");
+            const withBroken = await snapshot(root);
+            const display = await store.list();
+            ok(display.resources.some(({ planId }) => planId === childId));
+            deepStrictEqual(
+                display.diagnostics.map(({ name, kind }) => [name, kind]),
+                [["broken", "malformed"]],
+            );
+            await rejects(() => store.read(childId), PlanFrontMatterParseError);
+            deepStrictEqual(await snapshot(root), withBroken);
+        });
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
 test("target snapshots use the same strict full-text parser as local Plans", async () => {
     const root = await fixture.checkout();
     try {
@@ -232,6 +324,10 @@ test("passive resources keep archive exclusion and reject duplicate identities",
             await writeDocument(root, "duplicate", document("ordinary-id"));
             const before = await snapshot(root);
             await rejects(() => listPlanResources(root), /Duplicate planId/);
+            const store = openPlanStoreForCheckout(root);
+            const ordinaryId = normalizePlanId("ordinary-id");
+            ok(store && ordinaryId);
+            await rejects(() => store.read(ordinaryId), /Duplicate planId values found/);
             deepStrictEqual(await snapshot(root), before);
         });
     } finally {

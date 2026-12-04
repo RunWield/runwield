@@ -38,7 +38,7 @@ import {
     withProjectRuntimeReadScope,
 } from "@runwield/project-runtime/layout";
 import { getLockHostname } from "@runwield/resources/locks";
-import { inspectTargetBranchPlansByParent } from "../../shared/workflow/planning-worktree.ts";
+import { inspectTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { seedPlan as savePlan } from "../../shared/testing/plan-state-fixture.ts";
 
 type WorktreeRegistryEntry = import("@runwield/project-runtime/registry-inspection").WorktreeRegistryEntry;

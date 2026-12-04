@@ -198,17 +198,11 @@ export { resolveRecoveryWorktree, type RecoveryWorktreeContext, type PlanRecover
 
 export {
     prepareTargetBranchPlansByParent,
-    loadTargetPlan,
     loadPlanningTargetPlan,
-    findTargetBranchPlan,
-    inspectTargetBranchPlansByParent,
-    findTargetBranchPlansByParent,
-    readTargetBranchPlanCatalogByParent,
     withPlanningPlanIdentity,
     assertPlanningDocumentAvailable,
     bindPlanningDocument,
     installPlanningDocument,
-    type LoadedPlan,
     type PlanningDocumentCopy,
 } from "./planning-source.ts";
 

@@ -6,11 +6,14 @@ import {
     type ProjectPlanDocument,
 } from "@runwield/plans/store";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { getOwnerCoordinationDatabasePath, OWNER_COORDINATION_SCHEMA_V1_SQL } from "@runwield/resources/owner-database";
+import { DatabaseSync } from "@runwield/resources/sqlite";
+import { projects } from "@runwield/projects";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { execFileSync } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
 import { lstat, mkdir, open, rm, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
     openPlanLifecycleForCheckout,
@@ -24,9 +27,9 @@ import {
     type PlanSubmissionDocument,
     selectPlanAccess,
 } from "./index.ts";
-import { deepEqual, equal, match, notEqual, ok, rejects } from "node:assert/strict";
+import { deepEqual, equal, match, notEqual, ok, rejects, throws } from "node:assert/strict";
 import { test } from "node:test";
-import { create, packageFixture } from "../shared/testing/plan-package-fixture.ts";
+import { create, packageFixture, tree } from "../shared/testing/plan-package-fixture.ts";
 import { recordPlanEvent, seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { openProjectPlanLifecycle, openProjectPlanStore } from "./index.ts";
@@ -37,6 +40,109 @@ import {
     listPlans,
     readPlanResourceCatalog,
 } from "../shared/testing/plan-query-fixture.ts";
+
+function ownerDatabaseSnapshot(databasePath: string) {
+    const database = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+        const schema = database.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all();
+        const tables = schema
+            .filter(({ type }) => type === "table")
+            .map(({ name }) => {
+                if (typeof name !== "string") throw new Error("Missing owner database table name.");
+                const identifier = `"${name.replaceAll('"', '""')}"`;
+                return [name, database.prepare(`SELECT * FROM ${identifier}`).all()];
+            });
+        return {
+            schema,
+            tables,
+            schemaVersion: database.prepare("PRAGMA schema_version").get(),
+            userVersion: database.prepare("PRAGMA user_version").get(),
+            journalMode: database.prepare("PRAGMA journal_mode").get(),
+        };
+    } finally {
+        database.close();
+    }
+}
+
+test("registered Plan reads preserve owner databases and runtime while writes still prepare storage", async () => {
+    const fixture = await packageFixture();
+    try {
+        const { projectId, executionAccountHome } = fixture.identity;
+        const database = getOwnerCoordinationDatabasePath({ home: executionAccountHome });
+        await rejects(lstat(database), { code: "ENOENT" });
+        throws(() => openProjectPlanStore(projectId), /not registered/);
+        await rejects(lstat(database), { code: "ENOENT" });
+
+        const legacy = new DatabaseSync(database);
+        try {
+            legacy.exec(OWNER_COORDINATION_SCHEMA_V1_SQL);
+            legacy.exec("INSERT INTO schema_migrations(version, applied_at) VALUES (1, 't1')");
+            legacy
+                .prepare(
+                    `INSERT INTO projects(id, display_name, registered_root, current_root, lifecycle, created_at, updated_at)
+                 VALUES (?, 'Catalog Project', ?, ?, 'enabled', 't1', 't1')`,
+                )
+                .run(projectId, fixture.root, fixture.root);
+            legacy
+                .prepare(
+                    `INSERT INTO project_roots(id, project_id, entered_root, canonical_root, root_state, created_at)
+                 VALUES ('root', ?, ?, ?, 'current', 't1')`,
+                )
+                .run(projectId, fixture.root, fixture.root);
+        } finally {
+            legacy.close();
+        }
+
+        const saved = await create(fixture.identity, { name: "saved", planId: "01-saved-id" });
+        const planId = saved.metadata.planId;
+        ok(plans.identity.isValid(planId));
+        const suffix = plans.identity.parse("saved-id");
+        ok(suffix);
+        const databaseName = basename(database);
+        const databaseFiles = new Set([databaseName, `${databaseName}-wal`, `${databaseName}-shm`]);
+        const snapshot = async () => {
+            const personalRuntime = await tree(dirname(database));
+            for (const file of databaseFiles) delete personalRuntime[file];
+            return {
+                checkout: await tree(fixture.root),
+                personalRuntime,
+                database: ownerDatabaseSnapshot(database),
+            };
+        };
+        const checkPassiveReads = async () => {
+            const before = await snapshot();
+            const store = openProjectPlanStore(projectId);
+            deepEqual(
+                (await store.list()).resources.map((entry) => entry.planId),
+                [planId],
+            );
+            const document = await store.read(planId);
+            equal(document.planId, planId);
+            equal(document.body, "# A Plan\n\nProse — 世界\n");
+            await rejects(() => store.read(suffix), PlanNotFoundError);
+            deepEqual(await snapshot(), before);
+        };
+
+        // Exercise the original v1 registration before a writable opener applies migrations.
+        await checkPassiveReads();
+        const registry = projects.registrations.open();
+        try {
+            equal(registry.requireActiveRoot(projectId), fixture.root);
+        } finally {
+            registry.close();
+        }
+        await checkPassiveReads();
+
+        const { layoutMarkerPath } = resolveProjectRuntimeLayout(fixture.root).primary;
+        await rejects(lstat(layoutMarkerPath), { code: "ENOENT" });
+        const store = openProjectPlanStore(projectId);
+        const authored = await store.create({ planName: "proposal", contextMarkdown: "# Registered Plan\n" });
+        equal((await store.read(authored.planId)).body, "# Registered Plan\n");
+        equal((await lstat(layoutMarkerPath)).isFile(), true);
+    } finally {
+        await fixture.cleanup();
+    }
+});
 
 test("a project-bound store preserves Plan identity and guards each write across independent opens", async () => {
     const fixture = await packageFixture();

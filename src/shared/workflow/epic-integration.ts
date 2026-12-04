@@ -41,7 +41,8 @@ import type { HostedSession } from "@runwield/session-runtime/host";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
-import { findTargetBranchPlansByParent, prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
+import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
+import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
 import { defaultEpicBranchName, ensureEpicBranch } from "./epic-branch.ts";
 import type { LocalCIPort, LocalCIResult } from "./validation-local-ci.ts";
 import { createValidationSessionPort, type SemanticReviewPort } from "./validation-session-adapter.ts";

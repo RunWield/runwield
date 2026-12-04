@@ -26,7 +26,8 @@ import { PlanningNotStartedError, resolveWorkflowPlanLocation } from "../../plan
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { loadPlanActionEvidence } from "./plan-actions.ts";
-import { findTargetBranchPlansByParent, preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
+import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
+import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 import { listTransitionRecoveryRecords, runExecutionPreparationTransition } from "../../plan-store/index.ts";
 
 type PlanFixtureAttribute = string | number | boolean | string[];

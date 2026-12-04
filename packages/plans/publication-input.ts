@@ -12,7 +12,8 @@ export async function readPublicationInput(root: string, reference: PackagePubli
 }
 
 export function bindProjectPublicationCopies(projectId: ProjectId, options: ProjectPlanStoreOptions) {
-    const run = bindProjectPlanStore(projectId, options);
+    // Opening the shared store is passive. Later mutations still use their own preparation.
+    const run = bindProjectPlanStore(projectId, options, "passive-registration");
     const publicationCopies: ProjectPublicationCopies = {
         read: (reference) =>
             run(async (cwd) => {

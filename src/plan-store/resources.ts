@@ -15,8 +15,9 @@ import type { PlanId } from "@runwield/plans";
 /** Authorization of Plan resources belongs to the owner that selected their source. */
 import { selectedPackage, loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { realpath as fsRealpath } from "node:fs/promises";
-import { isAbsolute, relative, join, dirname } from "node:path";
-import { loadTargetPlan } from "../shared/workflow/planning-worktree.ts";
+import { assertContainedProjectPath } from "@runwield/plans/checkout-plan-read";
+import { join, dirname } from "node:path";
+import { loadTargetPlan } from "@runwield/plans/project-plan-catalog";
 import { inspectProjectRuntimeReadAccess, ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
 import {
     assertControllerDocumentAvailable,
@@ -26,14 +27,6 @@ interface PlanResourceReference {
     path: string;
     planName: string;
     planId?: string;
-}
-export async function assertContainedProjectPath(root: string, path: string) {
-    const canonicalRoot = await fsRealpath(root);
-    const canonicalPath = await fsRealpath(path);
-    const contained = relative(canonicalRoot, canonicalPath).replaceAll("\\", "/");
-    if (isAbsolute(contained) || contained === ".." || contained.startsWith("../"))
-        throw new Error("Artifact identity leaves the Project.");
-    return canonicalPath;
 }
 /** @param {string} root @param {string} path @param {string} planName */
 export async function assertAuthorizedPlanPath(root: string, path: string, planName: string) {

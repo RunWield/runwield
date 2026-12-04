@@ -47,8 +47,9 @@ import type {
 import { PlanNotFoundError, StalePlanWriteError, type ProjectPlanDocument } from "@runwield/plans/store";
 import type { composedRemoteFixture } from "../shared/remote/composed-store-fixture.ts";
 import { withCollaborationServer } from "../cmd/plans/collaboration-command-test-fixture.ts";
+import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { loadPlan, prepareSequenceReview } from "../shared/testing/plan-query-fixture.ts";
-import { packageFixture, startDriver } from "../shared/testing/plan-package-fixture.ts";
+import { packageFixture, startDriver, tree } from "../shared/testing/plan-package-fixture.ts";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -133,6 +134,56 @@ function connectPreparedStore(owner: LaptopProjectStoreService): ProjectStoreCli
         owner.binding,
     );
 }
+
+test("the bound laptop catalog command preserves retained checkout results and diagnostics", async () => {
+    const fixture = await packageFixture();
+    try {
+        const { projectId, repositoryId } = fixture.identity;
+        const personalOwner = projects.home.find(projectId, repositoryId);
+        ok(personalOwner);
+        await authorCheckoutPlan(fixture.root, { planName: "canonical-only", contextMarkdown: "# Canonical\n" });
+        const service = new LaptopProjectStoreService(fixture.root);
+        const client = connectPreparedStore(service);
+        const command = { kind: "plan-resource-catalog" as const };
+        const canonical = await client.execute(command);
+        ok("resourceCatalog" in canonical.result);
+        deepEqual(
+            canonical.result.resourceCatalog.resources.map(({ name }) => name),
+            ["canonical-only"],
+        );
+
+        await withRetainedPlanFixture(fixture.root, async () => {
+            const checkoutPlans = join(fixture.root, "docs", "plans");
+            await mkdir(checkoutPlans, { recursive: true });
+            const retainedId = "retained-plan-id";
+            await writeFile(
+                join(checkoutPlans, "retained.md"),
+                `---\nplanId: ${retainedId}\nclassification: PLANNED_CHANGE\n---\n# Retained\n`,
+            );
+            await writeFile(join(checkoutPlans, "broken.md"), "---\nplanId: [\n---\n# Broken\n");
+            const ownerRoot = projects.home.storeLocation(personalOwner);
+            const checkoutBefore = await tree(fixture.root);
+            const ownerBefore = await tree(ownerRoot);
+
+            // The registered personal owner remains bound while the retained scope selects checkout documents.
+            const reply = await projects.home.withOwner(personalOwner, () => client.execute(command));
+            deepEqual(reply.binding, service.binding);
+            ok("resourceCatalog" in reply.result);
+            deepEqual(
+                reply.result.resourceCatalog.resources.map(({ planId, body }) => [planId, body]),
+                [[retainedId, "# Retained\n"]],
+            );
+            deepEqual(
+                reply.result.resourceCatalog.diagnostics.map(({ name, kind }) => [name, kind]),
+                [["broken", "malformed"]],
+            );
+            deepEqual(await tree(fixture.root), checkoutBefore);
+            deepEqual(await tree(ownerRoot), ownerBefore);
+        });
+    } finally {
+        await fixture.cleanup();
+    }
+});
 
 test("child authoring replays its saved result after a lost reply and later child authoring", async () => {
     const fixture = await packageFixture();

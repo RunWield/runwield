@@ -1,4 +1,8 @@
-import { listLocalArchivedPlans, readLocalArchivedPlan } from "@runwield/plans/project-plan-catalog";
+import {
+    listLocalArchivedPlans,
+    readLocalArchivedPlan,
+    readPlanResourceCatalog,
+} from "@runwield/plans/project-plan-catalog";
 import { inspectLocalHomeStore, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import {
@@ -989,7 +993,7 @@ export class PreparedProjectStore {
                 if (command.kind === "plan-resource-catalog") {
                     const resourceCatalog = files
                         ? await files.readResourceCatalog()
-                        : await (await import("../plan-store.ts")).readPlanResourceCatalog(this.cwd);
+                        : await readPlanResourceCatalog(this.cwd);
                     return { resourceCatalog };
                 }
                 if (command.kind === "create-project-work-record")

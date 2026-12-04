@@ -1,3 +1,5 @@
+import { stat as fsStat } from "node:fs/promises";
+import { captureForegroundProcess } from "@runwield/resources/process";
 import {
     readInspectedWorktreeRegistry,
     type WorktreeRegistryEntry,
@@ -5,14 +7,12 @@ import {
 import { plans } from "@runwield/plans";
 import { projects } from "@runwield/projects";
 import {
-    PlanningPlanAttributes,
-    pathExists,
+    type PlanningPlanAttributes,
+    hasLocalPlanningBranch,
     targetBranchForPlan,
-    runGit,
-    gitRefExists,
     prepareExistingTargetSnapshot,
 } from "./planning-target.ts";
-import type { LoadedPlan } from "../../plan-store/index.ts";
+import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import {
     loadPlanningTargetForPreparation,
     withPlanningPlanIdentity,
@@ -26,6 +26,16 @@ import { prepareTargetBranchRef } from "@runwield/project-runtime/retained-workt
 import { listTransitionRecoveryRecords, runExecutionPreparationTransition } from "../../plan-store/index.ts";
 import { enterProjectRuntime, ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { refreshPlanningWorktree } from "./planning-worktree-refresh.ts";
+
+async function planningCheckoutExists(path: string): Promise<boolean> {
+    try {
+        await fsStat(path);
+        return true;
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+        throw error;
+    }
+}
 
 type PlanningWorktree = Pick<
     WorktreeRegistryEntry,
@@ -120,7 +130,7 @@ async function preparePlanningWorktreeForPlanEntered(
             ? existing.id
             : undefined;
     if (existing && !interruptedAttempt) {
-        if (!canonicalPlan && (await pathExists(existing.path))) {
+        if (!canonicalPlan && (await planningCheckoutExists(existing.path))) {
             await assertPlanningDocumentAvailable(projectRoot, existing.id);
         }
         if (existing.planName !== planName) {
@@ -148,7 +158,7 @@ async function preparePlanningWorktreeForPlanEntered(
                 nextName: planName,
             });
         }
-        if (await pathExists(existing.path)) {
+        if (await planningCheckoutExists(existing.path)) {
             const plan = await planDocumentsForCheckout(existing.path).load(planName);
             if (!plan) throw new Error(`Registered worktree is missing its Plan: ${existing.path}`);
             if (plan.attrs.planId !== planId) {
@@ -186,7 +196,7 @@ async function preparePlanningWorktreeForPlanEntered(
     const interrupted = interruptedAttempt ? existing : undefined;
     if (interrupted && interrupted.baseBranch !== branch)
         throw new Error(`Planning worktree targets ${interrupted.baseBranch}, but Plan targets ${branch}.`);
-    if (!interrupted && !(await gitRefExists(projectRoot, `refs/heads/${branch}`))) {
+    if (!interrupted && !(await hasLocalPlanningBranch(projectRoot, branch))) {
         await prepareTargetBranchRef(projectRoot, targetBranch);
     }
     const target = interrupted
@@ -274,8 +284,17 @@ async function preparePlanningWorktreeForPlanEntered(
                     `Cannot prepare planning Plan file ${planFile.relativePath}: ${planFile.reason || planFile.kind}`,
                 );
             }
-            const dirty = (await runGit(entry.path, ["status", "--porcelain"])).trim();
-            if (dirty) {
+            const status = await captureForegroundProcess("git", {
+                cwd: entry.path,
+                env: { GIT_NO_LAZY_FETCH: "1" },
+                args: ["status", "--porcelain"],
+            });
+            const stdout = new TextDecoder().decode(status.stdout);
+            if (!status.success) {
+                const output = new TextDecoder().decode(status.stderr) || stdout;
+                throw new Error(`git status --porcelain failed: ${output}`.trim());
+            }
+            if (stdout.trim()) {
                 const preparation = await attempt.checkpoint({
                     phase: "preparation",
                     purpose: "planning",
@@ -307,11 +326,4 @@ async function preparePlanningWorktreeForPlanEntered(
     return transition.value as PlanningWorktreeResult;
 }
 
-export {
-    prepareTargetBranchPlansByParent,
-    loadTargetPlan,
-    findTargetBranchPlan,
-    inspectTargetBranchPlansByParent,
-    findTargetBranchPlansByParent,
-    readTargetBranchPlanCatalogByParent,
-} from "../../plan-store/index.ts";
+export { prepareTargetBranchPlansByParent } from "../../plan-store/index.ts";

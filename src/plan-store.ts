@@ -1,31 +1,31 @@
 import {
     collectPlans,
-    documentDiagnostic,
+    loadPlan as loadPlanFromPlans,
+    loadPlanFileStrict as loadPlanFileStrictFromPlans,
+    loadPlanStrict as loadPlanStrictFromPlans,
     getPlanDocumentRoot,
-    inspectPlanTextStrict,
     planControllerLocation,
     PlanFileIssueError,
     type PlanParseIssue,
-    withControllerMetadata,
 } from "@runwield/plans/checkout-plan-read";
 import {
     ARCHIVED_DIR_NAME,
+    assertNoDuplicatePlanIds,
+    findPlanById as findPlanByIdFromPlans,
+    groupExistingPlanIds,
+    listPlans as listPlansFromPlans,
+    listPlansWithTargetChildren,
+    listPlanResources as listPlanResourcesFromPlans,
+    readPlanResourceCatalog as readPlanResourceCatalogFromPlans,
     getArchivedPlanLocation,
     getArchivedPlansDir,
     readLocalArchivedPlan as loadArchivedPlan,
     projectRelativePath,
 } from "@runwield/plans/project-plan-catalog";
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
-import { readCheckoutMarkdown, writeObservedCheckoutMarkdown } from "@runwield/plans/checkout-markdown";
+import { writeObservedCheckoutMarkdown } from "@runwield/plans/checkout-markdown";
 import { inspectLocalHomeStore, readLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
-import type {
-    LoadedPlan,
-    PlanDocumentDiagnostic,
-    PlanListEntry,
-    PlanResource,
-    PlanTextLoaded,
-    ReadPlanResourceCatalogResult,
-} from "@runwield/plans/project-plan-catalog";
+import type { PlanListEntry, PlanResource } from "@runwield/plans/project-plan-catalog";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
 import type { ChildPlanWriteOptions } from "@runwield/plans/authoring";
@@ -39,9 +39,6 @@ import { projects } from "@runwield/projects";
 import { type PlanFrontMatter, type PlanFrontMatterInput, type PlanFrontMatterWithCustomFields } from "@runwield/plans";
 
 import type { MoveEpicArtifactResult } from "@runwield/plans/artifact-files";
-
-import { TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
-import { assertContainedProjectPath } from "./plan-store/resources.ts";
 
 import type { FrontMatterValue } from "./shared/front-matter.ts";
 
@@ -207,7 +204,6 @@ export interface PlanDependencyState extends Partial<Pick<SiblingPlan, "planName
 }
 
 import {
-    type PlanTextMalformed,
     canonicalizeStoredPlanName,
     PLAN_FRONT_MATTER_KEY_ORDER,
     getDeclaredPlanStatus,
@@ -220,9 +216,7 @@ import {
     splitPlanMarkdownBody,
     mergeFrontMatterText,
     hashPlanBody,
-    PlanFrontMatterParseError,
     getPlanRevisionForText,
-    parsePlanTextStrict,
     comparePlansForList,
     isTerminalArchivableStatus,
     isRecoverableWorktreeStatus,
@@ -298,14 +292,6 @@ import { toolRegistry } from "@runwield/tools";
 
 import { resolveWorkflowPlanLocation } from "./plan-store/location.ts";
 
-import {
-    findTargetBranchPlansByParent,
-    readTargetBranchPlanCatalogByParent,
-    loadTargetPlan,
-} from "./shared/workflow/planning-worktree.ts";
-
-import { probeGitRepository } from "@runwield/project-runtime/git-probe";
-
 import { prepareWorktreeRegistry } from "./plan-store/index.ts";
 
 import { writePlanDocumentAndController } from "./plan-store/transitions.ts";
@@ -314,12 +300,7 @@ import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-sea
 
 import { effectivePlanLifecycleAttrs, pickControllerState, stripRuntimeFields } from "@runwield/plans/controller-state";
 
-import {
-    inspectProjectRuntimeReadAccess,
-    WORKFLOW_DETAILS_PENDING,
-    ProjectRuntimeEntryRefusedError,
-    withProjectRuntimeReadScope,
-} from "@runwield/project-runtime/layout";
+import { ProjectRuntimeEntryRefusedError, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 
 import {
     assertControllerDocumentAvailable,
@@ -423,6 +404,34 @@ async function prepareStoredPlan(cwd: string, planName: string) {
     return { ...plan, ...(await prepareControllerMetadata(plan.path, parsePlanFrontMatter(plan.markdown).attrs)) };
 }
 
+export function loadPlan(cwd: string, name: string) {
+    return loadPlanFromPlans(cwd, name);
+}
+
+export function loadPlanFileStrict(path: string, documentOnly?: boolean) {
+    return loadPlanFileStrictFromPlans(path, documentOnly);
+}
+
+export function loadPlanStrict(cwd: string, name: string) {
+    return loadPlanStrictFromPlans(cwd, name);
+}
+
+export function findPlanById(cwd: string, planId: string) {
+    return findPlanByIdFromPlans(cwd, planId);
+}
+
+export function listPlans(cwd: string) {
+    return listPlansFromPlans(cwd);
+}
+
+export function listPlanResources(cwd: string) {
+    return listPlanResourcesFromPlans(cwd);
+}
+
+export function readPlanResourceCatalog(cwd: string) {
+    return readPlanResourceCatalogFromPlans(cwd);
+}
+
 /** Read one Plan document without controller imports or writes.
  * @param {string} filePath
  */
@@ -433,77 +442,10 @@ export async function inspectPlanFileStrict(filePath: string) {
         : result;
 }
 
-/**
- * @param {string} filePath
- * @param {boolean} [documentOnly]
- * @returns {Promise<PlanTextLoaded | PlanTextMalformed | { kind: "not_found", path: string } | { kind: "not_file", path: string, message: string } | { kind: "unreadable", path: string, error: Error }>}
- */
-export async function loadPlanFileStrict(
-    filePath: string,
-    documentOnly: boolean = false,
-): Promise<
-    | PlanTextLoaded
-    | PlanTextMalformed
-    | { kind: "not_found"; path: string }
-    | { kind: "not_file"; path: string; message: string }
-    | { kind: "unreadable"; path: string; error: Error }
-> {
-    const owner = currentPackageProject();
-    if (owner) {
-        const catalog = await listPlanPackages(owner, true);
-        const selected = catalog.packages.find((plan) => resolve(join(plan.path, "context.md")) === resolve(filePath));
-        if (selected) return await loadPackageWorkflowPlan({ planId: selected.metadata.planId });
-    }
-    const read = await readCheckoutMarkdown(filePath);
-    if (read.kind !== "read") return read;
-    const { markdown } = read;
-    try {
-        return documentOnly
-            ? await parsePlanTextStrict(markdown, filePath)
-            : await inspectPlanTextStrict(markdown, filePath);
-    } catch (error) {
-        if (error instanceof ProjectRuntimeEntryRefusedError) throw error;
-        return { kind: "unreadable", path: filePath, error: error instanceof Error ? error : new Error(String(error)) };
-    }
-}
-
 /** @param {unknown} result */
 function planIssueMessage(result: PlanFileIssue | null | undefined) {
     const issue: PlanFileIssue = result || {};
     return issue.message || issue.error?.message || issue.path || "Plan file issue";
-}
-
-/**
- * Load a plan with typed fail-closed outcomes.
- * @param {string} cwd
- * @param {string} planName
- * @returns {Promise<Awaited<ReturnType<typeof loadPlanFileStrict>>>}
- */
-export async function loadPlanStrict(
-    cwd: string,
-    planName: string,
-): Promise<Awaited<ReturnType<typeof loadPlanFileStrict>>> {
-    return await readLocalHomeStore(
-        cwd,
-        () => loadPlanStrictInProject(cwd, planName),
-        () => missingHomePlan(getStoredPlanPath(cwd, planName)),
-    );
-}
-
-/**
- * @param {string} cwd
- * @param {string} planName
- * @returns {ReturnType<typeof loadPlanStrict>}
- */
-async function loadPlanStrictInProject(
-    cwd: string,
-    planName: string,
-): Promise<Awaited<ReturnType<typeof loadPlanFileStrict>>> {
-    const project = currentPackageProject();
-    if (project) return await projectPlanFiles.forOwner(project).readActiveWorkflowByName(planName);
-    const { name, filePath } = getStoredPlanLocation(cwd, planName);
-    if (isEpicArtifactPlanName(name)) return { kind: "not_found", path: filePath };
-    return await loadPlanFileStrict(filePath);
 }
 
 /** Read raw Plan facts without controller imports or cleanup.
@@ -1051,38 +993,6 @@ export async function saveNewPulledCollaborationPlan(
 }
 
 /**
- * Load a plan by name from the plans directory.
- *
- * @param {string} cwd
- * @param {string} planName - Filename without .md
- * @returns {Promise<{ path: string, markdown: string, attrs: PlanFrontMatter, controllerRevision: number, readAvailability?: PlanReadAvailability, body: string, revision: string, frontMatterRevision?: string, hasFrontMatter?: boolean } | null>}
- */
-export async function loadPlan(cwd: string, planName: string): Promise<LoadedPlan | null> {
-    if (isEpicArtifactPlanName(planName)) return null;
-    const result = await loadPlanStrict(cwd, planName);
-    if (result.kind === "not_found") return null;
-    if (result.kind === "loaded") {
-        return {
-            path: result.path,
-            markdown: result.markdown,
-            attrs: result.attrs,
-            controllerRevision: result.controllerRevision,
-            readAvailability: result.readAvailability,
-            body: result.body,
-            revision: result.revision,
-            frontMatterRevision: result.frontMatterRevision,
-            hasFrontMatter: result.hasFrontMatter,
-        };
-    }
-    if (result.kind === "malformed") throw result.error;
-    throw new PlanFileIssueError(
-        result.path,
-        result.kind,
-        planIssueMessage(result) || `Plan could not be loaded: ${result.path}`,
-    );
-}
-
-/**
  * Load an external plan (a pre-existing markdown file not created by RunWield)
  * from any path. Applies defaults if front matter is missing.
  *
@@ -1433,201 +1343,6 @@ export async function clearPlanCollaborationMetadata(
         });
         return (await prepareControllerMetadata(plan.path, parsePlanFrontMatter(planDocumentMarkdown(markdown)).attrs))
             .attrs;
-    });
-}
-
-/**
- * List all saved plans in the project's plans directory in canonical UI order.
- *
- * @param {string} cwd
- * @returns {Promise<Array<{ name: string, path: string, attrs: PlanFrontMatter, readAvailability?: PlanReadAvailability }>>}
- */
-export async function listPlans(cwd: string): Promise<Array<PlanListEntry>> {
-    return await readLocalHomeStore(
-        cwd,
-        () => listPlansInProject(cwd),
-        () => [],
-    );
-}
-
-/**
- * @param {string} cwd
- * @returns {ReturnType<typeof listPlans>}
- */
-async function listPlansInProject(cwd: string): Promise<Array<PlanListEntry>> {
-    const owner = currentPackageProject();
-    if (owner) return await projectPlanFiles.forOwner(owner).listWorkflowPlans(currentPackageSelection());
-    return await listPlansWithTargetChildren(cwd, null);
-}
-
-/**
- * Replace the same-name projection first, leaving conflicting IDs visible to identity checks.
- * An ID-only match remains a fallback for a renamed Plan's stale projection.
- * @param {Pick<PlanResourceEntry, "name" | "attrs">[]} plans
- * @param {string} name
- * @param {string | undefined} planId
- * @returns {number}
- */
-function findCatalogPlanIndex(
-    plans: Pick<PlanResourceEntry, "name" | "attrs">[],
-    name: string,
-    planId: string | undefined,
-): number {
-    const named = plans.findIndex((plan) => plan.name === name);
-    return named >= 0 ? named : planId ? plans.findIndex((plan) => plan.attrs.planId === planId) : -1;
-}
-
-/**
- * List saved plans, reading target-branch children only for `onlyEpic` when it
- * is given. Catalog evidence uses existing Git snapshots; remote refresh belongs
- * to the selected Epic's workflow. A scoped lookup also avoids reading every
- * Plan on unrelated Epic branches.
- *
- * @param {string} cwd
- * @param {string | null} onlyEpic
- * @returns {Promise<Array<{ name: string, path: string, attrs: PlanFrontMatter, readAvailability?: PlanReadAvailability }>>}
- */
-async function listPlansWithTargetChildren(cwd: string, onlyEpic: string | null): Promise<Array<PlanListEntry>> {
-    return (await readPlansWithTargetChildren(cwd, onlyEpic, false)).plans;
-}
-
-/**
- * @param {string} cwd
- * @param {string | null} onlyEpic
- * @param {boolean} display
- */
-async function readPlansWithTargetChildren(cwd: string, onlyEpic: string | null, display: boolean) {
-    return await withProjectRuntimeReadScope(async () => {
-        const dir = getPlansDir(cwd);
-        const results: Array<PlanListEntry> = [];
-        const parseIssues: PlanParseIssue[] = [];
-        const diagnostics: Map<string, PlanDocumentDiagnostic> = new Map();
-        try {
-            await assertContainedProjectPath(cwd, dir);
-            await collectPlans(dir, [], results, parseIssues);
-        } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-        }
-        const access = await inspectProjectRuntimeReadAccess(cwd);
-        if (access.kind === "blocked") throw new ProjectRuntimeEntryRefusedError(access);
-        if (access.kind === "pending") {
-            if (!display && parseIssues.length) throw parseIssues[0].error;
-            return { plans: results.sort(comparePlansForList), diagnostics: parseIssues.map(documentDiagnostic) };
-        }
-        const unavailableTargets = new Map<string | undefined, string>();
-        for (const projectPlan of [...results]) {
-            const targetBranch =
-                typeof projectPlan.attrs.targetBranch === "string" ? projectPlan.attrs.targetBranch.trim() : "";
-            if (!targetBranch || !isProjectPlan(projectPlan.attrs)) continue;
-            if (onlyEpic !== null && projectPlan.name !== onlyEpic) continue;
-            const repository = await probeGitRepository(cwd);
-            if (repository.state === "not_git") continue;
-            if (!repository.ok) throw new Error(repository.message);
-            let targetChildren;
-            try {
-                if (display) {
-                    const catalog = await readTargetBranchPlanCatalogByParent(cwd, targetBranch, projectPlan.name);
-                    targetChildren = catalog.plans;
-                    for (const diagnostic of catalog.diagnostics) {
-                        diagnostics.set(diagnostic.name, diagnostic);
-                        const index = findCatalogPlanIndex(results, diagnostic.name, diagnostic.planId);
-                        if (index >= 0) results.splice(index, 1);
-                    }
-                } else targetChildren = await findTargetBranchPlansByParent(cwd, targetBranch, projectPlan.name);
-            } catch (error) {
-                if (error instanceof TargetBranchSnapshotUnavailableError) {
-                    unavailableTargets.set(projectPlan.name, `${WORKFLOW_DETAILS_PENDING} ${error.message}`);
-                    continue;
-                }
-                throw error;
-            }
-            for (const child of targetChildren) {
-                const index = findCatalogPlanIndex(results, child.name, child.attrs.planId);
-                if (
-                    index >= 0 &&
-                    results[index].name === child.name &&
-                    results[index].attrs.planId &&
-                    child.attrs.planId &&
-                    results[index].attrs.planId !== child.attrs.planId
-                ) {
-                    throw new Error(
-                        `Target Plan ${child.name} has a different Plan ID. Your files have not been changed.`,
-                    );
-                }
-                if (display) {
-                    diagnostics.delete(child.name);
-                    for (let i = parseIssues.length - 1; i >= 0; i--) {
-                        if (parseIssues[i].name === child.name) parseIssues.splice(i, 1);
-                    }
-                }
-                const metadata = await withControllerMetadata(getStoredPlanPath(cwd, child.name), child.attrs);
-                const item = { name: child.name, path: child.path, ...metadata };
-                if (index < 0) results.push(item);
-                else results[index] = item;
-            }
-        }
-        const attempts = await listControllerDocumentWorktrees(cwd);
-        for (const attempt of attempts) {
-            if (attempts.filter((entry) => entry.planName === attempt.planName).length !== 1) continue;
-            let execution;
-            try {
-                execution = attempt.documentUnavailable ? null : await loadPlan(attempt.path, attempt.planName);
-            } catch (error) {
-                if (!display || !(error instanceof PlanFrontMatterParseError)) throw error;
-                const index = findCatalogPlanIndex(results, attempt.planName, attempt.planId);
-                if (index >= 0) results.splice(index, 1);
-                for (let i = parseIssues.length - 1; i >= 0; i--) {
-                    if (parseIssues[i].name === attempt.planName) parseIssues.splice(i, 1);
-                }
-                diagnostics.set(attempt.planName, {
-                    name: attempt.planName,
-                    path: error.path,
-                    kind: "malformed",
-                    message: error.cause instanceof Error ? error.cause.message : error.message,
-                    ...(attempt.planId ? { planId: attempt.planId } : {}),
-                });
-                continue;
-            }
-            if (display) diagnostics.delete(attempt.planName);
-            if (!execution) {
-                // A missing or archived authority cannot expose a stale primary copy.
-                // Direct Plan loading owns the recovery error, not the project catalog.
-                const index = findCatalogPlanIndex(results, attempt.planName, attempt.planId);
-                if (index >= 0) results.splice(index, 1);
-                const issueIndex = parseIssues.findIndex((issue) => issue.name === attempt.planName);
-                if (issueIndex >= 0) parseIssues.splice(issueIndex, 1);
-                continue;
-            }
-            if (attempt.planId && execution.attrs.planId && execution.attrs.planId !== attempt.planId) {
-                throw new Error(
-                    `The execution directory contains a different Plan at ${execution.path}. Your files have not been changed.`,
-                );
-            }
-            const index = findCatalogPlanIndex(results, attempt.planName, attempt.planId);
-            const item = {
-                name: attempt.planName,
-                path: execution.path,
-                attrs: execution.attrs,
-                readAvailability: execution.readAvailability,
-            };
-            if (index < 0) results.push(item);
-            else results[index] = item;
-            const issueIndex = parseIssues.findIndex((issue) => issue.name === attempt.planName);
-            if (issueIndex >= 0) parseIssues.splice(issueIndex, 1);
-        }
-        if (!display && parseIssues.length > 0) {
-            const issue = parseIssues[0];
-            if (issue.error instanceof Error) throw issue.error;
-            throw new PlanFileIssueError(issue.path, "malformed", issue.message);
-        }
-        for (const plan of results) {
-            const message = unavailableTargets.get(plan.name) || unavailableTargets.get(plan.attrs.parentPlan);
-            if (message) plan.readAvailability = { kind: "pending", message };
-        }
-        for (const issue of parseIssues) {
-            if (!diagnostics.has(issue.name)) diagnostics.set(issue.name, documentDiagnostic(issue));
-        }
-        return { plans: results.sort(comparePlansForList), diagnostics: [...diagnostics.values()] };
     });
 }
 
@@ -2161,33 +1876,6 @@ export async function restoreArchivedPlan(
 }
 
 /**
- * @param {Array<{ name: string, path: string, attrs: PlanFrontMatter, readAvailability?: PlanReadAvailability }>} plans
- * @returns {Map<string, Array<{ name: string, path: string, attrs: PlanFrontMatter, readAvailability?: PlanReadAvailability }>>}
- */
-function groupExistingPlanIds(plans: Array<PlanListEntry>): Map<string, Array<PlanListEntry>> {
-    const byId: Map<string, Array<PlanListEntry>> = new Map();
-    for (const plan of plans) {
-        if (!plan.attrs.planId) continue;
-        const entries = byId.get(plan.attrs.planId) || [];
-        entries.push(plan);
-        byId.set(plan.attrs.planId, entries);
-    }
-    return byId;
-}
-
-/**
- * @param {Map<string, Array<{ name: string }>>} byId
- */
-function assertNoDuplicatePlanIds(byId: Map<string, Array<{ name: string }>>) {
-    const duplicates = [...byId.entries()].filter(([, plans]) => plans.length > 1);
-    if (duplicates.length === 0) return;
-    const details = duplicates
-        .map(([planId, plans]) => `${planId}: ${plans.map((plan) => plan.name).join(", ")}`)
-        .join("; ");
-    throw new Error(`Duplicate planId values found; repair plan front matter before continuing: ${details}`);
-}
-
-/**
  * Ensure a single saved Plan has a durable planId.
  *
  * @param {string} cwd
@@ -2394,143 +2082,6 @@ export async function onboardExternalPlan(
             onboarded: Boolean(resource),
         };
     });
-}
-
-/**
- * List non-archived resources without assigning identities or preparing runtime.
- * @param {string} cwd
- * @returns {Promise<PlanResource[]>}
- */
-export async function listPlanResources(cwd: string): Promise<PlanResource[]> {
-    return await readLocalHomeStore(
-        cwd,
-        () => listPlanResourcesInProject(cwd),
-        () => [],
-    );
-}
-
-/**
- * @param {string} cwd
- * @returns {ReturnType<typeof listPlanResources>}
- */
-async function listPlanResourcesInProject(cwd: string): Promise<PlanResource[]> {
-    if (currentPackageProject()) return (await readPlanResourceCatalog(cwd)).resources;
-    return (await readPlanResources(cwd, false)).resources;
-}
-
-/**
- * Read a partial display catalog. This result never authorizes actions or identity writes.
- * @param {string} cwd
- * @returns {Promise<{ resources: PlanResource[], diagnostics: PlanDocumentDiagnostic[] }>}
- */
-export async function readPlanResourceCatalog(cwd: string): Promise<ReadPlanResourceCatalogResult> {
-    return await readLocalHomeStore(
-        cwd,
-        () => readPlanResourceCatalogInProject(cwd),
-        () => ({ resources: [], diagnostics: [] }),
-    );
-}
-
-/**
- * @param {string} cwd
- * @returns {ReturnType<typeof readPlanResourceCatalog>}
- */
-async function readPlanResourceCatalogInProject(cwd: string): Promise<ReadPlanResourceCatalogResult> {
-    const owner = currentPackageProject();
-    if (owner) return await projectPlanFiles.forOwner(owner).readResourceCatalog();
-    return await readPlanResources(cwd, true);
-}
-
-/**
- * @param {string} cwd
- * @param {boolean} display
- */
-async function readPlanResources(cwd: string, display: boolean) {
-    return await withProjectRuntimeReadScope(async () => {
-        const { plans, diagnostics } = await readPlansWithTargetChildren(cwd, null, display);
-        assertNoDuplicatePlanIds(groupExistingPlanIds(plans));
-        const resources: PlanResource[] = [];
-        for (const plan of plans) {
-            const snapshot = /^([a-f0-9]{40,64}):docs\/plans\//.exec(plan.path);
-            let loaded;
-            try {
-                loaded = snapshot
-                    ? await loadTargetPlan(cwd, plan.name, snapshot[1])
-                    : await loadPlanFileStrict(plan.path);
-            } catch (error) {
-                if (!display || !(error instanceof PlanFrontMatterParseError)) throw error;
-                diagnostics.push({
-                    name: plan.name,
-                    path: plan.path,
-                    kind: "malformed",
-                    message: error.cause instanceof Error ? error.cause.message : error.message,
-                });
-                continue;
-            }
-            if (!loaded || loaded.kind !== "loaded") {
-                if (display && loaded && loaded.kind !== "not_found") {
-                    diagnostics.push({
-                        name: plan.name,
-                        path: plan.path,
-                        kind: loaded.kind,
-                        message:
-                            loaded.kind === "malformed"
-                                ? loaded.error.cause instanceof Error
-                                    ? loaded.error.cause.message
-                                    : loaded.error.message
-                                : loaded.kind === "unreadable"
-                                  ? loaded.error.message
-                                  : loaded.message,
-                    });
-                }
-                continue;
-            }
-            resources.push({
-                planName: plan.name,
-                name: plan.name,
-                relativePath: `${PLANS_DIR_NAME}/${plan.name}.md`,
-                path: plan.path,
-                planId: plan.attrs.planId || "",
-                attrs: plan.attrs,
-                body: loaded.body,
-                markdown: loaded.markdown,
-                revision: loaded.revision,
-                readAvailability: plan.readAvailability,
-            });
-        }
-        return { resources, diagnostics };
-    });
-}
-
-/**
- * @param {Array<PlanResource>} resources
- * @param {string} normalized
- * @returns {Array<PlanResource>}
- */
-function findPlanResourceMatchesById(resources: Array<PlanResource>, normalized: string): Array<PlanResource> {
-    const directMatches = resources.filter((resource) => resource.planId === normalized);
-    if (directMatches.length > 0) return directMatches;
-    return resources.filter((resource) => stripSequencePrefix(resource.planId) === normalized);
-}
-
-/** A missing durable ID is distinct from an unreadable or unsafe Plan catalog. */
-/**
- * Find a non-archived Plan resource by durable planId.
- *
- * @param {string} cwd
- * @param {string} planId
- * @returns {Promise<PlanResource>}
- */
-export async function findPlanById(cwd: string, planId: string): Promise<PlanResource> {
-    const normalized = normalizePlanId(planId);
-    if (!normalized) throw new Error("Plan ID cannot be empty");
-    const resources = await listPlanResources(cwd);
-    const matches = findPlanResourceMatchesById(resources, normalized);
-    if (matches.length > 1) {
-        throw new Error(`Duplicate planId values found for ${normalized}; repair plan front matter before continuing.`);
-    }
-    if (matches.length === 0) throw new PlanNotFoundError(normalized);
-    return matches[0];
 }
 
 /**

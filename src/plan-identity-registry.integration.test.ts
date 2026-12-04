@@ -11,7 +11,7 @@ import { listPlans, listPlanResources, loadPlan } from "./shared/testing/plan-qu
 
 import { defineCommittedGitFixture, git } from "./shared/git-test-fixture.ts";
 import { addEntry, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
-import { findTargetBranchPlansByParent } from "./shared/workflow/planning-worktree.ts";
+import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { resolveWorkflowPlanLocation } from "./plan-store/index.ts";
 import { loadPlanActionEvidence } from "./shared/workflow/plan-actions.ts";
 
