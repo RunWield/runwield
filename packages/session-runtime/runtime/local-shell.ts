@@ -5,6 +5,8 @@ import { describeRuntimeTool } from "../tool-event-title.ts";
 import { spawnForegroundShell } from "@runwield/resources/process";
 
 import { getRuntimeRootAgentSession } from "./support.ts";
+import { hostedCommandDirectory } from "./cataloged-directory.ts";
+import { SESSION_CHECKOUT_UNAVAILABLE } from "../persistence/session-checkout.ts";
 
 import type { RuntimeServices } from "./base.ts";
 import type { RuntimeEvents } from "./events.ts";
@@ -100,6 +102,20 @@ export class RuntimeLocalShell {
     ) {
         const sessionId = session.id;
         const command = String(options?.command || "").trim();
+        let cwd = session.cwd;
+        if (session.getManagedMetadata() && !this.services.remotePersistence) {
+            try {
+                cwd = await hostedCommandDirectory(this.services, session);
+            } catch {
+                this.events.emitSessionEvent(sessionId, {
+                    type: RuntimeEventTypes.SYSTEM_STATUS,
+                    level: "error",
+                    message: SESSION_CHECKOUT_UNAVAILABLE,
+                });
+                return { ok: false, exitCode: 1, output: SESSION_CHECKOUT_UNAVAILABLE, error: "checkout_unavailable" };
+            }
+        }
+        if (capability?.signal?.aborted) return { ok: false, exitCode: 130, output: "", canceled: true };
         const persist = options.persist !== false && !session.isTurnActive();
         const userRequest = options.userRequest || `!${command}`;
         const toolCallId = `bash-${crypto.randomUUID()}`;
@@ -142,8 +158,8 @@ export class RuntimeLocalShell {
             // only `sh -c`.
             const shell = spawnForegroundShell({
                 command,
-                cwd: session.cwd,
-                env: { PWD: session.cwd },
+                cwd,
+                env: { PWD: cwd },
                 signal: abortController.signal,
             });
 

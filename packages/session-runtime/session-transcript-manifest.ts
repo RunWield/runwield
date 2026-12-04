@@ -146,7 +146,8 @@ async function verifyPath(segment: TranscriptSegment) {
     return transcriptPath;
 }
 
-async function verifySealedSegment(segment: TranscriptSegment) {
+export async function readVerifiedSealedTranscript(segment: TranscriptSegment) {
+    if (!segment.sealedAt) throw new Error("Predecessor segment is unsealed");
     if (!Number.isInteger(segment.sealedByteLength) || !segment.sealedDigestHex) {
         throw new Error("Sealed segment evidence is missing");
     }
@@ -208,7 +209,7 @@ export async function readVerifiedTranscriptSegments(
         const isCurrent = segment.segmentId === current.segmentId;
         const evidence = isCurrent
             ? await readVerifiedCurrentTranscript(segment, options.generation)
-            : await verifySealedSegment(segment);
+            : await readVerifiedSealedTranscript(segment);
         const kind = normalizeSegmentKind(segment.kind);
         verified.push({
             segmentId: segment.segmentId,

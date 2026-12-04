@@ -493,6 +493,62 @@ test("a linked checkout reads saved menu and workflow documents through its admi
     }
 });
 
+test("an admitted submodule and its linked checkout select their own Plan instead of the superproject's", async () => {
+    const fixture = await packageFixture();
+    const source = await packageFixture();
+    try {
+        const child = join(fixture.root, "component");
+        await git(fixture.root, ["-c", "protocol.file.allow=always", "submodule", "add", source.root, "component"]);
+        const initial = await projects.checkout.admit(child);
+        const admitted =
+            initial.kind === "pending"
+                ? await projects.checkout.admit(child, { choice: { kind: "new", candidates: initial.candidates } })
+                : initial;
+        ok(admitted.kind === "existing", JSON.stringify(admitted));
+        notEqual(admitted.identity.projectId, fixture.identity.projectId);
+        notEqual(admitted.identity.repositoryId, fixture.identity.repositoryId);
+        equal(projects.checkout.primaryRoot(child), child);
+
+        const parentStore = openPlanStoreForCheckout(fixture.root)!;
+        const childStore = openPlanStoreForCheckout(child)!;
+        const parent = await parentStore.create({ planName: "proposal", contextMarkdown: "# Superproject" });
+        const own = await childStore.create({ planName: "proposal", contextMarkdown: "# Submodule" });
+        const linked = join(fixture.root, ".linked-component");
+        await git(child, ["worktree", "add", "-b", "linked-component", linked]);
+        const linkedOwner = await projects.checkout.admit(linked, { context: admitted.identity });
+        ok(linkedOwner.kind === "existing", JSON.stringify(linkedOwner));
+        equal(linkedOwner.identity.repositoryId, admitted.identity.repositoryId);
+        equal(projects.checkout.primaryRoot(linked), child);
+
+        for (const root of [child, linked]) {
+            const selection = await checkoutPlanAccess.select(root, own.name, own.planId, childStore.projectId);
+            ok(selection);
+            await checkoutPlanAccess.withAccess(root, selection, async () => {
+                equal((await checkoutPlanDocuments.open(root).load(own.name))?.body, own.body);
+            });
+            await rejects(
+                () => checkoutPlanAccess.select(root, parent.name, parent.planId, parentStore.projectId),
+                /another Project/,
+            );
+        }
+        const continuation = await checkoutPlanAccess.select(linked, own.name, own.planId, childStore.projectId);
+        ok(continuation);
+        await git(child, ["worktree", "remove", linked]);
+        await rejects(lstat(linked), { code: "ENOENT" });
+        const newBody = "# Submodule after cleanup";
+        await checkoutPlanAccess.withAccess(child, continuation, async () => {
+            const current = await checkoutPlanDocuments.open(child).load(own.name);
+            equal(current?.attrs.planId, own.planId);
+            ok(current);
+            await savePlanProse(child, own.name, newBody, current.revision);
+        });
+        equal((await childStore.read(own.planId)).body, newBody);
+        equal((await parentStore.read(parent.planId)).body, parent.body);
+    } finally {
+        await Promise.all([fixture.cleanup(), source.cleanup()]);
+    }
+});
+
 test("a checkout reader and picker keep the Project that admitted the Plan", async () => {
     const first = await packageFixture();
     const second = await packageFixture();
