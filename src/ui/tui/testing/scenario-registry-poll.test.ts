@@ -48,6 +48,38 @@ for (const retireGitLinkOnly of [false, true]) {
     });
 }
 
+for (const prunable of [false, true]) {
+    test(`registry polling ignores a sibling removed after resolving its ${prunable ? "prunable" : "live"} path`, async () => {
+        const root = await fs.realpath(await fixture.checkout());
+        const linked = `${root}-linked`;
+        const originalRealpath = fs.realpath;
+        let removed = false;
+        try {
+            await git(root, ["worktree", "add", "-b", "disappearing", linked]);
+            const { primary } = await enterProjectRuntime(root);
+            const markerBefore = await fs.readFile(primary.layoutMarkerPath, "utf8");
+            if (prunable) await fs.unlink(join(linked, ".git"));
+            Object.defineProperty(fs, "realpath", {
+                value: async (...args: Parameters<typeof fs.realpath>) => {
+                    const result = await originalRealpath(...args);
+                    if (!removed && String(args[0]) === linked) {
+                        removed = true;
+                        await rm(linked, { recursive: true });
+                    }
+                    return result;
+                },
+            });
+            strictEqual((await readScenarioRegistryForPoll(root))?.entries.length, 0);
+            strictEqual(removed, true);
+            strictEqual(await fs.readFile(primary.layoutMarkerPath, "utf8"), markerBefore);
+        } finally {
+            fs.realpath = originalRealpath;
+            await rm(linked, { recursive: true, force: true });
+            await rm(root, { recursive: true, force: true });
+        }
+    });
+}
+
 test("Golden registry polling waits for admission without reporting an absent worktree", async () => {
     const root = await fixture.checkout();
     try {
