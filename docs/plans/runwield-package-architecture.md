@@ -435,6 +435,9 @@ Workflow preparation owns remote refresh and resumption of unfinished imported e
 
 Plans resolves the saved evidence and execution roots used by Workflow progress, Workspace activity, and the SSH owner batch. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)
 
+The proposed Plans interface for checkout selection and continuation leaves one decision open about resuming older
+non-Git completion reports. [Checkout Plan access](runwield-package-architecture/checkout-plan-access.md)
+
 Plans resolves the frozen delivery evidence used by Workflow, the managed owner, and Work Record retry.
 [Published Plan and Work Record sources](runwield-package-architecture/published-delivery-sources.md)
 
