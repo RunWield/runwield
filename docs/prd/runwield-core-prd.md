@@ -1054,6 +1054,10 @@ document. If ownership conflicts, the read reports the conflict and preserves bo
 readable by ID. After settlement, the same ID reads the canonical document. These reads leave files and Git refs
 untouched.
 
+If the original checkout is unavailable and a verified snapshot cannot supply the request, RunWield reports
+that the source is unavailable and preserves its receipt for retry. A reachable checkout with a different owner
+still fails the identity check.
+
 **Editing an imported Plan during a run.** In local and manual-SSH use, the Project editor can save the body in the
 verified original checkout. RunWield checks the observed revision, including the source it came from, before saving
 and checks any body hash supplied to the Project store or registered document API. The checkout editor supplies both
@@ -1250,6 +1254,10 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
   availability cannot authorize execution, publication, or a lifecycle change.
 - Given runtime transfer completing during passive inspection, journal retirement does not crash the read. Inspection
   uses the completed marker without performing repair; malformed or unreadable evidence remains an error.
+- Given confirmed publication and a Git removal that detaches the recorded worktree but leaves files behind,
+  cleanup verifies that the path is no longer attached and moves the remaining files to the attempt's saved-files
+  directory before settling the branch and registry. A prior saved copy and an attached or dirty checkout stay
+  intact. If branch cleanup fails, the saved files remain available and the attempt can retry cleanup.
 - Given publication or transfer cleanup retiring a directory during passive enumeration, inspection continues over
   the remaining authority without recreating the directory or repairing runtime state. Unreadable directories,
   unexpected file types and authority symlinks remain errors.
@@ -1257,6 +1265,15 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
   releases the publishing Plan's lock before a bounded retry. Publication re-enters runtime admission and resumes
   its durable attempt without repeating completed checks or requesting a manual reload. Malformed authority remains
   an error, never an empty registry or proof of publication.
+- Given a sibling detaching after Git's checkout inventory while another checkout enters the Project runtime,
+  admission leaves the detached checkout's files in place, releases its locks, and checks a fresh inventory for any
+  newly arrived checkout once Git confirms the sibling is unregistered or prunable with an absent directory. This
+  applies when the directory disappears or the registration is pruned during the Git link check, even if the first
+  inventory marked the sibling prunable. It also applies when the sibling loses its Git link during tracked-file
+  inspection and when cleanup holds the registry lock while admission prepares a new layout marker. Admission
+  rechecks the Git links under that lock before writing a transfer journal. It leaves prunable registrations for
+  recovery. A current registration with a present checkout directory and a missing Git link or a different repository
+  owner still blocks admission. The selected checkout must prove its identity.
 - Given two Plans and a missing execution document for one, catalog reads and validation identity preparation for the
   other succeed. Neither operation changes the missing Plan's primary copy or registry entry.
 - Given that missing document, loading its Plan reports the exact execution path and does not use the primary copy.
