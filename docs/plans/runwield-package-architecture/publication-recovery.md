@@ -49,7 +49,10 @@ A `LegacyPackageSettlement` records the outcome, imported attempt ID, import rec
 
 Doctor check, Plan catalog reads, and project edit observations continue to use passive evidence. Doctor repair and Load Plan action preparation use fresh publication proof on the explicit action path. Attached Workflow uses Runtime's Git facts and its own saved receipt to confirm delivery and retry cleanup. If the recorded target is unavailable, the host pauses at delivery so the same attempt can retry cleanup. Workflow's active publication transaction retains the recorded upstream and the candidate and copy evidence it must check in the fetched repository. Its transaction and receipt stay with Workflow.
 
-The imported continuation adapter still calls [legacy transition reconciliation](../../../src/shared/workflow/transition-recovery.ts) and [Plan document location](../../../src/plan-store/location.ts). Those concrete paths coordinate retained checkout, publication cleanup, and pre-admission Markdown authority. A later extraction can move the remaining Plan transition recovery behind the Plan owner after those cross-domain effects are available via Runtime and Workflow operations. Applications already enter through the existing host operation. The Plans owner now binds and settles the imported Plan without accepting a transition executor or a Git dependency injection seam.
+The imported continuation adapter calls [Plans transition reconciliation](../../../packages/plans/transition-recovery.ts)
+to verify retained transition evidence and settle its journal. The host still enters the original checkout and uses
+[Plan document location](../../../src/plan-store/location.ts) to resolve the Markdown for settlement. Plans checks
+the imported attempt and commits the canonical Plan only after publication or abandonment is proven.
 
 Real Git coverage exercises stale local targets, unavailable remotes, absent branches with a matching ref suffix,
 shallow history, damaged refs, and unchanged working files, index, refs, and `FETCH_HEAD`. A resumed host turn
