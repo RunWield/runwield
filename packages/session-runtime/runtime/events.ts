@@ -1,6 +1,6 @@
 import { listPromptTemplates, listSkills } from "../../../src/shared/session/session.ts";
 import { createSessionRuntimeEvent, type RuntimeEventDraft, RuntimeEventTypes } from "../events.ts";
-import { appendLiveSessionEvent } from "../../../src/shared/session/live-session-events.ts";
+import { appendLiveSessionEvent } from "../live/projection.ts";
 import type { SessionRuntimeEventListener } from "./types.ts";
 
 import type { RuntimeServices } from "./base.ts";

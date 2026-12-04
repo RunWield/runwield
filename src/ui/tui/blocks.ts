@@ -13,7 +13,7 @@ import {
 import type { ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
 import type { SelectItem, SelectListLayoutOptions, SelectListTheme } from "@earendil-works/pi-tui";
 import { getMarkdownTheme, getSelectListTheme, imageTheme, theme } from "../theme/theme.ts";
-import { buildActiveConversationStatusMessage } from "../../shared/session/session-user-messages.ts";
+import { buildActiveConversationStatusMessage } from "@runwield/session-runtime/live/messages";
 import {
     validationProgressCheckSummary,
     validationProgressHeading,

@@ -1,3 +1,4 @@
+import { liveSession } from "@runwield/session-runtime/live/host";
 import { projects } from "@runwield/projects";
 import assert from "node:assert/strict";
 import process from "node:process";
@@ -8,7 +9,6 @@ import {
     resolveCreatedRootSessionPath,
     openPersistedRootSession,
 } from "@runwield/session-runtime/persistence/host";
-import { listRecentResumableSessions } from "../session/session-resume-list.ts";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { sessionBelongsToOwnerProject } from "../../ui/workspace/server/owner-projects.ts";
 import { assertEquals } from "../../testing/assertions.ts";
@@ -175,7 +175,7 @@ test("Workspace relink preserves registration and history; removing SQLite leave
             store.close();
             await fsRm(dbPath);
             const core = openFileSessionStore();
-            assertEquals((await listRecentResumableSessions(moved, core)).length, 1);
+            assertEquals((await liveSession.listResumable(moved, core)).length, 1);
             proof = core.acquireSessionActivation({
                 runwieldSessionId: session.runwieldSessionId,
                 projectId: project.projectId,

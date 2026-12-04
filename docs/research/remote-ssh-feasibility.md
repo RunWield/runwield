@@ -94,7 +94,7 @@ Official provider documentation confirms that remote browser login is not the sa
   and machine/container; it is not already a remote transport. Sources:
   [`local-root-session.ts`](../../packages/session-runtime/persistence/local-root-session.ts),
   [`file-session-store.ts`](../../src/shared/session/file-session-store.ts),
-  [`live-session-connection.ts`](../../src/shared/session/live-session-connection.ts).
+  [`live-session-connection.ts`](../../packages/session-runtime/live/connection.ts).
 - Reviews currently bind a server to machine-local loopback. Remote reviews need laptop access and must return decisions
   to the same Session. Sources: [`review server`](../../src/ui/workspace/server.ts),
   [`review launcher tests`](../../src/ui/review/review-launcher.test.ts).

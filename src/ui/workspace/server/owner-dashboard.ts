@@ -1,3 +1,4 @@
+import { liveSession } from "@runwield/session-runtime/live/host";
 import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
 import type { ProjectId, ProjectRegistry, RegisteredProject } from "@runwield/projects";
 import { plans as planDomain, type PlanId } from "@runwield/plans";
@@ -11,7 +12,6 @@ import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
 import { loadRegisteredPlanSummaryCatalog } from "./plan-adapter.ts";
 import type { OwnerProjectView } from "./owner-projects.ts";
 import { requireOwnerProjectRoot, serializeOwnerProject } from "./owner-projects.ts";
-import { readLiveSessionConnection } from "../../../shared/session/live-session-connection.ts";
 import { ProjectRuntimeEntryRefusedError, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 
 type DashboardCategory = "needs-you" | "ready" | "in-progress" | "recently-finished";
@@ -677,7 +677,7 @@ async function projectPayload(
                     )
                         return;
                     try {
-                        const live = await readLiveSessionConnection(sessionId, activation.operationId);
+                        const live = await liveSession.read(sessionId, activation.operationId);
                         currentOperations.set(activation.operationId, {
                             projectId: project.projectId,
                             runwieldSessionId: sessionId,

@@ -569,6 +569,29 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 });
             }
             if (
+                owner?.name === "@runwield/session-runtime" &&
+                contains(join(owner.directory, "live"), importer) &&
+                ((actual && contains(rootSource, actual)) || (direct && contains(rootSource, direct)))
+            ) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Session live transport and availability cannot import root src/.",
+                });
+            }
+            if (
+                contains(join(rootSource, "ui", "workspace", "islands"), importer) &&
+                (specifier === "@runwield/session-runtime/live/host" ||
+                    (target?.name === "@runwield/session-runtime" &&
+                        actual === join(target.directory, "live", "host.ts")))
+            ) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Workspace islands use the browser-safe Session live projection and messages entries.",
+                });
+            }
+            if (
                 (specifier.split(/[?#]/)[0] === "@runwield/project-runtime/test-fixtures" ||
                     (target?.name === "@runwield/project-runtime" &&
                         actual === join(target.directory, "test-fixtures.ts"))) &&

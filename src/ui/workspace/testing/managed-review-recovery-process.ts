@@ -13,7 +13,8 @@ import {
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
 } from "../../../plan-store/index.ts";
-import { getPlanReviewOperationReference, serializePlanReviewVersion } from "../../../plan-store/lifecycle-review.ts";
+import { getPlanReviewOperationReference } from "../../../plan-store/lifecycle-review.ts";
+import { serializePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { openOwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import type { RemoteInteractiveConfig } from "../../../shared/remote/entry.ts";
 import { activateRemoteProjectOwner, connectRemotePlanOwner } from "../../../shared/remote/managed-project-owner.ts";

@@ -1,4 +1,4 @@
-import { assertEquals } from "../../testing/assertions.ts";
+import { deepStrictEqual as assertEquals } from "node:assert/strict";
 import process from "node:process";
 import {
     mkdir as fsMkdir,
@@ -10,12 +10,12 @@ import {
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getHomeDir } from "../../constants.ts";
-import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { openFileSessionStore } from "./file-session-store.ts";
+import { getHomeDir } from "@runwield/resources/home";
+import { withProcessGlobalTestLock } from "../../../test-support/process-global-lock.ts";
+import { openLocalFileSessionStore } from "../persistence.ts";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
-import { listRecentResumableSessions, RECENT_SESSION_LIMIT } from "./session-resume-list.ts";
+import { listRecentResumableSessions, RECENT_SESSION_LIMIT } from "./resume-list.ts";
 
 function transcriptText(id: string, cwd: string, timestamp: string, index: number): string {
     return [
@@ -38,7 +38,7 @@ test("resume listing reads only the 30 newest transcripts and returns them newes
         process.env["HOME"] = home;
         const cwd = join(home, "project");
         await fsMkdir(cwd, { recursive: true });
-        const store = openFileSessionStore();
+        const store = openLocalFileSessionStore();
         try {
             store.ensureRuntimeProject({ root: cwd });
             const sessionDir = getRunWieldSessionDir(cwd);
@@ -77,8 +77,8 @@ test("resume listing hides a conversation while another TUI holds its lock", asy
         process.env["HOME"] = home;
         const cwd = join(home, "project");
         await fsMkdir(cwd, { recursive: true });
-        const holderStore = openFileSessionStore();
-        const listingStore = openFileSessionStore();
+        const holderStore = openLocalFileSessionStore();
+        const listingStore = openLocalFileSessionStore();
         try {
             const project = holderStore.ensureRuntimeProject({ root: cwd });
             const sessionDir = getRunWieldSessionDir(cwd);
@@ -131,7 +131,7 @@ test("resume listing shows the top-level session but not semantic repair segment
         process.env["HOME"] = home;
         const cwd = join(home, "project");
         await fsMkdir(cwd, { recursive: true });
-        const store = openFileSessionStore();
+        const store = openLocalFileSessionStore();
         try {
             const project = store.ensureRuntimeProject({ root: cwd });
             const sessionDir = getRunWieldSessionDir(cwd);
@@ -196,7 +196,7 @@ test("resume listing ignores an unrelated parent Project record", async () => {
         const parentRoot = join(home, "projects");
         const cwd = join(parentRoot, "brandchef.ai");
         await fsMkdir(cwd, { recursive: true });
-        const store = openFileSessionStore();
+        const store = openLocalFileSessionStore();
         try {
             store.ensureRuntimeProject({ root: parentRoot });
             const sessionDir = getRunWieldSessionDir(cwd);
@@ -229,7 +229,7 @@ test("resume listing excludes archived Sessions and keeps active and legacy Sess
         process.env["HOME"] = home;
         const cwd = join(home, "project");
         await fsMkdir(cwd);
-        const store = openFileSessionStore();
+        const store = openLocalFileSessionStore();
         try {
             const project = store.ensureRuntimeProject({ root: cwd });
             const sessionDir = getRunWieldSessionDir(cwd);

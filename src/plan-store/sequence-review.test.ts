@@ -33,8 +33,8 @@ import {
     applyProjectPlanReviewEvent,
     getPlanReviewOperationReference,
     recoverPlanReviewResult,
-    serializePlanReviewVersion,
 } from "./lifecycle-review.ts";
+import { serializePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { projects } from "@runwield/projects";
 import { getHomeDir } from "../constants.ts";
 import { applySequenceReviewDecision, prepareSequenceReview } from "./sequence-review.ts";

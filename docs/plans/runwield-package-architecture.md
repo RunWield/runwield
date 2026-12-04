@@ -379,7 +379,7 @@ owner receipts handle managed retries. If the Session ends after the owner commi
 individual or Sequence answer through a read-only lookup. Plans checks the displayed revision, answer digest, and
 saved result for that operation. Older receipts without this evidence require reopening the review.
 History, storage paths, and commit coordination belong to the owner.
-[Review version](../../packages/plans/live-review.ts) · [Live review adapter](../../src/plan-store/lifecycle-review.ts)
+[Retained review versions](../../packages/plans/retained-plan-review.ts) · [Live review adapter](../../src/plan-store/lifecycle-review.ts)
 
 Plans captures the reviewed documents and workflow evidence under the family lock. It commits an individual
 decision or the entire Sequence, and records the evidence needed to recognize an interrupted write. Recovery checks
@@ -792,6 +792,9 @@ The interactive Session Runtime owns the live session, its writer, queued messag
 The root factory opens the personal session store by default. Interactive hosts use the services entry when they need to compose storage or run host-specific operations. Browser clients can load the event and interaction contracts independently. The transcript entry exposes the existing history readers. Session Runtime owns the [local file store and persistence contracts](runwield-package-architecture/session-persistence.md), including native writer lifetime, root Session locators, lineage recovery, and the file evidence read by the SSH laptop. The Runtime also owns [background tasks, result delivery, and logs](runwield-package-architecture/session-background-tasks.md). Managed SSH transport and some Workflow orchestration still live in `src/`. [Interactive services](../../packages/session-runtime/services.ts) · [Events](../../packages/session-runtime/events.ts) · [Interactions](../../packages/session-runtime/interactions.ts) · [Transcripts](../../packages/session-runtime/transcript.ts)
 
 Session Runtime owns [live turn control and queue delivery](runwield-package-architecture/session-turn-control.md). Interactive clients use the Runtime contract and queue events. In-process host code uses the Agent turn controls when it needs to settle an outgoing root or stop the Agents it owns.
+
+Session Runtime owns [live transport and Session availability](runwield-package-architecture/session-live-transport.md).
+Native hosts use the existing same-account operation socket. Workspace uses the browser-safe projection, and the resume picker uses the native catalog and committed transcript evidence. Plans retains the private review evidence shared with the lifecycle.
 
 Session Runtime owns [request attempts and Pair checkpoints](runwield-package-architecture/session-request-attempts-and-pair-checkpoints.md). The request-attempt journal preserves the original request identity across retries. The Pair journal records the report, its Workflow attempt, and the later user request that resolves it. Hosts bind these operations to their existing turn, tool, and recovery flows.
 

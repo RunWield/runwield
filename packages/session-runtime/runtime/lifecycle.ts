@@ -1,8 +1,5 @@
+import { liveSession } from "../live/host.ts";
 import type { CatalogedSession } from "@runwield/session-runtime/persistence";
-import {
-    readLiveSessionConnection,
-    waitForSessionActivationSettlement,
-} from "../../../src/shared/session/live-session-connection.ts";
 import {
     syncTranscriptFileAndParent,
     createRootSessionManager,
@@ -113,12 +110,12 @@ export class RuntimeLifecycle {
         const { runwieldSessionId, projectId } = session;
         const activation = store.inspectSessionActivation(runwieldSessionId).activation;
         if (activation?.state === "active" && activation.operationId) {
-            const result = await readLiveSessionConnection(runwieldSessionId, activation.operationId, {
+            const result = await liveSession.read(runwieldSessionId, activation.operationId, {
                 action: "cancel",
             });
             if (!result.ok) throw new Error(result.error || "The Session could not be stopped.");
         }
-        await waitForSessionActivationSettlement(store, runwieldSessionId);
+        await liveSession.waitForSettlement(store, runwieldSessionId);
         store.archiveSession(runwieldSessionId, projectId);
     }
 

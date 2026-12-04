@@ -571,6 +571,7 @@ const privateMembers = new Set([
     projectStoreSurface,
     "packages/plans/catalog-lifecycle.ts",
     "packages/plans/live-review.ts",
+    "packages/plans/retained-plan-review.ts",
     "src/plan-store.ts",
     "packages/plans/file-snapshots.ts",
     "packages/plans/history-files.ts",
@@ -918,11 +919,61 @@ function isPrivateReviewHandoffImport(file: string, specifier: ts.Node): boolean
 
 const liveReviewTransport = "src/plan-store/lifecycle-review.ts";
 const liveReviewEvidence = "packages/plans/live-review.ts";
-const liveReviewTransportMembers = new Set([
+const retainedPlanReview = "packages/plans/retained-plan-review.ts";
+const liveSessionConnection = "packages/session-runtime/live/connection.ts";
+const retainedReviewWireOperations = [
     "restoreLegacyPlanReviewVersion",
     "restorePlanReviewVersion",
     "serializePlanReviewVersion",
+];
+const retainedReviewTestImports: Record<string, string[]> = {
+    "src/plan-store/lifecycle-review.test.ts": retainedReviewWireOperations,
+    "src/plan-store/sequence-review.test.ts": ["serializePlanReviewVersion"],
+    "src/shared/session/session-runtime.test.ts": ["serializePlanReviewVersion"],
+    "src/shared/workflow/package-lifecycle-recovery.test.ts": [
+        "restorePlanReviewVersion",
+        "serializePlanReviewVersion",
+    ],
+    [managedReviewRecoveryFixture]: ["serializePlanReviewVersion"],
+};
+const retainedReviewRestoreFixtures = new Set([
+    "src/shared/testing/plan-package-process-driver.ts",
+    "src/shared/testing/retained-sequence-process-driver.ts",
 ]);
+
+function isRetainedPlanReviewImport(file: string, specifier: ts.Node): boolean {
+    if (file === liveSessionConnection)
+        return isAllowedNamedImport(specifier, [...retainedReviewWireOperations, "projectSequenceReviewDocument"]);
+    if (file === "src/plan-store/lifecycle-review.ts")
+        return isAllowedNamedImport(specifier, [
+            "presentSequenceMember",
+            "retainedPlanReviewVersions",
+            "reviewOwner",
+            "InternalProjectPlanReviewEventResult",
+        ]);
+    if (file === "src/plan-store/project-lifecycle.ts" || file === "src/plan-store/approval-readiness.ts")
+        return isAllowedNamedTypeImport(specifier, ["InternalProjectPlanReviewEventResult"]);
+    if (retainedReviewRestoreFixtures.has(file)) {
+        const call = specifier.parent;
+        if (
+            !ts.isCallExpression(call) ||
+            call.expression.kind !== ts.SyntaxKind.ImportKeyword ||
+            !ts.isAwaitExpression(call.parent)
+        )
+            return false;
+        const declaration = call.parent.parent;
+        if (!ts.isVariableDeclaration(declaration) || !ts.isObjectBindingPattern(declaration.name)) return false;
+        const [binding, ...others] = declaration.name.elements;
+        return (
+            !!binding &&
+            !others.length &&
+            !binding.dotDotDotToken &&
+            (binding.propertyName ?? binding.name).getText() === "restorePlanReviewVersion"
+        );
+    }
+    return isAllowedNamedImport(specifier, retainedReviewTestImports[file]);
+}
+
 const liveReviewTransportTypes = new Set(["LegacyPlanReviewMetadata", "SerializedPlanReviewVersion"]);
 const workspaceReviewReceiptMembers = new Set([
     "getPlanReviewOperationReference",
@@ -939,13 +990,10 @@ function isLiveReviewTransportImport(file: string, target: string, specifier: ts
             "PlanReviewSubmissionSource",
             "planReviewSubmissionMatchesInteraction",
         ]);
-    const isSessionConnection = file === "src/shared/session/live-session-connection.ts";
-    if (file === "src/shared/session/session-runtime.test.ts" && target === liveReviewTransport)
-        return isAllowedNamedImport(specifier, ["serializePlanReviewVersion"]);
     const isWorkspaceReceipt = file === "src/ui/workspace/server/session-continuation.ts";
     const isWorkspaceReceiptFixture =
         file === managedReviewRecoveryFixture || file === "src/ui/workspace/workspace-plan-review.integration.test.ts";
-    if (!isSessionConnection && !isWorkspaceReceipt && !isWorkspaceReceiptFixture) return false;
+    if (file !== liveSessionConnection && !isWorkspaceReceipt && !isWorkspaceReceiptFixture) return false;
     const statement = specifier.parent;
     if (!ts.isImportDeclaration(statement) || statement.importClause?.name) return false;
     const bindings = statement.importClause?.namedBindings;
@@ -957,7 +1005,6 @@ function isLiveReviewTransportImport(file: string, target: string, specifier: ts
                 const name = (member.propertyName ?? member.name).text;
                 return (
                     name === "getPlanReviewOperationReference" ||
-                    (file === managedReviewRecoveryFixture && name === "serializePlanReviewVersion") ||
                     (file === "src/ui/workspace/workspace-plan-review.integration.test.ts" &&
                         name === "recoverPlanReviewResult")
                 );
@@ -970,14 +1017,13 @@ function isLiveReviewTransportImport(file: string, target: string, specifier: ts
                 workspaceReviewReceiptMembers.has((member.propertyName ?? member.name).text),
             )
         );
-    if (target === liveReviewEvidence)
-        return bindings.elements.every(
+    return (
+        target === liveReviewEvidence &&
+        bindings.elements.every(
             (member) =>
                 (statement.importClause?.isTypeOnly || member.isTypeOnly) &&
                 liveReviewTransportTypes.has((member.propertyName ?? member.name).text),
-        );
-    return bindings.elements.every((member) =>
-        liveReviewTransportMembers.has((member.propertyName ?? member.name).text),
+        )
     );
 }
 
@@ -1274,6 +1320,15 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                 message: "This checkout document member moved to @runwield/plans/checkout-plan-documents.",
             });
+            return;
+        }
+        if (target === retainedPlanReview) {
+            if (specifier !== "@runwield/plans/retained-plan-review" || !isRetainedPlanReviewImport(file, node))
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Retained review source is private to Plan lifecycle and trusted Session transport.",
+                });
             return;
         }
         const ownerTypes = ownerTypeImports[file]?.[target];

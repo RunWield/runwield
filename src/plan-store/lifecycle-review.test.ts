@@ -1,13 +1,14 @@
+import { liveSession } from "@runwield/session-runtime/live/host";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { test } from "node:test";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createServer as createSocketServer } from "node:net";
 import { dirname, join } from "node:path";
 import { platform } from "node:process";
 import { getHomeDir } from "../constants.ts";
-import { readLiveSessionConnection } from "../shared/session/live-session-connection.ts";
 import { applySequencePlanReviewForWorkflow } from "./project-lifecycle.ts";
 import { create, packageFixture } from "../shared/testing/plan-package-fixture.ts";
 import {
@@ -26,13 +27,12 @@ import {
 } from "./index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
+import { planReviewDocumentRevision, refreshPlanReviewVersion } from "./lifecycle-review.ts";
 import {
-    planReviewDocumentRevision,
-    refreshPlanReviewVersion,
     restoreLegacyPlanReviewVersion,
     restorePlanReviewVersion,
     serializePlanReviewVersion,
-} from "./lifecycle-review.ts";
+} from "@runwield/plans/retained-plan-review";
 
 test("a retained checkout review reports stale after a body edit and preserves the later text", async () => {
     const fixture = await packageFixture();
@@ -624,7 +624,7 @@ for (const wire of ["current", "legacy"] as const) {
                 .digest("hex")
                 .slice(0, 40);
             const socket = platform === "win32" ? `\\\\.\\pipe\\runwield-${key}` : `/tmp/runwield-${key}.sock`;
-            const restore = async () => {
+            const restore = async (serialized = retained) => {
                 const server = createServer((_request, response) => {
                     response.end(
                         JSON.stringify({
@@ -636,18 +636,23 @@ for (const wire of ["current", "legacy"] as const) {
                                 id: "transported-interaction",
                                 _meta: wire === "legacy" ? oldMeta : { planId: plan.planId },
                             },
-                            ...(wire === "current" && { reviewVersion: retained }),
+                            ...(wire === "current" && { reviewVersion: serialized }),
                         }),
                     );
                 });
+                const listener = createSocketServer((connection) => server.emit("connection", connection));
                 try {
-                    await new Promise<void>((resolve, reject) => server.once("error", reject).listen(socket, resolve));
-                    const snapshot = await readLiveSessionConnection(sessionId, operationId);
+                    await new Promise<void>((resolve, reject) =>
+                        listener.once("error", reject).listen(socket, resolve),
+                    );
+                    const snapshot = await liveSession.read(sessionId, operationId);
                     return snapshot.interaction?._meta?.displayedVersion;
                 } finally {
-                    await new Promise<void>((resolve) => server.close(() => resolve()));
+                    await new Promise<void>((resolve) => listener.close(() => resolve()));
                 }
             };
+            if (wire === "current")
+                equal(await restore({ ...retained, runwieldSessionId: "different-session" }), undefined);
             const original = await restore();
             ok(original);
             for (const name of [parent.name, plan.name]) {

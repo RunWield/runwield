@@ -1,11 +1,10 @@
-import { randomUUID } from "node:crypto";
 import { splitYamlFrontMatter } from "@runwield/parsing/front-matter";
 import { isPlanId, type PlanId } from "@runwield/plan-storage-format";
 import type { ProjectId, ProjectIdentity } from "@runwield/projects";
 import { canonicalJson } from "@runwield/resources/canonical-json";
 import { pickControllerState, PLAN_RUNTIME_FIELDS, type WorkflowControllerState } from "./controller-state.ts";
 import type { PlanFrontMatter } from "./document.ts";
-import type { PlanReviewVersion, PlanWorktreeExpectation, SequenceReviewPresentation } from "./lifecycle.ts";
+import type { PlanWorktreeExpectation, SequenceReviewPresentation } from "./lifecycle.ts";
 import type { PackageWorkflowInput } from "./package-storage.ts";
 import { mergeFrontMatterText, parsePlanFrontMatter } from "./format.ts";
 import { reviewFrontMatterEvidence, reviewSourceStillMatches } from "./review-markdown.ts";
@@ -318,105 +317,4 @@ export function decodeLegacyPlanReviewSource(
             },
         },
     };
-}
-
-interface AppliedReview<Result> {
-    decision: string;
-    result: Promise<Result>;
-}
-
-interface RetainedReviewVersion<Result> {
-    version: SerializedPlanReviewVersion;
-    application?: AppliedReview<Result>;
-}
-
-function sameReviewOwner(expected: ReviewSourceOwner, actual: ReviewSourceOwner | undefined): boolean {
-    return Boolean(
-        actual &&
-        expected.projectId === actual.projectId &&
-        expected.personalOwner === actual.personalOwner &&
-        expected.executionAccountHome === actual.executionAccountHome &&
-        expected.repositoryId === actual.repositoryId,
-    );
-}
-
-/** Retain reviewed source and coalesce replays while an interaction references it. */
-export class RetainedPlanReviewVersions<Result> {
-    #versions = new WeakMap<PlanReviewVersion, RetainedReviewVersion<Result>>();
-
-    retain(version: Omit<SerializedPlanReviewVersion, "operationId"> & { operationId?: string }): PlanReviewVersion {
-        const reference = Object.freeze({ planId: version.planId, revision: version.revision }) as PlanReviewVersion;
-        this.#versions.set(reference, {
-            version: structuredClone({ ...version, operationId: version.operationId ?? randomUUID() }),
-        });
-        return reference;
-    }
-
-    serialize(reference: PlanReviewVersion): SerializedPlanReviewVersion | undefined {
-        const retained = this.#versions.get(reference);
-        return retained && structuredClone(retained.version);
-    }
-
-    restore(version: SerializedPlanReviewVersion, runwieldSessionId: string): PlanReviewVersion | undefined {
-        if (!version?.runwieldSessionId || version.runwieldSessionId !== runwieldSessionId) return undefined;
-        if (
-            !isPlanId(version.planId) ||
-            !version.revision ||
-            !version.owner ||
-            !/^[a-f0-9-]{36}$/.test(version.operationId)
-        )
-            return undefined;
-        const retained = version.retainedCheckout;
-        if (
-            retained &&
-            !sameReviewOwner(version.owner, { ...retained, personalOwner: retained.personalOwner.identity })
-        )
-            return undefined;
-        const source = version.source;
-        if (source?.kind === "individual") {
-            if (
-                source.review?.originalAttrs?.planId !== version.planId ||
-                source.review.planRevision !== version.revision ||
-                source.review.reviewEvidence?.planId !== version.planId ||
-                source.review.reviewEvidence.runwieldSessionId !== runwieldSessionId
-            )
-                return undefined;
-        } else if (
-            source?.kind !== "sequence" ||
-            source.documents?.[0]?.planId !== version.planId ||
-            source.documents[0].revision !== version.revision
-        ) {
-            return undefined;
-        }
-        return this.retain(version);
-    }
-
-    matching(
-        reference: PlanReviewVersion,
-        projectId: ProjectId,
-        planId: PlanId,
-        boundOwner: ReviewSourceOwner | undefined,
-        sourceOwner: ReviewSourceOwner | undefined,
-    ): RetainedReviewVersion<Result> | undefined {
-        const retained = this.#versions.get(reference);
-        if (!retained) return undefined;
-        const { version } = retained;
-        if (
-            version.owner.projectId !== projectId ||
-            version.planId !== planId ||
-            !sameReviewOwner(version.owner, boundOwner) ||
-            !sameReviewOwner(version.owner, sourceOwner)
-        )
-            return undefined;
-        return retained;
-    }
-
-    checkout(reference: PlanReviewVersion): string | undefined {
-        return this.#versions.get(reference)?.version.cwd;
-    }
-
-    operation(reference: PlanReviewVersion) {
-        const version = this.#versions.get(reference)?.version;
-        return version && { operationId: version.operationId, planId: version.planId };
-    }
 }

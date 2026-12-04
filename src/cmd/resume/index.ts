@@ -8,7 +8,7 @@ import process from "node:process";
 import type { SelectListLayoutOptions } from "@earendil-works/pi-tui";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { getModelRegistry } from "@runwield/pi-ai";
-import { buildConversationRestoredMessage } from "../../shared/session/session-user-messages.ts";
+import { buildConversationRestoredMessage } from "@runwield/session-runtime/live/messages";
 import { getMergedCustomSetting, getSettingsManager } from "../../shared/settings.ts";
 import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
 

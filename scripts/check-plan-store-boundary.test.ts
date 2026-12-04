@@ -992,3 +992,24 @@ test("Workspace consumers import moved checkout document types from the Plans ow
     equal(inspectPlanStoreImports(consumer, ownerType).length, 0);
     equal(inspectPlanStoreImports(consumer, `import { readPlanDocuments } from "${oldEntry}";`).length, 0);
 });
+
+test("private Session review restoration is qualified by caller and operation", () => {
+    const connection = "packages/session-runtime/live/connection.ts";
+    const source = 'import { restorePlanReviewVersion } from "@runwield/plans/retained-plan-review";';
+    equal(inspectPlanStoreImports(connection, source).length, 0);
+    equal(inspectPlanStoreImports("src/ui/workspace/server/session-continuation.ts", source).length, 1);
+    equal(
+        inspectPlanStoreImports(
+            connection,
+            'import { retainedPlanReviewVersions } from "@runwield/plans/retained-plan-review";',
+        ).length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "src/plan-store/index.ts",
+            'export { restorePlanReviewVersion as restore } from "@runwield/plans/retained-plan-review";',
+        ).length,
+        1,
+    );
+});

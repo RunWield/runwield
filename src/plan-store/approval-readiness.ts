@@ -23,7 +23,7 @@ import { StalePlanWriteError } from "@runwield/plans/store";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { retainedPlanReviewReceiptDirectory } from "@runwield/plans/sequence-review";
 import { applyManagedProjectLifecycleEvent, recordProjectPlanEvent } from "./events.ts";
-import type { InternalProjectPlanReviewEventResult } from "./lifecycle-review.ts";
+import type { InternalProjectPlanReviewEventResult } from "@runwield/plans/retained-plan-review";
 import { updateRetainedPlanFrontMatter } from "../plan-store.ts";
 import { buildPlanEventUpdates, type PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { loadPlanActionEvidence, SAVED_APPROVAL_CHANGED } from "../shared/workflow/plan-actions.ts";
