@@ -23,7 +23,7 @@ import {
 } from "@runwield/workflow/state";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 
-import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
+import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { workflowEvents } from "@runwield/workflow/events";
 import { createManualQaCompletedTool } from "../../tools/manual-qa-completed.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
@@ -185,7 +185,7 @@ export async function runManualQaChecklistPrompt({
         context,
     ].join("\n");
 
-    const { event } = await runValidationAgentUntilEvent(
+    const { event } = await runAgentUntilWorkflowEvent(
         { runIsolatedAgentSession },
         {
             hostedSession,
@@ -385,7 +385,7 @@ async function runCompletionGatedRepair({
     cwd,
     hostedSession,
 }: RunCompletionGatedRepairOptions): Promise<boolean> {
-    const { event } = await runValidationAgentUntilEvent(
+    const { event } = await runAgentUntilWorkflowEvent(
         { runIsolatedAgentSession: runActiveAgentTurn },
         {
             hostedSession,

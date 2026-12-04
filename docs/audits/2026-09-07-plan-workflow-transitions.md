@@ -86,7 +86,7 @@ race only watches `triage_report` and `plan_written`. It waits for turn return b
 - Probe: [root-completion.probe.ts](probes/root-completion.probe.ts). Observed `ranAfterCompletion=true`; required
   `false` assertion fails using a real root Session and real `task_completed`, with only model output substituted.
 
-The isolated [runValidationAgentUntilEvent](../../src/shared/session/agent-workflow-step.ts) is stronger: it registers
+The isolated [runAgentUntilWorkflowEvent](../../packages/session-runtime/agent-workflow-step.ts) is stronger: it registers
 before invocation, scopes the event, aborts the producer, and waits for its shutdown. This does not establish the same
 guarantee for root consumers. Potential overlapping work in the early-return Plan/triage branch is a source-based
 consequence, not a separately reproduced race in this audit.

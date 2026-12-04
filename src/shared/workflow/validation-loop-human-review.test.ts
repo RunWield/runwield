@@ -23,7 +23,7 @@ import type {
 } from "@runwield/session-runtime/interactions";
 import type { runCodeReview } from "../../ui/review/code-review.ts";
 import type { PlanStatus } from "@runwield/plans/lifecycle";
-import type { IsolatedAgentSessionOptions } from "./validation-session-adapter.ts";
+import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
 import type { CodeReviewConversation } from "./validation-types.ts";
 import type { ValidationLoopArgs } from "./validation.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";

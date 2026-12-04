@@ -30,7 +30,7 @@ import { readLatestTaskCompletedOutcome } from "../workflow/workflow-results.ts"
 import { readLatestTriageOutcome } from "../workflow/orchestrator.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../mcp/integration-fixture.ts";
-import { runValidationAgentUntilEvent } from "./agent-workflow-step.ts";
+import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { workflowEvents } from "@runwield/workflow/events";
 import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
 
@@ -464,7 +464,7 @@ test("Claude CLI accepted workflow completion shuts down without recording a bac
             JSON.stringify([{ name: "runwield_task_completed", arguments: { message: "Completed the repair." } }]),
         );
         process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"] = callsPath;
-        const result = await runValidationAgentUntilEvent(
+        const result = await runAgentUntilWorkflowEvent(
             { runIsolatedAgentSession },
             {
                 hostedSession,

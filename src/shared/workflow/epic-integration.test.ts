@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { setCustomSetting } from "../settings.ts";
 
 import { git } from "../git-test-fixture.ts";
-import type { IsolatedAgentSessionOptions, SemanticReviewPort } from "./validation-session-adapter.ts";
+import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
+import type { SemanticReviewPort } from "./validation-session-adapter.ts";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";

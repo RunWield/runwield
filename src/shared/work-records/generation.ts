@@ -32,14 +32,8 @@ import {
     readPlanDeviations,
     renderPlanDeviationsForWorkRecord,
 } from "@runwield/plans/format";
-import { agentRegistry } from "@runwield/agents";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { HostedSession } from "@runwield/session-runtime/host";
-import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
-import { SYSTEM_SEMANTIC_REVIEW_PORT } from "../workflow/validation-session-adapter.ts";
-import { workflowEvents } from "@runwield/workflow/events";
-import { createWorkRecordCompletedTool } from "../../tools/work-record-completed.ts";
+import { runNativeWorkRecordRecorder } from "@runwield/session-runtime/work-record-recorder";
 import {
     beginWorkRecordCreation,
     deleteWorkRecord,
@@ -386,48 +380,8 @@ export async function generateRecorderSections(
 ): Promise<GeneratedWorkRecordSections> {
     const prompt = buildRecorderPrompt(source, successorRecordId, settledSupersedes);
     if (options.runRecorderStep) return normalizeRecorderOutput(await options.runRecorderStep(prompt));
-    const hostedSession = new HostedSession({ id: crypto.randomUUID(), cwd });
-    const sessionManager = SessionManager.inMemory(cwd);
-    try {
-        for (let attempt = 1; attempt <= 2; attempt++) {
-            const { event, messages } = await runValidationAgentUntilEvent(
-                SYSTEM_SEMANTIC_REVIEW_PORT,
-                {
-                    hostedSession,
-                    signal: options.signal,
-                    cwd,
-                    agentName: agentRegistry.ids.primary.RECORDER,
-                    userRequest:
-                        attempt === 1
-                            ? prompt
-                            : "No work_record_completed submission was accepted. Use the source already provided to call " +
-                              "work_record_completed now. Correct any rejected arguments; do not return JSON as text.",
-                    sessionManager,
-                    customTools: [createWorkRecordCompletedTool(hostedSession)],
-                    includeEditFallback: false,
-                },
-                "work_record_completed",
-            );
-            if (event) {
-                const sections = normalizeRecorderOutput(event.payload);
-                workflowEvents(hostedSession).settle(event);
-                return sections;
-            }
-            const lastAssistant = messages.findLast((message) => message.role === "assistant");
-            // Keep only protocol metadata, never provider text or private reasoning.
-            const stopped = lastAssistant?.role === "assistant" ? lastAssistant.stopReason : undefined;
-            const diagnostic =
-                stopped === "error" || stopped === "aborted" || stopped === "length"
-                    ? `turn ended with ${stopped}`
-                    : "turn ended without an accepted work_record_completed call";
-            if (attempt === 2 || stopped === "error" || stopped === "aborted") {
-                throw new Error(`Recorder submission failed after ${attempt} attempt(s): ${diagnostic}`);
-            }
-        }
-        throw new Error("Recorder submission attempts exhausted.");
-    } finally {
-        hostedSession.dispose();
-    }
+    const { runIsolatedAgentSession } = await import("../session/session.ts");
+    return runNativeWorkRecordRecorder({ cwd, prompt, signal: options.signal }, { runIsolatedAgentSession });
 }
 
 function prepareGeneratedSections(source: WorkRecordSource, sections: GeneratedWorkRecordSections) {
