@@ -351,7 +351,7 @@ decision or the entire Sequence, and records the evidence needed to recognize an
 the durable journal against the stored documents and controller state before completing or rolling back the operation.
 A retry preserves a file that someone edited after the decision. Managed SSH uses the same owner and can look up a
 committed answer after a lost reply. The host admits the checkout and delivers the Session handoff after the commit. Plans reads the admitted
-worktree evidence through Project Runtime while capturing the Sequence. The host also coordinates recovery for other transitions with Git or worktree effects.
+worktree evidence through Project Runtime while capturing the Sequence.
 [Individual decisions](../../packages/plans/individual-review.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) ·
 [Recovery journal](../../packages/plans/transition-journal.ts) · [Managed review client](../../packages/plans/managed-plan-review.ts)
 
@@ -469,6 +469,26 @@ Workflow opens retained Git publication copies through `retainedPublicationCopie
 [Plans publication-copies entry point](../../packages/plans/publication-copies.ts). Plans compares the sealed
 documents with the target, finalizes the delivered copies, and preserves pending checkout edits while Workflow
 prepares the publication. Workflow owns the publication decision and its retry state.
+
+### Plan transition recovery
+
+Plans owns [transition recovery](../../packages/plans/transition-recovery.ts) for canonical and retained Plan journals.
+Callers supply the checkout or store root. Plans reads documents from the authority that owns the journal. Project
+Runtime supplies registry, Git attachment, and commit observations from the repository root. Recovery and attestation
+require the saved transition ID to match the journal filename.
+
+| Internal method                                                  | Options                                                                                                                                                                                                                                | Result                                                                                                                                                                                                     |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transitionRecovery.list(projectRoot, options?)`                 | `planName` limits the scan to one Plan and verified Sequences that include it. `diagnostic: true` reads the current layout without adopting legacy storage.                                                                            | The matching journal records.                                                                                                                                                                              |
+| `transitionRecovery.reconcile(projectRoot, options?)`            | `planName` uses the same scope as listing. `evidenceProjectRoot` supplies the repository root for a linked checkout journal. `apply: false` inspects without writing or adopting storage. By default, recovery applies proven results. | `closed` contains retired journals. `remaining` contains open journals and explains whether each can close. Each result carries its journal identity, available recovery actions, and any effect verdicts. |
+| `transitionRecovery.attest(projectRoot, transitionId, options?)` | The journal ID and an optional user `note`.                                                                                                                                                                                            | `closed` indicates whether the journal moved to the attestation archive. The result includes its `archivedPath` or the reason it could not close.                                                          |
+
+Plan loading and workflow preparation run live reconciliation. Doctor checks use passive inspection. Before a verified
+Sequence accepts its decision, recovery restores partially written documents where the saved revisions allow it.
+After acceptance, Plans verifies the saved decision and settles its receipt. An interrupted planning refresh checks
+the registered Git attachment and the exact before or after HEAD even if Git moved before the registry recorded the
+new base. A preparation checkpoint requires the saved commit in the registered attempt. When older journals omit
+the branch, the registered attempt and commit provide the evidence.
 
 ### Plan sharing
 

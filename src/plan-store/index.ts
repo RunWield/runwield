@@ -128,13 +128,7 @@ export {
     settlePackageInPlace,
 } from "./publication.ts";
 // Named effect coordination derives its lock resources internally; callers perform external Git effects.
-export {
-    runExecutionPreparationTransition,
-    runImplementationCheckpointTransition,
-    listTransitionRecoveryRecords,
-    reconcileTransitionRecoveryRecords,
-} from "./transitions.ts";
-export type { EffectProver, TransitionReconciliation } from "./transitions.ts";
+export { runExecutionPreparationTransition, runImplementationCheckpointTransition } from "./transitions.ts";
 
 export {
     hasRetainedPublicationReceipt,
@@ -190,7 +184,7 @@ export {
     reopenPlanReview,
     restoreRecreatedPlanExecution,
 } from "./recovery.ts";
-export { runRecoveryTransition as runPlanRecoveryEffects, closeTransitionRecordByAttestation } from "./transitions.ts";
+export { runRecoveryTransition as runPlanRecoveryEffects } from "./transitions.ts";
 
 export { retainUserVerifiedPlan, clearPlanRecoveryAfterCleanup } from "./recovery.ts";
 

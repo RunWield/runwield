@@ -1,3 +1,4 @@
+import { readWorkflowPlanStrict as loadPlanStrict } from "@runwield/plans/project-plan-read-access";
 import { captureForegroundProcess } from "@runwield/resources/process";
 /** Recover formatting-only drift left by older controller writes after sealing. */
 import { extractYaml } from "../shared/front-matter.ts";
@@ -5,7 +6,6 @@ import { isDeepStrictEqual } from "node:util";
 import { writePlanMarkdownWithRevision } from "../plan-store.ts";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { planDocumentMarkdown, splitPlanMarkdownBody } from "@runwield/plans/format";
-import { loadPlanStrict } from "./queries.ts";
 
 type FormattingRecovery = {
     executionCwd: string;

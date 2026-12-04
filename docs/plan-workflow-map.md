@@ -34,13 +34,23 @@ the producer's turn to return before claiming its accepted event. That timing di
 | Validation checkpoint, review issues, repair receipt, counters, human review decision, execution report | Plan store: canonical controller evidence or retained controller record | Which phase may resume and which repair/review generation it belongs to. `loadPlan` joins this state into its returned attributes. |
 | Execution attempt and publication phase                                                                 | Execution registry in the admitted runtime, backed by Git facts         | Which checkout/branch is owned and whether publication and cleanup completed.                                                      |
 | Accepted root tool calls and acknowledgements                                                           | Structured custom entries in the Session's JSONL storage                | Pending handoffs, not a replacement for Plan/controller truth. Isolated event delivery is in memory.                               |
-| Interrupted non-publication mutation                                                                    | State-transition journal                                                | Which owned effects can be proved, completed, or rolled back. Publication uses its registry record instead.                        |
+| Interrupted non-publication mutation                                                                    | Plans transition journal                                                | Which effects can be proved, completed, or rolled back. Publication uses its registry record instead.                              |
 
 Sources: [Plan location](../src/plan-store/location.ts),
 [controller storage](../packages/plans/workflow-controller.ts),
 [event storage](../packages/workflow/events.ts),
 [task completion receipts](../packages/workflow/completion-outbox.ts),
 [mutation boundary](../src/plan-store/transitions.ts).
+
+Plans owns [transition recovery](../packages/plans/transition-recovery.ts). The internal `transitionRecovery` interface
+lists interrupted journals, reconciles each journal against current Plan and Project Runtime evidence, and archives a
+user-attested journal. `planName` limits listing and reconciliation to the Plan and verified Sequences that name it.
+`apply: false` reports verdicts without writing, as used by doctor checks. Live reconciliation returns the journals it
+closed and the ones that still need proof. `evidenceProjectRoot` selects the repository evidence when the journal is in
+a linked worktree. Verified Sequence recovery restores interrupted writes before acceptance and settles the saved
+decision after acceptance. Preparation checkpoint recovery requires the saved commit in the registered attempt's
+history. Older checkpoints that omitted a branch can still settle when the attempt and commit match.
+[Recovery interface](plans/runwield-package-architecture.md#plan-transition-recovery)
 
 The public success path is `implemented → reviewed → verified`. Passing CI keeps the Plan implemented and saves
 `validationPhase: semantic` in the controller. Reviewed work remains pending through artifact preparation and

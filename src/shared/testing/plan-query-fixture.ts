@@ -14,7 +14,6 @@ export {
     loadArchivedPlan,
     loadPlan,
     loadPlanBodyById,
-    loadPlanStrict,
     readPlanResourceCatalog,
     resolvePlan,
     restoreArchivedPlan,

@@ -1,5 +1,6 @@
 import { stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import {
     readInspectedWorktreeRegistry,
     type WorktreeRegistryEntry,
@@ -23,7 +24,7 @@ import {
 import { hasCanonicalPlanAccess, planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { prepareTargetBranchRef } from "@runwield/project-runtime/retained-worktree-git";
-import { listTransitionRecoveryRecords, runExecutionPreparationTransition } from "../../plan-store/index.ts";
+import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
 import { enterProjectRuntime, ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { refreshPlanningWorktree } from "./planning-worktree-refresh.ts";
 
@@ -118,7 +119,7 @@ async function preparePlanningWorktreeForPlanEntered(
     );
     const interruptedAttempt =
         existing?.status === "planning" &&
-        (await listTransitionRecoveryRecords(projectRoot)).some(
+        (await transitionRecovery.list(projectRoot)).some(
             (record) =>
                 record.operation === "execution_preparation" &&
                 record.planName === planName &&

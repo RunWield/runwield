@@ -1,4 +1,4 @@
-import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
+import { planFixtureJournalPath, recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
 
 import { test } from "node:test";
@@ -13,7 +13,7 @@ import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { buildEffectProver } from "./transition-recovery.ts";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { prepareExecutionSetup, readExecutionSetup } from "./execution-setup.ts";
 
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
@@ -304,31 +304,45 @@ test("interrupted preparation checkpoint journals require the retained commit", 
     const f = await fixture();
     try {
         const workflow = await f.start();
-        const entries = await listEntries(f.root);
-        const prove = buildEffectProver(f.root, {
-            registryEntries: entries,
-            gitWorktreePaths: entries.map((entry) => entry.path),
-        });
-        const proof = {
-            worktreeId: workflow.worktreeId,
-            preparationCommit: await git(workflow.executionCwd!, ["rev-parse", "HEAD"]),
-        };
-        assert.equal(
-            (await prove({ effect: "execution_preparation_checkpoint_settled", proof }, { planName })).settled,
-            true,
-        );
-        assert.equal(
-            (
-                await prove(
-                    {
-                        effect: "execution_preparation_checkpoint_settled",
-                        proof: { ...proof, preparationCommit: "0000000000000000000000000000000000000000" },
-                    },
-                    { planName },
-                )
-            ).settled,
-            false,
-        );
+        const executionCwd = workflow.executionCwd!;
+        const preparationCommit = await git(executionCwd, ["rev-parse", "HEAD"]);
+        const tree = await git(executionCwd, ["rev-parse", "HEAD^{tree}"]);
+        const divergent = await git(executionCwd, ["commit-tree", tree, "-m", "Unrelated history"]);
+        const descendant = await git(executionCwd, ["commit-tree", tree, "-p", preparationCommit, "-m", "Later work"]);
+        await git(executionCwd, ["update-ref", "HEAD", descendant, preparationCommit]);
+        const transitionId = "test-preparation-checkpoint";
+        const path = planFixtureJournalPath(f.root, transitionId);
+        await mkdir(join(path, ".."), { recursive: true });
+        for (const [commit, branch, expected] of [
+            [preparationCommit, undefined, true],
+            [preparationCommit, workflow.worktreeBranch, true],
+            [descendant, workflow.worktreeBranch, true],
+            [divergent, workflow.worktreeBranch, false],
+            [preparationCommit, "unrelated", false],
+            ["0000000000000000000000000000000000000000", workflow.worktreeBranch, false],
+        ] as const) {
+            await writeFile(
+                path,
+                JSON.stringify({
+                    transitionId,
+                    planName,
+                    operation: "execution_preparation",
+                    state: "needs_recovery",
+                    completedEffects: [
+                        {
+                            effect: "execution_preparation_checkpoint_settled",
+                            proof: {
+                                worktreeId: workflow.worktreeId,
+                                preparationCommit: commit,
+                                worktreeBranch: branch,
+                            },
+                        },
+                    ],
+                }),
+            );
+            const { remaining } = await transitionRecovery.reconcile(f.root, { apply: false, planName });
+            assert.equal(remaining[0]?.effects?.[0].verdict.settled, expected);
+        }
     } finally {
         await f.cleanup();
     }

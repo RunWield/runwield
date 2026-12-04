@@ -1,3 +1,4 @@
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { planFixtureDocumentRoot } from "../testing/plan-state-fixture.ts";
 import { seedPlanController } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -28,7 +29,7 @@ import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { loadPlanActionEvidence } from "./plan-actions.ts";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
-import { listTransitionRecoveryRecords, runExecutionPreparationTransition } from "../../plan-store/index.ts";
+import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
 
 type PlanFixtureAttribute = string | number | boolean | string[];
 type PlanFixtureAttributes = Record<string, PlanFixtureAttribute>;
@@ -818,7 +819,7 @@ for (const afterRegistryUpdate of [false, true]) {
                 },
             });
             assertEquals(interrupted.status, "needs_recovery");
-            assertEquals((await listTransitionRecoveryRecords(first.entry.path)).length, 1);
+            assertEquals((await transitionRecovery.list(first.entry.path)).length, 1);
 
             const resumed = await preparePlanningWorktreeForPlan(repo, "epic/01-child", refreshed.plan.attrs);
 
@@ -826,7 +827,7 @@ for (const afterRegistryUpdate of [false, true]) {
             assertEquals(resumed.plan.attrs.complexity, "HIGH");
             assertStringIncludes(resumed.plan.markdown, "SAVED LOCAL SCOPE");
             assertEquals(await git(resumed.entry.path, ["rev-parse", "HEAD"]), afterHead);
-            assertEquals(await listTransitionRecoveryRecords(first.entry.path), []);
+            assertEquals(await transitionRecovery.list(first.entry.path), []);
         },
     );
 }

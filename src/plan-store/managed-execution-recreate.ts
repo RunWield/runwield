@@ -1,3 +1,4 @@
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { lstat } from "node:fs/promises";
 import { projects } from "@runwield/projects";
 import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
@@ -6,11 +7,7 @@ import { readManagedExecution } from "./managed.ts";
 import { planDocumentsForCheckout } from "./project-plans.ts";
 import { restoreRecreatedPlanExecution } from "./recovery.ts";
 import { getTransitionJournalDir } from "@runwield/plans/transition-journal";
-import {
-    listTransitionRecoveryRecords,
-    replayManagedRecreateTransition,
-    runRecoveryTransition,
-} from "./transitions.ts";
+import { replayManagedRecreateTransition, runRecoveryTransition } from "./transitions.ts";
 import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
 import { inspectCheckoutWorktrees, openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import type { WorktreeSnapshot } from "@runwield/project-runtime";
@@ -152,7 +149,7 @@ export async function replayManagedWorktreeRecreation(
 ): Promise<ManagedRecreateResult | "confirmation" | null> {
     if (!managedPlanStoreActive() || !planId) return null;
     const hostRoot = managedExecutionRoot();
-    const records = (await listTransitionRecoveryRecords(hostRoot)).filter(
+    const records = (await transitionRecovery.list(hostRoot)).filter(
         (record): record is typeof record & RecoveryJournal =>
             record.operation === "recovery_recreate" &&
             typeof record.transitionId === "string" &&

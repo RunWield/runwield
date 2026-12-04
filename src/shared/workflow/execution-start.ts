@@ -63,8 +63,8 @@ import {
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { recordWorkflowMetric } from "./metrics.ts";
-import { listTransitionRecoveryRecords, runExecutionPreparationTransition } from "../../plan-store/index.ts";
-import { healSettledTransitionRecords } from "./transition-recovery.ts";
+import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { CollaborationStyles, resolveExecutionOwner } from "./execution-collaboration.ts";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
@@ -228,7 +228,7 @@ export async function reconcileExecutionPreparationLocation(
 ) {
     const projectRoot = projects.checkout.primaryRoot(cwd);
     await prepareWorktreeRegistry(projectRoot);
-    const records = await listTransitionRecoveryRecords(projectRoot);
+    const records = await transitionRecovery.list(projectRoot);
     const source = await planDocumentsForCheckout(cwd)
         .load(planName)
         .catch(() => null);
@@ -275,7 +275,7 @@ export async function reconcileExecutionPreparationLocation(
                 recovered.kind === "blocked" ? recovered.reason : "The saved execution checkout is missing.",
             );
     }
-    const healed = await healSettledTransitionRecords(projectRoot, {
+    const healed = await transitionRecovery.reconcile(projectRoot, {
         planName,
         evidenceProjectRoot: projectRoot,
         apply: !unmaterialized,
@@ -492,7 +492,7 @@ async function startActiveExecutionWorkflowInScope({
             hostedSession?.setActiveExecutionWorkflow(activeWorkflow);
             return activeWorkflow;
         }
-        await healSettledTransitionRecords(projectRoot, { planName, evidenceProjectRoot: projectRoot });
+        await transitionRecovery.reconcile(projectRoot, { planName, evidenceProjectRoot: projectRoot });
         const needsExecutionStartedEvent = canonicalPlan.attrs.status !== "in_progress";
         const transition = await runExecutionPreparationTransition({
             projectRoot,
@@ -626,7 +626,7 @@ async function startActiveExecutionWorkflowInScope({
     const planAuthorityRoot =
         reusable && reusablePlanSource?.kind === "loaded" ? reusable.path : sourceLocation.documentRoot;
     if (reusable && planAuthorityRoot === reusable.path) {
-        const healed = await healSettledTransitionRecords(planAuthorityRoot, {
+        const healed = await transitionRecovery.reconcile(planAuthorityRoot, {
             planName,
             evidenceProjectRoot: projectRoot,
         });

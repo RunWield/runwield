@@ -1,6 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import type { WorktreeRegistryEntry } from "./registry-inspection.ts";
 import { gitResult, parseGitWorktreeLocations } from "./worktree-binding.ts";
+export { inspectAttachedWorktreeHead, inspectEntryGit, listGitWorktreeLocations } from "./worktree-binding.ts";
 /** Git observations and branch preparation used by retained execution hosts. */
 export {
     slugify,

@@ -1,3 +1,4 @@
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { withPackageExecutionJournal } from "@runwield/plans/project-workflow-scope";
 import { planFixtureJournalDirectory, planFixtureJournalPath } from "../testing/plan-state-fixture.ts";
 import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
@@ -17,7 +18,6 @@ import { join } from "node:path";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { hasNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 
-import { listTransitionRecoveryRecords } from "../../plan-store/index.ts";
 import { EVIDENCE, readRecordBytes, runOperation, spawnAttachedCli, withProject } from "./attached-test-fixture.ts";
 import { completionInput, executionInput, readyPlan } from "./execution-test-fixture.ts";
 import { type AttachedWorkflowRecord, loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
@@ -121,7 +121,7 @@ test("non-Git preparation retries after a lost Attached write without repeating 
                         updatedAt: new Date().toISOString(),
                     }),
                 );
-                assertEquals((await listTransitionRecoveryRecords(root)).length, 1);
+                assertEquals((await transitionRecovery.list(root)).length, 1);
             }),
         );
         await fsWriteFile(join(locateAttachedWorkflows(root).workflowsDir, `${ready.workflowId}.json`), before);
@@ -131,7 +131,7 @@ test("non-Git preparation retries after a lost Attached write without repeating 
         const current = await runOperation("status", root, { workflowId: ready.workflowId });
         assert(current.ok);
         assertEquals(current.workflow.execution?.executionMode, "non_git_in_place");
-        assertEquals((await listTransitionRecoveryRecords(root)).length, 0);
+        assertEquals((await transitionRecovery.list(root)).length, 0);
         assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "in_progress");
     } finally {
         await fsRm(root, { recursive: true });

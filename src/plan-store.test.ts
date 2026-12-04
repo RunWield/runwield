@@ -30,6 +30,7 @@ import {
     getPlansDir,
     inspectPlanFileStrict,
     loadExternalPlan,
+    loadPlanStrict,
     updateArchivedPlanFrontMatter,
     updatePlanFrontMatter,
     updatePlanStatus,
@@ -67,7 +68,6 @@ import {
     loadArchivedPlan,
     loadPlan,
     loadPlanBodyById,
-    loadPlanStrict,
     resolvePlan,
     restoreArchivedPlan,
 } from "./shared/testing/plan-query-fixture.ts";

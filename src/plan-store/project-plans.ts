@@ -1,10 +1,10 @@
 import { readActiveProjectPlan } from "@runwield/plans/project-plan-catalog";
-import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
+import { bindCheckoutPlanRead } from "@runwield/plans/project-plan-read-access";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projectPlanDocuments } from "./checkout-documents.ts";
 import { checkoutPlanArtifacts } from "./checkout-artifacts.ts";
 
-import { currentRetainedCheckoutSource, hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
+import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { plans, type PlanId } from "@runwield/plans";
 import type {
     EditProjectPlanBody,
@@ -14,7 +14,7 @@ import type {
     PlanAuthoringInput,
 } from "@runwield/plans/store";
 import type { ProjectId } from "@runwield/projects";
-import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
+import { checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive, managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
@@ -130,26 +130,10 @@ export async function listSelectablePlanDocuments(cwd: string, scope: "all" | "c
     }));
 }
 
-/** Capture the read source once. Queries reject if a retained attempt or the admitted Project changes. */
-function checkoutDocumentAccess(cwd: string): Parameters<typeof projectPlanDocuments>[0] {
-    const retained = currentRetainedCheckoutSource();
-    const managedAttempt = currentManagedRetainedExecution();
-    const identity = retained ? undefined : checkoutPlanIdentity(cwd);
-    const run = identity && bindProjectPlanStore(identity.projectId, { admitted: identity });
-    return async (query) => {
-        if (currentRetainedCheckoutSource() !== retained || currentManagedRetainedExecution() !== managedAttempt)
-            throw new Error("Plan read authority changed. Reopen the Project.");
-        if (run) return await run(query, "workflow-read");
-        if (!hasRetainedCheckoutSource(cwd) && checkoutPlanIdentity(cwd))
-            throw new Error("Plan read authority changed. Reopen the Project.");
-        return await query(cwd);
-    };
-}
-
 /** Keep admission failures on the same asynchronous error path as storage failures. */
 export function planDocumentsForCheckout(cwd: string) {
     try {
-        return projectPlanDocuments(checkoutDocumentAccess(cwd));
+        return projectPlanDocuments(bindCheckoutPlanRead(cwd));
     } catch (error) {
         return projectPlanDocuments(() => Promise.reject(error));
     }

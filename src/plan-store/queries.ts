@@ -6,12 +6,7 @@ import type { PlanListEntry } from "@runwield/plans/project-plan-catalog";
 import { readManagedPlanBody, saveManagedPlanBody } from "@runwield/plans/managed-plan-documents";
 import { join } from "node:path";
 import { mergeFrontMatterText } from "@runwield/plans/format";
-import {
-    loadPlan as loadLocalPlan,
-    listPlans as listLocalPlans,
-    loadPlanStrict as loadLocalPlanStrict,
-    inspectPlanStrict as inspectLocalPlanStrict,
-} from "../plan-store.ts";
+import { loadPlan as loadLocalPlan, listPlans as listLocalPlans } from "../plan-store.ts";
 import { readManagedPlan, readManagedPlanResource } from "@runwield/plans/managed-plan-client";
 import {
     listManagedArchives,
@@ -25,22 +20,6 @@ export async function loadPlan(cwd: string, name: string) {
 }
 export async function listPlans(cwd: string) {
     return managedPlanStoreActive() ? await listManagedPlans(cwd) : await listLocalPlans(cwd);
-}
-
-export async function loadPlanStrict(cwd: string, name: string): ReturnType<typeof loadLocalPlanStrict> {
-    if (!managedPlanStoreActive()) return await loadLocalPlanStrict(cwd, name);
-    const plan = await readManagedPlan(cwd, name);
-    return plan
-        ? {
-              ...plan,
-              kind: "loaded",
-              frontMatterRevision: plan.frontMatterRevision,
-              hasFrontMatter: plan.hasFrontMatter ?? false,
-          }
-        : { kind: "not_found", path: name };
-}
-export async function inspectPlanStrict(cwd: string, name: string): ReturnType<typeof inspectLocalPlanStrict> {
-    return managedPlanStoreActive() ? await loadPlanStrict(cwd, name) : await inspectLocalPlanStrict(cwd, name);
 }
 
 export async function findPlanEvidenceById(

@@ -24,13 +24,13 @@ export async function reconcileRemoteWorkflow(
     if (!["running", "paused"].includes(context.validationProgress.outcome)) return context;
     const { withProjectRuntimeReadScope } = await import("@runwield/project-runtime/layout");
     return await withProjectRuntimeReadScope(async () => {
-        const { healSettledTransitionRecords } = await import("../workflow/transition-recovery.ts");
+        const { transitionRecovery } = await import("@runwield/plans/transition-recovery");
         const { readCheckoutWorktrees } = await import("@runwield/project-runtime/retained-worktrees");
         const { openPublication } = await import("@runwield/workflow/publication-runtime");
         let verified = false;
         let status = context.status;
         try {
-            const transitions = await healSettledTransitionRecords(cwd, {
+            const transitions = await transitionRecovery.reconcile(cwd, {
                 planName: context.planName || undefined,
                 apply: false,
             });

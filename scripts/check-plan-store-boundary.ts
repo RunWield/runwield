@@ -99,6 +99,8 @@ const projectBindingImports: Readonly<Record<string, readonly string[]>> = {
     "src/shared/attached/coordinator.ts": ["PlanAccessMismatchError"],
 };
 const projectPlanAuthoring = "packages/plans/project-plan-authoring.ts";
+const checkoutPlanReadAccess = "packages/plans/project-plan-read-access.ts";
+const transitionRecovery = "packages/plans/transition-recovery.ts";
 const localPlanOwner = "packages/plans/local-plan-owner.ts";
 const managedPlanAuthoring = "packages/plans/managed-plan-authoring.ts";
 const managedPlanClient = "packages/plans/managed-plan-client.ts";
@@ -111,6 +113,12 @@ const managedPlanAdapter = "src/plan-store/managed.ts";
 const projectPlansAdapter = "src/plan-store/project-plans.ts";
 const planQueriesAdapter = "src/plan-store/queries.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+    [checkoutPlanReadAccess]: {
+        [transitionRecovery]: ["bindCheckoutPlanRead", "readWorkflowPlanStrict"],
+        [projectPlansAdapter]: ["bindCheckoutPlanRead"],
+        "src/plan-store/formatting-recovery.ts": ["readWorkflowPlanStrict"],
+        "src/plan-store/transitions.ts": ["readWorkflowPlanStrict"],
+    },
     [projectPlanCatalog]: {
         [projectPlansAdapter]: ["readActiveProjectPlan"],
         "src/plan-store/checkout-presentation.ts": ["readProjectPlanDisplayCatalog"],
@@ -182,6 +190,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [projectPlanAuthoring]: ["authorManagedPlan", "createManagedPlanDocument", "reviseManagedPlanDocument"],
     },
     [managedPlanClient]: {
+        [checkoutPlanReadAccess]: ["readManagedPlan"],
         "src/plan-store/handles.ts": ["readManagedRetainedExecution"],
         "src/plan-store/diagnostics.ts": ["readManagedRetainedExecution"],
         "src/plan-store/doctor.ts": ["readManagedRetainedExecution"],
@@ -313,7 +322,7 @@ const managedRetainedExecutionImports: Readonly<Record<string, readonly string[]
     "src/plan-store/managed.ts": ["currentManagedRetainedExecution", "RetainedManagedExecution"],
     "packages/plans/workflow-controller.ts": ["currentManagedRetainedExecution"],
     "src/plan-store/definition.ts": ["currentManagedRetainedExecution"],
-    "src/plan-store/project-plans.ts": ["currentManagedRetainedExecution"],
+    [checkoutPlanReadAccess]: ["currentManagedRetainedExecution"],
     "src/plan-store/workflow-evidence.ts": ["currentManagedRetainedExecution", "RetainedManagedExecution"],
 };
 const managedRetainedExecutionTypeConsumers = new Set([
@@ -334,6 +343,8 @@ const receiptDrivers = new Set([
 ]);
 const publicStoreErrors = new Set(["PlanNotFoundError", "StalePlanBodyError", "StalePlanWriteError"]);
 const privateMembers = new Set([
+    checkoutPlanReadAccess,
+    transitionRecovery,
     "packages/plans/retained-sequence-journal.ts",
     "packages/plans/checkout-rollback.ts",
     activePlanCatalog,
@@ -1238,6 +1249,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             target !== projectStoreSurface &&
             target !== publicationCopiesSurface &&
             target !== pureSurface &&
+            target !== transitionRecovery &&
             !(target === managedStoreHost && isManagedHostImport(file, node)) &&
             ownerMember(target) &&
             !(target === projectStoreBinding && isAllowedNamedImport(node, projectBindingImports[file])) &&

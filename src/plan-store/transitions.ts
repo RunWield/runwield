@@ -1,5 +1,6 @@
+import { readWorkflowPlanStrict as loadPlanStrict } from "@runwield/plans/project-plan-read-access";
 import { readLocalArchivedPlan as loadArchivedPlan } from "@runwield/plans/project-plan-catalog";
-import { isRetainedSequenceJournal, reconcileRetainedSequenceJournal } from "@runwield/plans/sequence-review";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { restoreOwnPlanWrite } from "@runwield/plans/checkout-rollback";
 import {
     transitionResourceKey,
@@ -9,7 +10,8 @@ import {
 import {} from "@runwield/plans/checkout-markdown";
 import {
     activeTransitionIds,
-    applyJournalReconciliations,
+    managedRecreatePending,
+    type TransitionRecoveryAction,
     withActiveTransition,
     planFileActions,
     unresolvedTransitionMessage,
@@ -17,32 +19,24 @@ import {
     planAction,
     planEffectsAreSettled,
     compensateSequenceMetadata,
-    enteredTransitionJournalDir,
     enteredTransitionJournalPath,
-    getTransitionJournalPath,
-    listTransitionRecoveryRecords as readTransitionRecoveryRecords,
-    metadataOnlyJournalVerdict,
-    reconcileRecordedJournal,
-    recordedTransitionEffects,
     runSequenceReviewTransition as runPackageSequenceReviewTransition,
     removeJournal,
     retireCommittedTransition,
     withPackageTransitionJournal,
     writeJournal,
-    type JournalReconciliation,
     type TransitionJournalEffect,
     type TransitionJournalRecord,
 } from "@runwield/plans/transition-journal";
 import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { currentPackageSelection, currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { loadPlan, loadPlanStrict, inspectPlanStrict } from "./queries.ts";
-import { mkdir as fsMkdir, readFile as fsReadFile } from "node:fs/promises";
+import { loadPlan } from "./queries.ts";
+import { readFile as fsReadFile } from "node:fs/promises";
 /**
  * @module shared/workflow/state-transition
  * Transaction boundary helpers for Plan Lifecycle mutations.
  */
 
-import { join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
     pickControllerState,
@@ -55,7 +49,6 @@ import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import { updatePlanFrontMatter, writePlanMarkdownWithRevision } from "../plan-store.ts";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
-import { atomicWriteTextFile } from "@runwield/resources/fs";
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { recordWorkflowOutcome } from "../shared/workflow/outcome-observations.ts";
@@ -67,12 +60,6 @@ import type {
 } from "../shared/workflow/execution-recovery-proof.ts";
 import { projects } from "@runwield/projects";
 import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
-
-export interface TransitionRecoveryAction {
-    label: string;
-    description: string;
-    command?: string;
-}
 
 export interface TransitionResult {
     status: "committed" | "rolled_back" | "needs_recovery" | "blocked";
@@ -104,17 +91,6 @@ interface JournaledResource {
 
 /** Canonical Plan snapshot handed to transition callbacks. */
 type PlanSnapshot = Awaited<ReturnType<typeof loadPlan>>;
-/** Return unresolved transition journal records for diagnostics. */
-export async function listTransitionRecoveryRecords(
-    projectRoot: string,
-    options: { diagnostic?: boolean; planName?: string } = {},
-) {
-    const records = await readTransitionRecoveryRecords(projectRoot, options);
-    const { planName } = options;
-    if (planName === undefined) return records;
-    return records.filter((record) => transitionJournalNamesPlan(record, planName));
-}
-
 /** Record a durably-completed external effect in the transition journal. */
 type MarkEffect = (effect: string, proof?: Record<string, unknown>) => Promise<void>;
 
@@ -152,9 +128,6 @@ interface RecoveryPlanSource {
     snapshot: PlanSnapshot;
 }
 
-function managedRecreatePending(record: Partial<RecoveryJournal>): boolean {
-    return record.operation === "recovery_recreate" && Boolean(record.intendedPostconditions?.managedRecreation);
-}
 const activeRecoveryPlanSource = new AsyncLocalStorage<RecoveryPlanSource>();
 export function recoveryPlanSnapshot(planName: string): PlanSnapshot {
     const source = activeRecoveryPlanSource.getStore();
@@ -407,7 +380,7 @@ async function runSemanticTransition<T>({
                               frontMatterRevision: strictBefore.frontMatterRevision,
                           }
                         : null;
-                const existingRecoveryRecords = await listTransitionRecoveryRecords(projectRoot);
+                const existingRecoveryRecords = await transitionRecovery.list(projectRoot);
                 const resourceKeys = ownershipResourceKeys(resources);
                 const conflictsWithThisTransition = (record: TransitionJournalRecord) => {
                     if (
@@ -763,7 +736,7 @@ async function runPlanTransition<T>({
                       frontMatterRevision: strictBefore.frontMatterRevision,
                   }
                 : null;
-        const existingRecoveryRecords = await listTransitionRecoveryRecords(projectRoot);
+        const existingRecoveryRecords = await transitionRecovery.list(projectRoot);
         const conflictingRecoveryRecord = existingRecoveryRecords.find((record) => {
             if (record.transitionId === transitionId || activeTransitionIds().has(String(record.transitionId || ""))) {
                 return false;
@@ -1121,239 +1094,6 @@ export async function writePlanDocumentAndController(opts: PlanDocumentUpdate) {
     if (result.status !== "committed") {
         throw new Error(result.message || "The Plan update could not finish. Your previous version was preserved.");
     }
-}
-
-/**
- * Close a record RunWield cannot prove, on the user's word instead of evidence.
- *
- * Some records are genuinely unprovable — the worktree was deleted by hand, a
- * branch was force-pushed, the machine died mid-merge. RunWield must not close
- * those on its own, because closing without proof can hide unpublished work. But
- * refusing forever leaves the Plan permanently stuck, with `rm` on a JSON file as
- * the only way out. That is the corner this exists to remove: the user can take
- * responsibility explicitly, and RunWield records that they did.
- *
- * The record is moved, never deleted. It stays readable under `attested/` so the
- * decision is auditable and recoverable if the attestation turns out to be wrong.
- */
-export async function closeTransitionRecordByAttestation(
-    projectRoot: string,
-    transitionId: string,
-    { note }: { note?: string } = {},
-): Promise<{ closed: boolean; archivedPath?: string; reason?: string }> {
-    const activePath = await enteredTransitionJournalPath(projectRoot, transitionId);
-    let record: Record<string, unknown>;
-    try {
-        record = JSON.parse(await fsReadFile(activePath, "utf8"));
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-            return { closed: false, reason: `No lifecycle record ${transitionId} to close.` };
-        }
-        // Unreadable bytes are exactly when the user most needs the escape, so keep
-        // going with what we know rather than making the corner permanent.
-        record = { transitionId, unreadable: compactError(error) };
-    }
-    if (managedRecreatePending(record as Partial<RecoveryJournal>))
-        return { closed: false, reason: "The managed worktree recreation must finish against its Plan owner." };
-    const archiveDir = join(await enteredTransitionJournalDir(projectRoot), "attested");
-    const archivedPath = join(archiveDir, `${transitionId}.json`);
-    await fsMkdir(archiveDir, { recursive: true });
-    await atomicWriteTextFile(
-        archivedPath,
-        `${JSON.stringify(
-            {
-                ...record,
-                state: "closed_by_user_attestation",
-                closedByUserAttestationAt: new Date().toISOString(),
-                ...(note ? { attestationNote: note } : {}),
-            },
-            null,
-            2,
-        )}\n`,
-    );
-    await removeJournal(projectRoot, transitionId);
-    return { closed: true, archivedPath };
-}
-
-/** A durable effect as read back from a journal, before anything is proven. */
-export interface JournaledEffect {
-    effect: string;
-    proof?: Record<string, unknown>;
-    completedAt?: string;
-}
-
-/**
- * A verdict on one journaled effect, from current repository facts.
- *
- * `settled` means the effect needs nothing further: either its intended
- * postcondition is present, or it provably never landed. Both are closable —
- * what is not closable is not knowing which.
- */
-export interface EffectVerdict {
-    settled: boolean;
-    reason: string;
-    /** Set when resolving this effect would destroy something (a branch, a worktree). */
-    destructive?: boolean;
-}
-
-/** Proves journaled effects from repository facts. Supplied by the reconciliation caller. */
-export type EffectProver = (
-    effect: JournaledEffect,
-    record: TransitionJournalRecord,
-) => Promise<EffectVerdict> | EffectVerdict;
-
-/** A journal record paired with whether it can be retired without a human. */
-export interface TransitionReconciliation extends JournalReconciliation {
-    planName?: string;
-    operation?: string;
-    state?: string;
-    /** The effects the record claims, with each one's verdict when a prover ran. */
-    effects?: Array<JournaledEffect & { verdict?: EffectVerdict }>;
-    /** The recovery recipe the transition itself journaled, when it left one. */
-    recoveryActions?: TransitionRecoveryAction[];
-    /** Journal file path, so a report can name the artifact it is talking about. */
-    path?: string;
-}
-
-/** A verified Sequence interruption owns the named child resources as well as its parent. */
-function transitionJournalNamesPlan(record: TransitionJournalRecord, planName: string): boolean {
-    return (
-        record.planName === planName ||
-        (isRetainedSequenceJournal(record) &&
-            Array.isArray(record.resources) &&
-            record.resources.some((resource) => resource?.kind === "plan" && resource.id === planName))
-    );
-}
-
-/**
- * Decide, from current repository facts, which unresolved journals are safe to
- * retire — and retire them when `apply` is set.
- *
- * Without this, a journal is written on failure but nothing ever removes one, so
- * a single interrupted transition blocks its Plan permanently and the only way
- * out is deleting a file by hand. RunWield owns this store, so it has to be able
- * to close its own records.
- *
- * A record is resolvable only on positive evidence: the transition already
- * committed (so only the cleanup delete was lost), it marked no durable effect and
- * the Plan still holds the metadata it read, or a caller-supplied prover confirmed
- * every effect it did mark. Anything else — changed metadata, an effect nothing
- * can vouch for, an irreversible Git move that is not visible in the repository —
- * stays for a human.
- *
- * @param proveEffect supplies repository evidence about journaled effects. Without
- * one, any recorded effect keeps the record open, because this module can see Plan
- * bytes but not Git refs or the worktree registry.
- * @param planName limits reconciliation, including what `apply` removes, to records
- * that name this Plan. Records without a Plan name stay untouched, so a scoped
- * caller can never close another Plan's journal. Without it, reconciliation is
- * repository-wide.
- */
-export async function reconcileTransitionRecoveryRecords(
-    projectRoot: string,
-    {
-        apply = false,
-        proveEffect,
-        planName,
-        diagnostic = false,
-        operations,
-    }: {
-        apply?: boolean;
-        proveEffect?: EffectProver;
-        planName?: string;
-        diagnostic?: boolean;
-        operations?: readonly string[];
-    } = {},
-): Promise<TransitionReconciliation[]> {
-    let records = await listTransitionRecoveryRecords(projectRoot, { diagnostic, planName });
-    const active = activeTransitionIds();
-    if (active) records = records.filter((record) => !active.has(String(record.transitionId || "")));
-    if (operations)
-        records = records.filter(
-            (record) => typeof record.operation === "string" && operations.includes(record.operation),
-        );
-    const reconciliations: TransitionReconciliation[] = [];
-    for (const record of records) {
-        const transitionId = String(record.transitionId || "");
-        const planName = typeof record.planName === "string" ? record.planName : undefined;
-        const operation = typeof record.operation === "string" ? record.operation : undefined;
-        const state = typeof record.state === "string" ? record.state : undefined;
-        const recoveryActions = Array.isArray(record.recoveryActions)
-            ? (record.recoveryActions as TransitionRecoveryAction[])
-            : undefined;
-        const path =
-            typeof record.path === "string"
-                ? record.path
-                : transitionId
-                  ? getTransitionJournalPath(projectRoot, transitionId)
-                  : undefined;
-        const base = { transitionId, planName, operation, state, recoveryActions, path };
-
-        if (!transitionId) {
-            reconciliations.push({ ...base, resolvable: false, reason: "journal file is unreadable or has no id" });
-            continue;
-        }
-        if (managedRecreatePending(record)) {
-            reconciliations.push({
-                ...base,
-                resolvable: false,
-                reason: "The managed worktree recreation is awaiting verification against its Plan owner",
-            });
-            continue;
-        }
-        const retainedSequence = await reconcileRetainedSequenceJournal(projectRoot, record, apply);
-        if (retainedSequence) {
-            const { resolvable, resolved, reason } = retainedSequence;
-            reconciliations.push({ ...base, resolvable, resolved, reason });
-            continue;
-        }
-        const verdict = await reconcileRecordedJournal(record, apply);
-        if (verdict) {
-            reconciliations.push({ ...base, ...verdict });
-            continue;
-        }
-        const completedEffects = recordedTransitionEffects(record);
-        if (completedEffects.length > 0) {
-            if (!proveEffect) {
-                reconciliations.push({
-                    ...base,
-                    effects: completedEffects,
-                    resolvable: false,
-                    reason: `durable effects were recorded and need proof before closing: ${completedEffects
-                        .map((effect) => effect.effect)
-                        .join(", ")}`,
-                });
-                continue;
-            }
-            const judged = [];
-            for (const effect of completedEffects) {
-                judged.push({ ...effect, verdict: await proveEffect(effect, record) });
-            }
-            const unsettled = judged.filter((effect) => !effect.verdict.settled);
-            reconciliations.push({
-                ...base,
-                effects: judged,
-                resolvable: unsettled.length === 0,
-                reason:
-                    unsettled.length === 0
-                        ? judged.map((effect) => `${effect.effect} (${effect.verdict.reason})`).join("; ")
-                        : unsettled.map((effect) => `${effect.effect}: ${effect.verdict.reason}`).join("; "),
-            });
-            continue;
-        }
-        if (!planName) {
-            reconciliations.push({ ...base, resolvable: false, reason: "no Plan recorded; cannot prove Plan state" });
-            continue;
-        }
-        const current = diagnostic
-            ? await inspectPlanStrict(projectRoot, planName).then((result) =>
-                  result.kind === "loaded" ? result : null,
-              )
-            : await loadPlan(projectRoot, planName).catch(() => null);
-        reconciliations.push({ ...base, ...metadataOnlyJournalVerdict(record, current) });
-    }
-    if (apply) await applyJournalReconciliations(projectRoot, records, reconciliations);
-    return reconciliations;
 }
 
 export async function applyReviewedPlanMarkdown({
