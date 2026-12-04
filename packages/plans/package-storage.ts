@@ -889,11 +889,40 @@ type PackageInspector<Entry extends PlanPackageHeader> = (
     name: string,
 ) => Promise<Entry | PackageIssue>;
 
+function pendingImportDocuments(paths: PackageLayout, batch: ImportBatch | null): Map<string, PackageDocuments> {
+    if (
+        batch?.phase !== "pending" ||
+        batch.record?.recordId !== batch.recordId ||
+        batch.record.projectId !== paths.identity.projectId
+    )
+        return new Map();
+    try {
+        const { prepared } = validateImportRecord(batch.record);
+        if (
+            prepared.members.length !== batch.members.length ||
+            !prepared.members.every(
+                ({ metadata }, index) =>
+                    metadata.planId === batch.members[index].planId && metadata.name === batch.members[index].name,
+            )
+        )
+            return new Map();
+        const documents = new Map(
+            prepared.members.map(({ metadata, documents }) => [join(paths.plans, metadata.name), documents]),
+        );
+        return documents.size === batch.members.length ? documents : new Map();
+    } catch {
+        // Invalid retained evidence cannot explain missing package metadata.
+        return new Map();
+    }
+}
+
 async function scanOnce<Entry extends PlanPackageHeader>(
     paths: PackageLayout,
     inspect: PackageInspector<Entry>,
+    batch: ImportBatch | null,
 ): Promise<PackageCatalog<Entry>> {
     const catalog: PackageCatalog<Entry> = { packages: [], issues: [] };
+    const importing = pendingImportDocuments(paths, batch);
     let intent: PackageIntent | null;
     try {
         intent = await readIntent(paths);
@@ -926,14 +955,30 @@ async function scanOnce<Entry extends PlanPackageHeader>(
                         });
                     else catalog.issues.push(inspected);
                 }
-            } else if (
-                entries.some((entry) => !entry.isDirectory() && resources.some((resource) => resource === entry.name))
-            ) {
-                catalog.issues.push({
-                    kind: "unavailable",
-                    path,
-                    message: "Saved Plan documents have no package metadata.",
-                });
+            } else {
+                const saved = resources.filter((resource) => entries.some((entry) => entry.name === resource));
+                if (saved.length) {
+                    const expected = importing.get(path);
+                    let matchesImport = Boolean(expected);
+                    for (const resource of saved) {
+                        const text = expected?.[resource];
+                        if (text === undefined || !entries.some((entry) => entry.name === resource && entry.isFile())) {
+                            matchesImport = false;
+                            break;
+                        }
+                        const bytes = await file(paths.home, join(path, resource));
+                        if (!bytes || !Buffer.from(bytes).equals(Buffer.from(text))) {
+                            matchesImport = false;
+                            break;
+                        }
+                    }
+                    if (!matchesImport)
+                        catalog.issues.push({
+                            kind: "unavailable",
+                            path,
+                            message: "Saved Plan documents have no package metadata.",
+                        });
+                }
             }
             for (const entry of entries) {
                 if (entry.isSymbolicLink())
@@ -1007,7 +1052,7 @@ async function scanCatalog<Entry extends PlanPackageHeader>(
     for (let retry = 0; retry < 3; retry++) {
         const before = await readBatch(paths);
         const pruneBefore = await readPruneJournal(paths);
-        const catalog = await scanOnce(paths, inspect);
+        const catalog = await scanOnce(paths, inspect, before);
         const after = await readBatch(paths);
         const pruneAfter = await readPruneJournal(paths);
         if (

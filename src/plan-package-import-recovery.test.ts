@@ -16,15 +16,31 @@ import {
 } from "./shared/testing/plan-package-fixture.ts";
 import {
     listPlanPackages,
+    listPlanPackageHeaders,
     readPlanPackage,
     recoverPlanPackages,
     updatePlanPackageMetadata,
     readPlanImportEvidence,
     renamePlanPackage,
+    type PackageCatalog,
+    type PackageInspection,
     type PlanImportResult,
 } from "@runwield/plans/package-storage";
 import { git } from "./shared/git-test-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
+interface PendingImportInspection {
+    result: {
+        catalog: PackageCatalog;
+        headers: Awaited<ReturnType<typeof listPlanPackageHeaders>>;
+        selected: PackageInspection;
+    };
+}
+
+function readPendingImportInspection(output: string): PendingImportInspection["result"] {
+    const inspection: PendingImportInspection = JSON.parse(output.trim().split("\n").at(-1)!);
+    return inspection.result;
+}
 
 async function family(root: string) {
     const selection = join(root, "docs/plans");
@@ -141,7 +157,7 @@ test("workflow reads wait for publication while passive reads report the pending
 
         const raw = await driver({ identity: f.identity, command: "inspect-pending-import", name: "a" });
         equal(raw.code, 0, raw.output);
-        const { result: pending } = JSON.parse(raw.output.trim().split("\n").at(-1)!);
+        const pending = readPendingImportInspection(raw.output);
         for (const inspection of [pending.catalog, pending.headers]) {
             equal(inspection.packages.length, 1);
             equal(inspection.packages[0].metadata.name, "one");
@@ -149,6 +165,93 @@ test("workflow reads wait for publication while passive reads report the pending
             equal(inspection.issues[0].kind, "pending_recovery");
         }
         equal(pending.selected.kind, "pending_recovery");
+
+        const packages = join(f.identity.executionAccountHome, ".wld/projects", f.identity.projectId, "plans");
+        const imported = join(packages, "a");
+        const importedContext = join(imported, "context.md");
+        const retained = await fs.readFile(importedContext);
+        const importedValidation = join(imported, "validation.md");
+        const validation = "Use the verification instructions in context.md.\n";
+        await fs.writeFile(importedValidation, validation, { flag: "wx" });
+        try {
+            const exact = await driver({ identity: f.identity, command: "inspect-pending-import", name: "a" });
+            equal(exact.code, 0, exact.output);
+            const result = readPendingImportInspection(exact.output);
+            for (const inspection of [result.catalog, result.headers]) {
+                deepEqual(
+                    inspection.issues.map(({ kind }) => kind),
+                    ["pending_recovery"],
+                );
+            }
+            equal(await fs.readFile(importedValidation, "utf8"), validation);
+            await fs.writeFile(importedValidation, "Changed validation document\n");
+            const changed = await driver({ identity: f.identity, command: "inspect-pending-import", name: "a" });
+            equal(changed.code, 0, changed.output);
+            const changedInspection = readPendingImportInspection(changed.output);
+            for (const inspection of [changedInspection.catalog, changedInspection.headers]) {
+                deepEqual(
+                    inspection.issues.filter(({ kind }) => kind === "unavailable").map(({ path }) => path),
+                    [imported],
+                );
+            }
+            deepEqual(await fs.readFile(importedContext), retained);
+            await fs.rm(importedValidation);
+            await fs.mkdir(importedValidation);
+            const nestedDangling = join(importedValidation, "dangling");
+            if (process.platform !== "win32")
+                await fs.symlink(join(importedValidation, "missing-target"), nestedDangling);
+            const wrongType = await driver({ identity: f.identity, command: "inspect-pending-import", name: "a" });
+            equal(wrongType.code, 0, wrongType.output);
+            const damaged = readPendingImportInspection(wrongType.output);
+            for (const inspection of [damaged.catalog, damaged.headers]) {
+                deepEqual(
+                    inspection.issues.filter(({ kind }) => kind === "unavailable").map(({ path }) => path),
+                    [imported],
+                );
+                equal(inspection.issues.filter(({ kind }) => kind === "pending_recovery").length, 1);
+                if (process.platform !== "win32")
+                    deepEqual(
+                        inspection.issues.filter(({ kind }) => kind === "unsafe_path").map(({ path }) => path),
+                        [nestedDangling],
+                    );
+            }
+            equal((await fs.stat(importedValidation)).isDirectory(), true);
+            if (process.platform !== "win32") equal((await fs.lstat(nestedDangling)).isSymbolicLink(), true);
+            deepEqual(await fs.readFile(importedContext), retained);
+        } finally {
+            await fs.rm(importedValidation, { recursive: true, force: true });
+        }
+        const unrelated = join(packages, "unrelated");
+        const dangling = join(packages, "dangling");
+        await fs.mkdir(unrelated);
+        await fs.writeFile(join(unrelated, "context.md"), retained);
+        await fs.writeFile(importedContext, "Changed outside the pending import\n");
+        if (process.platform !== "win32") await fs.symlink(join(packages, "missing-target"), dangling);
+        try {
+            const corrupt = await driver({ identity: f.identity, command: "inspect-pending-import", name: "a" });
+            equal(corrupt.code, 0, corrupt.output);
+            const result = readPendingImportInspection(corrupt.output);
+            for (const inspection of [result.catalog, result.headers]) {
+                const issues = inspection.issues;
+                deepEqual(
+                    issues
+                        .filter(({ kind }) => kind === "unavailable")
+                        .map(({ path }) => path)
+                        .sort(),
+                    [imported, unrelated].sort(),
+                );
+                equal(issues.filter(({ kind }) => kind === "pending_recovery").length, 1);
+                if (process.platform !== "win32")
+                    deepEqual(
+                        issues.filter(({ kind }) => kind === "unsafe_path").map(({ path }) => path),
+                        [dangling],
+                    );
+            }
+        } finally {
+            await fs.writeFile(importedContext, retained);
+            await fs.rm(unrelated, { recursive: true });
+            await fs.rm(dangling, { force: true });
+        }
 
         const readers = (["workflow-location", "workflow-admission"] as const).map((command) => {
             const reader = startDriver({ identity: f.identity, command, name: "a", boundary: "observe-import-reader" });

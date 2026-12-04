@@ -637,6 +637,8 @@ conditions for reconsideration. Routine choices receive brief treatment; individ
   controller/checkpoint/publication evidence. Missing, foreign or racing authority produces no committed batch.
 - Given interruption during a family import, passive ID/name/catalog reads expose the whole committed family or pending
   evidence, never a partial family; deliberate recovery completes it without touching original workflow authorities.
+- Given a pending import whose published documents match the retained batch, passive catalog and header reads report
+  one recovery issue for the batch. Changed documents, unrelated incomplete packages, and unsafe links remain visible.
 - Given an explicit package and an ordinary editor change, a metadata update preserves every document byte. A
   document save rejects an old document hash; a metadata update rejects an old metadata revision independently.
 - Given an Epic package renamed or archived, its ID, Session references, children and dependency IDs stay stable;
