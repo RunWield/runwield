@@ -205,6 +205,31 @@ for (const [domain, formatDirectory, format] of [
     });
 }
 
+test("checks Langfuse exporter tests through repository test support", async (context) => {
+    const exporter = "packages/langfuse-exporter";
+    const fixture = "test-support/destination.ts";
+    const testFile = `${exporter}/protocol.test.ts`;
+    const { lintRepository } = await makeRepository(context, {
+        [`${exporter}/package.json`]: JSON.stringify({
+            name: "@runwield/langfuse-exporter",
+            wld: { metricsExporter: { entry: "./exporter.ts" } },
+        }),
+        [`${exporter}/exporter.ts`]: "export {};",
+        [testFile]: 'import "../../test-support/destination.ts";',
+        [fixture]: 'export type { Destination } from "../src/app.ts";',
+        "src/app.ts": "export type Destination = string;",
+        "src/export-test.ts": 'import "../packages/langfuse-exporter/exporter.ts";',
+    });
+
+    assert.deepEqual(lintRepository(), [
+        {
+            file: fixture,
+            line: 1,
+            message: `@runwield/langfuse-exporter depends on root src/: ${testFile} -> ${fixture} -> src/app.ts.`,
+        },
+    ]);
+});
+
 test("independence checks start from files owned by the exact package", async (context) => {
     const parent = "packages/project-runtime";
     const nested = `${parent}/internal`;

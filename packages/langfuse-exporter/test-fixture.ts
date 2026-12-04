@@ -1,5 +1,5 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
-import { span, withServer, type CapturedSpan, type Wire } from "../../src/testing/langfuse-exporter-fixture.ts";
+import { deepStrictEqual as assertEquals } from "node:assert/strict";
+import { span, withServer, type CapturedSpan, type Wire } from "../../test-support/langfuse-exporter-fixture.ts";
 import { deliver, type MetricsExportObservation } from "./exporter.ts";
 
 export type ObservationFields = MetricsExportObservation["fields"];
