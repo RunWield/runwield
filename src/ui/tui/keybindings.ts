@@ -45,6 +45,10 @@ interface KeybindingsLifecycle {
     disposed: boolean;
 }
 
+interface PendingClipboardPaste {
+    submitKey: string | null;
+}
+
 const keybindingsLifecycles = new WeakMap<Editor, KeybindingsLifecycle>();
 
 export function disposeKeybindings(editor: Editor): void {
@@ -100,19 +104,21 @@ export function installKeybindings(ctx: KeybindingsContext): (data: string) => v
     const lifecycle: KeybindingsLifecycle = { disposed: false };
     keybindingsLifecycles.set(editor, lifecycle);
     const originalHandleInput = editor.handleInput.bind(editor);
-    let pendingClipboardRead: Promise<ImageAttachment | null> | null = null;
+    let pendingPaste: PendingClipboardPaste | null = null;
 
     editor.handleInput = async (data: string): Promise<void> => {
-        if (pendingClipboardRead) {
-            try {
-                await pendingClipboardRead;
-            } catch {
-                // The paste handler reports clipboard failures. Keep later input responsive.
-            }
-        }
         if (lifecycle.disposed) return;
         ctx.onInput?.();
+        if (pendingPaste) {
+            if (matchesKey(data, Key.enter)) {
+                pendingPaste.submitKey = data;
+                return;
+            }
+            // Never send a draft that the user continued editing after pressing Enter.
+            pendingPaste.submitKey = null;
+        }
         if (matchesKey(data, Key.escape)) {
+            pendingPaste = null;
             hideKeyboardHelp?.();
             await recallQueuedSubmissionsToEditor();
             cancelEverything();
@@ -121,6 +127,7 @@ export function installKeybindings(ctx: KeybindingsContext): (data: string) => v
         }
 
         if (matchesKey(data, Key.ctrl("c"))) {
+            pendingPaste = null;
             if (isCtrlCPendingExit()) {
                 stopTUI();
                 cleanupAgentBrowserSessionSync();
@@ -139,23 +146,30 @@ export function installKeybindings(ctx: KeybindingsContext): (data: string) => v
         }
 
         if (matchesKey(data, Key.ctrl("v"))) {
-            const imageRead = readClipboardImage();
-            pendingClipboardRead = imageRead;
+            if (pendingPaste) return;
+            const paste: PendingClipboardPaste = { submitKey: null };
+            pendingPaste = paste;
             let img: ImageAttachment | null;
             try {
-                img = await imageRead;
-            } finally {
-                if (pendingClipboardRead === imageRead) pendingClipboardRead = null;
-            }
-            if (lifecycle.disposed) return;
-            if (!img) {
-                ctx.onClipboardImageMissing?.();
+                img = await readClipboardImage();
+            } catch (error) {
+                if (!lifecycle.disposed && pendingPaste === paste) {
+                    pendingPaste = null;
+                    const message = error instanceof Error ? error.message : String(error);
+                    uiAPI.appendSystemMessage(`Cannot read clipboard image: ${message}`, true);
+                    tui.requestRender();
+                }
                 return;
             }
-            pastedImages.push(img);
-            previewImages.addChild(createPastedImagePreview(img));
-            tui.requestRender();
-            if (handleImagePaste) {
+            if (lifecycle.disposed || pendingPaste !== paste) return;
+            pendingPaste = null;
+            if (img) {
+                pastedImages.push(img);
+                previewImages.addChild(createPastedImagePreview(img));
+            } else {
+                ctx.onClipboardImageMissing?.();
+            }
+            if (img && handleImagePaste) {
                 handleImagePaste(img)
                     .then((attachment) => {
                         if (lifecycle.disposed) return;
@@ -184,6 +198,11 @@ export function installKeybindings(ctx: KeybindingsContext): (data: string) => v
                         tui.requestRender();
                     });
             }
+            if (paste.submitKey && editor.focused) {
+                hideKeyboardHelp?.();
+                originalHandleInput(paste.submitKey);
+            }
+            tui.requestRender();
             return;
         }
 

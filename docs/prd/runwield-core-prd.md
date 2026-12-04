@@ -2403,8 +2403,9 @@ settings](../user-documentation/settings.md#visionfallback).
 **Requirement: Paste clipboard images on demand.** In the TUI, Ctrl-V reads a clipboard image only when the user presses
 it. RunWield does not read or watch the clipboard while idle, including across focus changes, Session replacement,
 and concurrent Sessions. If an explicit paste finds no image, the composer shows "No image in clipboard" until the next
-input or a successful image paste. A clipboard read that finishes after view disposal adds no preview or attachment and
-requests no render. Keyboard help lists Ctrl-V for image paste.
+input or a successful image paste. The composer accepts edits while the clipboard read runs. Enter waits for the paste
+so the message can include the image. Editing the draft cancels the pending send. A clipboard read that finishes after view
+disposal adds no preview or attachment and requests no render. Keyboard help lists Ctrl-V for image paste.
 
 **Requirement: Agents can inspect images.** The Agent can ask `see_image` about a saved Session attachment or a
 referenced project image. Descriptions include readable text, visual state, and uncertainty. Resumed Sessions keep
@@ -2424,6 +2425,8 @@ access to their own attachments. **Target:** deleting a Session also removes its
 - Given a resumed Session with saved images, its own attachments stay available.
 - Given a standalone release, resizing an image produces a valid image at the requested size.
 - Given several idle TUI Sessions on macOS, no clipboard process starts until the user presses Ctrl-V.
+- Given a slow image paste, typed text appears before the clipboard read finishes. Pressing Enter sends the draft with
+  the image when the read finishes, unless the user continues editing.
 - Given Ctrl-V with no image available, the composer shows "No image in clipboard"; the next input clears it.
 - Given a clipboard image read that finishes after view disposal, no preview, attachment, or render is added.
 
