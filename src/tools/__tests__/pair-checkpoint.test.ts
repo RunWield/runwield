@@ -58,7 +58,7 @@ function makePairSession(projectRoot = PAIR_PROJECT_ROOT) {
     });
     session.setActiveExecutionWorkflow({
         planName: "visual-plan",
-        triageMeta: { classification: "PLANNED_CHANGE" },
+        triageMeta: { classification: "PLANNED_CHANGE", planId: "visual-plan-id" },
         executionAgent: "frontend-engineer",
         executionStarted: true,
         executionAttemptStartedAtMs: 1234,
@@ -123,6 +123,8 @@ test("pair_checkpoint report is durable and ends the turn without a form", async
     beginRequest(session, sessionManager, { dispatchKind: "plan_execution" });
     const result = await execute(createPairCheckpointTool({ hostedSession: session }), "checkpoint-1", reportParams);
     const checkpoint = readCurrentPairCheckpoint(session);
+    assertEquals(checkpoint?.report.workflowAttemptKey, "started:1234");
+    assertEquals(checkpoint?.report.workflow.triageMeta?.planId, "visual-plan-id");
 
     assertEquals(result.terminate, true);
     assertEquals(result.details.outcome, "reported");
