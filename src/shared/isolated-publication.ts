@@ -32,7 +32,7 @@ import {
     stageGitChangesExcludingRuntime,
 } from "@runwield/project-runtime/git-runtime-safety";
 import { finalizeLocalPublicationLifecycle, recoverLocalPublicationLifecycle } from "./publication-lifecycle.ts";
-import { recoverSealedPlanFormatting } from "../plan-store/index.ts";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 
 interface CommandResult {
     code: number;
@@ -253,7 +253,7 @@ export async function publishExecutionWorktreeIsolated(
     await enterProjectRuntime(args.projectRoot);
     const checkout = await checkoutWorktreeForPublication(args);
     args.onProgress?.("preparing");
-    if (!args.packageInput) await recoverSealedPlanFormatting(args);
+    if (!args.packageInput) await checkoutExecutionDocuments.recoverSealedFormatting(args);
     await assertPublicationSourceCandidate(args.executionCwd, args.sealedExecutionCommit);
     if (args.packageInput)
         await publicationCopiesForCheckout(args.projectRoot).assertIntegratedCandidate(

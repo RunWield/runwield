@@ -1463,6 +1463,10 @@ and implementation commits still run the project's hooks.
   the execution baseline and preparation commit. The source Plan stays untracked and its exclude rule still applies.
 - Given failed setup, the Plan stays ready and the worktree and diagnostics remain; a corrected retry continues that
   attempt.
+- Given a saved lifecycle write and a later staged executable-bit edit or an unstaged edit that Git honors, setup
+  leaves the user's working file and staging intact and pauses before creating a preparation commit.
+- Given a saved lifecycle write and a physical executable-bit edit Git ignores, setup can continue and preserves
+  the Plan's working permissions if it rewrites the document.
 - Given a prepared worktree, resuming keeps its baseline without a second setup or preparation commit.
 - Given completed Init with uncommitted settings, glossary, and ignore rules, a new execution worktree contains them
   before Engineer starts, and Mechanical Validation uses the confirmed command.
@@ -1798,10 +1802,24 @@ attempt.
 sealed files restart validation against the current execution checkout. Old review approvals and the validation stamp
 are reset, and earlier publication evidence and repairs are kept. An unchanged candidate resumes its publication. An
 integration that may already be pushed keeps its publication proof. A publication retry recovers unstaged
-formatting-only Plan drift and keeps changed definitions, body text, and staged or committed changes.
+formatting-only Plan drift when the original seal and attached checkout prove the same Plan path. It keeps changed
+definitions, arbitrary front-matter values, body text, and staged or committed changes. Git determines which
+working executable-bit changes affect the candidate. Any checked Plan rewrite preserves the working file's
+permissions.
 
 Acceptance scenarios:
 
+- Given a canonical sealed Plan with only unstaged YAML formatting drift, publication restores the sealed bytes in
+  the same execution checkout. If the seal is missing or the Plan path is replaced by a symlink, recovery leaves the
+  files untouched and follows the usual validation path.
+- Given a retained Plan with an edited YAML collection tag or mapping key, publication preserves the edit and requires
+  validation even if both versions decode to the same JavaScript values.
+- Given a staged or committed executable-bit change on the retained Plan, or an unstaged change that Git honors,
+  publication preserves it and restarts validation, including while the Recorder is pending.
+- Given a sealed native publication with Git configured to ignore working executable bits, a physical mode change alone
+  leaves the candidate unchanged. If RunWield restores formatting-only drift, it keeps the Plan file's current permissions.
+- Given a native Plan checkout on a filesystem that projects a fixed executable bit, an unchanged candidate resumes
+  when Git is configured to ignore that working bit.
 - Given an implemented Plan with review findings and committed and uncommitted repairs, when the user revises and
   approves it again, execution continues in the same worktree with the approved revision and all repairs intact.
 - Given a restarted Session without cached execution details, approval finds the existing attempt in the registry

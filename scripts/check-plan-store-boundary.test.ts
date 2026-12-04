@@ -1087,6 +1087,32 @@ test("checked checkout Plan updates expose only the named operation group", asyn
     ]);
 });
 
+test("retained execution document evidence has one Plans entry point", async () => {
+    const consumer = "packages/workflow/publication-revalidation.ts";
+    const entry = "@runwield/plans/checkout-execution-documents";
+    const grouped = `import { checkoutExecutionDocuments } from "${entry}";`;
+    equal(inspectPlanStoreImports(consumer, grouped).length, 0);
+    for (const source of [
+        grouped.replace("import", "export"),
+        grouped.replace(entry, "../plans/checkout-execution-documents.ts"),
+        `import { recoverSealedFormatting } from "${entry}";`,
+        'import { matchesSealedRecordingEvidence } from "../plans/checkout-retained-document-evidence.ts";',
+        'import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";',
+    ])
+        equal(inspectPlanStoreImports(consumer, source).length, 1, source);
+    const { checkoutExecutionDocuments } = await import("@runwield/plans/checkout-execution-documents");
+    deepEqual(Object.keys(checkoutExecutionDocuments), [
+        "inspect",
+        "materialize",
+        "prepare",
+        "restore",
+        "prepareSetupLifecycleEvidence",
+        "matchesSetupLifecycleEvidence",
+        "matchesSealedRecordingEvidence",
+        "recoverSealedFormatting",
+    ]);
+});
+
 test("checkout Plan publication has one owner entry point", async () => {
     const consumer = "src/shared/workflow/example.ts";
     const entry = "@runwield/plans/checkout-publication";

@@ -53,11 +53,8 @@ export async function prepareSessionPlanningWorktree(projectRoot: string, planNa
             executionCwd: planning.entry.path,
             planName,
             canonicalSource: {
-                kind: "loaded",
-                ...location.plan,
                 attrs: { ...location.plan.attrs, planId: planning.plan.attrs.planId },
                 markdown,
-                relativePath: `docs/plans/${planName}.md`,
             },
             replaceFromCanonical: true,
         });

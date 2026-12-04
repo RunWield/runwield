@@ -1,13 +1,12 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { currentExecutionRecoveryObservation } from "@runwield/plans/project-plan-files";
 import type { ExecutionRecoveryAction } from "@runwield/plans/execution";
 import { projects } from "@runwield/projects";
 import { reopenManagedPlanReview, recoverManagedExecution, settleRetainedExecutionAbandonment } from "./managed.ts";
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
 import { type PlanFrontMatter } from "@runwield/plans";
 import { updatePlanFrontMatter, writePlanMarkdownWithRevision } from "@runwield/plans/checkout-plan-writes";
 import { getStoredPlanPath } from "../plan-store.ts";
@@ -167,12 +166,15 @@ export async function restoreRecreatedPlanExecution(cwd: string, name: string, a
     if (!attempt || attempt.planName !== name || attempt.planId !== source.attrs.planId)
         throw new Error("Recreated execution identity changed.");
     if (!currentPackageProject()) {
-        const path = getStoredPlanPath(attempt.path, name);
-        const current = await checkoutPlanDocuments.open(attempt.path).load(name);
-        if (current?.attrs.planId && current.attrs.planId !== source.attrs.planId)
-            throw new Error("The recreated checkout contains a different Plan.");
-        await mkdir(dirname(path), { recursive: true });
-        await writePlanMarkdownWithRevision(path, source.markdown, current?.revision);
+        const restored = await checkoutExecutionDocuments.materialize({
+            executionCwd: attempt.path,
+            planName: name,
+            canonicalSource: source,
+            replaceFromCanonical: true,
+            reconcileFromCanonical: false,
+        });
+        if (restored.kind !== "restored" && restored.kind !== "reconciled" && restored.kind !== "present")
+            throw new Error(restored.reason ?? "Could not restore the recreated checkout Plan.");
     }
     const ownerCwd = projects.home.current() ? cwd : attempt.path;
     const current = await checkoutPlanDocuments.open(ownerCwd).load(name);

@@ -12,6 +12,7 @@ import {
     writeExactCheckoutArtifact,
     writeExactRetainedPlanMarkdown,
     writeObservedCheckoutMarkdown,
+    writeRetainedPlanMarkdown,
 } from "./checkout-markdown.ts";
 import {
     getPlanDocumentRoot,
@@ -114,9 +115,9 @@ export async function writePlanMarkdownWithRevision(
     nextMarkdown: string,
     expectedRevision: string | undefined,
 ): Promise<string> {
-    const precondition =
-        expectedRevision === undefined ? undefined : { expectedRevision, current: await loadPlanFileStrict(filePath) };
-    return await writeObservedCheckoutMarkdown(filePath, nextMarkdown, precondition);
+    if (expectedRevision !== undefined)
+        return await writeRetainedPlanMarkdown(filePath, nextMarkdown, expectedRevision);
+    return await writeObservedCheckoutMarkdown(filePath, nextMarkdown);
 }
 
 /** Route a checked Markdown replacement through the canonical owner or the retained Plan lock. */
@@ -355,7 +356,7 @@ export async function updateRetainedPlanFrontMatter(
             revision =
                 withFm === result.markdown
                     ? result.revision
-                    : await writePlanMarkdownWithRevision(result.path, withFm, result.revision);
+                    : await writeExactRetainedPlanMarkdown(result.path, withFm, result.revision);
         }
         const { attrs: committedAttrs } = await prepareControllerMetadata(
             result.path,

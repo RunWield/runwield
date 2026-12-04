@@ -57,15 +57,3 @@ export async function reconcilePlanExecutionBinding(cwd: string, planName: strin
         }),
     );
 }
-
-import { readFile } from "node:fs/promises";
-import { resolve, relative, isAbsolute } from "node:path";
-/** Explicit retained checkpoint evidence, never an alternative source for a live Plan read. */
-export async function readRetainedExecutionPlan(cwd: string, documentPath: string): Promise<string> {
-    const root = resolve(cwd, "docs/plans");
-    const path = resolve(cwd, documentPath);
-    const child = relative(root, path);
-    if (!child || child === ".." || child.startsWith("../") || isAbsolute(child) || !child.endsWith(".md"))
-        throw new Error("Execution checkpoint does not identify a retained Plan document.");
-    return await readFile(path, "utf8");
-}
