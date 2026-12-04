@@ -1,14 +1,20 @@
 import { type Stats } from "node:fs";
-import { lstat as fsLstat, readdir as fsReaddir, readFile as fsReadFile } from "node:fs/promises";
+import {
+    lstat as fsLstat,
+    readdir as fsReaddir,
+    readFile as fsReadFile,
+    realpath as fsRealpath,
+} from "node:fs/promises";
 import { env } from "node:process";
 /**
  * Reuse a Git read while the files Git answers it from are unchanged.
  *
  * Project Runtime Entry asks Git the same two questions on every entry: which
  * worktrees are attached, and whether the index tracks a runtime path. Their
- * answers come only from repository metadata files, so a stat fingerprint of
- * those files is the evidence. Git replaces the index and HEAD by renaming a
- * lock file, so every write changes the inode as well as the timestamps.
+ * answers depend on repository metadata. Admission also checks the original
+ * worktree paths, since Git's prunability can change without a metadata write.
+ * Git replaces the index and HEAD by renaming a lock file, so those writes
+ * change the inode as well as the timestamps.
  *
  * Results are never retained across a change to that evidence, and nothing is
  * retained when the evidence cannot be named: unrecognized Git layouts, Git
@@ -16,7 +22,7 @@ import { env } from "node:process";
  * timestamp-resolution window. RunWield-owned runtime files are not evidence
  * here; callers keep checking them on every entry.
  */
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 /** Files changed this recently may change again without a visible timestamp difference. */
 const RACY_WINDOW_MS = 100;
@@ -77,18 +83,62 @@ async function resolveGitDirectories(checkoutRoot: string): Promise<GitDirectori
 export async function gitWorktreeListEvidence(checkoutRoot: string): Promise<string[] | null> {
     const dirs = await resolveGitDirectories(checkoutRoot);
     if (!dirs) return null;
+    return (await worktreeMetadata(dirs))?.paths ?? null;
+}
+
+async function worktreeMetadata(dirs: GitDirectories): Promise<{ paths: string[]; registrations: string[] } | null> {
     const worktreesDir = join(dirs.commonDir, "worktrees");
     const paths = [dirs.dotGit, join(dirs.commonDir, "HEAD"), join(dirs.commonDir, "config"), worktreesDir];
+    const registrations: string[] = [];
     try {
         const ids: string[] = [];
         for await (const entry of await fsReaddir(worktreesDir, { withFileTypes: true })) ids.push(entry.name);
         for (const id of ids.sort()) {
-            for (const file of ["gitdir", "HEAD", "locked", "commondir"]) paths.push(join(worktreesDir, id, file));
+            const registration = join(worktreesDir, id);
+            registrations.push(registration);
+            for (const file of ["gitdir", "HEAD", "locked", "commondir"]) paths.push(join(registration, file));
         }
     } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) return null;
     }
-    return paths;
+    return { paths, registrations };
+}
+
+interface GitWorktreeAdmissionEvidence extends GitEvidenceObservation {
+    roots: string[];
+}
+
+/** Admission reuses only fully present, canonical worktrees with matching Git links. */
+export async function observeGitWorktreeAdmission(primary: string): Promise<GitWorktreeAdmissionEvidence | null> {
+    const dirs = await resolveGitDirectories(primary);
+    if (!dirs || dirs.gitDir !== dirs.dotGit || dirs.commonDir !== dirs.dotGit) return null;
+    const metadata = await worktreeMetadata(dirs);
+    if (!metadata) return null;
+    const { paths, registrations } = metadata;
+    const roots = [primary];
+    try {
+        if ((await fsRealpath(dirs.dotGit)) !== dirs.dotGit) return null;
+        paths.push(primary, join(dirs.gitDir, "commondir"), join(dirs.gitDir, "config.worktree"));
+        for (const registration of registrations) {
+            if ((await fsRealpath(registration)) !== registration) return null;
+            const backlink = (await fsReadFile(join(registration, "gitdir"), "utf8")).replace(/[\r\n]+$/, "");
+            if (!isAbsolute(backlink)) return null;
+            const link = resolve(backlink);
+            const root = dirname(link);
+            // A missing component, relative backlink, or symlink may affect Git's
+            // prunability result. Leave these cases to a fresh Git inventory.
+            if (link !== join(root, ".git") || (await fsRealpath(backlink)) !== link) return null;
+            const pointer = /^gitdir: (.+)$/.exec((await fsReadFile(link, "utf8")).replace(/[\r\n]+$/, ""))?.[1];
+            if (!pointer || !isAbsolute(pointer) || (await fsRealpath(pointer)) !== registration) return null;
+            roots.push(root);
+            paths.push(registration, root, link);
+        }
+    } catch {
+        return null;
+    }
+    const observation = await observeGitEvidence(`home-worktree-admission\0${primary}`, paths);
+    if (!observation.fingerprint) return null;
+    return { ...observation, roots: roots.sort() };
 }
 
 /** Files `git ls-files` reads for the checkout at `checkoutRoot`. */

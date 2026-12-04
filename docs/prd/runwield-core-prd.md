@@ -1284,6 +1284,12 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
   rechecks the Git links under that lock before writing a transfer journal. It leaves prunable registrations for
   recovery. A current registration with a present checkout directory and a missing Git link or a different repository
   owner still blocks admission. The selected checkout must prove its identity.
+- Given a repeat admission with unchanged Git worktree registrations and checkout links, admission reuses the Git
+  inventory. If a checkout disappears or loses its Git link between admissions, or a new sibling registers, the next
+  admission refreshes the inventory and applies the same recovery and ownership checks.
+- Given local publication staging delivery metadata, its live ownership proof keeps the scratch checkout out of
+  concurrent runtime inspection and admission while Git sets it up or removes it. A disconnected registration
+  without live publication ownership still requires the usual checkout evidence.
 - Given two Plans and a missing execution document for one, catalog reads and validation identity preparation for the
   other succeed. Neither operation changes the missing Plan's primary copy or registry entry.
 - Given that missing document, loading its Plan reports the exact execution path and does not use the primary copy.

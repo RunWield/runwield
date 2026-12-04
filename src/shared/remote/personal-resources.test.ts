@@ -1,5 +1,6 @@
 import { symlink } from "node:fs/promises";
 import { test } from "node:test";
+import { resolveMcpConfig } from "@runwield/session-runtime/mcp/host";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
@@ -130,6 +131,11 @@ test("remote personal resources select mounted files while project settings keep
             },
         });
         assertEquals(localRouter.displayName === "Mounted Router", false);
+        await assertRejects(
+            () => resolveMcpConfig({ cwd: project }),
+            Error,
+            "Personal MCP requires the laptop control service",
+        );
         assertEquals(agentRegistry.displayName("router", project), "Mounted Router");
         assertEquals(agentRegistry.busyLines("router", project), ["Mounted label"]);
         assertEquals(getSettingsDir("global", project), globalRoot);
