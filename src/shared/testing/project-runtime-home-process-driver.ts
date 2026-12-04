@@ -112,9 +112,9 @@ if (command === "hold-registry") {
     });
     try {
         await enterProjectRuntime(root);
+        if (!observed) throw new Error("Admission never resolved the prunable sibling path.");
     } finally {
         Object.defineProperty(fs, "realpath", { value: originalRealpath });
-        if (!observed) throw new Error("Admission never resolved the prunable sibling path.");
     }
 } else if (command === "inspect-after-directory-change") {
     const originalRead = fs.readdir;
