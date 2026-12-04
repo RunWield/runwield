@@ -1,3 +1,4 @@
+/** Repository test fixture for the external Langfuse service and the shipped exporter files. */
 import {
     mkdir as fsMkdir,
     readFile as fsReadFile,
@@ -5,9 +6,7 @@ import {
     readdir as fsReaddir,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { serveHttp } from "../shared/http-server.ts";
-import { assertEquals } from "./assertions.ts";
-import type { MetricsExportContext } from "../shared/workflow/metrics-exporter-worker.ts";
+import { deepStrictEqual as assertEquals } from "node:assert/strict";
 
 interface Value {
     stringValue?: string;
@@ -44,8 +43,14 @@ export interface Wire {
     headers: Headers;
     body: string;
 }
+interface DestinationContext {
+    endpoint: string;
+    externalProject: string;
+    credentials: Record<string, string>;
+    deadline: number;
+}
 interface ServerFixture {
-    context: MetricsExportContext;
+    context: DestinationContext;
     requests: Wire[];
 }
 export async function withServer(
@@ -53,9 +58,12 @@ export async function withServer(
     handler: (wire: Wire) => Response | Promise<Response> = () => Response.json({}),
 ): Promise<void> {
     const requests: Wire[] = [];
-    const server = serveHttp(
-        { hostname: "127.0.0.1", port: 0, onListen() {}, onError: () => new Response(null, { status: 500 }) },
-        async (request) => {
+    const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        idleTimeout: 0,
+        error: () => new Response(null, { status: 500 }),
+        async fetch(request) {
             const wire = {
                 url: new URL(request.url),
                 method: request.method,
@@ -65,11 +73,11 @@ export async function withServer(
             requests.push(wire);
             return await handler(wire);
         },
-    );
+    });
     try {
         await run({
             context: {
-                endpoint: `http://127.0.0.1:${server.addr.port}`,
+                endpoint: `http://127.0.0.1:${server.port}`,
                 externalProject: "fixture-project",
                 credentials: { publicKey: "pk-fixture", secretKey: "sk-fixture" },
                 deadline: Date.now() + 5000,
@@ -77,7 +85,7 @@ export async function withServer(
             requests,
         });
     } finally {
-        await server.shutdown();
+        await server.stop();
     }
 }
 export function span(wire: Wire): CapturedSpan {
@@ -152,18 +160,14 @@ export function readback(s: CapturedSpan): LangfuseReadback {
 }
 interface Manifest {
     files: string[];
-    wld: { metricsExporter: { contract: number; id: string; entry: string } };
 }
 export async function copyProduction(path: string): Promise<void> {
     await fsMkdir(path);
-    const packageRoot = new URL("../../packages/langfuse-exporter/", import.meta.url);
+    const packageRoot = new URL("../packages/langfuse-exporter/", import.meta.url);
     const manifest: Manifest = JSON.parse(await fsReadFile(new URL("package.json", packageRoot), "utf8"));
     assertEquals(manifest.files, ["exporter.ts", "README.md", "LICENSE"]);
     for (const file of ["package.json", ...manifest.files]) {
         await fsCopyFile(new URL(file, packageRoot), join(path, file));
     }
-    assertEquals(
-        (await Array.fromAsync(await fsReaddir(path, { withFileTypes: true }))).map((entry) => entry.name).sort(),
-        ["LICENSE", "README.md", "exporter.ts", "package.json"],
-    );
+    assertEquals((await fsReaddir(path)).sort(), ["LICENSE", "README.md", "exporter.ts", "package.json"]);
 }

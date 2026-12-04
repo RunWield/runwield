@@ -77,6 +77,7 @@ const INDEPENDENT_PACKAGES = new Set([
     "@runwield/plan-document-format",
     "@runwield/plan-storage-format",
     "@runwield/workflow-publication-format",
+    "@runwield/langfuse-exporter",
 ]);
 
 // Keep the lookup path so the boundary check can inspect it as well as the real path.

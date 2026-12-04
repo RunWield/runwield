@@ -1,8 +1,7 @@
 import { test } from "node:test";
-import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
 import { confirm, deliver } from "./exporter.ts";
-import { native, withServer } from "../../src/testing/langfuse-exporter-fixture.ts";
+import { native, withServer } from "../../test-support/langfuse-exporter-fixture.ts";
 import { captured, observation } from "./test-fixture.ts";
 import fixture from "./fixtures/protocol.json" with { type: "json" };
 

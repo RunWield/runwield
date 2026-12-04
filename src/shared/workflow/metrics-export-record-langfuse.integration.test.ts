@@ -3,13 +3,10 @@ import { tmpdir } from "node:os";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../src/testing/assertions.ts";
-import {
-    buildMetricsExportObservation,
-    type MetricsJournalRow,
-} from "../../src/shared/workflow/metrics-export-record.ts";
-import { deliver } from "./exporter.ts";
-import { span, withServer } from "../../src/testing/langfuse-exporter-fixture.ts";
+import { assertEquals } from "../../testing/assertions.ts";
+import { buildMetricsExportObservation, type MetricsJournalRow } from "./metrics-export-record.ts";
+import { deliver } from "../../../packages/langfuse-exporter/exporter.ts";
+import { span, withServer } from "../../../test-support/langfuse-exporter-fixture.ts";
 
 test("Core nested execution references link exported spans in one trace", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-"));

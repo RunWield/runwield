@@ -1,4 +1,4 @@
-import { writeRuntimeExecutableFixture } from "../../src/testing/runtime-executable-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../../../testing/runtime-executable-fixture.ts";
 import {
     writeFile as fsWriteFile,
     mkdir as fsMkdir,
@@ -9,23 +9,29 @@ import {
 import { test } from "node:test";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../testing/assertions.ts";
 import { join } from "node:path";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
-import { defineGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+import { withProcessGlobalTestLock } from "../../../../testing/process-global-lock.ts";
+import { defineGitFixture, git } from "../../../git-test-fixture.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
-import { setCustomSetting } from "../../src/shared/settings.ts";
-import { getWorkflowMetricsFilePath } from "../../src/shared/workflow/metrics.ts";
+import { setCustomSetting } from "../../../settings.ts";
+import { getWorkflowMetricsFilePath } from "../../../workflow/metrics.ts";
 import {
     buildMetricsExportObservation,
     isExportableMetric,
     type MetricsJournalRow,
-} from "../../src/shared/workflow/metrics-export-record.ts";
+} from "../../../workflow/metrics-export-record.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
-import { ClaudeCliExecutionSession } from "../../src/shared/session/backends/claude-cli/execution-session.ts";
-import { deliver } from "./exporter.ts";
-import { attributes, metadata, native, span, withServer } from "../../src/testing/langfuse-exporter-fixture.ts";
+import { ClaudeCliExecutionSession } from "./execution-session.ts";
+import { deliver } from "../../../../../packages/langfuse-exporter/exporter.ts";
+import {
+    attributes,
+    metadata,
+    native,
+    span,
+    withServer,
+} from "../../../../../test-support/langfuse-exporter-fixture.ts";
 
 const repository = defineGitFixture(async (root) => {
     await fsWriteFile(join(root, "README.md"), "usage fixture\n");
@@ -44,13 +50,7 @@ test("Claude fixture keeps local alternatives but exports one aggregate generati
             await fsMkdir(home);
             await fsMkdir(bin);
             const stream = join(root, "stream.jsonl");
-            await fsCopyFile(
-                new URL(
-                    "../../src/shared/session/backends/claude-cli/fixtures/claude-2.1.284-read-tool-stream.jsonl",
-                    import.meta.url,
-                ),
-                stream,
-            );
+            await fsCopyFile(new URL("./fixtures/claude-2.1.284-read-tool-stream.jsonl", import.meta.url), stream);
             const script = join(bin, "fixture.js");
             await fsWriteFile(
                 script,

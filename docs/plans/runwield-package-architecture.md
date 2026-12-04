@@ -65,9 +65,13 @@ adapters live under `src/plan-store/` and `src/shared/`. [Boundary check](../../
 Workflow still uses host validation, publication, and recovery code under `src/shared/workflow/`. Session
 Runtime still uses the file store, Pi session construction, and managed integrations under `src/`. ACP now has
 zero direct source or test references to root `src/`. Its remaining indirect references run through Session Runtime.
-The Langfuse exporter has app-dependent integration tests. Move the remaining dependencies to their owners before
-extending the independence check to these packages. [Workflow host binding](../../packages/workflow/project-host.ts) ·
+Move the remaining dependencies to their owners before extending the independence check to Workflow, Session Runtime,
+and ACP. [Workflow host binding](../../packages/workflow/project-host.ts) ·
 [Session Runtime](../../packages/session-runtime/hosted-session.ts) · [ACP connections](#acp-connections)
+
+The Langfuse exporter and its protocol tests now participate in the independence check. Installation, journal,
+Claude CLI, and Workspace integration tests run from their application owners. The manifest-declared entry and wire
+contract stay package-owned. [Metrics exporter contract and ownership](runwield-package-architecture/langfuse-exporter.md)
 
 For the app move, relocate the remaining command, presentation, and process entry points to `apps/` with
 their tests and assets. Update build, packaging, and release paths. Verify the compiled CLI, `wld --mode acp`
