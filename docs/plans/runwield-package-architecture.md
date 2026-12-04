@@ -617,6 +617,38 @@ Plans implements the bound collection, its passive checkout and registration ada
 Local and managed collections share the Markdown format and case-insensitive ID lookup. Plans stores creation receipts
 and replays interrupted managed creation with the original identity and result. [Collection](../../packages/plans/project-store-collections.ts) · [Filesystem driver](../../packages/plans/work-record-files.ts) · [Managed client](../../packages/plans/managed-work-records.ts)
 
+#### Recorder generation and explicit retry
+
+Plans already resolves active and archived recording families, checks retained delivery evidence, restores a missing
+historical Plan through its checked writer, and settles prepared and in-place records. Reuse those operations. In-place
+settlement repairs a saved outcome. Explicit retry can start a Recorder for a missing or failed outcome.
+[Published delivery sources](runwield-package-architecture/published-delivery-sources.md) ·
+[Checkout recording](../../packages/plans/checkout-work-records.ts) · [Prepared settlement](../../packages/plans/prepared-work-record.ts)
+
+1. Move deterministic eligibility, provenance, Markdown preparation, reservations, backlinks, failure writes and legacy
+   archive identity into Plans. Send accepted sections through the existing managed commands. Keep authentication and
+   execution proof at the host boundary, with persistent writes, approval and indexing on the authenticated personal owner.
+2. Move targeted selection and timing into Workflow. Fresh automatic recording uses effective settings. A sealed candidate
+   uses frozen input, attempt and policy, including independent copy choices. Confirmed delivery requires matching saved
+   proof. Explicit retry bypasses disabled automation and uses delivered prose, the delivered child's checkpoint and original
+   terminal Epic where applicable, its reserved record ID, and the current checked backlink revision. Reject missing proof,
+   conflicting identity or backlink, and same-path replacement. [Workflow](../../packages/workflow/index.ts)
+3. Move the native Recorder turn into Session Runtime with the Tools schema, one correction for missing accepted output, and
+   the existing busy, capability, progress, cancellation and cleanup behavior. Connect retains its Recorder callback and
+   checkpoint identity. Host wait and rejection remain resumable. [Session Runtime](../../packages/session-runtime/index.ts)
+
+Qualify TUI completion, Workspace completion and Session continuation, ACP validation and slash commands, CLI retry and
+backfill, Plan hold and Epic completion, publication and recovery, and managed Git, non-Git and composed-owner flows.
+Workspace retry still checks committed Session evidence. Backfill uses targeted retry for admitted active Plans and canonical
+generation for eligible legacy and archived sources.
+
+Finish when boundary checks enforce the split and retry preserves delivered code, user source edits and frozen delivery input.
+Replay retains accepted sections, creation time, published copies, later Plan and Work Record edits, and archive and
+supersession decisions. With matching delivery proof, Plans settles the Plan backlink, retained copy locations, and
+declared supersession before approving the canonical Work Record for ordinary retrieval. Index repair reuses the canonical
+record and stable entry without another Recorder turn or publication.
+[Core recovery](../prd/runwield-core-prd.md#execution-validation-and-recovery) · [Work Record scenarios](../prd/runwield-core-prd.md#work-records)
+
 #### Derived Work Record index
 
 Plans owns the index format, Mnemoteca command arguments and result parsing, and hydration from the canonical
