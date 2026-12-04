@@ -1,47 +1,73 @@
-import { sessionStoragePath } from "@runwield/session-files";
+import { projectRemoteSessionRecords } from "@runwield/session-runtime/remote/host";
+import { Buffer } from "node:buffer";
+import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
 import { CURRENT_SESSION_VERSION, migrateSessionEntries, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { FileEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
-import { readFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
-import { readSessionImageAttachment, saveImageAttachment } from "./image-attachments.ts";
-import type { ImageAttachment } from "@runwield/session-runtime/events";
-import { rollSessionTranscriptSegment } from "./segment-rollover.ts";
+import { dirname, join } from "node:path";
+import {
+    readPlanReviewSegmentImages,
+    readSessionImageAttachment,
+    saveImageAttachment,
+    requireRemoteSessionDirectory,
+    openNativeSessionFileStore,
+    type NativeSessionFileStore,
+} from "@runwield/session-runtime/persistence/host";
+import {
+    sessionTranscriptRollover,
+    type ActiveSegmentRolloverOptions,
+} from "@runwield/session-runtime/transcript/host";
 import type {
     FileActivationProof,
     ProcessKind,
     TranscriptEvidence,
-    PlanAssociation,
-} from "./file-session-store-types.ts";
-import type { RemoteArtifactOptions, RemotePlanReview } from "../remote/session-protocol.ts";
-import { readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
-import { readPersistedTutorialContext } from "./tutorial-context-session.ts";
-import { readPersistedWorkflowContext } from "./workflow-context-session.ts";
-import { readStoredProject } from "./file-session-storage.ts";
-import type { ManagedSessionMetadata } from "@runwield/session-runtime/host";
-import type { RemoteRolloverOptions, RemoteRolloverReceipt } from "../remote/session-protocol.ts";
-import { projectRemoteSessionRecords } from "../remote/session-records.ts";
-import { normalizePlanAssociation } from "./plan-association.ts";
+    OpenFileSessionStoreOptions,
+} from "@runwield/session-runtime/persistence";
 import {
-    inspectRecoverableSessionTranscript,
+    readExecutionWorkflowSnapshot,
+    readPersistedTutorialContext,
+    readPersistedWorkflowContext,
+} from "@runwield/session-runtime/transcript";
+
+import type { ManagedSessionMetadata } from "@runwield/session-runtime/host";
+import {
     parseRemoteSessionTranscript,
+    sessionDigest,
+    serializeSessionTranscript,
+} from "@runwield/session-runtime/persistence/jsonl";
+import {
+    MAX_PLAN_REVIEW_IMAGE_BASE64,
+    MAX_SESSION_SNAPSHOT_BYTES,
+    type RemoteArtifactOptions,
+    type RemotePlanReview,
+    type RemotePlanReviewAttachmentQuery,
+    type RemotePlanReviewAppend,
+    type RemotePlanReviewImageBlock,
+    type RemotePlanReviewImagePart,
+    type RemoteRolloverReceipt,
     type RemoteSessionRequest,
     type RemoteSessionResponse,
-    sessionDigest,
+    hasRemotePlanReviewAttachmentFields,
+    hasRemotePlanReviewImageIndex,
+    hasRemotePlanReviewImagePartData,
+    hasRemotePlanReviewImagePartKeys,
+    parseRemotePlanAssociation,
+    parseRemotePlanSessionQuery,
+    parseRemoteRolloverOptions,
+    parseRemoteSessionAttachment,
+    requireRemotePlanReviewImagePlaceholder,
+    validateRemoteArtifactFields,
+    validateRemotePlanReviewAppendFields,
+    validateRemotePlanReviewAttachmentReadKeys,
+    validateRemotePlanReviewFields,
+    validateRemotePlanReviewImageBindings,
+    validateRemoteSessionAppendCardinality,
     validateSessionRequest,
-} from "../remote/session-protocol.ts";
+} from "@runwield/session-runtime/remote";
 
-import { type LocalFileSessionStore, openLocalFileSessionStore } from "./file-session-store-local.ts";
-import type { FileSessionStore, OpenFileSessionStoreOptions } from "./file-session-store-types.ts";
-
-export type {
-    CatalogDiagnostic,
-    CatalogedSession,
-    SessionListResult,
-    FileSessionProject,
-    FileSessionStore,
-} from "./file-session-store-types.ts";
-export type { SessionSegmentLineageEvidence } from "./file-session-store-types.ts";
-export { FILE_SESSION_STORE_VERSION } from "./file-session-storage.ts";
+export interface FileSessionStore extends NativeSessionFileStore {
+    createRemoteSessionOwner(proof: FileActivationProof): RemoteSessionOwner;
+    recoverRemoteSession(sessionId: string, ownerInstanceId: string, ownerProcessKind?: ProcessKind): void;
+}
 
 interface RemoteOperation {
     owner: RemoteSessionOwner;
@@ -69,7 +95,7 @@ export function releaseRemoteSessionOperation(operation: string): void {
 
 /** Construct the real local store and remote owners together, sharing its native lock context. */
 export function openFileSessionStore(options: OpenFileSessionStoreOptions = {}): FileSessionStore {
-    const local = openLocalFileSessionStore(options);
+    const local = openNativeSessionFileStore(options);
     const closeLocal = local.close;
     const store: FileSessionStore = Object.assign(local, {
         close() {
@@ -85,7 +111,11 @@ export function openFileSessionStore(options: OpenFileSessionStoreOptions = {}):
             return owner;
         },
         recoverRemoteSession(sessionId: string, ownerInstanceId: string, ownerProcessKind?: ProcessKind) {
-            recoverRemoteSession(store, sessionId, ownerInstanceId, ownerProcessKind);
+            store.recoverNativeSession({
+                runwieldSessionId: sessionId,
+                ownerInstanceId,
+                ownerProcessKind: ownerProcessKind ?? "tui",
+            });
         },
     });
     return Object.freeze(store);
@@ -93,6 +123,12 @@ export function openFileSessionStore(options: OpenFileSessionStoreOptions = {}):
 
 // Only the store can construct operation owners with its held native locks.
 export type { RemoteSessionOwner };
+
+interface StagedPlanReviewImage {
+    ref: string;
+    segmentId: string;
+    data: string;
+}
 
 interface SaveReceipt {
     payload: string;
@@ -112,6 +148,9 @@ class RemoteSessionOwner {
     #header: SessionHeader;
     #next = 0;
     #receipts = new Map<number, SaveReceipt>();
+    #reviewImageReads = new Map<string, string>();
+    #reviewImageParts = new Map<number, StagedPlanReviewImage>();
+    #reviewImageLength = 0;
     #settled = false;
     #hydrated = false;
     #failure: Error | null = null;
@@ -139,7 +178,7 @@ class RemoteSessionOwner {
         }
         const before = JSON.stringify(supplied);
         migrateSessionEntries(supplied);
-        const migrated = supplied.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+        const migrated = serializeSessionTranscript(supplied);
         const entries = parseRemoteSessionTranscript(migrated);
         if (before !== JSON.stringify(supplied)) {
             this.#proof = store.migrateActiveSessionTranscript(this.#proof, migrated, sessionDigest(this.#contents));
@@ -153,21 +192,96 @@ class RemoteSessionOwner {
     }
 
     inspect(): RemoteSessionResponse {
-        const contents = this.#settled
-            ? readFileSync(this.#transcriptPath, "utf8")
-            : this.#store.readActiveSessionTranscript(this.#proof);
-        const entries = parseRemoteSessionTranscript(contents);
-        const last = entries.at(-1);
-        return {
-            operation: this.operation,
-            sequence: this.#next,
-            contents,
-            evidence: {
-                byteLength: new TextEncoder().encode(contents).length,
-                digestHex: sessionDigest(contents),
-                terminalEntryId: last?.type === "session" ? null : (last?.id ?? null),
-            },
-        };
+        const snapshot = this.#settled
+            ? this.#store.inspectSettledSessionTranscript(this.#proof)
+            : this.#store.inspectActiveSessionTranscript(this.#proof);
+        return { operation: this.operation, sequence: this.#next, ...snapshot };
+    }
+
+    #planReviewImage(query: RemotePlanReviewAttachmentQuery) {
+        const { runwieldSessionId, projectId } = this.#proof;
+        const review = this.#store.getLastPlanReview(runwieldSessionId, projectId);
+        if (
+            !hasRemotePlanReviewAttachmentFields(query) ||
+            !review?.submission ||
+            review.approvalImages?.segmentId !== query.segmentId
+        )
+            throw new Error("Plan review attachment does not belong to this Session submission");
+        const reference = review.approvalImages.attachments.find(({ ref }) => ref === query.ref);
+        const segment = this.#store
+            .listSessionTranscriptSegments(runwieldSessionId)
+            .find(
+                (entry) =>
+                    entry.segmentId === query.segmentId &&
+                    entry.runwieldSessionId === runwieldSessionId &&
+                    entry.projectId === projectId,
+            );
+        if (!reference || !segment)
+            throw new Error("Plan review attachment does not belong to this Session submission");
+        return { reference, segment, operationId: review.submission.operationId };
+    }
+
+    #reviewImageForAppend(block: RemotePlanReviewImageBlock) {
+        const source = this.#planReviewImage(block);
+        if (this.#reviewImageReads.get(block.ref) !== source.operationId || !hasRemotePlanReviewImageIndex(block))
+            throw new Error("Plan review attachment was not read for this Session turn");
+        return source;
+    }
+
+    #stageReviewImagePart(part: RemotePlanReviewImagePart) {
+        this.#reviewImageForAppend(part);
+        const saved = this.#reviewImageParts.get(part.index);
+        const prior = saved?.data ?? "";
+        if (
+            !hasRemotePlanReviewImagePartKeys(part) ||
+            part.offset !== prior.length ||
+            (saved && (saved.ref !== part.ref || saved.segmentId !== part.segmentId)) ||
+            [...this.#reviewImageParts].some(([index, image]) => index !== part.index && image.ref === part.ref) ||
+            !hasRemotePlanReviewImagePartData(part) ||
+            prior.endsWith("=") ||
+            prior.length + part.data.length > MAX_PLAN_REVIEW_IMAGE_BASE64 ||
+            this.#reviewImageLength + part.data.length > MAX_SESSION_SNAPSHOT_BYTES - 4096
+        )
+            throw new Error("Invalid Plan review image part");
+        this.#reviewImageParts.set(part.index, { ref: part.ref, segmentId: part.segmentId, data: prior + part.data });
+        this.#reviewImageLength += part.data.length;
+    }
+
+    #expandPlanReviewAppend(input: RemotePlanReviewAppend, current: string) {
+        validateRemotePlanReviewAppendFields(input);
+        const content = input.entry.message.content;
+        const indexes = new Set<number>();
+        const references = new Set<string>();
+        for (const block of input.blocks) {
+            const { reference, segment } = this.#reviewImageForAppend(block);
+            const target = requireRemotePlanReviewImagePlaceholder(block, content[block.index], indexes, references);
+            const staged = this.#reviewImageParts.get(block.index);
+            if (staged && (staged.ref !== block.ref || staged.segmentId !== block.segmentId))
+                throw new Error("Staged Plan review image does not match its Session entry");
+            if (staged) {
+                if (Buffer.byteLength(staged.data, "base64") > MAX_REVIEW_IMAGE_BYTES)
+                    throw new Error("Approved Session image exceeds its append limit");
+                target.data = staged.data;
+            } else {
+                const [image] = readPlanReviewSegmentImages(
+                    { segmentId: block.segmentId, attachments: [reference] },
+                    segment,
+                );
+                if (target.mimeType !== image.mimeType)
+                    throw new Error("Plan review image format changed before append");
+                target.data = image.base64;
+            }
+            indexes.add(block.index);
+            references.add(block.ref);
+        }
+        validateRemotePlanReviewImageBindings(content, indexes, this.#reviewImageParts.keys());
+        const expanded = serializeSessionTranscript([input.entry]);
+        if (sessionDigest(expanded) !== input.digest)
+            throw new Error("Plan review Session entry bytes did not match the append");
+        const result = current + expanded;
+        if (Buffer.byteLength(JSON.stringify(result)) > MAX_SESSION_SNAPSHOT_BYTES - 4096)
+            throw new Error("Approved Plan review append exceeds the Session snapshot limit");
+        return result;
     }
 
     /** Execute in HTTP arrival order. This synchronous method cannot interleave two admissions. */
@@ -189,17 +303,22 @@ class RemoteSessionOwner {
         if (!this.#hydrated && input.kind !== "hydrate" && input.kind !== "uncertain") {
             throw new Error("Remote Session has not been hydrated");
         }
+        if (
+            this.#reviewImageParts.size &&
+            !["plan-review-image-part", "plan-review-append", "uncertain"].includes(input.kind)
+        )
+            throw new Error("Approved Plan review image append is incomplete");
         let contents = current;
         let attachment = "";
         if (input.kind === "hydrate") {
             if (this.#hydrated) throw new Error("Remote Session is already hydrated");
-        } else if (input.kind === "append" || input.kind === "rewrite") {
-            contents = input.kind === "append" ? current + input.contents : input.contents;
+        } else if (["append", "rewrite", "plan-review-append"].includes(input.kind)) {
+            if (input.kind === "plan-review-append")
+                contents = this.#expandPlanReviewAppend(JSON.parse(input.contents), current);
+            else contents = input.kind === "append" ? current + input.contents : input.contents;
             const entries = parseRemoteSessionTranscript(contents);
             if (JSON.stringify(entries[0]) !== JSON.stringify(this.#header)) throw new Error("Session header changed");
-            if (input.kind === "append" && input.contents.trimEnd().split("\n").length !== 1) {
-                throw new Error("Session append must contain exactly one entry");
-            }
+            if (input.kind === "append") validateRemoteSessionAppendCardinality(input.contents);
             if (input.kind === "rewrite" && contents !== current) {
                 // Pi 1.0.0 uses append-only context edits; uncaptured history replacement fails closed.
                 throw new Error("Remote Session history replacement requires a laptop lifecycle operation");
@@ -209,62 +328,21 @@ class RemoteSessionOwner {
         try {
             if (input.kind === "artifact") {
                 const options: RemoteArtifactOptions = JSON.parse(input.contents);
-                if (
-                    !options ||
-                    !["plan", "prd", "adr", "work-record", "epic-artifact", "report"].includes(options.kind) ||
-                    ![options.path, options.title, options.registeredBy].every(
-                        (value) => typeof value === "string" && value.length > 0,
-                    ) ||
-                    Object.keys(options).some(
-                        (key) => !["kind", "path", "title", "registeredBy", "sourceSegmentId"].includes(key),
-                    )
-                ) {
-                    throw new Error("Invalid Session artifact");
-                }
+                validateRemoteArtifactFields(options);
                 attachment = JSON.stringify(this.#store.registerSessionArtifact(this.#proof, options));
             } else if (input.kind === "plan-association") {
-                const entry: PlanAssociation = JSON.parse(input.contents);
-                const normalized = normalizePlanAssociation(entry);
-                if (
-                    !normalized ||
-                    entry.planId !== normalized.planId ||
-                    entry.planName !== normalized.planName ||
-                    entry.purpose !== normalized.purpose ||
-                    entry.segmentId !== normalized.segmentId ||
-                    entry.segmentKind !== normalized.segmentKind ||
-                    entry.recordedAt !== normalized.recordedAt ||
-                    Object.keys(entry).sort().join(",") !== "planId,planName,purpose,recordedAt,segmentId,segmentKind"
-                )
-                    throw new Error("Invalid Plan association");
+                const normalized = parseRemotePlanAssociation(input.contents);
                 attachment = JSON.stringify(this.#store.stagePlanAssociation(this.#proof, normalized));
             } else if (input.kind === "plan-review") {
                 const review: RemotePlanReview = JSON.parse(input.contents);
-                if (
-                    !review ||
-                    Object.keys(review).sort().join(",") !== "planId,planName,planningAgentName" ||
-                    ![review.planId, review.planName, review.planningAgentName].every(
-                        (value) => typeof value === "string" && value.trim(),
-                    )
-                ) {
-                    throw new Error("Invalid Plan review");
-                }
+                validateRemotePlanReviewFields(review);
                 attachment = JSON.stringify(this.#store.recordLastPlanReview(this.#proof, review));
             } else if (input.kind === "segment") {
                 attachment = JSON.stringify(
                     this.#store.getCurrentSessionSegment(this.#proof.runwieldSessionId)?.kind || "session",
                 );
             } else if (input.kind === "records" || input.kind === "plan-sessions") {
-                const query: import("../remote/session-protocol.ts").RemotePlanSessionQuery | undefined =
-                    input.kind === "plan-sessions" ? JSON.parse(input.contents) : undefined;
-                if (
-                    input.kind === "plan-sessions" &&
-                    (!query ||
-                        !query.planId ||
-                        typeof query.planId !== "string" ||
-                        (query.sessionId !== undefined && typeof query.sessionId !== "string") ||
-                        Object.keys(query).some((key) => !["planId", "sessionId"].includes(key)))
-                )
-                    throw new Error("Invalid Plan Session query");
+                const query = input.kind === "plan-sessions" ? parseRemotePlanSessionQuery(input.contents) : undefined;
                 const records = projectRemoteSessionRecords(
                     this.#store,
                     this.#proof.runwieldSessionId,
@@ -273,15 +351,7 @@ class RemoteSessionOwner {
                 );
                 attachment = JSON.stringify(records);
             } else if (input.kind === "attachment") {
-                const image: ImageAttachment = JSON.parse(input.contents);
-                if (
-                    !image ||
-                    Object.keys(image).sort().join(",") !== "base64,mimeType" ||
-                    typeof image.base64 !== "string" ||
-                    typeof image.mimeType !== "string"
-                ) {
-                    throw new Error("Invalid Session attachment");
-                }
+                const image = parseRemoteSessionAttachment(input.contents);
                 const segment = this.#store.getCurrentSessionSegment(this.#proof.runwieldSessionId);
                 if (!segment) throw new Error("Session segment is unavailable");
                 const saved = saveImageAttachment(
@@ -289,6 +359,18 @@ class RemoteSessionOwner {
                     join(dirname(segment.transcriptPath), `${this.#header.id}_images`),
                 );
                 attachment = JSON.stringify({ base64: saved.base64, mimeType: saved.mimeType, ref: saved.ref });
+            } else if (input.kind === "plan-review-image-part") {
+                this.#stageReviewImagePart(JSON.parse(input.contents));
+            } else if (input.kind === "plan-review-attachment-read") {
+                const query: RemotePlanReviewAttachmentQuery = JSON.parse(input.contents);
+                validateRemotePlanReviewAttachmentReadKeys(query);
+                const { reference, segment, operationId } = this.#planReviewImage(query);
+                const [{ base64, mimeType }] = readPlanReviewSegmentImages(
+                    { segmentId: query.segmentId, attachments: [reference] },
+                    segment,
+                );
+                attachment = JSON.stringify({ base64, mimeType });
+                this.#reviewImageReads.set(query.ref, operationId);
             } else if (input.kind === "attachment-read") {
                 attachment = JSON.stringify(
                     readSessionImageAttachment(
@@ -303,6 +385,10 @@ class RemoteSessionOwner {
             throw this.#failure;
         }
         this.#contents = contents;
+        if (input.kind === "plan-review-append") {
+            this.#reviewImageParts.clear();
+            this.#reviewImageLength = 0;
+        }
         try {
             if (input.kind === "hydrate") {
                 this.#proof = this.#store.changeSessionActivationPhase(this.#proof, "hydrated");
@@ -343,26 +429,8 @@ class RemoteSessionOwner {
             throw new Error("Stale Session operation");
         if (this.#failure) throw this.#failure;
         if (!this.#hydrated || input.sequence !== this.#next) throw new Error("Out-of-order Session rollover");
-        const options: RemoteRolloverOptions = JSON.parse(input.contents);
-        if (
-            !options ||
-            !["execution", "semantic_repair"].includes(options.kind) ||
-            !Object.hasOwn(options, "continuation") ||
-            (options.transcriptCwd !== undefined &&
-                (typeof options.transcriptCwd !== "string" || !isAbsolute(options.transcriptCwd))) ||
-            (options.expectedGeneration !== undefined &&
-                options.expectedGeneration !== null &&
-                (!Number.isSafeInteger(options.expectedGeneration) || options.expectedGeneration < 0)) ||
-            (options.lineageGroupKey !== undefined &&
-                options.lineageGroupKey !== null &&
-                typeof options.lineageGroupKey !== "string") ||
-            Object.keys(options).some(
-                (key) =>
-                    !["kind", "transcriptCwd", "continuation", "expectedGeneration", "lineageGroupKey"].includes(key),
-            )
-        ) {
-            throw new Error("Invalid Session rollover");
-        }
+        if (this.#reviewImageParts.size) throw new Error("Approved Plan review image append is incomplete");
+        const options = parseRemoteRolloverOptions(input.contents);
         if (options.expectedGeneration !== undefined && options.expectedGeneration !== this.#proof.expectedGeneration)
             throw new Error("Session generation changed; refresh and retry");
         const predecessor = this.inspect();
@@ -383,10 +451,7 @@ class RemoteSessionOwner {
             workflowContext: readPersistedWorkflowContext(manager),
             tutorialContext: readPersistedTutorialContext(manager),
         };
-        const directory = dirname(sessionStoragePath(this.#transcriptPath, this.#store.path));
-        const project = readStoredProject(this.#store.path, directory);
-        if (!project?.remote || project.projectId !== managed.projectId)
-            throw new Error("Remote Project identity is unavailable");
+        const directory = requireRemoteSessionDirectory(this.#store.path, managed.projectId, this.#transcriptPath);
         const result = await this.rollover({
             ...options,
             successorSessionDir: directory,
@@ -398,7 +463,6 @@ class RemoteSessionOwner {
                 getTutorialContext: () => managed.tutorialContext || null,
                 getRootSessionManager: () => manager,
                 dehydrateManagedSession() {},
-                replaceManagedTranscriptSegment() {},
                 setManagedMetadata: (metadata) => {
                     managed = metadata;
                 },
@@ -424,26 +488,33 @@ class RemoteSessionOwner {
     }
 
     /** Commit successor lineage under the existing laptop lock, refusing remote saves during handoff. */
-    async rollover(
-        options: Omit<
-            Parameters<typeof rollSessionTranscriptSegment>[0],
-            "ownerCoordinationStore" | "ownerInstanceId" | "ownerProcessKind" | "operationId" | "activeProof"
-        >,
-    ) {
+    async rollover(options: Omit<ActiveSegmentRolloverOptions, "ownerCoordinationStore" | "activeProof">) {
         if (this.#settled || !this.#hydrated) throw new Error("Remote Session is not active");
         if (this.#failure) throw this.#failure;
         if (this.#store.readActiveSessionTranscript(this.#proof) !== this.#contents) {
             throw new Error("Session transcript evidence changed");
         }
+        if (options.expectedGeneration !== undefined && options.expectedGeneration !== this.#proof.expectedGeneration)
+            throw new Error("Session generation changed; refresh and retry");
         this.#settled = true;
         remoteOperations.delete(this.operation);
-        return await rollSessionTranscriptSegment({
-            ...options,
-            ownerCoordinationStore: this.#store,
-            ownerInstanceId: this.#proof.ownerInstanceId,
-            ownerProcessKind: this.#proof.ownerProcessKind,
-            activeProof: this.#proof,
-        });
+        try {
+            return await sessionTranscriptRollover.rollActive({
+                ...options,
+                ownerCoordinationStore: this.#store,
+                activeProof: this.#proof,
+            });
+        } catch (error) {
+            try {
+                // This owner retired its operation and can settle the trusted proof after failed package admission.
+                this.#store.markSessionUncertain(this.#proof, {
+                    reason: error instanceof Error ? error.message : String(error),
+                });
+            } catch {
+                // The transaction may already have settled its admitted proof.
+            }
+            throw error;
+        }
     }
 
     checkpoint(): void {
@@ -460,45 +531,13 @@ class RemoteSessionOwner {
 
     recoverUncertain(): void {
         if (!this.#settled) throw new Error("Stop the active remote operation before recovery");
-        recoverRemoteSession(
-            this.#store,
-            this.#proof.runwieldSessionId,
-            this.#proof.ownerInstanceId,
-            this.#proof.ownerProcessKind,
-        );
+        this.#store.recoverNativeSession({
+            runwieldSessionId: this.#proof.runwieldSessionId,
+            projectId: this.#proof.projectId,
+            ownerInstanceId: this.#proof.ownerInstanceId,
+            ownerProcessKind: this.#proof.ownerProcessKind,
+        });
     }
-}
-
-/** Recover laptop evidence after a released or abandoned operation, without replaying effects. */
-function recoverRemoteSession(
-    store: LocalFileSessionStore,
-    sessionId: string,
-    ownerInstanceId: string,
-    ownerProcessKind: ProcessKind = "tui",
-): void {
-    const inspected = store.inspectSessionActivation(sessionId);
-    const activation = inspected.activation;
-    if (!activation || !["uncertain", "reconcile_required"].includes(activation.state)) {
-        throw new Error("Session is not awaiting recovery");
-    }
-    const segment = store.getCurrentSessionSegment(sessionId);
-    if (!segment) throw new Error("Session transcript is unavailable");
-    const bytes = readFileSync(segment.transcriptPath);
-    const recovered = inspectRecoverableSessionTranscript(bytes);
-    store.recoverSessionControl({
-        runwieldSessionId: sessionId,
-        projectId: segment.projectId,
-        expectedFence: activation.fence,
-        expectedGeneration: inspected.generation?.generation ?? null,
-        expectedCurrentSegmentId: activation.currentSegmentId,
-        ownerInstanceId: ownerInstanceId,
-        ownerProcessKind: ownerProcessKind,
-        transcriptEvidence: {
-            byteLength: bytes.length,
-            digestHex: sessionDigest(bytes),
-            terminalEntryId: recovered.terminalEntryId,
-        },
-    });
 }
 
 Object.freeze(RemoteSessionOwner.prototype);

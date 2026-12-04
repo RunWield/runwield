@@ -1,3 +1,5 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { recordPlanEvent } from "../../plan-store/events.ts";
 import { seedPlanState, seedPlan as savePlanDocument } from "../testing/plan-state-fixture.ts";
 import { pickControllerState } from "@runwield/plans/controller-state";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
@@ -22,8 +24,8 @@ import {
     type PlanFrontMatterInput,
     COLLABORATION_STATE_REMOTE_CANONICAL,
 } from "@runwield/plans/format";
-import { recordPlanEvent, stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
+
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 
 import { type ValidationCheckpoint } from "@runwield/plans/controller-state";
@@ -34,7 +36,7 @@ import { type ValidationCheckpoint } from "@runwield/plans/controller-state";
  * @param {Partial<import('@runwield/plans').PlanFrontMatter>} updates
  */
 async function updatePlanFrontMatterForTest(cwd: string, planName: string, updates: PlanFrontMatterInput) {
-    const plan = await loadPlan(cwd, planName);
+    const plan = await checkoutPlanDocuments.open(cwd).load(planName);
     return await seedPlanState(cwd, planName, updates, undefined, { expectedRevision: plan?.revision });
 }
 
@@ -666,8 +668,8 @@ test("recordPlanEvent verifies parent Epic when the final child feature is verif
                 },
             });
 
-            const parent = await loadPlan(cwd, "epic");
-            const child = await loadPlan(cwd, "epic/02-last");
+            const parent = await checkoutPlanDocuments.open(cwd).load("epic");
+            const child = await checkoutPlanDocuments.open(cwd).load("epic/02-last");
             assertEquals(child?.attrs.status, "verified");
             assertEquals(parent?.attrs.status, "verified");
             assertEquals(parent?.attrs.validatedAt, "2026-01-02T03:04:05.000Z");
@@ -723,7 +725,7 @@ test("recordPlanEvent keeps parent Epic open while child features remain unverif
                 },
             });
 
-            const parent = await loadPlan(cwd, "epic");
+            const parent = await checkoutPlanDocuments.open(cwd).load("epic");
             assertEquals(parent?.attrs.status, "ready_for_work");
             assertEquals(parent?.attrs.epicCompletionMode, undefined);
         } finally {
@@ -815,7 +817,8 @@ test("stageValidationPassedInExecutionWorktree validates only the execution Plan
                     now: () => new Date("2026-01-03T00:00:00.000Z"),
                 },
             });
-            const firstExecutionMarkdown = (await loadPlan(executionCwd, "feature"))?.markdown || "";
+            const firstExecutionMarkdown =
+                (await checkoutPlanDocuments.open(executionCwd).load("feature"))?.markdown || "";
             assertStringIncludes(firstExecutionMarkdown, 'status: "reviewed"');
             const second = await stageValidationPassedInExecutionWorktree({
                 projectRoot,
@@ -831,8 +834,8 @@ test("stageValidationPassedInExecutionWorktree validates only the execution Plan
             assertEquals(first.attrs.humanReviewDecision, "approved");
             assertEquals(second.attrs.validatedAt, first.attrs.validatedAt);
             assertEquals(first.planPaths, ["docs/plans/feature.md"]);
-            assertEquals((await loadPlan(projectRoot, "feature"))?.attrs.status, "implemented");
-            const executionMarkdown = (await loadPlan(executionCwd, "feature"))?.markdown || "";
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("feature"))?.attrs.status, "implemented");
+            const executionMarkdown = (await checkoutPlanDocuments.open(executionCwd).load("feature"))?.markdown || "";
             assertStringIncludes(executionMarkdown, "customFlag: true");
             assertStringIncludes(executionMarkdown, 'status: "reviewed"');
         } finally {
@@ -883,7 +886,7 @@ test("stageValidationPassedInExecutionWorktree keeps reviewed evidence immutable
             assertEquals(result.attrs.status, "reviewed");
             assertEquals(result.attrs.validatedAt, "2026-01-03T00:00:00.000Z");
             assertEquals(result.attrs.deliveryEvidence, TEST_DELIVERY_DETAILS.deliveryEvidence);
-            assertEquals((await loadPlan(projectRoot, "feature"))?.attrs.status, "implemented");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("feature"))?.attrs.status, "implemented");
         } finally {
             await fsRm(projectRoot, { recursive: true });
             await fsRm(executionCwd, { recursive: true });
@@ -1013,9 +1016,9 @@ test("stageValidationPassedInExecutionWorktree advances the execution-worktree p
                 planName: "child-b",
                 details: { ...TEST_DELIVERY_DETAILS, now: () => new Date("2026-01-04T00:00:00.000Z") },
             });
-            const retriedParent = await loadPlan(executionCwd, "epic");
+            const retriedParent = await checkoutPlanDocuments.open(executionCwd).load("epic");
 
-            assertEquals((await loadPlan(executionCwd, "child-a"))?.attrs.status, "verified");
+            assertEquals((await checkoutPlanDocuments.open(executionCwd).load("child-a"))?.attrs.status, "verified");
             assertEquals(retriedParent?.attrs.status, "reviewed");
             assertEquals(retriedParent?.attrs.validatedAt, "2026-01-03T00:00:00.000Z");
             assertEquals(/** @type {any} */ retriedParent?.attrs.customFlag, undefined);
@@ -1086,8 +1089,8 @@ test("stageValidationPassedInExecutionWorktree idempotent retry does not reread 
             assertEquals(first.attrs.validatedAt, "2026-01-03T00:00:00.000Z");
             assertEquals(retried.attrs.validatedAt, first.attrs.validatedAt);
             assertEquals(retried.planPaths, ["docs/plans/child-a.md"]);
-            assertEquals((await loadPlan(executionCwd, "epic"))?.attrs.status, "ready_for_work");
-            assertEquals((await loadPlan(executionCwd, "child-b"))?.attrs.status, "in_progress");
+            assertEquals((await checkoutPlanDocuments.open(executionCwd).load("epic"))?.attrs.status, "ready_for_work");
+            assertEquals((await checkoutPlanDocuments.open(executionCwd).load("child-b"))?.attrs.status, "in_progress");
         } finally {
             await fsRm(projectRoot, { recursive: true });
             await fsRm(executionCwd, { recursive: true });
@@ -1153,8 +1156,8 @@ test("stageValidationPassedInExecutionWorktree ignores a sibling reopened only i
             assertEquals(first.planPaths, ["docs/plans/child-a.md", "docs/plans/epic.md"]);
             assertEquals(retried.planPaths, ["docs/plans/child-a.md", "docs/plans/epic.md"]);
             assertEquals(retried.attrs.validatedAt, first.attrs.validatedAt);
-            assertEquals((await loadPlan(executionCwd, "epic"))?.attrs.status, "reviewed");
-            assertEquals((await loadPlan(executionCwd, "child-b"))?.attrs.status, "verified");
+            assertEquals((await checkoutPlanDocuments.open(executionCwd).load("epic"))?.attrs.status, "reviewed");
+            assertEquals((await checkoutPlanDocuments.open(executionCwd).load("child-b"))?.attrs.status, "verified");
         } finally {
             await fsRm(projectRoot, { recursive: true });
             await fsRm(executionCwd, { recursive: true });
@@ -1224,8 +1227,8 @@ test("stageValidationPassedInExecutionWorktree does not import a newer primary p
             assertEquals(first.planPaths, ["docs/plans/child-a.md", "docs/plans/epic.md"]);
             assertEquals(retried.planPaths, ["docs/plans/child-a.md", "docs/plans/epic.md"]);
             assertEquals(retried.attrs.validatedAt, first.attrs.validatedAt);
-            assertEquals((await loadPlan(projectRoot, "epic"))?.attrs.status, "on_hold");
-            assertEquals((await loadPlan(executionCwd, "epic"))?.attrs.status, "reviewed");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.status, "on_hold");
+            assertEquals((await checkoutPlanDocuments.open(executionCwd).load("epic"))?.attrs.status, "reviewed");
         } finally {
             await fsRm(projectRoot, { recursive: true });
             await fsRm(executionCwd, { recursive: true });
@@ -1254,7 +1257,7 @@ test("stageValidationPassedInExecutionWorktree rejects a Plan outside Workflow V
                 Error,
                 'at "in_progress"',
             );
-            assertEquals((await loadPlan(executionCwd, "feature"))?.attrs.status, "in_progress");
+            assertEquals((await checkoutPlanDocuments.open(executionCwd).load("feature"))?.attrs.status, "in_progress");
         } finally {
             await fsRm(projectRoot, { recursive: true });
             await fsRm(executionCwd, { recursive: true });
@@ -1282,7 +1285,7 @@ test("recordPlanEvent enforces FEATURE Delivery Evidence without supplied triage
                 Error,
                 "planned change validation_passed requires executionMode",
             );
-            assertEquals((await loadPlan(projectRoot, "feature"))?.attrs.status, "reviewed");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("feature"))?.attrs.status, "reviewed");
         } finally {
             await fsRm(projectRoot, { recursive: true });
         }
@@ -1393,7 +1396,7 @@ testWithFsPermissions("recordPlanEvent blocks shared Plan lifecycle writes witho
             assertStringIncludes(error.repair, "wld plans pull");
             assertEquals(await fsReadFile(lockedPath, "utf8"), lockedBefore);
             assertEquals(await fsReadFile(siblingPath, "utf8"), siblingBefore);
-            assertEquals((await loadPlan(cwd, "sibling"))?.attrs.status, "approved");
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("sibling"))?.attrs.status, "approved");
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -1445,7 +1448,7 @@ test("passing CI retains durable semantic review state across a fresh Plan load"
                 event: "mechanical_validation_passed",
                 currentStatus: "implemented",
             });
-            const resumed = await loadPlan(root, "review");
+            const resumed = await checkoutPlanDocuments.open(root).load("review");
             assertEquals(resumed?.attrs.status, "implemented");
             assertEquals(resumed?.attrs.validationPhase, "semantic");
             assertEquals(resumed?.attrs.validationSemanticRounds, 2);
@@ -1464,7 +1467,7 @@ const executionRepository = defineCommittedGitFixture();
 async function savePlan(...args: Parameters<typeof savePlanDocument>) {
     const path = await savePlanDocument(...args);
     const [cwd, name, , attrs] = args;
-    const saved = await loadPlan(cwd, name);
+    const saved = await checkoutPlanDocuments.open(cwd).load(name);
     const state = pickControllerState(attrs || {});
     if (saved && Object.keys(state).length)
         await seedPlanState(cwd, name, state, saved.attrs, { expectedRevision: saved.revision });

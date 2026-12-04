@@ -6,20 +6,27 @@ import type { CodeReviewOptions } from "../../../../../../react/review-types.ts"
 
 import { getAstroOwnerWorkspaceSessionContinuation } from "../../../../../../server/astro-owner-data.ts";
 
-type LiveCodeReviewReference = Pick<CodeReviewOptions, "rawPatch" | "planTitle" | "planName">;
+type LiveCodeReviewReference = Pick<CodeReviewOptions, "rawPatch" | "documentRevision" | "planTitle" | "planName">;
 
 const projectId = Astro.params.projectId ?? "";
 const runwieldSessionId = Astro.params.runwieldSessionId ?? "";
 const operationId = Astro.url.searchParams.get("operation") || "";
 const interactionId = Astro.url.searchParams.get("interaction") || "";
-const liveReview = operationId && interactionId
-    ? await getAstroOwnerWorkspaceSessionContinuation()?.getLiveCodeReview?.({
+Astro.response.headers.set("cache-control", "no-store");
+let liveReview = null;
+try {
+    if (operationId && interactionId) liveReview = await getAstroOwnerWorkspaceSessionContinuation()?.getLiveCodeReview?.({
         projectId,
         runwieldSessionId,
         operationId,
         interactionId,
-    }) || null
-    : null;
+    }) || null;
+} catch {
+    return new Response("The current diff is unavailable. Reload Code Review and try again.", {
+        status: 503,
+        headers: { "cache-control": "no-store" },
+    });
+}
 
 if (!liveReview) Astro.response.status = 404;
 const codeReview = (liveReview?.request?.codeReview as LiveCodeReviewReference | undefined) || null;

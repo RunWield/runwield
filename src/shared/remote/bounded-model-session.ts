@@ -4,24 +4,23 @@ import { stat as fsStat } from "node:fs/promises";
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, join } from "node:path";
 import { type RunWieldModel, RunWieldModelRegistry } from "@runwield/pi-ai/models";
-import {
-    assembleFinalSystemPrompt,
-    getConfiguredAgentTemperature,
-    getPromptTemplatePaths,
-    resolveModel,
-} from "../session/session.ts";
-import { agentRegistry } from "../session/agent-registry.ts";
+import { assembleFinalSystemPrompt } from "../session/session.ts";
+import type { InvocationAgentModel } from "@runwield/pi-ai/invocation-models";
+import { selectInvocationModel } from "../session/invocation-model-selection.ts";
+import { getPromptTemplatePaths } from "@runwield/session-runtime/native-commands";
+import { agentRegistry, type AgentDefinition } from "@runwield/agents";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { modelSupportsImageInput, resolveVisionFallbackModel } from "../session/image-attachments.ts";
-import { getResolvedVisionFallbackModelSetting, getSettingsManager } from "../settings.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createSeeImageTool } from "../../tools/see-image.ts";
 import { ExecutionMetricsRecorder } from "../workflow/execution-metrics.ts";
 import {
     getPackagePromptTemplatePaths,
     mappedRemotePackageSettings,
     resolveInstalledPackagePromptResources,
-} from "../package-resources.ts";
+} from "@runwield/pi-ai/package-resources";
 import {
     createRemoteModelRuntime,
     fetchRemoteModelCatalog,
@@ -34,7 +33,7 @@ import {
     remotePersonalResourcesActive,
     type RemotePersonalResources,
 } from "./personal-resources.ts";
-import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 import type { RemoteMount } from "./sftp-mount.ts";
 
 interface BoundedModelSelection {
@@ -45,7 +44,7 @@ interface BoundedModelSelection {
     /** Invocation choices take priority over settings and the agent definition. */
     modelOverride?: string;
     agentName?: string;
-    agentDef?: Parameters<typeof resolveModel>[1];
+    agentDef?: InvocationAgentModel;
 }
 
 /** Verify a bounded remote choice against the laptop catalog using the normal selection rules. */
@@ -70,7 +69,13 @@ export async function resolveBoundedRemoteModelSelection(
         systemPrompt: "",
     };
     const override = selection.provider ? `${selection.provider}/${selection.modelId}` : selection.modelOverride;
-    const model: RunWieldModel = await resolveModel(override, agentDef, agentName, registry, undefined, selection.cwd);
+    const { model } = await selectInvocationModel({
+        projectRoot: selection.cwd,
+        agent: agentDef,
+        agentName,
+        modelOverride: override,
+        registry,
+    });
     assertModelExecutionBackendSupported(model, true);
     // Never replace a saved selection with another catalog entry.
     if (selection.provider && (model.provider !== selection.provider || model.id !== selection.modelId)) {
@@ -93,7 +98,7 @@ export async function createBoundedRemoteModelSession(options: {
     modelId?: string;
     modelOverride?: string;
     agentName?: string;
-    agentDef?: Parameters<typeof resolveModel>[1];
+    agentDef?: AgentDefinition;
     /** Synthetic project tools for bounded integration checks; this does not enable remote user turns. */
     customTools?: Parameters<CodingAgent["create"]>[0]["customTools"];
 }): Promise<{ session: AgentSession; registry: RunWieldModelRegistry }> {
@@ -138,7 +143,7 @@ export async function createBoundedRemoteModelSession(options: {
     const sessionManager = SessionManager.inMemory(options.cwd);
     if (
         !modelSupportsImageInput(model) &&
-        getResolvedVisionFallbackModelSetting(options.cwd) &&
+        modelPreferences.visionFallback(options.cwd) &&
         !customTools.some((tool) => tool.name === "see_image")
     ) {
         const fallback = await resolveVisionFallbackModel(registry, options.cwd);
@@ -225,7 +230,7 @@ export async function createBoundedRemoteModelSession(options: {
         ...(customTools.length ? {} : { noTools: "all" }),
     });
     codingAgent.configureProvider(session, {
-        temperature: getConfiguredAgentTemperature(agentName, options.cwd) ?? agentDef.temperature,
+        temperature: modelPreferences.forAgent(options.cwd, agentName).temperature ?? agentDef.temperature,
     });
     return { session, registry };
 }

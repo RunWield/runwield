@@ -9,6 +9,7 @@ import {
     fauxThinking,
     fauxToolCall,
     type AssistantMessage,
+    type TranscriptContext,
 } from "@earendil-works/pi-ai";
 
 export interface GoldenScriptToolCall {
@@ -30,6 +31,7 @@ export interface GoldenScriptTurn {
     text?: string;
     thinking?: string;
     toolCalls?: GoldenScriptToolCall[];
+    toolCallsFromTranscript?: (messages: TranscriptContext["messages"]) => GoldenScriptToolCall[];
     optional?: boolean;
 }
 
@@ -62,12 +64,15 @@ function turnMatches(turn: GoldenScriptTurn, request: GoldenTurnRequest) {
 
 export type GoldenMessageContent = Partial<GoldenScriptTurn>;
 
-export function createFauxMessageForTurn(turn: GoldenMessageContent): AssistantMessage {
+export function createFauxMessageForTurn(
+    turn: GoldenMessageContent,
+    messages: TranscriptContext["messages"] = [],
+): AssistantMessage {
     if (turn.response && typeof turn.response === "object") return turn.response as AssistantMessage;
     const blocks: AssistantMessage["content"] = [];
     if (turn.thinking) blocks.push(fauxThinking(turn.thinking));
     if (turn.text || typeof turn.response === "string") blocks.push(fauxText(turn.text || String(turn.response || "")));
-    for (const toolCall of turn.toolCalls || []) {
+    for (const toolCall of turn.toolCallsFromTranscript?.(messages) ?? turn.toolCalls ?? []) {
         blocks.push(fauxToolCall(toolCall.name, toolCall.arguments as FauxToolArguments, { id: toolCall.id }));
     }
     return fauxAssistantMessage(blocks.length === 1 ? blocks[0] : blocks);

@@ -1,15 +1,21 @@
-import { openWorkflow } from "@runwield/workflow";
+import { equal, ok } from "node:assert/strict";
+import { stageValidationPassedInExecutionWorktree } from "../../../plan-store/index.ts";
+import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
+import { recordPlanEvent } from "../../testing/plan-state-fixture.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import fs from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { packageFixture, create, read } from "../../testing/plan-package-fixture.ts";
-import { loadPackageWorkflowPlan, type PackageWorkflowSelection } from "../../../plan-store/workflows.ts";
-import { withPackageWorkflow } from "../../../plan-store/workflows.ts";
-import { recordPlanEvent } from "../../../plan-store/index.ts";
+import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
+
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "../execution-start.ts";
 import { git } from "../../git-test-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import type { PackageDocuments } from "@runwield/plans/history";
 import type { DeliveryCopy } from "@runwield/plans/publication-copies";
+import { setExactProjectCustomSetting } from "../../settings.ts";
 
 export async function publicationFixture(
     plans = false,
@@ -88,7 +94,9 @@ export async function publicationFixture(
         });
         await fs.writeFile(join(workflow.executionCwd!, "code.txt"), "code\n");
         await (
-            await openWorkflow({ cwd: f.root, planName: "one" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: f.root, planName: "one" })
+            ).resumeAttempt({
                 attemptId: workflow.packageAttemptId || workflow.worktreeId,
             })
         ).acceptCompletion({});
@@ -158,7 +166,9 @@ export async function publicationFixture(
                     });
                     await fs.writeFile(join(workflow.executionCwd!, "code.txt"), "second implementation\n");
                     await (
-                        await openWorkflow({ cwd: f.root, planName: "one" }).resumeAttempt({
+                        await (
+                            await openCheckoutWorkflow({ cwd: f.root, planName: "one" })
+                        ).resumeAttempt({
                             attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
                         })
                     ).acceptCompletion({});
@@ -182,6 +192,30 @@ export async function publicationFixture(
                 },
             );
         },
+        async stageCandidate(candidate: string, targetBranch = "main") {
+            const targetHeadBeforeMerge = await git(f.root, ["rev-parse", targetBranch]);
+            const { attrs } = await this.scope(() =>
+                stageValidationPassedInExecutionWorktree({
+                    projectRoot: f.root,
+                    executionCwd: workflow.executionCwd!,
+                    planName: "one",
+                    details: {
+                        executionMode: "worktree",
+                        deliveryEvidence: {
+                            version: 1,
+                            mode: "worktree_merge",
+                            executionCommit: candidate,
+                            targetBranch,
+                            targetHeadBeforeMerge,
+                        },
+                    },
+                }),
+            );
+            const evidence = attrs.deliveryEvidence;
+            ok(evidence?.mode === "worktree_merge");
+            equal(evidence.executionCommit, candidate);
+            equal(evidence.targetBranch, targetBranch);
+        },
         async scope<T>(run: () => Promise<T>) {
             return await withPackageWorkflow(
                 f.root,
@@ -189,7 +223,28 @@ export async function publicationFixture(
                 run,
             );
         },
-        async drive(crashAfter?: string, operation?: "revalidate" | "validate") {
+        async reviewAndPublish(expectedCode: string) {
+            const evidenceDir = await fs.mkdtemp(join(tmpdir(), "rw-verified-code-"));
+            try {
+                const checkedCode = join(evidenceDir, "code.txt");
+                const captureCode =
+                    process.platform === "win32"
+                        ? `copy /b code.txt "${checkedCode}"`
+                        : `cp code.txt '${checkedCode.replaceAll("'", "'\\''")}'`;
+                setExactProjectCustomSetting("verification_command", captureCode, workflow.executionCwd!);
+                setExactProjectCustomSetting("codereview", "none", f.root);
+                const result = await this.drive(undefined, "review-and-publish");
+                equal(result.code, 0, result.text);
+                equal(
+                    await fs.readFile(checkedCode, "utf8"),
+                    expectedCode,
+                    "Mechanical validation checked the new code",
+                );
+            } finally {
+                await fs.rm(evidenceDir, { recursive: true, force: true });
+            }
+        },
+        async drive(crashAfter?: string, operation?: "revalidate" | "validate" | "review-and-publish") {
             await fs.mkdir(join(f.root, ".wld"), { recursive: true });
             await fs.writeFile(configPath, JSON.stringify({ ...config, crashAfter, operation }));
             const result = await captureForegroundProcess(process.execPath, {

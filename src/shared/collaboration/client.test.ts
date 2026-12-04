@@ -192,3 +192,32 @@ test("account credentials authenticate create and recovery without replacing Sha
         [`Bearer ${accountToken}`, `Bearer ${capability}`],
     );
 });
+
+test("guarded deletion requires acknowledgement for the selected space and never falls back on an older server", async () => {
+    const expected = { planId: "plan-1", latestRevision: 2, status: "open" } as const;
+    for (const response of [
+        Response.json(
+            { error: "bad_request", message: "Shared Space lifecycle action must be close or delete" },
+            { status: 400 },
+        ),
+        Response.json({ deleted: true, spaceId: "another-space" }),
+        Response.json({ spaceId: "space-1", deleted: false }),
+    ]) {
+        const requests: string[] = [];
+        const client = createCollaborationClient({
+            serverUrl: "https://plans.example.test",
+            bearerCapability: "maintainer",
+            fetch: fakeFetch((_url, request) => {
+                requests.push(String(request.body));
+                assertEquals(request.redirect, "error");
+                return response;
+            }),
+        });
+        await assertRejects(
+            () => client.deleteSharedSpace("space-1", expected),
+            Error,
+            response.status === 400 ? "Upgrade the Plan Server" : "did not confirm deletion",
+        );
+        assertEquals(requests, [JSON.stringify({ action: "delete-if-current", expected })]);
+    }
+});

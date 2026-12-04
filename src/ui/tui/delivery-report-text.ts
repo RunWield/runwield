@@ -2,7 +2,7 @@ import {
     type DeliveryReport,
     type DeliveryReportArtifact,
     deliveryRowArtifacts,
-} from "../../shared/workflow/delivery-report.ts";
+} from "@runwield/workflow/delivery-report";
 
 export function deliveryReportText(report: DeliveryReport, sessionId?: string): string {
     const link = (artifact: DeliveryReportArtifact, label?: string) => {

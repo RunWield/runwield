@@ -1,23 +1,24 @@
-import { openWorkflow } from "@runwield/workflow";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { create, read } from "../testing/plan-package-fixture.ts";
-import { loadPackageWorkflowPlan } from "../../plan-store/workflows.ts";
-import { withPackageWorkflow } from "../../plan-store/workflows.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
+
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { continueWorkflowValidation } from "./validation.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { runLocalCI } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 test("session validation resumes the exact non-Git package attempt outside its original scope", async () => {
     const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "package-session-validation-")));
@@ -26,7 +27,8 @@ test("session validation resumes the exact non-Git package attempt outside its o
         const admitted = await projects.checkout.admit(root);
         ok(admitted.kind === "existing");
         const identity = admitted.identity;
-        await rememberNonGitExecutionConsent("featurePlan", root);
+        workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
+        await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
         setExactProjectCustomSetting("verification_command", "test -f result.txt", root);
         setExactProjectCustomSetting("codereview", "none", root);
         const plan = await create(identity);
@@ -54,11 +56,13 @@ test("session validation resumes the exact non-Git package attempt outside its o
         equal(workflow.worktreeId, undefined);
         await fs.writeFile(join(root, "result.txt"), "implemented\n");
         await (
-            await openWorkflow({ cwd: root, planName: "one" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: root, planName: "one" })
+            ).resumeAttempt({
                 attemptId: workflow.packageAttemptId || workflow.worktreeId,
             })
         ).acceptCompletion({});
-        const implemented = await loadPlan(root, "one");
+        const implemented = await checkoutPlanDocuments.open(root).load("one");
         ok(implemented);
         const args = {
             hostedSession: session,
@@ -67,7 +71,7 @@ test("session validation resumes the exact non-Git package attempt outside its o
             triageMeta: implemented.attrs,
             executionContext: workflow,
             git: createGitPort(),
-            localCI: { run: runLocalCI },
+            localCI: sessionMechanicalValidation,
             workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
         };
         session.setActiveExecutionWorkflow({ ...workflow, packageAttemptId: "another-attempt" });
@@ -79,6 +83,7 @@ test("session validation resumes the exact non-Git package attempt outside its o
         equal(result.kind, "verified", JSON.stringify(result));
         const delivered = await read(identity);
         equal(delivered.metadata.workflow?.delivery?.source.attemptId, workflow.packageAttemptId);
+        equal(delivered.metadata.workflow?.publicationPolicy?.autoGenerateRecords, false);
         equal(delivered.metadata.definition.status, "verified");
     } finally {
         session.dispose();

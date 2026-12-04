@@ -14,6 +14,7 @@ import type { DatabaseSync } from "../../../shared/sqlite.ts";
 import type {
     CapabilityScope,
     CapabilityRecord,
+    SharedSpaceDeletePrecondition,
     SharedSpaceMetadata,
     RevisionMetadata,
     EncryptedCommentRecord,
@@ -77,7 +78,7 @@ export interface RemoteWorkspaceAdapter {
     appendComment(spaceId: string, revision: number, ciphertext: string): RemoteComment;
     setCommentState(spaceId: string, commentId: string, action: CommentStateChangePayload["action"]): RemoteComment;
     closeSharedSpace(spaceId: string): SharedSpaceMetadata;
-    deleteSharedSpace(spaceId: string): void;
+    deleteSharedSpace(spaceId: string, expected?: SharedSpaceDeletePrecondition): void;
     ready(): RemoteWorkspaceReadiness;
     cleanupExpiredSharedSpaces(): number;
     reconcileRetentionPolicy(): void;
@@ -356,9 +357,23 @@ export function createRemoteWorkspaceAdapter(options: CreateRemoteWorkspaceAdapt
                 });
             });
         },
-        deleteSharedSpace(spaceId) {
-            const result = db.prepare("DELETE FROM shared_spaces WHERE id = ?").run(spaceId);
-            if (Number(result.changes) === 0) throw notFound("Shared Space not found or deleted.");
+        deleteSharedSpace(spaceId, expected) {
+            database.transaction(() => {
+                const space = getSpaceRow(db, spaceId);
+                if (
+                    expected &&
+                    (space.plan_id !== expected.planId ||
+                        space.latest_revision !== expected.latestRevision ||
+                        space.status !== expected.status)
+                ) {
+                    throw new RemoteWorkspaceError(
+                        "confirmation_changed",
+                        "Shared Space changed after unshare confirmation.",
+                        412,
+                    );
+                }
+                db.prepare("DELETE FROM shared_spaces WHERE id = ?").run(spaceId);
+            });
         },
     };
 }

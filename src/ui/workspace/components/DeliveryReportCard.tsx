@@ -3,7 +3,7 @@ import {
     type DeliveryReport,
     type DeliveryReportArtifact,
     deliveryRowArtifacts,
-} from "../../../shared/workflow/delivery-report.ts";
+} from "@runwield/workflow/delivery-report";
 import { RunWieldButton, RunWieldThinkingDots } from "../../design-system/components/react/RunWieldPrimitives.tsx";
 
 /** A saved report in the owning Session timeline, never a new dashboard. */

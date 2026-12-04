@@ -3,7 +3,7 @@ import type { PackagePublicationReference } from "@runwield/plans/publication-co
 import { projects, type HomeProjectOwner } from "@runwield/projects";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
-import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
+import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { ensurePrivateDir, writeJsonAtomically } from "../shared/private-json-file.ts";
 import {
     proveManagedProjectPublication,

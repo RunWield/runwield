@@ -5,9 +5,9 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { openFileSessionStore } from "./file-session-store.ts";
 import { customEntry } from "../remote/session-save-test-fixture.ts";
-import { sessionDigest } from "../remote/session-protocol.ts";
+import { sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import { dirname } from "node:path";
-import { manifestPath } from "./file-session-storage.ts";
+import { manifestPath } from "@runwield/session-files";
 import process from "node:process";
 
 interface ProcessInput {

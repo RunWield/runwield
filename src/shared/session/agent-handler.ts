@@ -1,4 +1,11 @@
-import { openWorkflow } from "@runwield/workflow";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
+import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
+import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
+import { compareWorkflowAttempts } from "@runwield/workflow/events";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { parseProjectId } from "@runwield/projects";
 /**
  * @module shared/session/agent-handler
  * Workflow-aware handler for the active Agent. It runs one Agent turn, then
@@ -6,22 +13,27 @@ import { openWorkflow } from "@runwield/workflow";
  */
 
 import { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
-import { executePlan, resolveExecutionOwner, runSlicerAgent } from "../workflow/workflow.ts";
+import { executePlan, runSlicerAgent } from "../workflow/workflow.ts";
 import { dispatchPostTriage } from "../workflow/orchestrator.ts";
-import { systemLocalCIPort } from "../workflow/validation-local-ci.ts";
-import { createGitPort } from "../git-port.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
-import { decidePostExecution, decidePostPlanning, summarizeWorkflowDecision } from "@runwield/workflow/decisions";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
+import { createGitPort } from "@runwield/project-runtime/git-port";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import {
+    executionRoles,
+    decidePostExecution,
+    decidePostPlanning,
+    shouldRunWorkflowValidation,
+    summarizeWorkflowDecision,
+} from "@runwield/workflow/decisions";
 import { recordWorkflowMetric } from "../workflow/metrics.ts";
 import {
     runMechanicalValidation,
-    shouldRunWorkflowValidation,
     SYSTEM_SEMANTIC_REVIEW_PORT,
     type WorkflowValidationResult,
 } from "../workflow/validation.ts";
 import { runWorkflowValidationToStableBoundary } from "../workflow/validation.ts";
 import { switchActiveAgent } from "./agent-switching.ts";
-import { agentRegistry, AGENTS } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import {
     emitHostedSessionRuntimeEvent,
     emitSystemStatus,
@@ -32,19 +44,24 @@ import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions"
 import {
     acknowledgeTaskCompletion,
     claimPendingTaskCompletion,
+    listPendingTaskCompletions,
+    releaseTaskCompletion,
     type PendingTaskCompletionClaim,
-} from "./task-completion-session.ts";
+} from "@runwield/workflow/completion-outbox";
 import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { resolvePlanExecutionRuntimeAgent } from "../workflow/execution-agent.ts";
-import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
-import { validationCheckpointCanResume } from "../workflow/validation-checkpoint.ts";
+import { isPlanExecutionWorkflow, validationCheckpointCanResume } from "@runwield/workflow/state";
 import { hasPausedReviewer } from "../workflow/validation-session-adapter.ts";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { TriageOutcome } from "@runwield/tools";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
+const SAVED_EXECUTION_ORIGIN_REQUIRED =
+    "The saved report cannot be matched to its original execution. Open the current Plan and prepare new execution evidence.";
 
 type ActiveExecutionWorkflow = import("@runwield/workflow/state").ActiveExecutionWorkflow;
 type HostedSession = import("@runwield/session-runtime/host").HostedSession;
@@ -129,8 +146,7 @@ export type AgentHandler = (
  * @returns {boolean}
  */
 function canCompleteActiveExecutionWorkflow(agentName: string, workflow: ActiveExecutionWorkflow): boolean {
-    if (workflow.triageMeta?.classification === "QUICK_FIX") return agentName === AGENTS.ENGINEER;
-    return agentName === resolvePlanExecutionRuntimeAgent(workflow.executionAgent);
+    return agentName === executionRoles.activeRuntimeAgent(workflow);
 }
 
 /**
@@ -140,6 +156,47 @@ function canCompleteActiveExecutionWorkflow(agentName: string, workflow: ActiveE
 function isMissingPrimaryPlanError(error: Error | string, planName: string): boolean {
     const reason = error instanceof Error ? error.message : String(error);
     return reason === `Plan not found: ${planName}` || reason === `Plan not found in primary checkout: ${planName}`;
+}
+
+function reportResumeErrorMessage(error: Error | string): string {
+    if (
+        error instanceof SavedExecutionOriginError ||
+        error instanceof WorkflowAttemptChangedError ||
+        error instanceof PlanAccessMismatchError
+    )
+        return SAVED_EXECUTION_ORIGIN_REQUIRED;
+    const detail = error instanceof Error ? error.message : String(error);
+    return `The saved report is pending. ${detail} Retry to verify the original attempt.`;
+}
+
+function sameSavedPlan(recorded: ActiveExecutionWorkflow, active: ActiveExecutionWorkflow): boolean {
+    return recorded.triageMeta.planId && active.triageMeta.planId
+        ? recorded.triageMeta.planId === active.triageMeta.planId
+        : recorded.planName === active.planName;
+}
+
+async function resumeReportedPlanAttempt(
+    hostedSession: HostedSession,
+    projectRoot: string,
+    saved: ActiveExecutionWorkflow,
+) {
+    const plan = await openCheckoutWorkflow({
+        cwd: saved.projectRoot || projectRoot,
+        planName: saved.planName,
+        planId: saved.triageMeta.planId,
+        projectId: parseProjectId(hostedSession.getManagedMetadata?.()?.projectId),
+    });
+    const approval = readRetainedExecutionAssociation(
+        hostedSession.getRootSessionManager(),
+        saved,
+        hostedSession.getManagedMetadata()?.runwieldSessionId,
+    );
+    return await plan.resumeSavedAttempt({
+        workflow: saved,
+        reviewOperationId: approval?.reviewOperationId,
+        reviewAttemptId: approval?.reviewAttemptId,
+        hostedSession,
+    });
 }
 
 function refreshedQuickFixWorkflow(workflow: ActiveExecutionWorkflow): ActiveExecutionWorkflow {
@@ -227,20 +284,63 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             });
         };
 
+        const resumeCommand = /^(continue|resume|retry)[.!]?$/i.test(userRequest.trim());
         let taskCompletion: PendingTaskCompletionClaim | null = claimPendingTaskCompletion(
             hostedSession,
             rootAgentSession,
         );
-        if (taskCompletion?.workflow && !hostedSession.getActiveExecutionWorkflow()) {
-            hostedSession.setActiveExecutionWorkflow({ ...taskCompletion.workflow });
+        const activeAtResume = hostedSession.getActiveExecutionWorkflow();
+        if (
+            resumeCommand &&
+            !taskCompletion &&
+            activeAtResume &&
+            activeAtResume.executionStarted !== false &&
+            isPlanExecutionWorkflow(activeAtResume) &&
+            listPendingTaskCompletions(hostedSession).some(
+                ({ workflow }) =>
+                    workflow &&
+                    isPlanExecutionWorkflow(workflow) &&
+                    sameSavedPlan(workflow, activeAtResume) &&
+                    workflow.validationRepairGeneration === activeAtResume.validationRepairGeneration,
+            )
+        ) {
+            emitSystemStatus(hostedSession, SAVED_EXECUTION_ORIGIN_REQUIRED, { level: "error", header: "RunWield" });
+            requestAgentStoppedAttention();
+            return { kind: "complete" };
+        }
+        if (taskCompletion?.workflow && !activeAtResume) {
+            const saved = taskCompletion.workflow;
+            if (!isPlanExecutionWorkflow(saved)) {
+                hostedSession.setActiveExecutionWorkflow({ ...saved });
+            } else {
+                try {
+                    await resumeReportedPlanAttempt(hostedSession, projectRoot, saved);
+                    hostedSession.setActiveExecutionWorkflow({ ...saved });
+                } catch (error) {
+                    // Do not make an unverified saved report the Session's active execution.
+                    releaseTaskCompletion(hostedSession, taskCompletion);
+                    if (resumeCommand) {
+                        emitSystemStatus(
+                            hostedSession,
+                            reportResumeErrorMessage(error instanceof Error ? error : String(error)),
+                            {
+                                level: "error",
+                                header: "RunWield",
+                            },
+                        );
+                        requestAgentStoppedAttention();
+                        return { kind: "complete" };
+                    }
+                    taskCompletion = null;
+                }
+            }
         }
         let rootWorkflowEvent: WorkflowToolEvent | null = null;
-        const resumeCommand = /^(continue|resume|retry)[.!]?$/i.test(userRequest.trim());
         const pausedReviewer = hasPausedReviewer(hostedSession);
         if (!taskCompletion && (resumeCommand || pausedReviewer)) {
             const workflow = hostedSession.getActiveExecutionWorkflow();
             if (workflow?.planName && workflow.triageMeta.classification !== "QUICK_FIX") {
-                const location = await resolveWorkflowPlanLocation(projectRoot, workflow.planName);
+                const location = await checkoutPlanLocations.resolve(projectRoot, workflow.planName);
                 const plan = location.plan;
                 const checkpoint = plan?.attrs.validationCheckpoint;
                 const resumeReviewer =
@@ -269,7 +369,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                         sessionManager,
                         finalAgentName: agentName,
                         git: createGitPort(),
-                        localCI: systemLocalCIPort,
+                        localCI: sessionMechanicalValidation,
                         workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                         semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
                         supportsSemanticRepairHandoff: true,
@@ -318,7 +418,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     userRequest,
                     images,
                     sessionManager,
-                    localCI: systemLocalCIPort,
+                    localCI: sessionMechanicalValidation,
                     signal,
                 });
                 if (validationResult?.kind === "approved_execution") {
@@ -385,6 +485,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     triageMeta,
                     reviewFeedback,
                     reviewImages,
+                    decompositionApproval: planningDecision.payload.decompositionApproval,
                     hostedSession,
                     sessionManager,
                 }),
@@ -393,16 +494,13 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             await recordWorkflowMetricImpl({
                 category: "planning",
                 event: "active_agent_transition",
-                agentName: slicerResult.ok ? AGENTS.SLICER : agentName,
+                agentName: slicerResult.ok ? primaryAgentIds.SLICER : agentName,
                 planName,
                 details: {
                     transition: slicerResult.ok ? "start_slicer" : "slicer_start_failed",
                     decisionKind: planningDecision.kind,
                 },
             });
-            if (!slicerResult.ok) {
-                await switchActiveAgent(hostedSession, { agentName });
-            }
             completeWorkflowTransition();
             requestAgentStoppedAttention();
             return { kind: "complete" };
@@ -434,9 +532,19 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 completeWorkflowTransition();
                 signal.throwIfAborted();
             }
+            const approval = planningDecision.payload.approval;
+            const approvalEvidence = approval && (await readApprovedExecutionEvidence(projectRoot, planName, approval));
+            if (approval && !approvalEvidence) {
+                emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+                completeWorkflowTransition();
+                requestAgentStoppedAttention();
+                return { kind: "complete" };
+            }
             if (hostedSession.getManagedMetadata?.()) {
                 return await runDuringWorkflowTransition(async (): Promise<AgentHandlerTurnResult> => {
-                    const evidence = await loadPlanActionEvidence(projectRoot, triageMeta.planId || "");
+                    const evidence = approvalEvidence
+                        ? { kind: "success" as const, evidence: approvalEvidence }
+                        : await loadPlanActionEvidence(projectRoot, triageMeta.planId || "");
                     signal?.throwIfAborted();
                     if (evidence.kind !== "success") throw new Error(evidence.message);
                     completeWorkflowTransition();
@@ -457,6 +565,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 executionResult = await executePlan({
                     planName,
                     triageMeta,
+                    approvalEvidence,
                     sessionManager,
                     hostedSession,
                     reviewFeedback,
@@ -465,8 +574,9 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             } catch (error) {
                 completeWorkflowTransition();
                 const reason = error instanceof Error ? error.message : String(error);
-                const executionOwner = resolvePlanExecutionRuntimeAgent(
-                    hostedSession.getActiveExecutionWorkflow()?.executionAgent || resolveExecutionOwner(triageMeta),
+                const executionOwner = executionRoles.planRuntimeAgent(
+                    hostedSession.getActiveExecutionWorkflow()?.executionAgent ||
+                        executionRoles.planPolicyOwner(triageMeta),
                 );
                 emitSystemStatus(
                     hostedSession,
@@ -487,14 +597,14 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             let validationTriageMeta = triageMeta;
             try {
                 const validationRoot = executionResult.executionContext?.executionCwd || projectRoot;
-                const executionPlan = await planDocumentsForCheckout(validationRoot).load(planName);
+                const executionPlan = await checkoutPlanDocuments.open(validationRoot).load(planName);
                 planContent = executionPlan?.markdown || executionPlan?.body || "";
                 if (executionPlan?.attrs) {
                     validationTriageMeta = { ...triageMeta, ...executionPlan.attrs };
                 }
             } catch {
                 try {
-                    planContent = (await planDocumentsForCheckout(projectRoot).load(planName))?.markdown || "";
+                    planContent = (await checkoutPlanDocuments.open(projectRoot).load(planName))?.markdown || "";
                 } catch {
                     // The owner could not supply the Plan; do not substitute a checkout copy.
                 }
@@ -504,8 +614,8 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             const executionCanceledBeforeStart = executionResult?.canceled && !activeWorkflowAfterExecution;
             const executionOwner = executionCanceledBeforeStart
                 ? agentName
-                : resolvePlanExecutionRuntimeAgent(
-                      activeWorkflowAfterExecution?.executionAgent || resolveExecutionOwner(triageMeta),
+                : executionRoles.planRuntimeAgent(
+                      activeWorkflowAfterExecution?.executionAgent || executionRoles.planPolicyOwner(triageMeta),
                   );
             const executionDecision = decidePostExecution(executionResult, {
                 planName,
@@ -542,7 +652,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     executionContext: executionResult.executionContext,
                     finalAgentName: agentName,
                     git: createGitPort(),
-                    localCI: systemLocalCIPort,
+                    localCI: sessionMechanicalValidation,
                     workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
                     supportsSemanticRepairHandoff: true,
@@ -559,7 +669,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 const nextAgentName =
                     typeof executionDecision.payload.agentName === "string"
                         ? executionDecision.payload.agentName
-                        : AGENTS.ENGINEER;
+                        : primaryAgentIds.ENGINEER;
                 await recordWorkflowMetricImpl({
                     category: "execution",
                     event: "active_agent_transition",
@@ -625,91 +735,118 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             const acceptedCompletion = taskCompletion;
             const acknowledgeCompletion = () => acknowledgeTaskCompletion(hostedSession, acceptedCompletion);
             const workflow = hostedSession.getActiveExecutionWorkflow();
+            const savedWorkflow = acceptedCompletion.workflow;
+            const planned = isPlanExecutionWorkflow(workflow);
+            const savedPlan = isPlanExecutionWorkflow(savedWorkflow);
+            if (
+                workflow &&
+                (planned !== savedPlan ||
+                    (planned &&
+                        (!savedWorkflow ||
+                            !sameSavedPlan(savedWorkflow, workflow) ||
+                            compareWorkflowAttempts(savedWorkflow, workflow) !== "match")) ||
+                    (workflow.validationRepairGeneration &&
+                        savedWorkflow?.validationRepairGeneration !== workflow.validationRepairGeneration))
+            ) {
+                emitSystemStatus(hostedSession, SAVED_EXECUTION_ORIGIN_REQUIRED, {
+                    level: "error",
+                    header: "RunWield",
+                });
+                releaseTaskCompletion(hostedSession, acceptedCompletion);
+                requestAgentStoppedAttention();
+                return { kind: "complete" };
+            }
             if (workflow?.executionStarted === false) {
-                acknowledgeCompletion();
+                if (planned) releaseTaskCompletion(hostedSession, acceptedCompletion);
+                else acknowledgeCompletion();
                 requestAgentStoppedAttention();
                 return { kind: "complete" };
             }
             if (workflow?.pairPauseReason || workflow?.pairStopRequested) {
-                acknowledgeCompletion();
+                if (planned) releaseTaskCompletion(hostedSession, acceptedCompletion);
+                else acknowledgeCompletion();
                 requestAgentStoppedAttention();
                 return { kind: "complete" };
             }
             if (workflow && !canCompleteActiveExecutionWorkflow(agentName, workflow)) {
-                acknowledgeCompletion();
+                if (planned) releaseTaskCompletion(hostedSession, acceptedCompletion);
+                else acknowledgeCompletion();
                 requestAgentStoppedAttention();
                 return { kind: "complete" };
             }
 
-            if (workflow?.triageMeta?.classification === "QUICK_FIX") {
+            const quickFix = workflow?.triageMeta.classification === "QUICK_FIX";
+            if (workflow && !quickFix && !shouldRunWorkflowValidation(workflow.triageMeta)) {
+                if (planned) {
+                    releaseTaskCompletion(hostedSession, acceptedCompletion);
+                } else {
+                    hostedSession.clearActiveExecutionWorkflow();
+                    acknowledgeCompletion();
+                }
+                requestAgentStoppedAttention();
+                return { kind: "complete" };
+            }
+
+            let completionCwd = workflow?.executionCwd || projectRoot;
+            if (workflow && planned && savedWorkflow) {
+                while (true) {
+                    let verified = false;
+                    try {
+                        const attempt = await resumeReportedPlanAttempt(hostedSession, projectRoot, savedWorkflow);
+                        verified = true;
+                        completionCwd = attempt.state.executionCwd || projectRoot;
+                        if (!quickFix && !workflow.validationContinuation)
+                            await attempt.acceptCompletion({ executionReport: acceptedCompletion.report });
+                        break;
+                    } catch (error) {
+                        const failure = error instanceof Error ? error.message : String(error);
+                        if (verified && isMissingPrimaryPlanError(failure, workflow.planName)) {
+                            const retry = await requestMissingPrimaryPlanRetry(hostedSession, workflow.planName);
+                            if (retry) continue;
+                        } else {
+                            emitSystemStatus(
+                                hostedSession,
+                                verified
+                                    ? `Workflow halted before validation because the implementation checkpoint failed: ${failure}`
+                                    : reportResumeErrorMessage(error instanceof Error ? error : String(error)),
+                                { level: "error", header: "RunWield" },
+                            );
+                        }
+                        releaseTaskCompletion(hostedSession, acceptedCompletion);
+                        requestAgentStoppedAttention();
+                        return { kind: "complete" };
+                    }
+                }
+            }
+
+            if (workflow && quickFix) {
                 hostedSession.clearActiveExecutionWorkflow();
                 await runMechanicalValidation(
                     {
                         hostedSession,
                         sessionManager,
-                        cwd: workflow.executionCwd || projectRoot,
+                        cwd: completionCwd,
                         manualQaName: workflow.manualQaName,
                         manualQaContext: workflow.manualQaContext,
                     },
-                    systemLocalCIPort,
-                );
+                    sessionMechanicalValidation,
+                ).catch((error) => {
+                    hostedSession.setActiveExecutionWorkflow(workflow);
+                    releaseTaskCompletion(hostedSession, acceptedCompletion);
+                    throw error;
+                });
                 acknowledgeCompletion();
                 hostedSession.setActiveExecutionWorkflow(refreshedQuickFixWorkflow(workflow));
                 requestAgentStoppedAttention();
                 return { kind: "complete" };
             }
 
-            if (workflow && !shouldRunWorkflowValidation(workflow.triageMeta)) {
-                hostedSession.clearActiveExecutionWorkflow();
-                acknowledgeCompletion();
-                requestAgentStoppedAttention();
-                return { kind: "complete" };
-            }
-
             if (workflow) {
-                if (workflow.planName && workflow.planName !== "quick-fix") {
-                    if (!workflow.validationContinuation) {
-                        while (true) {
-                            try {
-                                const attempt = await openWorkflow({
-                                    cwd: projectRoot,
-                                    planName: workflow.planName,
-                                    planId: workflow.triageMeta.planId,
-                                }).resumeAttempt({
-                                    attemptId: workflow.packageAttemptId || workflow.worktreeId,
-                                    hostedSession,
-                                });
-                                await attempt.acceptCompletion({ executionReport: acceptedCompletion.report });
-                                break;
-                            } catch (error) {
-                                const failure = error instanceof Error ? error : String(error);
-                                if (isMissingPrimaryPlanError(failure, workflow.planName)) {
-                                    const retry = await requestMissingPrimaryPlanRetry(
-                                        hostedSession,
-                                        workflow.planName,
-                                    );
-                                    if (retry) continue;
-                                } else {
-                                    const reason = error instanceof Error ? error.message : String(error);
-                                    emitSystemStatus(
-                                        hostedSession,
-                                        `Workflow halted before validation because the implementation checkpoint failed: ${reason}`,
-                                        { level: "error", header: "RunWield" },
-                                    );
-                                }
-                                requestAgentStoppedAttention();
-                                return { kind: "complete" };
-                            }
-                        }
-                    }
-                }
-
                 let planContent = "";
                 let validationTriageMeta = workflow.triageMeta;
-                if (workflow.planName && workflow.planName !== "quick-fix") {
+                if (planned) {
                     try {
-                        const validationRoot = workflow.executionCwd || projectRoot;
-                        const executionPlan = await planDocumentsForCheckout(validationRoot).load(workflow.planName);
+                        const executionPlan = await checkoutPlanDocuments.open(completionCwd).load(workflow.planName);
                         planContent = executionPlan?.markdown || executionPlan?.body || "";
                         if (executionPlan?.attrs) {
                             validationTriageMeta = { ...workflow.triageMeta, ...executionPlan.attrs };
@@ -727,17 +864,24 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     sessionManager,
                     finalAgentName: agentName,
                     git: createGitPort(),
-                    localCI: systemLocalCIPort,
+                    localCI: sessionMechanicalValidation,
                     workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
                     supportsSemanticRepairHandoff: true,
                     ...(acceptedCompletion.completionId ? { taskCompletionId: acceptedCompletion.completionId } : {}),
+                }).catch((error) => {
+                    releaseTaskCompletion(hostedSession, acceptedCompletion);
+                    throw error;
                 });
-                if (!validationResult?.retainTaskCompletionClaim) acknowledgeCompletion();
+                if (validationResult?.retainTaskCompletionClaim)
+                    releaseTaskCompletion(hostedSession, acceptedCompletion);
+                else acknowledgeCompletion();
                 requestAgentStoppedAttention();
                 return { kind: "complete", validationResult };
-            } else {
+            } else if (!savedWorkflow || !isPlanExecutionWorkflow(savedWorkflow)) {
                 acknowledgeCompletion();
+            } else {
+                releaseTaskCompletion(hostedSession, acceptedCompletion);
             }
         }
 

@@ -9,18 +9,18 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import { AGENTS } from "../shared/session/agent-registry.ts";
-import { recordAcceptedTaskCompletion } from "../shared/session/task-completion-session.ts";
-import { readRequestAttemptEntries } from "../shared/session/request-dispatch.ts";
+import { agentRegistry } from "@runwield/agents";
+import { executionRoles } from "@runwield/workflow/decisions";
+import { recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
+import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
 import {
     clearPairCheckpoint,
     hasFinalPairAssent,
-    readCurrentPairCheckpoint,
     recordPairCheckpointReport,
-} from "../shared/session/pair-checkpoint-session.ts";
-import { emitTaskCompletedMessage } from "../shared/session/workflow-messages.ts";
+    restorePairExecutionState,
+} from "@runwield/session-runtime/pair-checkpoints";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
-import { resolveActiveWorkflowRuntimeAgent } from "../shared/workflow/execution-agent.ts";
 
 import {
     toolRegistry,
@@ -70,12 +70,15 @@ function normalizeAgentName(agentName: string): string {
 
 function isExecutionAgent(agentName: string): boolean {
     const normalized = normalizeAgentName(agentName);
-    return normalized === "engineer" || normalized === "plan-engineer" || normalized === "frontend-engineer";
+    return normalized === executionRoles.quickFixAgent || executionRoles.isPlanRuntimeAgent(normalized);
 }
 
 function isValidationRepairAgent(agentName: string): boolean {
     const normalized = normalizeAgentName(agentName);
-    return normalized === AGENTS.REVIEWER_FEEDBACK_ENGINEER || normalized === "validation-repair-engineer";
+    return (
+        normalized === agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER ||
+        normalized === "validation-repair-engineer"
+    );
 }
 
 function reportKindForAgent(agentName: string): TaskCompletedReportKind {
@@ -91,7 +94,7 @@ function isInitialPairCompletionCheckpoint(
         activeWorkflow &&
         activeWorkflow.collaborationStyle === "pair" &&
         activeWorkflow.validationContinuation !== true &&
-        (activeWorkflow.executionAgent === "engineer" || activeWorkflow.executionAgent === "frontend-engineer"),
+        executionRoles.isPlanPolicyOwner(activeWorkflow.executionAgent),
     );
 }
 
@@ -134,7 +137,7 @@ export function createTaskCompletedTool({
                 };
             }
             const completingOnBehalfOfOwner = isValidationRepairAgent(agentName);
-            const runtimeOwner = resolveActiveWorkflowRuntimeAgent(activeWorkflow);
+            const runtimeOwner = executionRoles.activeRuntimeAgent(activeWorkflow);
             if (runtimeOwner && runtimeOwner !== normalizedAgentName && !completingOnBehalfOfOwner) {
                 return {
                     content: [
@@ -154,7 +157,7 @@ export function createTaskCompletedTool({
                 isInitialPairCompletionCheckpoint(activeWorkflow) &&
                 !hasFinalPairAssent(targetHostedSession, activeWorkflow)
             ) {
-                const currentCheckpoint = readCurrentPairCheckpoint(targetHostedSession);
+                const currentCheckpoint = restorePairExecutionState(targetHostedSession);
                 if (currentCheckpoint?.report.report.final && !currentCheckpoint.resolution) {
                     return {
                         content: [
@@ -277,7 +280,7 @@ export function createTaskCompletedTool({
             if (isInitialPairCompletionCheckpoint(activeWorkflow)) {
                 clearPairCheckpoint(targetHostedSession, "task_completion_accepted", timestampMs);
             }
-            emitTaskCompletedMessage(targetHostedSession, agentName, report, _toolCallId);
+            sessionValidationFeedback.presentTaskCompletion(targetHostedSession, agentName, report, _toolCallId);
             await recordWorkflowMetric(
                 {
                     category: "execution",

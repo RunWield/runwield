@@ -1,182 +1,196 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import type { PlanListEntry } from "@runwield/plans/project-plan-catalog";
+import type { PlanPushIntent, PlanPushTargetOptions } from "@runwield/plans/collaboration-push";
+/** Publish a shared Plan revision under its Project owner. */
+import { plans, type PlanId } from "@runwield/plans";
 import { projects } from "@runwield/projects";
-import { markCollaborationNetworkEffect, retainCollaborationMutation } from "../operation-results.ts";
-import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
-import { pushManagedPlan } from "../managed.ts";
-import { prepareCollaborationPlan as preparePlanWorkflow } from "./operations.ts";
-import { prepareWorktreeRegistry } from "../../shared/worktree-registry.ts";
-/**
- * @module cmd/plans/push
- * Push the current local shared Plan body as a new encrypted remote Revision.
- */
-
-import { parseArgs } from "../../shared/cli-args.ts";
-import { CLI_BIN, getCwd } from "../../constants.ts";
-import { hashPlanBody, COLLABORATION_STATE_REMOTE_CANONICAL, normalizePlanServerUrl } from "@runwield/plans/format";
-import { updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
-import { listPlans, listPlanResources } from "../queries.ts";
 import {
+    type CollaborationMutation,
+    type PushedPlanRevision as OwnedPlanPushResult,
+    markCollaborationNetworkEffect,
+    retainCollaborationMutation,
+} from "@runwield/plans/collaboration-operation-receipts";
+import { PlanServerPushConflictError, prepareSharedPlanPush } from "@runwield/plans/collaboration-push";
+import { COLLABORATION_STATE_REMOTE_CANONICAL, normalizePlanServerUrl } from "@runwield/plans/format";
+import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
+import {
+    buildCollaborationUrl,
+    parseCollaborationUrl,
     redactSecrets,
     REVIEWER_SCOPE,
-    createCollaborationClient,
-    SYSTEM_COLLABORATION_FETCH,
-    encryptJsonPayload,
-    importContentKey,
-    normalizeRevisionMetadata,
-    normalizeSharedSpaceMetadata,
-    buildCollaborationUrl,
 } from "@runwield/plans/plan-server";
-import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
+import { PlanPushServerMismatchError } from "@runwield/plans/store-errors";
+import { PlanNotFoundError } from "@runwield/plans/store";
+import { CLI_BIN, getCwd } from "../../constants.ts";
 import {
     getGlobalSecretStoreLocation,
     getProjectSecretStoreLocation,
-    resolvePullSecretRecord,
+    resolveCompatibleSecretRecord,
 } from "../../shared/collaboration/secrets.ts";
-import { collaborationPlanLocation as resolveWorkflowPlanLocation } from "./operations.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
+import { admitManagedPlanCheckout, pushManagedPlan } from "../managed.ts";
+import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 
-interface PlansPushArgs {
-    target?: string;
-    planServer?: string;
-    projectSecrets: boolean;
-    help: boolean;
-}
+import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
 
-export interface PushPlanRevisionOptions {
-    target: string;
+export interface PushPlanRevisionOptions extends PlanPushTargetOptions {
     cwd?: string;
-    planServer?: string;
-    projectSecrets?: boolean;
 }
 
-export interface PushedPlanRevision {
-    planName: string;
-    planId: string;
-    serverUrl: string;
-    spaceId: string;
-    previousRevision: number;
-    revision: number;
-    reviewerUrl: string;
-}
-
-interface WireRecord {
-    [key: string]: WireValue;
-}
-
-type WireValue = boolean | number | string | null | WireRecord | WireValue[] | undefined;
-type PlanResource = Awaited<ReturnType<typeof listPlanResources>>[number];
-type PlanAttrs = PlanResource["attrs"];
-
-/** @param {string[]} argv */
-export function parsePlansPushArgs(argv: string[]): PlansPushArgs {
-    const parsed = parseArgs(argv, {
-        boolean: ["help", "project-secrets"],
-        string: ["plan-server"],
-        alias: { h: "help" },
-    });
-    const positionals = parsed._.map(String);
-    if (parsed.help) return { help: true, projectSecrets: Boolean(parsed["project-secrets"]) };
-    if (positionals.length === 0) throw new Error("Missing Plan name or id for push.");
-    if (positionals.length > 1) throw new Error(`Unexpected push argument: ${positionals[1]}`);
-    return {
-        target: positionals[0],
-        planServer: typeof parsed["plan-server"] === "string" ? parsed["plan-server"] : undefined,
-        projectSecrets: Boolean(parsed["project-secrets"]),
-        help: false,
-    };
-}
-
-function printPushHelp() {
-    console.log(`Usage: ${CLI_BIN} plans push <plan-name-or-id> [--plan-server <url>] [--project-secrets]
-
-Publishes the current local shared Plan body as a new encrypted remote Revision using maintainer secrets.`);
-}
-
-function normalizeSpaceResponse(value: WireValue): ReturnType<typeof normalizeSharedSpaceMetadata> {
-    if (value && typeof value === "object" && !Array.isArray(value) && "space" in value) {
-        return normalizeSpaceResponse(value.space);
-    }
-    return normalizeSharedSpaceMetadata(value);
-}
-
-function normalizeRevisionResponse(value: WireValue): ReturnType<typeof normalizeRevisionMetadata> {
-    if (value && typeof value === "object" && !Array.isArray(value) && typeof value.revision === "object") {
-        return normalizeRevisionResponse(value.revision);
-    }
-    return normalizeRevisionMetadata(value);
-}
-
-/** @param {string} cwd @param {boolean} projectSecrets */
 async function secretPaths(cwd: string, projectSecrets: boolean) {
     const globalLocation = getGlobalSecretStoreLocation();
     const projectLocation = await getProjectSecretStoreLocation(cwd);
     return projectSecrets ? [projectLocation, globalLocation] : [globalLocation, projectLocation];
 }
 
-function findResourceByNameOrId(resources: PlanResource[], target: string): PlanResource | null {
-    const matches = resources.filter(
-        (resource) =>
-            resource.planName === target ||
-            resource.name === target ||
-            resource.planId === target ||
-            resource.attrs?.planId === target,
+/** Bind the push to the Project owner for both entry points. */
+export function bindPlanPush(run: ReturnType<typeof bindProjectPlanStore>, mode: "retained" | "write" = "write") {
+    return (intent: PlanPushIntent) =>
+        run(
+            (cwd) => (managedPersonalStoreActive() ? pushManagedPlan(cwd, intent) : executeOwnedPlanPush(cwd, intent)),
+            mode,
+        );
+}
+
+/** Resolve the CLI's checkout before pushing through the same owner as the public API. */
+export async function pushPlanRevision({
+    cwd = getCwd(),
+    ...intent
+}: PushPlanRevisionOptions): Promise<OwnedPlanPushResult> {
+    if (managedPersonalStoreActive()) await admitManagedPlanCheckout(cwd);
+    else if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
+    const admitted = checkoutPlanIdentity(cwd);
+    if (!admitted) throw new Error("Plan push requires an admitted Project.");
+    return await bindPlanPush(bindProjectPlanStore(admitted.projectId, { admitted }), "retained")(intent);
+}
+
+interface PlanPushSource {
+    serverUrl: string;
+    spaceId: string;
+}
+
+function pushServerUrl(value: string): string {
+    let normalized: string;
+    try {
+        normalized = normalizePlanServerUrl(value);
+    } catch {
+        throw new Error("Invalid Plan Server URL.");
+    }
+    const url = new URL(normalized);
+    if (url.username || url.password) throw new Error("Plan Server URL must not include credentials.");
+    return normalized;
+}
+
+/** Validate the owner's accepted revision before returning any of its fields. */
+export function assertOwnedPlanPushResult(
+    result: OwnedPlanPushResult,
+    expectedPlanId: PlanId,
+    expectedSource?: PlanPushSource,
+): void {
+    if (result.planId !== expectedPlanId) throw new Error("The Plan owner returned a different Plan.");
+    const serverUrl = pushServerUrl(result.serverUrl);
+    if (expectedSource !== undefined && serverUrl !== pushServerUrl(expectedSource.serverUrl))
+        throw new Error("The Plan owner returned a push for a different Plan Server.");
+    if (!result.spaceId || (expectedSource !== undefined && result.spaceId !== expectedSource.spaceId))
+        throw new Error("The Plan owner returned a different Shared Space.");
+    if (
+        !Number.isSafeInteger(result.previousRevision) ||
+        result.previousRevision < 1 ||
+        !Number.isSafeInteger(result.revision) ||
+        result.revision !== result.previousRevision + 1
+    )
+        throw new Error("The Plan owner returned an invalid push revision.");
+    if (!result.reviewerUrl) return;
+    try {
+        const link = parseCollaborationUrl(result.reviewerUrl);
+        if (link.serverUrl === serverUrl && link.spaceId === result.spaceId && link.role === REVIEWER_SCOPE) return;
+    } catch {
+        // The supplied URL contains credentials. Report only that its binding does not match.
+    }
+    throw new Error("The Plan owner returned a reviewer link for a different binding.");
+}
+
+function selectActivePushPlan<T extends Pick<PlanListEntry, "name" | "attrs">>(
+    entries: T[],
+    intent: PlanPushIntent,
+    planId?: PlanId,
+): T {
+    const matches = entries.filter(({ name, attrs }) =>
+        planId !== undefined ? attrs.planId === planId : name === intent.target || attrs.planId === intent.target,
     );
-    if (matches.length > 1) throw new Error(`Multiple Plans matched ${target}; use a unique Plan name or planId.`);
-    return matches[0] || null;
+    if (matches.length > 1) {
+        if (planId !== undefined)
+            throw new Error(`Duplicate planId values found for ${planId}; repair plan front matter before continuing.`);
+        throw new Error(`Multiple Plans matched ${intent.target}; use a unique Plan name or planId.`);
+    }
+    if (matches.length === 0) {
+        if (planId !== undefined) throw new PlanNotFoundError(planId);
+        throw new Error(`Active Plan not found: ${intent.target}`);
+    }
+    return matches[0];
 }
 
-function hasCompleteRemoteCanonicalMetadata(attrs: PlanAttrs): boolean {
-    return (
-        attrs.collaborationState === COLLABORATION_STATE_REMOTE_CANONICAL &&
-        typeof attrs.collaborationServerUrl === "string" &&
-        attrs.collaborationServerUrl.length > 0 &&
-        typeof attrs.collaborationSpaceId === "string" &&
-        attrs.collaborationSpaceId.length > 0 &&
-        Number.isInteger(Number(attrs.collaborationRevision)) &&
-        Number(attrs.collaborationRevision) > 0 &&
-        typeof attrs.collaborationBodyHash === "string" &&
-        attrs.collaborationBodyHash.length > 0
-    );
-}
-
-function redactedError(error: Error, secrets: string[]): string {
-    return redactSecrets(error, secrets);
-}
-
-export async function pushPlanRevision(pushOptions: PushPlanRevisionOptions): Promise<PushedPlanRevision> {
-    if (managedPersonalStoreActive()) return await pushManagedPlan(pushOptions);
-    const cwd = pushOptions.cwd || getCwd();
-    if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
-    const now = new Date().toISOString();
-    const target = pushOptions.target;
-    const selected = (await listPlans(cwd)).filter((plan) => plan.name === target || plan.attrs.planId === target);
-    if (selected.length > 1) throw new Error(`Multiple Plans matched ${target}; use a unique Plan name or planId.`);
-    await preparePlanWorkflow(cwd, selected[0]?.name || target);
-    await resolveWorkflowPlanLocation(cwd, selected[0]?.name || target);
-    const resource = findResourceByNameOrId(await listPlanResources(cwd), target);
-    if (!resource) throw new Error(`Active Plan not found: ${target}`);
-    const attrs = resource.attrs || {};
-    if (!hasCompleteRemoteCanonicalMetadata(attrs)) {
+/** Publish the selected owner's current Plan bytes to its saved Shared Space. */
+export async function executeOwnedPlanPush(
+    cwd: string,
+    intent: PlanPushIntent,
+    expectedPlanId?: PlanId,
+    expectedServer?: string,
+): Promise<OwnedPlanPushResult> {
+    if (!checkoutPlanIdentity(cwd)) throw new Error("Plan push requires an admitted Project.");
+    if (intent.planId !== undefined) {
+        if (
+            !plans.identity.isValid(intent.planId) ||
+            intent.target !== undefined ||
+            intent.planServer !== undefined ||
+            intent.projectSecrets !== undefined
+        )
+            throw new Error("Plan push requires a durable Plan ID.");
+        if (expectedPlanId !== undefined && intent.planId !== expectedPlanId)
+            throw new Error("Managed push belongs to a different Plan.");
+    }
+    const boundId = expectedPlanId ?? intent.planId;
+    const selected = selectActivePushPlan(await checkoutPlanDocuments.open(cwd).list(), intent, boundId);
+    await prepareCollaborationPlan(cwd, selected.name, boundId);
+    await collaborationPlanLocation(cwd, selected.name);
+    const resource = selectActivePushPlan(await checkoutPlanDocuments.open(cwd).resources(), intent, boundId);
+    const selectedId = plans.identity.parse(selected.attrs.planId);
+    if (selectedId !== undefined && resource.attrs.planId !== selectedId) throw new PlanNotFoundError(selectedId);
+    const { attrs, body, planName } = resource;
+    const {
+        collaborationServerUrl,
+        collaborationSpaceId: spaceId,
+        collaborationRevision,
+        collaborationBodyHash,
+    } = attrs;
+    const localRevision = Number(collaborationRevision);
+    if (
+        attrs.collaborationState !== COLLABORATION_STATE_REMOTE_CANONICAL ||
+        !collaborationServerUrl ||
+        !spaceId ||
+        !Number.isSafeInteger(localRevision) ||
+        localRevision < 1 ||
+        localRevision >= Number.MAX_SAFE_INTEGER ||
+        !collaborationBodyHash
+    ) {
         throw new Error(
             "Plan is not a complete shared remote-canonical Plan; run `wld plans share` or `wld plans pull` first.",
         );
     }
-
-    const planId = resource.planId || attrs.planId;
-    const planName = resource.planName || resource.name;
-    const spaceId = String(attrs.collaborationSpaceId);
-    const localRevision = Number(attrs.collaborationRevision);
+    const planId = plans.identity.parse(resource.planId || attrs.planId);
     if (!planId) throw new Error("Shared Plan is missing planId; cannot push.");
 
-    const serverUrl = pushOptions.planServer
-        ? normalizePlanServerUrl(pushOptions.planServer)
-        : String(attrs.collaborationServerUrl);
-    if (serverUrl !== attrs.collaborationServerUrl) {
+    const serverUrl = pushServerUrl(collaborationServerUrl);
+    if (expectedServer !== undefined && pushServerUrl(expectedServer) !== serverUrl)
+        throw new PlanPushServerMismatchError();
+    if (intent.planServer !== undefined && pushServerUrl(intent.planServer) !== serverUrl) {
         throw new Error(
             "Plan Server override does not match the local Shared Plan collaborationServerUrl; refusing to push to a different server.",
         );
     }
 
-    const paths = await secretPaths(cwd, Boolean(pushOptions.projectSecrets));
-    const found = await resolvePullSecretRecord(paths, planId, spaceId);
+    const paths = await secretPaths(cwd, Boolean(intent.projectSecrets));
+    const found = await resolveCompatibleSecretRecord(paths, planId, spaceId, serverUrl);
     if (!found?.record?.contentKey) {
         throw new Error("Shared Plan local content key is missing; pull with the maintainer URL to import secrets.");
     }
@@ -192,76 +206,27 @@ export async function pushPlanRevision(pushOptions: PushPlanRevisionOptions): Pr
         secretRecord.maintainerCapability,
         secretRecord.reviewerCapability,
     ].filter((value) => typeof value === "string");
-    let space;
+    const { append, bodyHash } = await prepareSharedPlanPush({
+        serverUrl,
+        spaceId,
+        planId,
+        localRevision,
+        syncedBodyHash: collaborationBodyHash,
+        contentKey: found.record.contentKey,
+        maintainerCapability: found.record.maintainerCapability,
+        reviewerCapability: found.record.reviewerCapability,
+        title: attrs.summary || planName,
+        metadata: { ...attrs, planId },
+        body,
+    });
+
+    let revision: number;
     try {
-        const client = createCollaborationClient({
-            serverUrl,
-            bearerCapability: secretRecord.maintainerCapability,
-            fetch: SYSTEM_COLLABORATION_FETCH,
-        });
-        space = normalizeSpaceResponse((await client.getSharedSpace(spaceId)) as WireValue);
-    } catch (error) {
-        const cause = error instanceof Error ? error : new Error(String(error));
-        throw new Error(`Unable to fetch remote Shared Space: ${redactedError(cause, secrets)}`);
-    }
-
-    if (space.status === "closed") {
-        throw new Error("Remote Shared Space is closed and cannot accept new revisions.");
-    }
-    if (space.planId !== planId) {
-        throw new Error("Remote Shared Space planId does not match the local Plan; refusing to push.");
-    }
-    if (space.spaceId !== spaceId) {
-        throw new Error("Remote Shared Space id does not match the local Plan; refusing to push.");
-    }
-    if (space.latestRevision > localRevision) {
-        throw new Error("Remote Shared Space has a newer revision. Run `wld plans pull` before pushing.");
-    }
-    if (space.latestRevision < localRevision) {
-        throw new Error("Local collaboration revision is newer than the remote Shared Space; refusing to push.");
-    }
-
-    const body = resource.body || "";
-    const currentBodyHash = await hashPlanBody(body);
-    if (currentBodyHash === attrs.collaborationBodyHash) {
-        throw new Error(
-            "Local Plan body is unchanged from the last pulled/pushed revision; refusing to create a duplicate no-op revision.",
-        );
-    }
-
-    const key = await importContentKey(secretRecord.contentKey);
-    const payloadCiphertext = String(
-        await encryptJsonPayload(
-            {
-                planId,
-                title: attrs.summary || planName,
-                metadata: { ...attrs, planId },
-                body,
-            },
-            key,
-        ),
-    );
-
-    const expectedRevision = localRevision + 1;
-    let appended;
-    try {
-        const client = createCollaborationClient({
-            serverUrl,
-            bearerCapability: secretRecord.maintainerCapability,
-            fetch: SYSTEM_COLLABORATION_FETCH,
-        });
         markCollaborationNetworkEffect();
-        appended = normalizeRevisionResponse(
-            (await client.appendRevision(spaceId, { payloadCiphertext, expectedRevision })) as WireValue,
-        );
+        revision = await append();
     } catch (error) {
-        const cause = error instanceof Error ? error : new Error(String(error));
-        throw new Error(`Unable to append remote revision: ${redactedError(cause, [...secrets, payloadCiphertext])}`);
-    }
-    if (appended.spaceId !== spaceId || appended.revision !== expectedRevision) {
-        throw new Error(
-            "Plan Server append response did not match the expected new revision; local metadata was not changed.",
-        );
+        if (error instanceof PlanServerPushConflictError) markCollaborationNetworkEffect(false);
+        throw error;
     }
 
     const reviewerUrl = secretRecord.reviewerCapability
@@ -274,57 +239,45 @@ export async function pushPlanRevision(pushOptions: PushPlanRevisionOptions): Pr
           })
         : "";
 
-    const acceptedResult: PushedPlanRevision = {
+    const acceptedResult: OwnedPlanPushResult = {
         planName,
         planId,
         serverUrl,
         spaceId,
         previousRevision: localRevision,
-        revision: appended.revision,
+        revision,
         reviewerUrl,
     };
-    retainCollaborationMutation({
+    const now = new Date().toISOString();
+    const updates = {
+        ...attrs,
+        planId,
+        collaborationState: COLLABORATION_STATE_REMOTE_CANONICAL,
+        collaborationServerUrl: serverUrl,
+        collaborationSpaceId: spaceId,
+        collaborationRevision: revision,
+        collaborationBodyHash: bodyHash,
+        collaborationSyncedAt: now,
+        updatedAt: now,
+    };
+    const mutation: CollaborationMutation = {
         action: "push",
         planName,
         planId,
         beforeBody: body,
         beforeAttrs: attrs,
-        updates: {
-            ...attrs,
-            planId,
-            collaborationState: COLLABORATION_STATE_REMOTE_CANONICAL,
-            collaborationServerUrl: serverUrl,
-            collaborationSpaceId: spaceId,
-            collaborationRevision: appended.revision,
-            collaborationBodyHash: currentBodyHash,
-            collaborationSyncedAt: now,
-            updatedAt: now,
-        },
+        updates,
         body,
         result: { action: "push", value: acceptedResult },
-    });
+    };
+    retainCollaborationMutation(mutation);
     try {
-        await updatePlanCollaborationMetadata(
-            cwd,
-            planName,
-            {
-                ...attrs,
-                planId,
-                collaborationState: COLLABORATION_STATE_REMOTE_CANONICAL,
-                collaborationServerUrl: serverUrl,
-                collaborationSpaceId: spaceId,
-                collaborationRevision: appended.revision,
-                collaborationBodyHash: currentBodyHash,
-                collaborationSyncedAt: now,
-                updatedAt: now,
-            },
-            COLLABORATION_LOCK_BYPASS.push,
-            { body },
-        );
+        const { settleOwnedPushMutation } = await import("./operation-state.ts");
+        await settleOwnedPushMutation(cwd, mutation);
     } catch (error) {
         const cause = error instanceof Error ? error : new Error(String(error));
         throw new Error(
-            `Remote revision ${appended.revision} was appended, but local collaboration metadata update failed. Run \`${CLI_BIN} plans pull ${planName}\` before retrying or editing further. ${redactedError(
+            `Remote revision ${revision} was appended, but local collaboration metadata update failed. Run \`${CLI_BIN} plans pull ${planName}\` before retrying or editing further. ${redactSecrets(
                 cause,
                 secrets,
             )}`,
@@ -332,36 +285,4 @@ export async function pushPlanRevision(pushOptions: PushPlanRevisionOptions): Pr
     }
 
     return acceptedResult;
-}
-
-/**
- * @param {string[]} argv
- */
-export async function runPlansPushCommand(argv: string[]): Promise<void> {
-    const parsed = parsePlansPushArgs(argv);
-    if (parsed.help) {
-        printPushHelp();
-        return;
-    }
-    const cwd = getCwd();
-    if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
-    const pushed = await pushPlanRevision({
-        target: parsed.target as string,
-        cwd,
-        planServer: parsed.planServer,
-        projectSecrets: parsed.projectSecrets,
-    });
-    console.log(
-        `[RunWield] Pushed Shared Space ${pushed.spaceId} revision ${pushed.revision} from local Plan: ${pushed.planName}.`,
-    );
-    if (pushed.reviewerUrl) {
-        console.log(`[RunWield] Reviewer link remains valid: ${pushed.reviewerUrl}`);
-    } else {
-        console.log(
-            "[RunWield] Existing reviewer links remain valid; this checkout does not have reviewer secrets to reconstruct the URL.",
-        );
-    }
-    console.log(
-        "[RunWield] Share the reviewer link with reviewers; do not share maintainer URLs unless handing off maintainer access.",
-    );
 }

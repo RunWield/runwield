@@ -11,9 +11,9 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes } from "../testing/assertions.ts";
 import { join } from "node:path";
 import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helpers.ts";
-import { checkpointExecutionWorktree, removeWorktreeGitArtifacts } from "./worktree.ts";
+import { checkpointExecutionWorktree, removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { runLocalCI } from "./workflow/validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { setExactProjectCustomSetting } from "./settings.ts";
 import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
@@ -73,7 +73,7 @@ for (const tracked of [false, true]) {
                         return { outcome: "text", value: command };
                     },
                 });
-                const first = await runLocalCI({
+                const first = await sessionMechanicalValidation.run({
                     hostedSession: session,
                     cwd: executionRoot,
                     settingsPolicy: "exact-project",
@@ -83,7 +83,7 @@ for (const tracked of [false, true]) {
                 assertEquals(first.exitCode, 1);
                 if (sameCommand) await fsWriteFile(join(executionRoot, "ci-fixed.txt"), "repaired\n");
                 else setExactProjectCustomSetting("verification_command", repairedCommand, executionRoot);
-                const second = await runLocalCI({
+                const second = await sessionMechanicalValidation.run({
                     hostedSession: session,
                     cwd: executionRoot,
                     settingsPolicy: "exact-project",
@@ -185,7 +185,7 @@ for (const inherit of [false, true]) {
                     return { outcome: "text", value: command };
                 },
             });
-            const first = await runLocalCI({
+            const first = await sessionMechanicalValidation.run({
                 hostedSession: session,
                 cwd: executionRoot,
                 settingsPolicy: "exact-project",
@@ -195,7 +195,7 @@ for (const inherit of [false, true]) {
             assertEquals(first.exitCode, 1);
             assertEquals(prompts, inherit ? 0 : 1);
             setExactProjectCustomSetting("verification_command", passingCommand, executionRoot);
-            const second = await runLocalCI({
+            const second = await sessionMechanicalValidation.run({
                 hostedSession: session,
                 cwd: executionRoot,
                 settingsPolicy: "exact-project",

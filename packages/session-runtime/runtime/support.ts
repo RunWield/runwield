@@ -1,49 +1,50 @@
+import type { AgentTurnTarget } from "../agent-turn-control.ts";
 import { isRemovedAgyProvider } from "@runwield/pi-ai/models";
-import { AGENTS, SUBAGENTS } from "../../../src/shared/session/agent-registry.ts";
-import { readPersistedModelState } from "../../../src/shared/session/active-agent-session.ts";
+import { agentRegistry } from "@runwield/agents";
+import { readPersistedModelState } from "../session-agent-selection.ts";
 import { getModelRegistry } from "@runwield/pi-ai";
 import type { RunWieldModelRegistry } from "@runwield/pi-ai/models";
 import { parseProviderModel } from "@runwield/pi-ai";
-import { getSettingsManager } from "../../../src/shared/settings.ts";
-import { isGitRepository } from "../../../src/shared/git.ts";
-import { preparePlanController } from "../../../src/plan-store/index.ts";
-import { readPersistedWorkflowContext } from "../../../src/shared/session/workflow-context-session.ts";
-import { planDocumentsForCheckout } from "../../../src/plan-store/index.ts";
-import { listEntries, prepareWorktreeRegistry } from "../../../src/shared/worktree-registry.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
+import { executionWorktreePathExists } from "@runwield/project-runtime/retained-worktrees";
+import { readPersistedWorkflowContext } from "../workflow-context-session.ts";
 
-/** A delivered execution keeps its transcript origin, but resumes in the registered project. */
-export async function restorePublishedSessionProjectRoot(
-    session: import("../host.ts").HostedSession,
-    store: import("../../../src/shared/session/file-session-store-types.ts").FileSessionStore,
-): Promise<void> {
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
+import type { LocalFileSessionStore } from "../persistence.ts";
+import type { CommittedTranscriptEvidence } from "../persistence/transcript-evidence.ts";
+import { releasedSessionProjectRoot } from "./cataloged-checkout.ts";
+import type { HostedSession } from "../host.ts";
+
+/** Read publication release before opening a Session manager that can migrate the transcript. */
+export async function readPublishedSessionProjectRoot(
+    session: HostedSession,
+    store: LocalFileSessionStore,
+    captured?: CommittedTranscriptEvidence,
+) {
     const managed = session.getManagedMetadata();
     if (!managed) return;
     const segment = store.getCurrentSessionSegment(managed.runwieldSessionId);
-    if (segment?.kind !== "execution" && segment?.kind !== "semantic_repair") return;
-    const projectRoot = store.requireSessionProjectRoot(managed.projectId);
-    if (session.cwd === projectRoot) return;
-    const association = store.listSessionPlanAssociations(managed.runwieldSessionId, managed.projectId).at(-1);
-    if (!association || !["execution", "recovery"].includes(association.purpose)) return;
-    await prepareWorktreeRegistry(projectRoot);
-    // A retained or newer attempt still owns its execution checkout.
-    if ((await listEntries(projectRoot)).some((entry) => entry.planId === association.planId)) {
-        return;
-    }
-    await preparePlanController(projectRoot, association.planName);
-    const plan = await planDocumentsForCheckout(projectRoot).load(association.planName);
+    if (!segment) return;
+    const manifest = store.readSessionManifest(managed.runwieldSessionId, managed.projectId);
+    if (!manifest || segment.segmentId !== manifest.generation?.currentSegmentId) return;
+    // Dormant synchronization only needs a release check if its checkout went away.
+    // A foreign writer can migrate the committed prefix while its activation is held.
     if (
-        plan?.attrs.planId !== association.planId ||
-        plan.attrs.status !== "verified" ||
-        !plan.attrs.publicationReceipt?.publishedCommit
+        !captured &&
+        (manifest.activation.state !== "idle" || (await executionWorktreePathExists(session.getActiveExecutionCwd())))
     )
         return;
-    session.rebindProjectRoot(projectRoot);
+    return await releasedSessionProjectRoot(store.sessionStorageDirectory ?? store.path, manifest, segment, captured);
 }
 
-/**
- * @param {import("../events.ts").ImageAttachment[]} images
- * @returns {import('../../../src/shared/session/named-invocation.ts').ImageReference[]}
- */
+/** A delivered execution keeps its transcript origin, but runs in the registered project. */
+export function rebindPublishedSessionProjectRoot(session: HostedSession, projectRoot: string | undefined) {
+    if (!projectRoot) return;
+    if (session.cwd !== projectRoot) session.rebindProjectRoot(projectRoot);
+    if (session.getActiveExecutionWorkflow()) session.restoreActiveExecutionWorkflow(null, null);
+}
+
 export type RuntimeRootSessionManager = import("@earendil-works/pi-coding-agent").SessionManager & {
     dispose?(): void;
 };
@@ -64,21 +65,14 @@ export function isRuntimeRootSessionManager(
     );
 }
 
-export interface RuntimeAgentSession {
+export interface RuntimeAgentSession extends AgentTurnTarget {
     model: import("@earendil-works/pi-coding-agent").AgentSession["model"];
     settingsManager?: import("@earendil-works/pi-coding-agent").AgentSession["settingsManager"];
     getContextUsage?: import("@earendil-works/pi-coding-agent").AgentSession["getContextUsage"];
     subscribe(listener: (event: { type: string; steering?: readonly string[] }) => void): () => void;
     agent?: import("@earendil-works/pi-coding-agent").AgentSession["agent"];
     modelRegistry?: RunWieldModelRegistry;
-    isStreaming?: boolean;
     isCompacting?: boolean;
-    getSteeringMessages?(): readonly string[];
-    clearQueue?(): void | { steering?: readonly string[]; followUp?: readonly string[] };
-    removeSteeringMessage?(index: number): Promise<boolean>;
-    followUp?(
-        text: string,
-    ): void | Promise<void> | ReturnType<import("@earendil-works/pi-coding-agent").AgentSession["followUp"]>;
     setAutoCompactionEnabled?(enabled: boolean): void;
     cycleThinkingLevel?(): import("../host.ts").ThinkingLevel | undefined;
     setThinkingLevel?(level: import("../host.ts").ThinkingLevel): void;
@@ -108,7 +102,9 @@ export function getRuntimeRootAgentSession(session: import("../host.ts").HostedS
     return isRuntimeAgentSession(root) ? root : null;
 }
 
-export function imageReferencesForNamedInvocation(images: import("../events.ts").ImageAttachment[]) {
+export function imageReferencesForNamedInvocation(
+    images: import("../events.ts").ImageAttachment[],
+): import("../events.ts").RuntimeMessageImage[] {
     return images.map((image) => ({
         ...(image.ref ? { ref: image.ref } : {}),
         ...(image.path ? { path: image.path } : {}),
@@ -131,14 +127,14 @@ export async function resolvePersistedRootConfiguration(
     sessionManager: import("@earendil-works/pi-coding-agent").SessionManager,
     cwd: string,
 ) {
-    if (agentName !== AGENTS.SLICER) return {};
+    if (agentName !== agentRegistry.ids.primary.SLICER) return {};
     const planName = readPersistedWorkflowContext(sessionManager)?.planName || "";
     if (!planName) {
         throw new Error("Cannot resume Slicer because its Epic context is missing from the Session transcript.");
     }
     const { createSlicerFinalizeTool } = await import("../../../src/shared/workflow/workflow-slicer.ts");
     return {
-        subAgentDefinition: { id: SUBAGENTS.SLICER },
+        subAgentDefinition: { id: agentRegistry.ids.isolated.SLICER },
         customTools: [createSlicerFinalizeTool({ planName, cwd })],
     };
 }
@@ -341,12 +337,12 @@ export function buildSemanticRepairCiState(
 
 /**
  * @param {SemanticWorkflowMeta} activeWorkflowMeta
- * @returns {Array<import('../../../src/shared/workflow/workflow-presentation.ts').WorkflowProgressFact>}
+ * @returns {Array<import("@runwield/workflow/state").WorkflowProgressFact>}
  */
 export function workflowProgressFactsFromActiveMeta(
     activeWorkflowMeta: Partial<import("@runwield/plans").PlanFrontMatter> & SemanticWorkflowMeta,
-): import("../../../src/shared/workflow/workflow-presentation.ts").WorkflowProgressFact[] {
-    const facts: import("../../../src/shared/workflow/workflow-presentation.ts").WorkflowProgressFact[] = [];
+): import("@runwield/workflow/state").WorkflowProgressFact[] {
+    const facts: import("@runwield/workflow/state").WorkflowProgressFact[] = [];
     const checkpoint = activeWorkflowMeta.validationCheckpoint;
     if (checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint)) {
         const source = checkpoint;
@@ -377,5 +373,5 @@ export function workflowProgressFactsFromActiveMeta(
 export interface ManagedOperationContext {
     runtime: import("./managed-operations.ts").RuntimeManagedOperations;
     sessionId: string;
-    capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability;
+    capability: import("../managed-operation.ts").ManagedOperationCapability;
 }

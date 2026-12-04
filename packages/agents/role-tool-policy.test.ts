@@ -4,11 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { test } from "node:test";
-import { createAgentRegistry } from "@runwield/agents";
+import { agentRegistry } from "@runwield/agents";
 import { assertEquals, assertRejects } from "../../test-support/assertions.ts";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 
-const agentRegistry = createAgentRegistry();
 const { primary: AGENTS, isolated: SUBAGENTS } = agentRegistry.ids;
 
 test("the registry preserves per-agent protected tools when override narrows router to read", async () => {

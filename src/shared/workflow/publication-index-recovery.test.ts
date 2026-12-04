@@ -1,3 +1,13 @@
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { captureForegroundProcess } from "@runwield/resources/process";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { fileURLToPath } from "node:url";
+import process from "node:process";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { workRecordIndex } from "@runwield/plans/work-record-index";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
+import { readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
+
 import { workRecords } from "@runwield/plans/work-records";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -14,15 +24,13 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
-import { publicationCopiesForCheckout } from "../../plan-store/index.ts";
-import { syncWorkRecordToIndex } from "../work-records/index-adapter.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
+import { updatePublication } from "@runwield/project-runtime/test-fixtures";
 
 const planId = "11111111-1111-4111-8111-111111111111";
 const predecessorId = "22222222-2222-4222-8222-222222222222";
@@ -76,7 +84,7 @@ test("remote delivery retains verification through index failure and recovers in
             const primaryHead = await git(root, ["rev-parse", "HEAD"]);
             const primaryPlan = await fsReadFile(join(root, planPath), "utf8");
             const index = createWorkRecordMnemotecaFixture();
-            await syncWorkRecordToIndex(
+            await workRecordIndex.sync(
                 root,
                 workRecords.documents.parse(await fsReadFile(join(root, predecessorPath), "utf8")),
                 {
@@ -90,7 +98,7 @@ test("remote delivery retains verification through index failure and recovers in
                 planName: "demo",
                 planId,
             });
-            const plan = await loadPlan(entry.path, "demo");
+            const plan = await checkoutPlanDocuments.open(entry.path).load("demo");
             assert(plan);
             await seedPlan(
                 entry.path,
@@ -151,7 +159,7 @@ test("remote delivery retains verification through index failure and recovers in
                 // A stopped process did not persist onVerified or index the delivery.
             });
             assertEquals(attempt.phase, "target_published");
-            const unconfirmedPlan = await loadPlan(root, "demo");
+            const unconfirmedPlan = await checkoutPlanDocuments.open(root).load("demo");
             assertEquals(unconfirmedPlan?.attrs.status, "reviewed");
             assertEquals(unconfirmedPlan?.attrs.worktreeId, entry.id);
             assertEquals(
@@ -168,7 +176,7 @@ test("remote delivery retains verification through index failure and recovers in
             assertEquals(failed.complete, false);
             assertEquals(failed.attempt.phase, "publication_verified");
             assertStringIncludes(failed.details.join("\n"), "Index service unavailable");
-            const completedPlan = await loadPlan(root, "demo");
+            const completedPlan = await checkoutPlanDocuments.open(root).load("demo");
             assertEquals(completedPlan?.attrs.status, "verified");
             assertEquals(completedPlan?.attrs.worktreeId, undefined);
             assertEquals(completedPlan?.attrs.worktreeStatus, undefined);
@@ -182,10 +190,7 @@ test("remote delivery retains verification through index failure and recovers in
                 await git(root, ["rev-parse", `refs/runwield/deliveries/${encodeURIComponent(entry.id)}`]),
                 delivered.publicationCommit,
             );
-            const attached = await publicationCopiesForCheckout(root).readPublishedWorkRecord(
-                failed.attempt,
-                successorPath,
-            );
+            const attached = await readPublishedRecordMarkdown(root, failed.attempt, successorPath);
             assert(attached);
             const publishedRecord = workRecords.documents.parse(attached);
             const sealedRecord = workRecords.documents.parse(
@@ -215,17 +220,14 @@ test("remote delivery retains verification through index failure and recovers in
                     .find((document) => document.tags.includes(`work-record:${predecessorId}`))
                     ?.tags.includes("status:superseded"),
             );
-            assertEquals((await loadPlan(root, "demo"))?.attrs.status, "verified");
+            assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.attrs.status, "verified");
             assertEquals(await fsReadFile(join(root, planPath), "utf8"), primaryPlan);
             assertEquals(await git(root, ["rev-parse", "HEAD"]), primaryHead);
             // A repeated cleanup retries the derived index without duplicating records.
             const repeated = await openPublication(root).resume(recovered.attempt).cleanup(index);
             assertEquals(repeated.complete, true);
             assertEquals(index.snapshot().length, 2);
-            assertEquals(
-                await publicationCopiesForCheckout(root).readPublishedWorkRecord(repeated.attempt, successorPath),
-                attached,
-            );
+            assertEquals(await readPublishedRecordMarkdown(root, repeated.attempt, successorPath), attached);
         } finally {
             await fsRm(root, { recursive: true });
             await fsRm(temporary, { recursive: true });
@@ -263,7 +265,7 @@ for (const mode of ["local", "remote"] as const) {
                         baseBranch: "main",
                     });
                     const path = `docs/work-records/${name}.md`;
-                    const existing = await loadPlan(entry.path, name);
+                    const existing = await checkoutPlanDocuments.open(entry.path).load(name);
                     await seedPlan(
                         entry.path,
                         name,
@@ -366,5 +368,125 @@ for (const mode of ["local", "remote"] as const) {
                 await fsRm(temporary, { recursive: true });
             }
         });
+    });
+}
+
+for (const { enabledAtSeal, historical } of [
+    { enabledAtSeal: false, historical: false },
+    { enabledAtSeal: true, historical: false },
+    { enabledAtSeal: true, historical: true },
+    { enabledAtSeal: false, historical: true },
+]) {
+    const expectedAutomatic = historical ? !enabledAtSeal : enabledAtSeal;
+    const caseName = historical
+        ? `historical metadata with live preference: ${expectedAutomatic}`
+        : `frozen preference: ${enabledAtSeal}`;
+    test(`retained recording uses the original candidate policy after restart (${caseName})`, async () => {
+        const root = await repository.checkout();
+        const worktreeRoot = await fsMkdtemp(join(tmpdir(), "retained-recording-policy-"));
+        try {
+            await withRetainedPlanFixture(root, async () => {
+                const entry = await createTestWorktreeAttempt({
+                    projectRoot: root,
+                    worktreeRoot,
+                    planName: "demo",
+                    planId,
+                });
+                const plan = await checkoutPlanDocuments.open(entry.path).load("demo");
+                assert(plan);
+                await seedPlan(
+                    entry.path,
+                    "demo",
+                    plan.body,
+                    { ...plan.attrs, status: "reviewed" },
+                    { expectedRevision: plan.revision },
+                );
+                await fsWriteFile(join(entry.path, "feature.txt"), "Frozen candidate\n");
+                setExactProjectCustomSetting("codereview", "none", root);
+                await workflowExecutionPreferences.update(root, "project", {
+                    key: "autoGenerateWorkRecords",
+                    enabled: enabledAtSeal,
+                });
+                const driver = fileURLToPath(new URL("./testing/publication-process-driver.ts", import.meta.url));
+                const configPath = join(worktreeRoot, "driver.json");
+                const config = {
+                    projectRoot: root,
+                    attemptId: entry.id,
+                    planName: "demo",
+                    targetBranch: "main",
+                    executionBranch: entry.branch,
+                    executionCwd: entry.path,
+                    retainedCheckoutInput: true,
+                };
+                const run = async (step: { crashAfter?: string; operation?: "validate" | "retry-record" }) => {
+                    await fsWriteFile(configPath, JSON.stringify({ ...config, ...step }));
+                    const result = await captureForegroundProcess(process.execPath, {
+                        cwd: root,
+                        args: [driver, configPath],
+                    });
+                    return {
+                        code: result.code,
+                        stdout: new TextDecoder().decode(result.stdout),
+                        stderr: new TextDecoder().decode(result.stderr),
+                    };
+                };
+                const stopped = await run({ crashAfter: "candidate_receipt" });
+                assertEquals(stopped.code, 86, stopped.stderr);
+                const sealed = await openPublication(root).attempt(entry.id).load();
+                assert(sealed);
+                assertEquals(sealed.phase, "candidate_sealed");
+                assertEquals(sealed.retainedPublicationPolicy?.autoGenerateRecords, enabledAtSeal);
+                if (historical) {
+                    // Version 1 delivery metadata was already persisted before the policy field existed.
+                    await updatePublication(root, entry.id, sealed, {
+                        ...sealed,
+                        retainedPublicationPolicy: undefined,
+                    });
+                    const old = await openPublication(root).attempt(entry.id).load();
+                    assert(old);
+                    assertEquals(old.deliveryMetadataVersion, 1);
+                    assertEquals(Object.hasOwn(old, "retainedPublicationPolicy"), false);
+                }
+                await workflowExecutionPreferences.update(root, "project", {
+                    key: "autoGenerateWorkRecords",
+                    enabled: !enabledAtSeal,
+                });
+                const restarted = await run({ operation: "validate" });
+                assertEquals(restarted.code, 0, restarted.stderr);
+                assertStringIncludes(restarted.stdout, JSON.stringify({ requestedRecorder: expectedAutomatic }));
+                assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.attrs.status, "verified");
+                if (!expectedAutomatic) {
+                    await workflowExecutionPreferences.update(root, "project", {
+                        key: "autoGenerateWorkRecords",
+                        enabled: false,
+                    });
+                    const existingIds = new Set((await listWorkRecords(root)).map((record) => record.attrs.recordId));
+                    const retried = await run({ operation: "retry-record" });
+                    assertEquals(retried.code, 0, retried.stderr);
+                    const first = JSON.parse(retried.stdout.trim().split("\n").at(-1)!);
+                    assertEquals(first.status, "generated");
+                    assertEquals(first.recorderCalls, 1);
+                    assert(typeof first.recordId === "string");
+                    if (historical) {
+                        const repeated = await run({ operation: "retry-record" });
+                        assertEquals(repeated.code, 0, repeated.stderr);
+                        const again = JSON.parse(repeated.stdout.trim().split("\n").at(-1)!);
+                        assertEquals(again.status, "skipped");
+                        assertEquals(again.reason, "existing_backlink");
+                        assertEquals(again.recordId, first.recordId);
+                        assertEquals(again.recorderCalls, 0);
+                        assertEquals(
+                            (await listWorkRecords(root))
+                                .map((record) => record.attrs.recordId)
+                                .filter((id) => !existingIds.has(id)),
+                            [first.recordId],
+                        );
+                    }
+                }
+            });
+        } finally {
+            await fsRm(root, { recursive: true, force: true });
+            await fsRm(worktreeRoot, { recursive: true, force: true });
+        }
     });
 }

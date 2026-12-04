@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { importPlanPackages } from "./plan-store/import-packages.ts";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
@@ -10,7 +11,6 @@ import {
     renamePlanPackage,
     savePlanPackageDocument,
 } from "@runwield/plans/package-storage";
-import { loadPlan, listPlans } from "./shared/testing/plan-query-fixture.ts";
 
 async function source(root: string, name: string, markdown: string) {
     const path = join(root, "docs", "plans", `${name}.md`);
@@ -219,7 +219,7 @@ test("explicit import activates home discovery and refuses managed-remote persis
     const f = await packageFixture();
     try {
         const path = await source(f.root, "legacy", legacy("legacy"));
-        equal(await loadPlan(f.root, "legacy"), null);
+        equal(await checkoutPlanDocuments.open(f.root).load("legacy"), null);
         const before = await fs.readFile(path, "utf8");
         equal(
             (
@@ -233,8 +233,8 @@ test("explicit import activates home discovery and refuses managed-remote persis
         equal((await listPlanPackages(f.identity)).packages.length, 0);
         equal((await importPlanPackages(f.identity, path)).kind, "committed");
         equal(await fs.readFile(path, "utf8"), before);
-        equal((await loadPlan(f.root, "legacy"))?.attrs.planId, "legacy");
-        equal((await listPlans(f.root)).length, 1);
+        equal((await checkoutPlanDocuments.open(f.root).load("legacy"))?.attrs.planId, "legacy");
+        equal((await checkoutPlanDocuments.open(f.root).list()).length, 1);
         equal((await tree(join(f.root, ".wld")))["internal/"], undefined);
     } finally {
         await f.cleanup();

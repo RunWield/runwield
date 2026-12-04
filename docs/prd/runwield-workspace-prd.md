@@ -293,6 +293,8 @@ decisions; evidence links use the same authorized document context as the review
 It shows Plans by stage, separates active, held, and finished work, and presents Epics as top-level cards with child
 progress. Opening a Plan is read-first; editing has a clear action and saves explicitly. Refresh recovers an unsaved
 draft. Body edits keep Markdown usable from the CLI and keep lifecycle fields as they were.
+An unfinished imported Plan opens the original execution document for editing when Core verifies its live checkout.
+A Plan opened from a Git snapshot remains readable with editing disabled. See [Core execution and recovery](runwield-core-prd.md#execution-validation-and-recovery).
 
 Manual board moves record the owner's choices without claiming automated review or verification. Users can reflect
 externally started or completed work, close without verification, or hold work. Failure and hold offer recovery or
@@ -322,6 +324,8 @@ and an empty column shows one consistent empty message. Drag-and-drop feedback a
   parse explanation. Correcting or deleting a document clears its warning on refresh without repairing files during a read.
 - Given a Plan opened from the board, when the owner edits its body and saves, the Markdown stays usable from the CLI
   and lifecycle fields are unchanged.
+- Given an unfinished imported Plan opened from its original checkout, the browser saves the body there. If the
+  displayed revision becomes stale before save, the browser reports the conflict and keeps the draft.
 - When the owner moves or manually closes work, the board records that choice without claiming verification; failure
   and hold offer recovery or resume.
 - When a Plan or Epic is renamed, its existing links resolve and child progress stays visible.
@@ -346,10 +350,12 @@ revision, then reject push after another remote revision while retaining local c
 **Scope and maturity:** Current self-hosted collaboration protocol. The container definitions are for testing; runtime
 isolation for production hosting is deferred.
 
-**Requirement: One share operation across clients.** The CLI and Desktop use the same Plan Server URL and sharing
-protocol. Today, signed-out users share encrypted Plans through reviewer and maintainer links. The target for a
-signed-in user is to encrypt using their account key and have the server associate the share with their profile.
-A retry continues the original share under its original credentials. Account sign-in and hosted profiles are future work.
+**Requirement: One share operation across clients.** The CLI and Desktop share through the selected Project’s Plan
+owner. The owner uses its configured default Plan Server for the first share unless the caller supplies an override.
+A retry continues on the original server with the original credentials, and an existing share keeps its saved
+server. Today, signed-out users share encrypted Plans through reviewer and maintainer links. The target for a
+signed-in user is encryption using their account key and association of the share with their profile. Account
+sign-in and hosted profiles are future work.
 
 **Requirement: Share review revisions with explicit access.** The self-hosted Plan Server supports encrypted Shared
 Spaces:
@@ -382,12 +388,25 @@ activity/audit feeds, Revision diffs, comment attachments, and closed-Space expo
   zero spaces. After upgrade, retrying a lost reply recovers the same space and links.
 - When a share is deleted or expires, a delayed create with its original request ID leaves it deleted. Only the
   random ID remains on the server. A user can deliberately start another share with a fresh ID.
+- Given a Plan with a pending or completed share, changing the default server leaves its original server and Shared
+  Space in use. A client that supplies a different server to the Project sharing interface gets a refusal.
 - Given a shared Plan, a reviewer following their link can comment and switch Revisions within that access, without
   receiving maintainer secrets.
 - When the maintainer publishes a new review version or unshares, participants see that outcome, and repository
   documents stay free of sharing secrets.
+- Given a shared Plan in the selected Project, pulling it by ID or name uses its saved server and returns its latest
+  Revision and that Revision’s comments, even after the default server changes. Opening its maintainer link again
+  refreshes the same local Plan. Opening the link in a Project without a matching Plan imports it and lets the
+  maintainer choose its local name.
+- Given a shared Plan edited in the selected Project, publishing by Plan ID sends the edit to its saved Shared Space
+  and returns the previous and accepted Revisions. If the remote is ahead or the body is unchanged, the push creates
+  zero Revisions. If the managed owner accepted the push but its reply was lost, retrying returns that same Revision.
 - Given comments on an earlier Revision, publishing a new one keeps the same review link and leaves each comment with
   its original Revision.
+- When a client asks to unshare, the owner supplies the saved Plan and Shared Space details for confirmation.
+  Declining leaves the local and remote copies intact. Approval applies to the displayed server, space, revision
+  and status. Another publication or a different binding requires fresh approval. If the space is already gone,
+  the maintainer can confirm cleanup of the matching local binding and credentials. The local Plan keeps its content.
 - Given optional expiry, the maintainer sees the expiry time; restoring a Shared Space from backup restores access to
   its Revisions and comments.
 
@@ -946,10 +965,14 @@ feedback, approves for later, or approves and runs the current Plan:
 - **Approve for Later** makes the Plan Ready For Work and waits for a later decision.
 
 Only Approve & Run authorizes execution, and only for the current Session; approval gives no other Session permission
-to run the Plan. If the Plan changed after the owner opened it, Workspace shows the
-changed content before it accepts approval. A decision on a review that the TUI or an ACP client opened uses the
-originally reviewed document. A repeated delivery of the same click runs the action once. If a review request supplies
-an approval value, it must be a boolean; malformed approval values leave the Plan and live review unchanged. Feedback
+to run the Plan. Refreshing a live Plan review loads the current saved text from the checkout or store that owns the
+review. A Sequence refresh includes all its members. Refreshing a live Code Review regenerates the diff from its
+original comparison in the current worktree. Each tab's decision applies to the version it displayed, including when
+the TUI or an ACP client opened the review. Concurrent standalone reviews keep each tab's authorized Project and Plan
+for page loads, reloads, and decisions. If the displayed revision has changed, the tab must refresh before its
+decision can be accepted. When the reply to a live Plan decision is interrupted, retrying the same decision from the
+open tab reuses the request ID. A changed decision or displayed revision starts a new request. A review request that
+supplies an approval value must use a boolean. Malformed values leave the Plan and live review unchanged. Feedback
 and review chat may omit approval.
 
 **Requirement: Full-window review.** Plan and Code Review replace the Workspace shell with the full-window review
@@ -1085,6 +1108,13 @@ receipts. A failed Work Record keeps the delivery confirmation and offers **Retr
 that backfill regenerates missing or failed records across completed Plans. On narrow screens, identifiers wrap and
 every action stays available.
 
+**Requirement: Recover a submitted Plan review.** Workspace acknowledges the individual or Sequence decision after
+the Plan owner records it. An answer belongs to the original Project, Session, Plan, displayed version, and review
+operation. After reconnecting, Workspace can recover the accepted answer even if the Session died before replying.
+The original Session resumes the workflow from that decision. If the attempt already started, it continues the same
+attempt. Approve for Later leaves the Plan ready for a separate Run action. When the owner cannot verify acceptance,
+Workspace preserves the draft and shows the current review.
+
 **Acceptance scenarios:**
 
 - Given a Plan Review with no saved width choice, it opens Wide and its front matter card is hidden. Show front matter
@@ -1122,6 +1152,17 @@ every action stays available.
 - Given a Workspace Plan review, chat replies and revisions stay on the page. Approval returns to its Session in the
   same tab. Code Review chat stays on the page; approval or no-chat feedback returns to its Session. A failed decision
   stays in review.
+- Given standalone Plan Review tabs open for different Projects, each tab loads and reloads its own Plan. Approving
+  either Plan leaves the other Plan's status unchanged and its review available.
+- Given a live Plan review that requires recovery to verify its saved source, Workspace shows the recovery reason and
+  offers to reload the same review. The Session continues waiting. Repeating the same submission returns the original
+  recovery outcome, and a fresh submission can proceed when Workspace can verify the saved source again.
+- Given the managed owner saved a review decision before the connection dropped and the live interaction has ended,
+  repeating the same answer returns the original acknowledgement, even if the Plan has since advanced.
+- Given the reviewed revision or any answer content differs, or the saved operation lacks evidence of the exact committed
+  answer, Workspace asks the user to reopen review and leaves the Plans as saved.
+- Given concurrent edits to the reviewed worktree, [Code Review reload](./runwield-core-prd.md#code-review-gate) shows
+  the current diff. An earlier tab cannot approve the changed diff.
 - Given a child Plan in `docs/plans/external-plan-store/` with a `../external-plan-store.md` link, Plan Review opens
   `docs/plans/external-plan-store.md` in standalone and Workspace review without changing the pending review.
 - Given an inside-Project working file, Code Review returns its content. A static outside-Project symlink is rejected.

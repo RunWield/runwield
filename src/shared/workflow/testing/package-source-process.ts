@@ -1,8 +1,9 @@
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
 import { readPlanPackage } from "@runwield/plans/package-storage";
-import { type PackageWorkflowSelection } from "../../../plan-store/workflows.ts";
-import { withPackageWorkflow } from "../../../plan-store/workflows.ts";
-import { readPublishedDeliverySources, loadPublishedWorkRecordSource } from "../../../plan-store/index.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 const selection: PackageWorkflowSelection = JSON.parse(process.argv[2]);
 const current = await readPlanPackage(selection.identity, { planId: selection.planId });
 if (current.kind !== "loaded") throw new Error(current.message);
@@ -23,14 +24,14 @@ const source = await withPackageWorkflow(
                 mnemotecaPort: createWorkRecordMnemotecaFixture(),
                 runRecorderStep: async (prompt) => {
                     if (process.argv[3] === "fail") throw new Error("Recorder service unavailable");
-                    const source = await loadPublishedWorkRecordSource(root, current.metadata.name);
+                    const source = await checkoutWorkRecords.preparePublishedSource(root, current.metadata.name);
                     if (!source || JSON.parse(prompt).source.body !== source.body)
                         throw new Error("Recorder lost retained source");
                     return { title: "Retried delivery", summary: "Recorded retained delivery inputs." };
                 },
             });
         }
-        return await loadPublishedWorkRecordSource(root, current.metadata.name);
+        return await checkoutWorkRecords.preparePublishedSource(root, current.metadata.name);
     },
 );
 console.log(JSON.stringify(source));

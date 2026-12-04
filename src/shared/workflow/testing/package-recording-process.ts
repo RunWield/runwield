@@ -1,10 +1,11 @@
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
+import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
 /** Fresh process exercises actual validation with external Recorder and index transports. */
 import fs from "node:fs";
 import promises from "node:fs/promises";
 import { mock } from "bun:test";
 import { createWorkRecordMnemotecaFixture } from "../../work-records/test-fixtures/mnemoteca-port.ts";
-import type { PackageWorkflowSelection } from "../../../plan-store/workflows.ts";
 import type { ValidationHostResume } from "@runwield/workflow/host-contract";
 interface Config {
     selection: PackageWorkflowSelection;
@@ -22,7 +23,7 @@ port.run = async (...args) => {
     if (config.boundary === "index" && args[0][0] === "add") process.exit(86);
     return await run(...args);
 };
-mock.module("../../work-records/mnemoteca-port.ts", () => ({ SYSTEM_WORK_RECORD_MNEMOTECA_PORT: port }));
+mock.module("@runwield/plans/work-record-mnemoteca", () => ({ SYSTEM_WORK_RECORD_MNEMOTECA_PORT: port }));
 const rename = fs.renameSync;
 mock.module("node:fs", () => ({
     ...fs,
@@ -80,7 +81,6 @@ const operations = {
 };
 mock.module("node:fs/promises", () => ({ ...operations, default: operations }));
 const { readPlanPackage } = await import("@runwield/plans/package-storage");
-const { withPackageWorkflow } = await import("../../../plan-store/workflows.ts");
 const { runHostValidation } = await import("./run-host-validation.ts");
 const current = await readPlanPackage(config.selection.identity, { planId: config.selection.planId });
 if (current.kind !== "loaded") throw new Error(current.message);

@@ -14,7 +14,7 @@ import {
 import { createGenerationGuard } from "./generation-guard.ts";
 import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../../shared/workflow/metrics.ts";
 import { setCustomSetting } from "../../shared/settings.ts";
-import { handleSlashCommand, type SkillMeta, type SlashContext } from "./slash-dispatch.ts";
+import { handleSlashCommand, type SlashContext } from "./slash-dispatch.ts";
 
 interface SlashFixture {
     context(userRequest: string): SlashContext;
@@ -28,6 +28,7 @@ interface SlashFixtureOptions {
     promptTemplate?: boolean;
     initPromptTemplate?: boolean;
     skill?: boolean;
+    skillName?: string;
     selectedAgent?: string;
 }
 
@@ -55,7 +56,7 @@ async function writeCatalogFixtures(projectRoot: string, options: SlashFixtureOp
             join(skillDir, "SKILL.md"),
             [
                 "---",
-                'name: "diagnose-fixture"',
+                `name: "${options.skillName || "diagnose-fixture"}"`,
                 'description: "Diagnose the fixture"',
                 "---",
                 "Inspect the fixture evidence before answering.",
@@ -80,15 +81,6 @@ async function withSlashFixture(
             if (event.type === RuntimeEventTypes.USER_MESSAGE) submittedRequests.push(event.text);
         });
 
-        const templates = await runtime.listSessionPromptTemplates(created.sessionId);
-        const promptTemplateByName = new Map(templates.map((template) => [template.name, template]));
-        const skills = (await runtime.listSessionSkills(created.sessionId)).map((skill): SkillMeta => ({
-            name: skill.name,
-            description: skill.description,
-            path: skill.path,
-            source: skill.source,
-            disableModelInvocation: skill.disableModelInvocation,
-        }));
         const view = createUiApiFixture();
         const uiAPI = view.uiAPI;
         const append = uiAPI.appendSystemMessage.bind(uiAPI);
@@ -118,10 +110,6 @@ async function withSlashFixture(
             sessionStartedAt: new Date().toISOString(),
             originalHandleInput: () => {},
             initCommandAvailable: true,
-            promptTemplateByName,
-            skills,
-            chatPromptAgentName: "operator",
-            resolveTemplateModel: () => ({ ok: false }),
             dispatchExpandedUserRequest: async (text, images) => {
                 await runtime.promptUserTurn(created.sessionId, {
                     initialRequest: text,
@@ -198,14 +186,11 @@ test("handleSlashCommand executes built-in help through the real command registr
 });
 
 test("handleSlashCommand keeps /mcp reserved instead of dispatching a same-named prompt template", async () => {
-    await withSlashFixture({}, async ({ context, submittedRequests }) => {
-        const slashContext = context("/mcp");
-        slashContext.promptTemplateByName.set("mcp", {
-            name: "mcp",
-            path: join("prompts", "mcp.md"),
-        });
-
-        assertEquals(await handleSlashCommand(slashContext), true);
+    await withSlashFixture({}, async ({ context, submittedRequests }, projectRoot) => {
+        const promptDir = join(projectRoot, ".wld", "prompts");
+        await fsMkdir(promptDir, { recursive: true });
+        await fsWriteFile(join(promptDir, "mcp.md"), "A same-named project template");
+        assertEquals(await handleSlashCommand(context("/mcp")), true);
         assertEquals(submittedRequests, []);
     });
 });
@@ -244,17 +229,12 @@ test("handleSlashCommand shows expanded prompt template text from the Core runti
     });
 });
 
-test("handleSlashCommand does not read prompt-template files in the TUI", async () => {
-    await withSlashFixture({}, async ({ context, messages, submittedRequests }) => {
-        const slashContext = context("/missing-template");
-        slashContext.promptTemplateByName.set("missing-template", {
-            name: "missing-template",
-            path: join("missing", "template.md"),
-        });
-
-        assertEquals(await handleSlashCommand(slashContext), true);
-        assertEquals(messages, []);
-        assertEquals(submittedRequests, ["/missing-template"]);
+test("handleSlashCommand does not submit a template removed from the current checkout", async () => {
+    await withSlashFixture({ promptTemplate: true }, async ({ context, messages, submittedRequests }, projectRoot) => {
+        await fsRm(join(projectRoot, ".wld", "prompts", "review-fixture.md"));
+        assertEquals(await handleSlashCommand(context("/review-fixture")), true);
+        assertEquals(messages, ["Unknown command: /review-fixture"]);
+        assertEquals(submittedRequests, []);
     });
 });
 
@@ -280,12 +260,19 @@ test("handleSlashCommand submits skill slash text through the active runtime", a
     });
 });
 
-test("handleSlashCommand does not read skill files in the TUI", async () => {
+test("handleSlashCommand does not submit a skill removed from the current checkout", async () => {
     await withSlashFixture({ skill: true }, async ({ context, messages, submittedRequests }, projectRoot) => {
         await fsRm(join(projectRoot, ".wld", "skills", "diagnose-fixture"), { recursive: true });
 
         assertEquals(await handleSlashCommand(context("/skill:diagnose-fixture")), true);
-        assertEquals(messages, []);
-        assertEquals(submittedRequests, ["/skill:diagnose-fixture"]);
+        assertEquals(messages, ["Unknown command: /skill:diagnose-fixture"]);
+        assertEquals(submittedRequests, []);
+    });
+});
+
+test("handleSlashCommand accepts a Skill's directory alias when its declared name differs", async () => {
+    await withSlashFixture({ skill: true, skillName: "team-diagnose" }, async ({ context, submittedRequests }) => {
+        await handleSlashCommand(context("/skill:diagnose-fixture inspect the failure"));
+        assertEquals(submittedRequests, ["/skill:diagnose-fixture inspect the failure"]);
     });
 });

@@ -1,9 +1,8 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { assertEquals, assertExists } from "../../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { makeManagedSessionFixture, readTranscriptEvidence } from "../../testing/managed-session-fixture.ts";
 import { tuiSessionSidebarProjection } from "../../ui/tui/session-sidebar.ts";
@@ -52,7 +51,7 @@ for (const planState of ["verified", "implemented", "missing", "different-id"] a
                 );
                 assertEquals(await readTranscriptEvidence(fixture.transcriptPath), before);
                 if (planState === "verified") {
-                    const currentPlan = await loadPlan(projectRoot, "sample");
+                    const currentPlan = await checkoutPlanDocuments.open(projectRoot).load("sample");
                     assertExists(currentPlan);
                     await seedPlan(
                         projectRoot,

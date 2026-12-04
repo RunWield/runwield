@@ -19,7 +19,7 @@ import { parseArgs } from "../src/shared/cli-args.ts";
 import { Type, type TObject, type TString } from "typebox";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { dirname, join } from "node:path";
-import { AGENTS } from "../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd, getHomeDir } from "../src/constants.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { readLatestTriageOutcome as readLatestTriageOutcomeFn } from "../src/shared/workflow/orchestrator.ts";
@@ -279,7 +279,7 @@ export async function runRouterForGoldenRequest(
     options: RouterRequestOptions = {},
 ): Promise<TriageOutcome> {
     const agentOptions: RouterAgentRunOptions = {
-        agentName: AGENTS.ROUTER,
+        agentName: agentRegistry.ids.primary.ROUTER,
         toolNames: BENCHMARK_ROUTER_TOOLS,
         userRequest: requestText,
         images: [],

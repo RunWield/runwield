@@ -1,14 +1,20 @@
-import { preparePlanReviewDocument, renderPlanReviewMarkdown } from "../../plan-store/index.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
-
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import {
-    type LoadedReviewImage,
-    loadReviewFeedbackImages,
-    type ReviewAnnotationInput,
-    type ReviewImageInput,
-} from "../../shared/workflow/review-feedback-images.ts";
-import type { SequenceReviewDecision, SequenceReviewDocument } from "../../plan-store/index.ts";
+    applyPlanReviewConversation,
+    openPlanLifecycleForCheckout,
+    preparePlanWorkflow,
+} from "../../plan-store/index.ts";
+import {
+    planReviewDocumentRevision,
+    preparePlanReviewVersion,
+    prepareSequenceReviewVersion,
+    refreshPlanReviewVersion,
+    validatePlanReviewSequence,
+} from "@runwield/plans/retained-plan-review";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import type { PlanReviewApproval, PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
+import { type LoadedReviewImage, loadReviewFeedbackImages } from "@runwield/plans/review-images";
+import type { ReviewAnnotationInput, ReviewImageInput } from "@runwield/plans/lifecycle";
 /**
  * @module ui/review/plan-review
  * Browser plan-review consumer used by the terminal runtime adapter.
@@ -17,14 +23,13 @@ import type { SequenceReviewDecision, SequenceReviewDocument } from "../../plan-
  * The browser surface is isolated here so core only requests a review.
  */
 
-import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 import { isAnsweredPlanReview } from "../../shared/workflow/plan-review-recovery.ts";
-import { applySharedPlanReviewDecision } from "../../plan-store/index.ts";
 import { startPlanReviewSurface } from "./review-launcher.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { ReviewConversation, ReviewServerOutput } from "@runwield/session-runtime/interactions";
-import type { PlanApprovalAction } from "../../shared/workflow/plan-approval.ts";
+import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { BrowserPort } from "../../shared/browser-port.ts";
+import type { ReviewDecision } from "../workspace/routes/api/review-handlers.ts";
 
 interface PlanReviewDecision extends SequenceReviewDecision {
     approved?: boolean;
@@ -46,7 +51,6 @@ interface PlanReviewDecision extends SequenceReviewDecision {
 
 interface PlanReviewRecoveryRequired {
     message: string;
-    entryIds: string[];
 }
 
 export interface PlanReviewResult {
@@ -54,7 +58,7 @@ export interface PlanReviewResult {
         | string
         | boolean
         | PlanApprovalAction
-        | PlanFrontMatter
+        | PlanReviewApproval
         | SequenceReviewDecision
         | LoadedReviewImage[]
         | PlanReviewRecoveryRequired
@@ -66,8 +70,9 @@ export interface PlanReviewResult {
     cancellationReason?: string;
     feedback?: string;
     approvalAction?: PlanApprovalAction;
-    planAttrs?: PlanFrontMatter;
+    planAttrs?: PlanReviewApproval;
     revision?: string;
+    documentRevision?: string;
     savedPath?: string;
     images?: LoadedReviewImage[];
     recoveryRequired?: PlanReviewRecoveryRequired;
@@ -79,7 +84,8 @@ interface ReviewSurfaceReady {
 }
 
 interface SubmitPlanForReviewOptions {
-    sequenceDocuments?: SequenceReviewDocument[];
+    sequenceDocuments?: SequenceReviewPresentation[];
+    displayedVersion?: PlanReviewVersion;
     cwd: string;
     planName: string;
     planPath: string;
@@ -94,56 +100,20 @@ interface SubmitPlanForReviewOptions {
     browser: BrowserPort;
 }
 
-/** Compose the same document-only payload for Core and Attached review hosts. */
-export async function preparePlanReviewPayload(planPath: string, triageMeta?: Partial<PlanFrontMatter>) {
-    const snapshot = await preparePlanReviewDocument(planPath);
-    const plan = snapshot.document;
-    const { attrs, body, revision: planRevision } = plan;
-
-    assertSharedPlanWriteAllowed(attrs);
-    const fmOverrides: Partial<PlanFrontMatter> = {
-        ...attrs,
-        updatedAt: new Date().toISOString(),
-    };
-
-    if (triageMeta) {
-        if (triageMeta.classification) {
-            fmOverrides.classification = triageMeta.classification;
-        }
-        if (triageMeta.workKind) fmOverrides.workKind = triageMeta.workKind;
-        if (triageMeta.complexity) fmOverrides.complexity = triageMeta.complexity;
-        if (triageMeta.summary) fmOverrides.summary = triageMeta.summary;
-        if (triageMeta.affectedPaths) {
-            fmOverrides.affectedPaths = triageMeta.affectedPaths;
-        }
-    }
-
-    const trustedClassification = fmOverrides.classification;
-    const trustedWorkKind = fmOverrides.workKind;
-    const planWithFm = renderPlanReviewMarkdown(body, fmOverrides);
-
-    return {
-        attrs,
-        planRevision,
-        planWithFm,
-        trustedClassification,
-        trustedWorkKind,
-        packageInput: snapshot.packageInput,
-        packageSelection: snapshot.access,
-    };
-}
-
 // ─── Main Function ────────────────────────────────────────────────────
 
 /**
  * Submit a plan for interactive review via the browser review surface.
  */
 export async function submitPlanForReview(options: SubmitPlanForReviewOptions): Promise<PlanReviewResult> {
-    return await withLocalPlanWorkflow(options.cwd, options.planName, () => submitPlanForReviewInScope(options));
+    return await checkoutPlanAccess.withWorkflow(options.cwd, options.planName, () =>
+        submitPlanForReviewInScope(options),
+    );
 }
 async function submitPlanForReviewInScope({
     cwd,
     sequenceDocuments,
+    displayedVersion,
     planName,
     planPath,
     previousPlan,
@@ -157,13 +127,31 @@ async function submitPlanForReviewInScope({
     browser,
 }: SubmitPlanForReviewOptions): Promise<PlanReviewResult> {
     await preparePlanWorkflow(cwd, planName);
-    let { attrs, planRevision, planWithFm, trustedClassification, trustedWorkKind, packageInput, packageSelection } =
-        await preparePlanReviewPayload(planPath, triageMeta);
-
-    // 4. Start the real review surface; only browser opening crosses the port.
+    const preparation = { triage: triageMeta, renderMarkdown: true };
+    const individual = sequenceDocuments
+        ? undefined
+        : await preparePlanReviewVersion(cwd, planName, planPath, preparation);
+    const sequenceVersion = sequenceDocuments
+        ? (displayedVersion ?? (await prepareSequenceReviewVersion(cwd, planName, sequenceDocuments)))
+        : undefined;
+    const initialVersion = sequenceVersion ?? individual!.displayedVersion;
+    const acceptedVersions = new WeakMap<ReviewDecision, PlanReviewVersion>();
+    const bindDecision = (version: PlanReviewVersion) => async (decision: ReviewDecision) => {
+        if (!decision.exit) {
+            if (sequenceVersion) await validatePlanReviewSequence(cwd, version, decision);
+            const documentRevision = planReviewDocumentRevision(version);
+            const current = await refreshPlanReviewVersion(cwd, version, {
+                ...preparation,
+                legacyDocumentRevision: documentRevision,
+            });
+            if (current.documentRevision !== documentRevision)
+                throw new Error("Plan documents changed. Refresh the review; your draft was kept.");
+        }
+        acceptedVersions.set(decision, version);
+    };
     const server = await startPlanReviewSurface<PlanReviewDecision>({
         cwd,
-        plan: planWithFm,
+        plan: individual?.markdown ?? sequenceDocuments![0].plan,
         sequenceDocuments,
         planPath,
         previousPlan,
@@ -173,19 +161,21 @@ async function submitPlanForReviewInScope({
         browser,
         onOutput,
         onSurfaceReady,
-        onReviewOpen: packageSelection
-            ? async () => {
-                  ({
-                      attrs,
-                      planRevision,
-                      planWithFm,
-                      trustedClassification,
-                      trustedWorkKind,
-                      packageInput,
-                      packageSelection,
-                  } = await preparePlanReviewPayload(planPath, triageMeta));
-              }
-            : undefined,
+        documentRevision: planReviewDocumentRevision(initialVersion),
+        onDecision: bindDecision(initialVersion),
+        refreshPlanReview: async () => {
+            const { displayedVersion: refreshed, ...source } = await refreshPlanReviewVersion(
+                cwd,
+                initialVersion,
+                preparation,
+            );
+            source.sequenceDocuments?.forEach((document) => {
+                document.planVersions = sequenceDocuments?.find(
+                    (prior) => prior.planId === document.planId,
+                )?.planVersions;
+            });
+            return { ...source, planRevision: refreshed.revision, onDecision: bindDecision(refreshed) };
+        },
     });
 
     let keepSurfaceOpen = false;
@@ -228,6 +218,8 @@ async function submitPlanForReviewInScope({
             };
         }
 
+        const version = acceptedVersions.get(decision);
+        if (!version) throw new Error("Plan review decision did not retain its displayed revision.");
         if (sequenceDocuments) {
             // The workflow owns the complete group transaction, including its durable dispatch event.
             return {
@@ -235,22 +227,19 @@ async function submitPlanForReviewInScope({
                 approvalAction: decision.approvalAction,
                 feedback: decision.feedback,
                 sequenceDecision: decision,
+                documentRevision: planReviewDocumentRevision(version),
                 ...(decision.conversationTurn === true && { conversationTurn: true }),
             };
         }
-        const actionResult = await applySharedPlanReviewDecision({
-            packageSelection,
-            packageInput,
-            cwd,
-            planName,
-            planPath,
-            planWithFrontMatter: planWithFm,
-            planRevision,
-            originalAttrs: attrs,
-            trustedClassification,
-            trustedWorkKind,
-            decision,
-        });
+        const lifecycle = openPlanLifecycleForCheckout(cwd);
+        if (!lifecycle) throw new Error("The review Project is no longer available.");
+        const actionResult = decision.conversationTurn
+            ? await applyPlanReviewConversation(cwd, version, decision)
+            : await lifecycle.applyEvent(version.planId, {
+                  ...decision,
+                  event: decision.approved === true ? "review_approved" : "review_feedback",
+                  displayedVersion: version,
+              });
 
         const images = await loadReviewFeedbackImages(decision, cwd);
         return {

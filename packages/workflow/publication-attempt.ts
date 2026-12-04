@@ -1,6 +1,5 @@
 import {
     PUBLICATION_ATTEMPT_VERSION,
-    assertPublicationAttempt,
     assertPublicationPhaseEvidence,
     publicationPhaseIndex,
     type PublicationAttempt,
@@ -13,6 +12,7 @@ export {
     PUBLICATION_PHASES,
     assertPublicationAttempt,
     isPublicationCleanupPending,
+    isPublicationAttemptCleanupComplete,
     publicationPhaseAtLeast,
     type PublicationAttempt,
     type PublicationFailure,
@@ -38,12 +38,6 @@ export type PublicationPhaseEvidence = {
     verifiedAt?: string;
     cleanedAt?: string;
 };
-
-/** Check for completed cleanup with no repair checkout left on record. */
-export function isPublicationAttemptCleanupComplete(attempt: PublicationAttempt): boolean {
-    assertPublicationAttempt(attempt);
-    return attempt.phase === "cleanup_complete" && !attempt.failure?.repairRoot;
-}
 
 export type CreatePublicationAttemptInput = {
     attemptId: string;

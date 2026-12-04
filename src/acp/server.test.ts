@@ -1,4 +1,5 @@
-import type { FileSessionManifest } from "../shared/session/file-session-store-types.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import type { FileSessionManifest } from "@runwield/session-runtime/persistence";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 import type { InterviewResultDetails } from "@runwield/tools";
 import type {
@@ -42,13 +43,12 @@ import { registerApiProvider, unregisterApiProviders } from "@earendil-works/pi-
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
 import { __resetSettingsForTests, setCustomSetting } from "../shared/settings.ts";
 import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../shared/workflow/metrics.ts";
-import { createRootSessionManager, resolveCreatedRootSessionPath } from "../shared/session/root-session.ts";
+import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
 import { VERSION } from "../shared/version.js";
 import { assertAcpFrameSchema, assertAcpSchema } from "../testing/acp-schema.ts";
 import { startRunWieldAcpServer } from "../cmd/acp/server.ts";
@@ -230,6 +230,7 @@ interface AcpTestRunWieldMetadata {
     interactionType?: string;
     command?: string;
     reviewUrl?: string;
+    questionUrl?: string;
     validationProgress?: RuntimeValidationProgress;
 }
 
@@ -1662,6 +1663,67 @@ test("ACP /plan-review returns the live Plan Review URL while the original promp
                     }).catch(() => {});
                 }
             }
+            await closeTestServer(handle);
+        }
+    });
+});
+
+test("ACP no-form Artifact Review feedback rejects cross-origin submissions and cancels", async () => {
+    await withRuntimeCommandFixture("acp-artifact-feedback-", async (fixture) => {
+        const artifactPath = "docs/adr/artifact-review.md";
+        await fsMkdir(join(fixture.projectRoot, "docs/adr"), { recursive: true });
+        await fsWriteFile(join(fixture.projectRoot, artifactPath), "# Artifact Review\n");
+        fixture.setModelResponseFactory(() =>
+            fauxAssistantMessage(fauxToolCall("artifact_written", { path: artifactPath, kind: "adr" })),
+        );
+
+        const handle = startTestServer();
+        try {
+            await request(handle, {
+                jsonrpc: "2.0",
+                id: "initialize-no-form",
+                method: "initialize",
+                params: { protocolVersion: 1, clientCapabilities: {} },
+            });
+            const { sessionId } = await createSession(handle, fixture.projectRoot);
+            await chatPrompt(handle, sessionId, "/agent ideator");
+            const choice = await chatPrompt(handle, sessionId, "Register the ADR for review");
+            assertStringIncludes(joinedAgentText(choice.messages), "1. Review now");
+            assert(!choice.messages.some((message) => message.method === "elicitation/create"));
+
+            const promptId = "choose-artifact-review";
+            await sendMessage(handle, {
+                jsonrpc: "2.0",
+                id: promptId,
+                method: "session/prompt",
+                params: { sessionId, prompt: [{ type: "text", text: "1" }] },
+            });
+
+            let questionUrl: string | undefined;
+            for (let index = 0; index < 80; index++) {
+                const message = await readMessage(handle);
+                assert(message.id !== promptId, "The prompt must wait for Artifact Review feedback");
+                questionUrl = message.params?.update?._meta?.runwield?.questionUrl;
+                if (questionUrl) break;
+            }
+            assert(questionUrl, "ACP must publish the live Artifact Review feedback page");
+            const page = await fetch(questionUrl);
+            assertEquals(page.status, 200, await page.text());
+
+            const answerUrl = questionUrl.replace("/session-question", "/api/session-question/answer");
+            for (const origin of [undefined, "https://other.example"]) {
+                const rejected = await fetch(answerUrl, {
+                    method: "POST",
+                    headers: origin ? { origin } : undefined,
+                    body: new URLSearchParams({ answer: "Ada" }),
+                });
+                assertEquals(rejected.status, 403, await rejected.text());
+            }
+
+            await sendMessage(handle, { jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
+            const stopped = await readThroughResponse(handle, promptId);
+            assertEquals(stopped.response.result?.stopReason, "cancelled");
+        } finally {
             await closeTestServer(handle);
         }
     });
@@ -3407,7 +3469,7 @@ async function saveChatMenuPlans(projectRoot: string) {
 test("ACP no-form load-plan rejects invalid replies and continues through sequential menus", async () => {
     await withRuntimeCommandFixture("acp-load-plan-chat-", async (fixture) => {
         await saveChatMenuPlans(fixture.projectRoot);
-        const beta = await loadPlan(fixture.projectRoot, "beta");
+        const beta = await checkoutPlanDocuments.open(fixture.projectRoot).load("beta");
         assert(beta);
         const before = await fsReadFile(beta.path, "utf8");
         const handle = startTestServer();

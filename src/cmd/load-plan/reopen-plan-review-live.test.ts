@@ -1,5 +1,6 @@
-import { authorLocalPlan } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
+
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
@@ -9,8 +10,8 @@ import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions"
 
 test("reopening a live review returns its address without opening another review", async () => {
     await withRuntimeCommandFixture("reopen-live-", async ({ homeDir, projectRoot }) => {
-        await authorLocalPlan(projectRoot, { planName: "target", contextMarkdown: "# Target\n" });
-        const plan = await loadPlan(projectRoot, "target");
+        await authorCheckoutPlan(projectRoot, { planName: "target", contextMarkdown: "# Target\n" });
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("target");
         const ownerStore = openOwnerCoordinationStore({ dbPath: `${homeDir}/owner.sqlite3` });
         const runtime = createSessionRuntime({ sessionStore: ownerStore, ownerProcessKind: "test" });
         const pending = Promise.withResolvers<{ outcome: "canceled" }>();

@@ -1,19 +1,18 @@
-import type { ProjectRegistry, RegisteredProject } from "@runwield/projects";
+import { liveSession } from "@runwield/session-runtime/live/host";
+import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
+import type { ProjectId, ProjectRegistry, RegisteredProject } from "@runwield/projects";
+import { plans as planDomain, type PlanId } from "@runwield/plans";
 import { publicationPhaseAtLeast } from "@runwield/workflow/publication";
-import type { PlanReadAvailability } from "../../../plan-store/index.ts";
 import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
 /** @module ui/workspace/server/owner-dashboard */
 
 import { compareChildPlansByOrder, isSequencePlan } from "@runwield/plans/format";
-import { readWorkflowActivity, type WorkflowActivity } from "@runwield/workflow";
+import type { ProjectWorkflows, WorkflowActivity } from "@runwield/workflow";
+import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
 import { loadRegisteredPlanSummaryCatalog } from "./plan-adapter.ts";
 import type { OwnerProjectView } from "./owner-projects.ts";
 import { requireOwnerProjectRoot, serializeOwnerProject } from "./owner-projects.ts";
-import { readLiveSessionConnection } from "../../../shared/session/live-session-connection.ts";
-import {
-    ProjectRuntimeEntryRefusedError,
-    withProjectRuntimeReadScope,
-} from "@runwield/project-runtime/layout";
+import { ProjectRuntimeEntryRefusedError, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 
 type DashboardCategory = "needs-you" | "ready" | "in-progress" | "recently-finished";
 
@@ -485,15 +484,17 @@ function operationPlanId(store: OwnerStore, projectId: string, operation: Worksp
 }
 
 async function activityFor(
-    root: string,
+    projectWorkflows: Promise<ProjectWorkflows>,
     plan: OwnerPlan,
     diagnostics: Diagnostic[],
-    projectId: string,
+    projectId: ProjectId,
     onFailure: () => void,
 ): Promise<WorkflowActivity | null> {
-    if (!safeText(plan.planId)) return null;
+    const planId = planDomain.identity.parse(plan.planId);
+    if (!planId) return null;
     try {
-        return (await readWorkflowActivity(root, [plan.planId])).get(plan.planId) ?? null;
+        const workflows = await projectWorkflows;
+        return (await workflows.readActivity([planId])).get(planId) ?? null;
     } catch (error) {
         onFailure();
         diagnostics.push({
@@ -676,7 +677,7 @@ async function projectPayload(
                     )
                         return;
                     try {
-                        const live = await readLiveSessionConnection(sessionId, activation.operationId);
+                        const live = await liveSession.read(sessionId, activation.operationId);
                         currentOperations.set(activation.operationId, {
                             projectId: project.projectId,
                             runwieldSessionId: sessionId,
@@ -760,12 +761,18 @@ async function projectPayload(
     for (const task of liveBySession.values()) task.then(publishStandalone);
     publishStandalone();
     const activities = new Map<string, WorkflowActivity | null>();
-    const activityBatch = root
-        ? readWorkflowActivity(
-              root,
-              plans.map((plan) => plan.planId),
-          ).catch(() => null)
-        : Promise.resolve(null);
+    const projectWorkflows = root
+        ? Promise.resolve().then(() => openHostProjectWorkflows(projectRecord.projectId, { registry: store.projects }))
+        : undefined;
+    const activityBatch =
+        projectWorkflows
+            ?.then((workflows) => {
+                const planIds = plans
+                    .map((plan) => planDomain.identity.parse(plan.planId))
+                    .filter((id): id is PlanId => Boolean(id));
+                return workflows.readActivity(planIds);
+            })
+            .catch(() => null) ?? Promise.resolve(null);
     // Each Plan settles after its own evidence, not after another Plan's readiness.
     const remaining = new Map<DashboardCategory, number>(CATEGORY_ORDER.map((category) => [category, 0]));
     const categoriesFor = (plan: OwnerPlan): DashboardCategory[] => {
@@ -827,10 +834,11 @@ async function projectPayload(
                         reportFailure(["ready"]);
                     }
                 }
+                const planId = planDomain.identity.parse(plan.planId);
                 const activity = batch
-                    ? batch.get(plan.planId) || null
-                    : root
-                      ? await activityFor(root, plan, diagnostics, project.projectId, () =>
+                    ? (planId && batch.get(planId)) || null
+                    : projectWorkflows
+                      ? await activityFor(projectWorkflows, plan, diagnostics, projectRecord.projectId, () =>
                             reportFailure(categoriesFor(plan)),
                         )
                       : null;

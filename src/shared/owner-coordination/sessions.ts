@@ -14,19 +14,20 @@ import {
     listCatalogSafeRootSessionLocators,
     readCatalogSafeRootSessionLocator,
     type CatalogSafeRootSessionLocator,
-} from "../session/root-session.ts";
+} from "@runwield/session-runtime/persistence/host";
 import {
     normalizeSegmentLineageEvidence,
     PENDING_SEGMENT_CONTINUATION_CUSTOM_TYPE,
     SEGMENT_LINEAGE_CUSTOM_TYPE,
-} from "../session/workflow-context-session.ts";
+    type SessionSegmentLineageEvidence,
+} from "@runwield/session-runtime/transcript";
 import { bindProjectRegistry } from "@runwield/projects/owner-coordination";
 
 import type { SQLOutputValue } from "node:sqlite";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type {
     CatalogDiagnostic,
-    CatalogedSession as FileCatalogedSession,
+    CatalogedSession,
     DiscardOrphanOptions,
     InspectRolloverOptions,
     ListSessionOptions,
@@ -37,16 +38,15 @@ import type {
     SessionCatalogResult,
     SessionLineageDiagnostic,
     SessionLocator,
-    SessionSegmentLineageEvidence,
     SessionTranscriptSegment,
     SuccessorLocator,
     TranscriptEvidence,
-} from "../session/file-session-store-types.ts";
+} from "@runwield/session-runtime/persistence";
 import type { OwnerCoordinationDatabase } from "./database.ts";
 import type { ProjectRootEvidence } from "@runwield/projects";
 
 // The SQLite catalog predates the file-backed archive and Plan association fields.
-export type CatalogedSession = Omit<FileCatalogedSession, "archivedAt" | "planAssociations">;
+type SqliteCatalogedSession = Omit<CatalogedSession, "archivedAt" | "planAssociations">;
 
 type SqlRow = Record<string, SQLOutputValue>;
 
@@ -102,7 +102,7 @@ interface DiscardCatalogOrphanOptions extends DiscardOrphanOptions {
     transcriptCwd: string;
 }
 
-export type SegmentRolloverRecoveryState =
+type SegmentRolloverRecoveryState =
     | "no_op_retry"
     | "removable_orphan"
     | "recoverable_orphan"
@@ -118,11 +118,11 @@ interface SegmentRolloverInspection {
 }
 
 interface CatalogProjectSessionsResult extends Omit<SessionCatalogResult, "cataloged"> {
-    cataloged: CatalogedSession[];
+    cataloged: SqliteCatalogedSession[];
 }
 
 interface ListProjectSessionsResult {
-    sessions: CatalogedSession[];
+    sessions: SqliteCatalogedSession[];
     diagnostics: CatalogDiagnostic[];
 }
 
@@ -139,7 +139,7 @@ function newId(idFactory?: () => string) {
     return idFactory ? idFactory() : crypto.randomUUID();
 }
 
-function sessionFromRow(row: CatalogSessionRow): CatalogedSession {
+function sessionFromRow(row: CatalogSessionRow): SqliteCatalogedSession {
     return {
         runwieldSessionId: row.runwield_session_id,
         projectId: row.project_id,
@@ -412,7 +412,7 @@ function catalogLineageSegmentGroup(
     projectId: string,
     group: LineageCatalogLocator[],
     options: CatalogClockOptions,
-): CatalogedSession {
+): SqliteCatalogedSession {
     if (group.length < 2) throw new Error("Lineage group requires multiple segments");
     const now = isoNow(options.now);
     const first = group[0];
@@ -510,7 +510,7 @@ export async function validateSuccessorSegmentLocator(
     return safeLocator;
 }
 
-function assertStoredHeaderEvidence(existing: CatalogedSession, safeLocator: CatalogSafeRootSessionLocator) {
+function assertStoredHeaderEvidence(existing: SqliteCatalogedSession, safeLocator: CatalogSafeRootSessionLocator) {
     if (
         existing.transcriptCwd !== safeLocator.headerCwd ||
         existing.headerVersion !== safeLocator.headerVersion ||
@@ -523,7 +523,7 @@ function assertStoredHeaderEvidence(existing: CatalogedSession, safeLocator: Cat
 export function getSessionById(
     database: OwnerCoordinationDatabase,
     runwieldSessionId: string,
-): CatalogedSession | null {
+): SqliteCatalogedSession | null {
     const db = requireDatabase(database).handle;
     const row = db
         .prepare(
@@ -549,7 +549,7 @@ export function getSessionById(
 export function findSessionByLocator(
     database: OwnerCoordinationDatabase,
     locator: SessionLocator,
-): CatalogedSession | null {
+): SqliteCatalogedSession | null {
     const db = requireDatabase(database).handle;
     let row;
     if (locator.transcriptPath) {
@@ -597,7 +597,7 @@ export function findSessionByLocator(
 export async function ensureSessionCatalogRecord(
     database: OwnerCoordinationDatabase,
     locator: SessionCatalogLocator,
-): Promise<CatalogedSession> {
+): Promise<SqliteCatalogedSession> {
     const ownerDb = requireDatabase(database);
     if (!locator?.projectId) throw new Error("projectId is required");
     if (!locator.piSessionId) throw new Error("piSessionId is required");
@@ -1083,7 +1083,7 @@ export async function catalogProjectSessions(
         roots.set(root.enteredRoot, root);
         roots.set(root.canonicalRoot, root);
     }
-    const cataloged: CatalogedSession[] = [];
+    const cataloged: SqliteCatalogedSession[] = [];
     const diagnostics: CatalogDiagnostic[] = [];
     const seenPaths = new Set();
     const knownTranscriptPaths = listKnownTranscriptPaths(ownerDb, projectId);

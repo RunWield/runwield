@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -7,7 +8,6 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ToolParameters } from "@runwield/tools";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
@@ -195,8 +195,8 @@ test("Slicer finalize commits child Plans and the Epic lifecycle transition toge
 
         assertEquals(result.details.status, "ready_for_work");
         assertEquals(result.details.children, ["epic-a/child"]);
-        const epic = await loadPlan(projectRoot, "epic-a");
-        const child = await loadPlan(projectRoot, "epic-a/child");
+        const epic = await checkoutPlanDocuments.open(projectRoot).load("epic-a");
+        const child = await checkoutPlanDocuments.open(projectRoot).load("epic-a/child");
         assertEquals(epic?.attrs.status, "ready_for_work");
         assertEquals(child?.attrs.parentPlan, "epic-a");
         assertEquals(child?.attrs.targetBranch, "feature-base");
@@ -216,9 +216,9 @@ test("Slicer finalize reuses existing children and is idempotent after the Epic 
         });
         const tool = createSlicerFinalizeTool({ planName: "epic-a", cwd: projectRoot });
         const first = await executeFinalizeTool(tool, { confirmation: "yes, finalize" });
-        const ready = await loadPlan(projectRoot, "epic-a");
+        const ready = await checkoutPlanDocuments.open(projectRoot).load("epic-a");
         const second = await executeFinalizeTool(tool, { confirmation: "yes, finalize again" });
-        const replayed = await loadPlan(projectRoot, "epic-a");
+        const replayed = await checkoutPlanDocuments.open(projectRoot).load("epic-a");
 
         assertEquals(first.details.status, "ready_for_work");
         assertEquals(first.details.writeResults, []);
@@ -330,8 +330,8 @@ test("Slicer restores earlier child writes when a later reserved child fails", a
             })),
         });
         assertStringIncludes(result.details.error, "reserved");
-        assertEquals(await loadPlan(projectRoot, "epic-a/working"), null);
-        assertEquals((await loadPlan(projectRoot, "epic-a"))?.attrs.status, "approved");
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).load("epic-a/working"), null);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic-a"))?.attrs.status, "approved");
     });
 });
 
@@ -345,7 +345,7 @@ test("Slicer rolls back an updated legacy draft when a later child fails", async
             planId: "legacy-working",
             dependencies: ["earlier"],
         });
-        const before = await loadPlan(projectRoot, "epic-a/99-working");
+        const before = await checkoutPlanDocuments.open(projectRoot).load("epic-a/99-working");
         const result = await executeFinalizeTool(createSlicerFinalizeTool({ planName: "epic-a", cwd: projectRoot }), {
             confirmation: "Finalize these children",
             children: ["Working", "Manual QA"].map((title, index) => ({
@@ -360,8 +360,11 @@ test("Slicer rolls back an updated legacy draft when a later child fails", async
             })),
         });
         assertStringIncludes(result.details.error, "reserved");
-        assertEquals((await loadPlan(projectRoot, "epic-a/99-working"))?.markdown, before?.markdown);
-        assertEquals(await loadPlan(projectRoot, "epic-a/working"), null);
-        assertEquals((await loadPlan(projectRoot, "epic-a"))?.attrs.status, "approved");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("epic-a/99-working"))?.markdown,
+            before?.markdown,
+        );
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).load("epic-a/working"), null);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic-a"))?.attrs.status, "approved");
     });
 });

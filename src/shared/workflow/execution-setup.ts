@@ -1,19 +1,17 @@
-import { readRetainedExecutionPlan } from "../../plan-store/index.ts";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, resolve, join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { type PlanFrontMatter } from "@runwield/plans";
-import { parsePlanFrontMatter, mergeFrontMatterText, planDocumentMarkdown } from "@runwield/plans/format";
-import { stripRuntimeFields } from "@runwield/plans/controller-state";
 import { platform } from "node:process";
-import { captureForegroundProcess, spawnForegroundShell } from "@runwield/resources/process";
 import {
-    getCustomSetting,
-    getExactProjectCustomSetting,
-    setCustomSetting,
-    setExactProjectCustomSetting,
-} from "../settings.ts";
+    captureForegroundProcess,
+    processOutput,
+    PROCESS_STREAM_OUTPUT_LIMIT_BYTES,
+    spawnForegroundShell,
+} from "@runwield/resources/process";
+import { setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
+import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
     captureValidationSettingsWrite,
     recordValidationSettingsWrite,
@@ -23,16 +21,11 @@ import {
     isTransferredProjectContext,
     projectCommandSettingsContent,
     recordedProjectContextPaths,
-} from "../worktree-project-context.ts";
+} from "@runwield/project-runtime/worktree-project-context";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { requestHostedSessionInteraction, emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
-import { captureWorktreeTree } from "./git-snapshot.ts";
-import {
-    captureProcessStreamTail,
-    formatCapturedProcessOutput,
-    PROCESS_STREAM_OUTPUT_LIMIT_BYTES,
-} from "./process-output.ts";
+import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 
 interface SetupLifecyclePlan {
     path: string;
@@ -152,19 +145,20 @@ async function snapshot(cwd: string, materializedPlanPaths?: string[]) {
 async function assertSetupFilesUnchanged(cwd: string, receipt: SetupReceipt) {
     const current = await snapshot(cwd, receipt.materializedPlanPaths);
     const allowedTrees = [receipt.tree, ...(receipt.checkpointTree ? [receipt.checkpointTree] : [])];
-    if (receipt.state === "ready" && receipt.lifecyclePlan && !allowedTrees.includes(current.tree)) {
-        const changedPaths = await git(cwd, ["diff", "--name-only", receipt.tree, current.tree]);
-        if (changedPaths === receipt.lifecyclePlan.path) {
-            const currentPlan = await readRetainedExecutionPlan(cwd, receipt.lifecyclePlan.path);
-            if (
-                isDeepStrictEqual(
-                    parsePlanFrontMatter(currentPlan),
-                    parsePlanFrontMatter(receipt.lifecyclePlan.expected),
-                )
-            ) {
-                allowedTrees.push(current.tree);
-            }
-        }
+    const lifecycle = receipt.state === "ready" ? receipt.lifecyclePlan : undefined;
+    let lifecycleMatches = true;
+    if (lifecycle) {
+        const planChanged =
+            !allowedTrees.includes(current.tree) &&
+            (await git(cwd, ["diff", "--name-only", receipt.tree, current.tree])) === lifecycle.path;
+        lifecycleMatches = await checkoutExecutionDocuments.matchesSetupLifecycleEvidence({
+            cwd,
+            path: lifecycle.path,
+            originalTree: receipt.tree,
+            ...(planChanged ? { expected: lifecycle.expected } : {}),
+            checkIndex: current.index !== receipt.index,
+        });
+        if (planChanged && lifecycleMatches) allowedTrees.push(current.tree);
     }
     if (
         receipt.settingsWrite &&
@@ -180,6 +174,7 @@ async function assertSetupFilesUnchanged(cwd: string, receipt: SetupReceipt) {
             current.settingsContent !== receipt.settingsContent &&
             current.settingsContent !== receipt.settingsWrite?.executionAfter) ||
         current.head !== receipt.head ||
+        !lifecycleMatches ||
         !allowedTrees.includes(current.tree) ||
         (current.index !== receipt.index && !preparationStaged)
     ) {
@@ -311,10 +306,10 @@ export async function prepareExecutionSetup(
         const process = spawnForegroundShell({ command, cwd, signal: controller.signal });
         const [outcome, stdout, stderr] = await Promise.all([
             process.done,
-            captureProcessStreamTail(process.stdout, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
-            captureProcessStreamTail(process.stderr, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
+            processOutput.captureTail(process.stdout, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
+            processOutput.captureTail(process.stderr, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
         ]);
-        const output = formatCapturedProcessOutput(stdout, stderr).trim();
+        const output = processOutput.formatTails(stdout, stderr).trim();
         if (output && session) emitSystemStatus(session, output);
         if (controller.signal.aborted || outcome.terminatedBy !== null || outcome.exitCode !== 0) {
             throw new Error(
@@ -390,7 +385,6 @@ export async function recordExecutionSetupLifecycle(
 ): Promise<void> {
     const receipt = await readExecutionSetup(cwd);
     if (!receipt) return;
-    const before = await readRetainedExecutionPlan(cwd, path);
-    const expected = planDocumentMarkdown(mergeFrontMatterText(before, stripRuntimeFields(updates)));
+    const expected = await checkoutExecutionDocuments.prepareSetupLifecycleEvidence(cwd, path, updates);
     await writeReceipt(cwd, { ...receipt, lifecyclePlan: { path, expected } });
 }

@@ -9,6 +9,7 @@ import {
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { join } from "node:path";
+import type { PlanWorktreeExpectation } from "./lifecycle.ts";
 import {
     packageResourceRoles,
     packageResources,
@@ -53,10 +54,17 @@ export interface PackageInputReference {
     inputId: string;
 }
 type InputResource = Pick<PackageDocument, "name" | "role" | "hash">;
+/** Owner-private evidence for the managed Plan review that captured this source. */
+export interface ManagedReviewInputEvidence {
+    metadataDigest: string;
+    parentInput?: PackageInputReference;
+    worktree?: PlanWorktreeExpectation;
+}
 export interface PackageInputManifest extends PackageInputReference {
     version: 1;
     metadataRevision: number;
     documents: InputResource[];
+    managedReview?: ManagedReviewInputEvidence;
 }
 export interface PackageInput {
     path: string;
@@ -67,6 +75,7 @@ interface RetainedPlanInputSource {
     planId: string;
     metadataRevision: number;
     documents: readonly PackageDocument[];
+    managedReview?: ManagedReviewInputEvidence;
 }
 interface StagedPlanInput {
     commit(): Promise<PackageInputReference>;
@@ -105,6 +114,7 @@ export async function stageRetainedPlanInput(
         ...reference,
         metadataRevision: source.metadataRevision,
         documents: documents.map(({ name, role, hash }) => ({ name, role, hash })),
+        ...(source.managedReview && { managedReview: source.managedReview }),
     };
     const stage = join(stages, inputId);
     await ensurePackageDirectory(home, stage);

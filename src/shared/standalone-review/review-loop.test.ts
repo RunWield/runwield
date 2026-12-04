@@ -1,7 +1,9 @@
 import { rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { makeTempDirectory } from "../../testing/temp-file.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { resolveReviewTarget, resolveReviewTargetWithForge } from "./review-target.ts";
@@ -172,6 +174,89 @@ test("cancel review makes no commit, creates no worktree, and starts no Engineer
     } finally {
         await rm(cwd, { recursive: true });
     }
+});
+
+test("standalone uncommitted review accepts approval only from the tab displaying the latest worktree patch", async () => {
+    await withRuntimeCommandFixture("standalone-reload-", async ({ setModelResponseFactory }) => {
+        const cwd = await fixture.checkout();
+        const remote = await makeTempDirectory();
+        let browserRun = Promise.resolve();
+        const output: string[] = [];
+        try {
+            await ensureRunWieldOwnedGitignoreBlock(cwd);
+            await git(cwd, ["add", ".gitignore"]);
+            await git(cwd, ["commit", "-m", "initialize runtime ignore rules"]);
+            await git(remote, ["init", "--bare"]);
+            await git(cwd, ["remote", "add", "origin", remote]);
+            await git(cwd, ["push", "-u", "origin", "HEAD"]);
+            const head = await git(cwd, ["rev-parse", "HEAD"]);
+            await writeFile(`${cwd}/base.txt`, "first worktree change\n");
+            await git(cwd, ["add", "base.txt"]);
+            const staged = await git(cwd, ["diff", "--cached"]);
+            setModelResponseFactory(async () => {
+                await git(cwd, ["add", "base.txt"]);
+                await git(cwd, ["commit", "-m", "reviewed"]);
+                await git(cwd, ["push"]);
+                return fauxAssistantMessage("Pushed the reviewed change.");
+            });
+            await runStandaloneReview(await resolveReviewTarget(cwd), {
+                print: (text) => output.push(text),
+                browser: {
+                    open(link) {
+                        const url = new URL(link);
+                        const approve = (reviewRevision: number) =>
+                            fetch(new URL(`/api/review/feedback${url.search}`, url), {
+                                method: "POST",
+                                headers: { "content-type": "application/json" },
+                                body: JSON.stringify({ reviewRevision, reviewAction: "approve_commit" }),
+                            });
+                        const displayedRevision = async (visibleChange: string) => {
+                            const page = await fetch(url);
+                            assertEquals(page.status, 200);
+                            const html = await page.text();
+                            const payload = html.match(
+                                /<script[^>]*data-code-review-payload[^>]*>([\s\S]*?)<\/script>/,
+                            )?.[1];
+                            if (!payload) throw new Error("Code Review page omitted its payload.");
+                            const { rawPatch, reviewRevision } = JSON.parse(payload) as Pick<
+                                ConversationStatus,
+                                "rawPatch" | "reviewRevision"
+                            >;
+                            assertStringIncludes(rawPatch, `+${visibleChange}`);
+                            return reviewRevision;
+                        };
+                        browserRun = (async () => {
+                            const earlierRevision = await displayedRevision("first worktree change");
+                            await writeFile(`${cwd}/base.txt`, "latest worktree change\n");
+                            const latestRevision = await displayedRevision("latest worktree change");
+                            assertEquals((await approve(earlierRevision)).status, 409);
+                            assertEquals(await git(cwd, ["rev-parse", "HEAD"]), head);
+                            assertEquals(await git(cwd, ["diff", "--cached"]), staged);
+                            const accepted = await approve(latestRevision);
+                            assertEquals(accepted.status, 200, await accepted.text());
+                            const conversationUrl = new URL(`/api/review/conversation${url.search}`, url);
+                            for (let attempt = 0; attempt < 250; attempt++) {
+                                const progress = await (await fetch(conversationUrl)).json();
+                                if (progress.completed) return;
+                                await new Promise((resolve) => setTimeout(resolve, 20));
+                            }
+                            throw new Error(
+                                `Approval did not complete. ${output.join("\n")}\n${await git(cwd, ["status", "--porcelain"])}`,
+                            );
+                        })();
+                        void browserRun.catch(async () => await decide(url, "exit", {}).catch(() => {}));
+                        return Promise.resolve(true);
+                    },
+                },
+            });
+            await browserRun;
+            assertStringIncludes(output.join("\n"), "Changes committed and pushed.");
+            assertEquals(await git(cwd, ["show", "@{u}:base.txt"]), "latest worktree change");
+        } finally {
+            await rm(cwd, { recursive: true });
+            await rm(remote, { recursive: true });
+        }
+    });
 });
 
 import { makeForgeFixture } from "./forge-test-fixture.ts";

@@ -475,6 +475,8 @@ authority over the decision and workflow state.
 
 **Acceptance scenarios: Bounded host handoffs.**
 
+- Given MCP status waits while the browser commits a Plan decision, status reads the settled Plan and returns the
+  decision through the normal workflow handoff.
 - Given a large Plan, diff, or execution report, repeated MCP status omits its content. A current action can fetch the
   complete instructions or bounded artifact pages, and an old action cannot retrieve a newer action's content.
 - Given no configured validation command, Core returns a durable text question and runs no CI before a valid answer.
@@ -515,13 +517,15 @@ the external host. The host continues to own its conversation and model calls.
 
 **Requirement: Preserve the selected Plan approval action.**
 
-Approve & Run authorizes immediate execution after readiness. Approve for Later leaves the Plan `ready_for_work` and
-starts no execution. Claude reports that it is saved; `/wld:implement` starts it later. If recovery finds approval
-without a saved approval action, Claude does not infer permission to run. Shared execution completes readiness when a
-crash left the Plan `approved`. A review decision also checks the saved controller revision under the Plan lock; a
-newer Core decision cannot be overwritten by a stale Attached round. Pending draft review follows the
-[Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle): feedback does not create a separate status. Status reads
-remain read-only, and reopening refreshes the review basis without replacing the pending round.
+Plans checks the displayed Plan and its workflow evidence under the Plan lock. It saves the decision before the
+Attached browser acknowledges it. Normal status recovers that decision after process loss and finishes readiness
+through the shared Workflow. Inspect-only status is read-only.
+
+Approve & Run authorizes immediate execution of the revision that passed readiness. Approve for Later leaves the
+Plan `ready_for_work` until the user invokes `/wld:implement`. An approval with no saved Run action remains saved
+for later. A newer Core decision supersedes a stale Attached round. A bookkeeping write preserves the open review
+and its chat. Reopening refreshes the review basis without replacing the pending round. Pending draft review follows
+the [Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle).
 
 **Acceptance scenarios:**
 
@@ -531,10 +535,38 @@ remain read-only, and reopening refreshes the review basis without replacing the
 
 - **Save for later:** After Approve for Later, status reports `plan_saved`, no execution worktree exists, and
   `/wld:implement` starts the ready Plan. Approve & Run still reports `plan_ready` and continues immediately.
-- **Approval recovery:** After process loss between approval and readiness, status reports saved work without inventing
-  an approval action. Explicit implementation completes readiness and starts execution.
+- **Approval recovery:** Given Plans saved an Attached decision before the process stopped, a fresh host finishes
+  readiness and reports `plan_saved` for Approve for Later or `plan_ready` for Approve & Run. Status creates no
+  execution attempt. After Approve & Run, the host's execution request starts the reviewed revision and replay
+  returns the same attempt. Inspect-only status leaves the pending workflow and Plan unchanged.
+- **Approval from another surface:** Given Core independently approved the Plan, Attached reports `plan_saved`
+  unless it has a saved Run action for that approval.
 - **Concurrent review:** After Core records a newer decision, the older Attached round is rejected without changing
   the Plan or its pending Attached outcome.
+
+<a id="saved-sequence-review"></a>
+
+**Requirement: Review a saved Sequence in the external host.**
+
+When the user supplies a saved Sequence's parent Plan ID, Connect opens the shared grouped Plan Review for that
+Project through Core. The browser shows the overview and the child Plans in execution order. The reviewer can chat
+with the coordinating host, edit or annotate individual Plans, and refresh the group when any member changes. Core
+owns the [Plan Lifecycle](runwield-core-prd.md#plan-lifecycle), review freshness, and durable decisions. An ordinary
+Plan Review resume without a parent ID first inspects existing work and does not create a workflow.
+
+Approve for Later saves the group. Approve & Run selects the first eligible child as the only authorized execution.
+The host continues that child's ordinary implementation, validation, recording, and delivery. After Core confirms
+publication, the host reports the next eligible child when there is one. Each further child requires separate user
+authorization. Compact status returns the Sequence identity and continuation information without repeating the Plans.
+
+**Acceptance scenario: Open, save, and run a saved Sequence.**
+
+Given a saved Sequence without an open Connect workflow, the user opens it by parent Plan ID in Claude Code or
+Codex. The children appear in their saved order. A chat exchange leaves review open. Feedback saves the submitted
+edits against their own Plans, while a stale tab set cannot change the group. Reopening shows the latest full group.
+Approve for Later leaves the group saved without an execution attempt. In a later review, Approve & Run authorizes
+only the first eligible child's ordinary workflow. After publication, Connect names the next eligible child and stops
+before starting it. A resume without a parent ID does not open a new workflow.
 
 **Requirement: Answer review chat in the coordinating Claude session.**
 
@@ -682,6 +714,7 @@ QUICK_FIX, and safe-handoff fallback beyond non-Git consent remain targets.
 
 **Acceptance scenarios:**
 
+- After the user stops validation or closes Code Review, losing the host acknowledgement and resubmitting the same answer returns the saved pause. Running validation again requires a fresh request.
 - Given an approved ready Plan, Claude automatically starts execution, reports the isolation disclosure, and dispatches
   a fresh host worker with its role and Plan path. The invoking checkout stays intact except the managed ignore block.
 - Given a non-Git project without remembered consent, a fresh conversation retrieves the same question. Proceed uses

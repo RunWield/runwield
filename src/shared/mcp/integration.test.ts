@@ -27,7 +27,7 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "./integration-fixture.ts";
 import { getModelRuntime } from "@runwield/pi-ai/models";
-import { getSettingsDir, getSettingsManager } from "../settings.ts";
+import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 
 interface McpResultDetails {
     server: string;
@@ -102,7 +102,6 @@ test("root Pi turns can call a real MCP fixture tool", async () => {
                         command: process.execPath,
                         args: runtimeSourceArgs(["run", "-A", fixtureServer]),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
-                        source: "request",
                     },
                 ],
             });
@@ -240,7 +239,6 @@ test("root Agent handoff keeps the MCP fixture tool available", async () => {
                         command: process.execPath,
                         args: runtimeSourceArgs(["run", "-A", fixtureServer]),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
-                        source: "request",
                     },
                 ],
             });
@@ -372,7 +370,6 @@ test("Runtime replacement carries MCP ownership to the new Session", async () =>
                         command: process.execPath,
                         args: runtimeSourceArgs(["run", "-A", fixtureServer]),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
-                        source: "request",
                     },
                 ],
             });

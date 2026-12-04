@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -13,9 +14,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { addEntry, getWorktreeRegistryPath } from "../../shared/worktree-registry.ts";
+import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { createPublicationAttempt, recordPublicationFailure } from "@runwield/workflow/publication";
-import { makeValidationCheckpoint } from "../../shared/workflow/validation-checkpoint.ts";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { loadOwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { makeManagedSessionFixture, readTranscriptEvidence } from "../../testing/managed-session-fixture.ts";
@@ -318,7 +319,7 @@ test("Workspace progress retains saved publication proof after cleanup and inval
     return await withRetainedPlanFixture(projectRoot, async () => {
         try {
             const { seedPlanController } = await import("../../shared/testing/plan-state-fixture.ts");
-            const { recordPlanEvent } = await import("../../plan-store/index.ts");
+            const { recordPlanEvent } = await import("../../shared/testing/plan-state-fixture.ts");
             await seedPlan(projectRoot, "receipt", "# Saved publication", {
                 planId: "receipt-id",
                 classification: "PLANNED_CHANGE",
@@ -375,8 +376,10 @@ test("Workspace progress retains saved publication proof after cleanup and inval
             const execution = await loadProgress(projectRoot, options);
             assertEquals(execution.plan.status, "in_progress");
             assertEquals(execution.overall.settled, false);
-            const { findPlanById } = await import("../../shared/testing/plan-query-fixture.ts");
-            assertEquals((await findPlanById(projectRoot, "receipt-id")).attrs.publicationReceipt ?? null, null);
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).byId("receipt-id")).attrs.publicationReceipt ?? null,
+                null,
+            );
         } finally {
             await fsRm(projectRoot, { recursive: true, force: true });
         }

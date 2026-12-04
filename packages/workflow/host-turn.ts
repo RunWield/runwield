@@ -1,83 +1,99 @@
-import {
-    readPlanPublicationReference,
-    readPublishedDeliverySources,
-    requiresPlanWorkflow,
-    resolveWorkflowPlanLocation,
-    withLocalPlanWorkflow,
-} from "../../src/plan-store/index.ts";
-import { createGitPort } from "../../src/shared/git-port.ts";
-import { isCommitPublishedToTarget } from "../../src/shared/isolated-publication.ts";
-import { completeInPlaceWorkRecord } from "../../src/shared/work-records/in-place-completion.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../src/shared/work-records/mnemoteca-port.ts";
-import { findActiveByPlanName as findWorktreeByPlanName } from "../../src/shared/worktree-registry.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
+import { createGitPort } from "@runwield/project-runtime/git-port";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { createHostTurnPort } from "../../src/shared/workflow/validation-host-composition.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { resolveReviewTarget } from "./review-target.ts";
 import {
+    hostReportReceipt,
+    hostValidationPause,
     sameHostIdentity,
     ValidationHostRejected,
+    type HostValidationAttempt,
+    type HostValidationOptions,
     type HostTurnValidationResult,
     type ValidationHostResume,
 } from "./host-contract.ts";
-import { assertHostReviewerCandidate } from "../../src/shared/workflow/validation-host-state.ts";
+import {
+    assertHostReviewerCandidate,
+    hostReviewerReportWasConsumed,
+    requireDisplayedPlan,
+} from "./host-checkpoint-evidence.ts";
 import { buildVerifiedResult } from "../../src/shared/workflow/validation-publication.ts";
+import { retryValidationLater } from "../../src/shared/workflow/validation-recovery.ts";
 import { runValidationAttempt } from "../../src/shared/workflow/validation-supervisor.ts";
 import type { ValidationLoopArgs } from "../../src/shared/workflow/validation-types.ts";
-import { cleanupStoredPublication } from "./publication-machine.ts";
+import { tryCleanupConfirmedPublication } from "./publication-machine.ts";
+import { isPublicationCleanupPending } from "./publication-attempt.ts";
+import type { WorkflowLocation } from "./workflow-source.ts";
+import type { PlanFrontMatter } from "@runwield/plans";
+import { hostDecisionResponseDigest } from "./interactions.ts";
+import { readSettledHostPublication } from "./host-delivery.ts";
+import type { ActiveExecutionWorkflow } from "./state.ts";
 
 type ContinueHostTurnValidationArgs = {
     projectRoot: string;
     planName: string;
     expectedPlanId?: string;
+    expectedWorktreeId?: string;
+    expectedInPlaceAttemptId?: string;
     resume?: ValidationHostResume;
     signal?: AbortSignal;
 };
 
-export async function continueHostTurnValidation(
-    args: ContinueHostTurnValidationArgs,
-): Promise<HostTurnValidationResult> {
-    if (requiresPlanWorkflow(args.projectRoot))
-        return await withLocalPlanWorkflow(
+async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs): Promise<HostTurnValidationResult> {
+    if (checkoutPlanAccess.requiresWorkflow(args.projectRoot))
+        return await checkoutPlanAccess.withWorkflow(
             args.projectRoot,
             args.planName,
             () => continueHostTurnValidation(args),
             args.expectedPlanId,
         );
-    const source = await resolveWorkflowPlanLocation(args.projectRoot, args.planName, {
-        readOnly: true,
-    });
+    const source = await checkoutPlanLocations.inspect(args.projectRoot, args.planName);
     if (args.expectedPlanId && source.plan && source.plan.attrs.planId !== args.expectedPlanId)
         throw new ValidationHostRejected("Plan selection does not match the requested Plan.");
 
     if (source.plan?.attrs.status === "verified" && source.plan.attrs.deliveryEvidence?.mode === "non_git_in_place") {
-        await completeInPlaceWorkRecord(source.documentRoot, args.planName, SYSTEM_WORK_RECORD_MNEMOTECA_PORT);
+        const workRecord = await checkoutWorkRecords.settleInPlace(
+            source.documentRoot,
+            args.planName,
+            SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+            { expectedPlanId: args.expectedPlanId, expectedAttemptId: args.expectedInPlaceAttemptId },
+        );
         return {
             kind: "verified",
             planName: args.planName,
             completionMode: "in_place",
-            workRecord: source.plan.attrs.workRecord,
+            workRecord,
         };
     }
-    const registered = await findWorktreeByPlanName(args.projectRoot, args.planName);
+    const registered = await readLegacyActiveCheckoutWorktree(args.projectRoot, args.planName);
+    if (registered && args.expectedWorktreeId && registered.id !== args.expectedWorktreeId)
+        throw new ValidationHostRejected("The recorded execution attempt changed.");
     const publication = registered?.publication;
     if (args.expectedPlanId && publication && publication.planId !== args.expectedPlanId)
         throw new ValidationHostRejected("Publication does not match the requested Plan.");
 
-    if (
-        publication &&
-        (publication.phase === "publication_verified" || publication.phase === "cleanup_complete") &&
-        publication.publishedCommit &&
-        (await isCommitPublishedToTarget({
-            projectRoot: args.projectRoot,
-            targetBranch: publication.targetBranch,
-            commit: publication.publishedCommit,
-        }))
-    ) {
-        // Cleanup can remove the execution document before saving its final receipt.
-        // Resume through the shared machine, using its sealed delivery artifacts.
-        const cleanup = await cleanupStoredPublication(
-            args.projectRoot,
-            publication,
-            SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+    // Cleanup can remove the execution document before saving its final receipt.
+    // Resume with the recorded authority and the sealed delivery artifacts.
+    const publicationRecovery =
+        publication && isPublicationCleanupPending(publication)
+            ? await tryCleanupConfirmedPublication(args.projectRoot, publication, SYSTEM_WORK_RECORD_MNEMOTECA_PORT)
+            : undefined;
+    if (publicationRecovery?.kind === "unavailable")
+        return hostValidationPause(
+            "paused",
+            publicationRecovery.reason,
+            retryValidationLater("remote_unavailable", publicationRecovery.reason, "delivery"),
         );
+    if (publicationRecovery?.kind === "cleanup") {
+        const cleanup = publicationRecovery.result;
         const sealed = await readPublishedDeliverySources(args.projectRoot, cleanup.attempt);
         const engineArgs: ValidationLoopArgs = {
             planName: args.planName,
@@ -92,7 +108,13 @@ export async function continueHostTurnValidation(
             },
             workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
         };
-        await buildVerifiedResult(engineArgs, args.projectRoot, undefined, publication.targetBranch, cleanup.attempt);
+        await buildVerifiedResult(
+            engineArgs,
+            args.projectRoot,
+            undefined,
+            cleanup.attempt.targetBranch,
+            cleanup.attempt,
+        );
         return {
             kind: "verified",
             planName: args.planName,
@@ -100,33 +122,20 @@ export async function continueHostTurnValidation(
             workRecord: sealed.workRecordOwner?.attrs.workRecord,
         };
     }
-    const receipt = source.plan?.attrs.publicationReceipt;
-    if (receipt && !(await findWorktreeByPlanName(args.projectRoot, args.planName))) {
-        const proven = await isCommitPublishedToTarget({
-            projectRoot: args.projectRoot,
-            targetBranch: receipt.targetBranch,
-            commit: receipt.publishedCommit,
-        });
-        if (proven) {
-            return {
-                kind: "verified",
-                planName: args.planName,
-                completionMode: "publication",
-                workRecord: (
-                    await readPublishedDeliverySources(args.projectRoot, {
-                        artifactCommit: receipt.publishedCommit,
-                        planName: args.planName,
-                        planId: source.plan!.attrs.planId!,
-                        phase: "publication_verified",
-                        packageInput: await readPlanPublicationReference(args.projectRoot, args.planName),
-                    })
-                ).workRecordOwner?.attrs.workRecord,
-            };
-        }
+    if (source.plan?.attrs.publicationReceipt && !registered) {
+        const delivered = await readSettledHostPublication(
+            args.projectRoot,
+            args.planName,
+            source.plan.attrs,
+            await checkoutPlanPublication.readReference(args.projectRoot, args.planName, source.plan.attrs.planId),
+        );
+        if (delivered) return delivered;
     }
     const result = await runValidationAttempt({
         projectRoot: args.projectRoot,
         planName: args.planName,
+        expectedPlanId: args.expectedPlanId,
+        expectedWorktreeId: args.expectedWorktreeId,
         hostResume: args.resume,
         runtime: { kind: "host", signal: args.signal },
     });
@@ -134,9 +143,7 @@ export async function continueHostTurnValidation(
         return { kind: "host_request", request: result.hostRequest };
     }
     if (result.kind === "verified") {
-        const delivered = await resolveWorkflowPlanLocation(args.projectRoot, args.planName, {
-            readOnly: true,
-        });
+        const delivered = await checkoutPlanLocations.inspect(args.projectRoot, args.planName);
         return {
             kind: "verified",
             planName: args.planName,
@@ -145,37 +152,56 @@ export async function continueHostTurnValidation(
             workRecord: result.workRecord,
         };
     }
-    return {
-        kind: result.kind === "failed" ? "failed" : "paused",
-        reason: result.reason || "Validation paused.",
-        recovery: result.recovery,
-    };
+    return hostValidationPause(result.kind === "failed" ? "failed" : "paused", result.reason, result.recovery);
 }
 
 /** Reconcile a durable host claim after Core ran but the carrier lost its final write.
  * Only checkpoint evidence of consumption permits dropping the old outcome.
  */
-export async function reconcileConsumedHostResume(
-    projectRoot: string,
-    planName: string,
-    resume: ValidationHostResume,
-    expectedPlanId?: string,
-): Promise<ValidationHostResume | undefined> {
-    if (requiresPlanWorkflow(projectRoot))
-        return await withLocalPlanWorkflow(
-            projectRoot,
-            planName,
-            () => reconcileConsumedHostResume(projectRoot, planName, resume, expectedPlanId),
-            expectedPlanId,
-        );
-    const source = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
-    if (expectedPlanId && source.plan && source.plan.attrs.planId !== expectedPlanId)
-        throw new ValidationHostRejected("Plan selection does not match the requested Plan.");
-    const checkpoint = source.plan?.attrs.validationCheckpoint;
+interface HostResponseContinuation {
+    resume?: ValidationHostResume;
+    outcome?: HostTurnValidationResult;
+}
+
+async function resolveHostResponse(
+    attrs: PlanFrontMatter | undefined,
+    resume: ValidationHostResume | undefined,
+    recover?: boolean,
+): Promise<HostResponseContinuation> {
+    if (!resume) return {};
+    const checkpoint = attrs?.validationCheckpoint;
+    if ((resume.kind === "reviewer" || resume.kind === "recorder") && checkpoint?.lastHostReport) {
+        const receipt = await hostReportReceipt(resume);
+        if (receipt.request === checkpoint.lastHostReport.request) {
+            if (receipt.reportHash !== checkpoint.lastHostReport.reportHash)
+                throw new ValidationHostRejected("A different report already settled this request.");
+            const outcome = checkpoint.lastHostReport.outcome;
+            return { outcome: outcome && hostValidationPause(outcome.kind, outcome.reason, outcome.recovery) };
+        }
+    }
+    if (resume.kind === "decision" && checkpoint?.hostDecisionResponses) {
+        if (
+            checkpoint.attemptId === resume.identity.attemptId &&
+            checkpoint.generation === resume.identity.generation &&
+            checkpoint.hostDecisionResponses[resume.identity.key] === (await hostDecisionResponseDigest(resume.answer))
+        ) {
+            const settled = checkpoint.hostDecisionOutcomes?.[resume.identity.key];
+            if (settled) return { outcome: hostValidationPause(settled.kind, settled.reason, settled.recovery) };
+            const pending = checkpoint.pendingHostDecision;
+            if (pending) {
+                // A valid replay can recover the next wait. An old answer submitted as a new
+                // decision must not operate on that wait, even if it displays the same choices.
+                return recover ? { outcome: { kind: "host_request", request: pending } } : { resume };
+            }
+            return {};
+        }
+        return { resume };
+    }
+    if (!recover) return { resume };
     if (resume.kind === "recorder" && checkpoint?.hostRecorder) {
         const recorder = checkpoint.hostRecorder;
         if (recorder.sections || recorder.failure || !sameHostIdentity(recorder.request.identity, resume.identity)) {
-            return undefined;
+            return {};
         }
     }
     if (
@@ -183,59 +209,107 @@ export async function reconcileConsumedHostResume(
         checkpoint.attemptId !== resume.identity.attemptId ||
         checkpoint.generation !== resume.identity.generation
     )
-        return resume;
-    if (resume.kind === "reviewer" && source.plan?.attrs.status === "reviewed") return undefined;
-    if (resume.kind === "reviewer") {
-        const round = checkpoint.reviewState?.semanticRound || 0;
-        if (
-            round >= resume.identity.semanticRound ||
-            checkpoint.state === "awaiting_repair" ||
-            (checkpoint.hostReview?.semanticRound === resume.identity.semanticRound &&
-                checkpoint.hostReview.correctionCount > resume.identity.correctionCount)
-        )
-            return undefined;
-    }
+        return { resume };
+    if (resume.kind === "reviewer" && hostReviewerReportWasConsumed(checkpoint, attrs?.status, resume)) return {};
     if (
         resume.kind === "task_completed" &&
         checkpoint.lastSettledOperationId === resume.identity.repairGeneration &&
         !checkpoint.pendingHostDecision
     ) {
-        return undefined;
+        return {};
     }
     if (
         resume.kind === "decision" &&
         (!checkpoint.pendingHostDecision || !sameHostIdentity(checkpoint.pendingHostDecision.identity, resume.identity))
     )
-        return undefined;
-    return resume;
+        return {};
+    return { resume };
 }
 
-/** Check the recorded review candidate before the caller persists a claim. */
-export async function assertCurrentHostReviewerCandidate(
-    projectRoot: string,
-    planName: string,
-    resume: Extract<ValidationHostResume, { kind: "reviewer" }>,
-    expectedPlanId?: string,
-): Promise<void> {
-    if (requiresPlanWorkflow(projectRoot))
-        return await withLocalPlanWorkflow(
-            projectRoot,
-            planName,
-            () => assertCurrentHostReviewerCandidate(projectRoot, planName, resume, expectedPlanId),
-            expectedPlanId,
-        );
-    const source = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
-    const attrs = source.plan?.attrs;
-    if (!attrs?.validationCheckpoint) throw new Error("The validation checkpoint is missing.");
-    if (expectedPlanId && attrs.planId !== expectedPlanId)
-        throw new ValidationHostRejected("Plan selection does not match the requested Plan.");
-    const entry = await findWorktreeByPlanName(projectRoot, planName);
-    await assertHostReviewerCandidate({
-        cwd: attrs.worktreePath || source.documentRoot,
-        baseBranch: attrs.worktreeBaseBranch || "",
-        baseRef: entry?.baseRef,
-        checkpoint: attrs.validationCheckpoint,
-        triageMeta: attrs,
-        resume,
-    });
+export function createHostValidationAttempt(
+    { cwd, planName, planId }: WorkflowLocation,
+    state: ActiveExecutionWorkflow,
+): HostValidationAttempt {
+    const projectRoot = state.projectRoot ?? cwd;
+    const validationAttemptId = state.worktreeId ?? (state.nonGitInPlace ? "in-place" : state.packageAttemptId);
+    const expectedPlanId = planId ?? state.triageMeta.planId;
+
+    async function validateBinding(response?: ValidationHostResume) {
+        if (response && validationAttemptId && response.identity.attemptId !== validationAttemptId)
+            throw new ValidationHostRejected("The response belongs to a different execution attempt.");
+        const source = await checkoutPlanLocations.inspect(projectRoot, planName);
+        const attrs = source.plan?.attrs;
+        if (expectedPlanId && attrs && attrs.planId !== expectedPlanId)
+            throw new ValidationHostRejected("Plan selection does not match the requested Plan.");
+        if (state.nonGitInPlace && !state.packageAttemptId && attrs) {
+            const recorded = attrs.inPlaceAttemptId ?? attrs.retainedReviewExecution?.attemptId;
+            if ((state.inPlaceAttemptId || recorded) && state.inPlaceAttemptId !== recorded)
+                throw new ValidationHostRejected("The recorded in-place attempt changed.");
+        }
+        const entry = await readLegacyActiveCheckoutWorktree(projectRoot, planName);
+        if (entry && validationAttemptId && entry.id !== validationAttemptId)
+            throw new ValidationHostRejected("The recorded execution attempt changed.");
+        if (state.packageAttemptId && expectedPlanId) {
+            const recorded = await checkoutPlanAccess.readExecutionAttemptId(projectRoot, expectedPlanId);
+            if (recorded && recorded !== state.packageAttemptId)
+                throw new ValidationHostRejected("The recorded execution attempt changed.");
+        }
+        return { source, attrs, entry };
+    }
+
+    async function advance(response?: ValidationHostResume, options?: HostValidationOptions) {
+        try {
+            const { source, attrs } = await validateBinding(response);
+            const { resume, outcome } = await resolveHostResponse(attrs, response, options?.recover);
+            if (outcome) return outcome;
+            await requireDisplayedPlan(attrs?.validationCheckpoint, source.plan?.markdown, resume);
+            return await continueHostTurnValidation({
+                projectRoot,
+                planName,
+                expectedPlanId,
+                expectedWorktreeId: state.worktreeId,
+                expectedInPlaceAttemptId: state.packageAttemptId ?? state.inPlaceAttemptId,
+                resume,
+                signal: options?.signal,
+            });
+        } catch (error) {
+            if (!(error instanceof ValidationHostRejected)) throw error;
+            return { kind: "failed" as const, reason: error.message };
+        }
+    }
+
+    return {
+        advanceHostValidation: (options) => advance(undefined, options),
+        continueHostValidation: advance,
+        answerInteraction: advance,
+        async preflightHostValidation(response, options) {
+            const { source, attrs, entry } = await validateBinding(response);
+            const { resume } = await resolveHostResponse(attrs, response, options?.recover);
+            await requireDisplayedPlan(attrs?.validationCheckpoint, source.plan?.markdown, resume);
+            if (resume?.kind !== "reviewer") return;
+            if (!source.plan || !attrs?.validationCheckpoint)
+                throw new ValidationHostRejected("The validation checkpoint is missing.");
+            await assertHostReviewerCandidate({
+                projectRoot,
+                cwd: attrs.worktreePath || source.documentRoot,
+                baseBranch: entry?.baseBranch || attrs.worktreeBaseBranch || "",
+                baseRef: entry?.baseRef,
+                checkpoint: attrs.validationCheckpoint,
+                triageMeta: attrs,
+                planContent: source.plan.markdown,
+                resume,
+            });
+        },
+        async readHostRepairDiff(identity) {
+            const { attrs, entry } = await validateBinding();
+            const pending = attrs?.validationCheckpoint?.pendingRepair;
+            if (!attrs || !pending || !sameHostIdentity(pending.identity, identity))
+                throw new ValidationHostRejected("This repair action is no longer pending.");
+            const target = await resolveReviewTarget(projectRoot, attrs, {
+                branch: entry?.baseBranch || attrs.worktreeBaseBranch || "",
+                baseRef: entry?.baseRef,
+            });
+            return await getWorktreeReviewDiff(pending.cwd, target.branch, target.baseRef);
+        },
+    };
 }

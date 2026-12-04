@@ -1,8 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import { projects } from "@runwield/projects";
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { ValidationPhaseName } from "../../../shared/workflow/validation-ports.ts";
-import type { PlanApprovalAction } from "../../../shared/workflow/plan-approval.ts";
+import type { ValidationPhaseName } from "@runwield/workflow/state";
+import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
@@ -327,6 +329,7 @@ export interface GoldenWaitForStatusAction {
 export interface GoldenCapturePublicationStateAction {
     type: "capturePublicationState";
     deliveredPath?: string;
+    includeDeliveryEvidence?: boolean;
     key?: string;
     planName?: string;
 }
@@ -523,8 +526,7 @@ export interface GoldenProviderOptions {
     tokensPerSecond?: number;
 }
 import { inspectPlanFixtureController, seedPlan } from "../../../shared/testing/plan-state-fixture.ts";
-import { inspectLocalHomeStore } from "../../../plan-store/access.ts";
-import { readGoldenPublishedPlan } from "./published-plan-fixture.ts";
+import { captureGoldenDeliveryEvidence, readGoldenPublishedPlan } from "./published-plan-fixture.ts";
 import { withRetainedPlanFixture } from "../../../shared/testing/retained-plan-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { tmpdir } from "node:os";
@@ -549,14 +551,14 @@ import process from "node:process";
 import { dirname, join, relative } from "node:path";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { openFileSessionStore } from "../../../shared/session/file-session-store.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { ok as assert } from "node:assert/strict";
 import { extractYaml } from "../../../shared/front-matter.ts";
 import { PLAN_RUNTIME_FIELDS, pickControllerState } from "@runwield/plans/controller-state";
 import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { findPlansByParent, listPlans, loadPlan } from "../../../shared/testing/plan-query-fixture.ts";
+
 import { withProcessGlobalTestLock } from "../../../testing/process-global-lock.ts";
 import { submitPlanForReview } from "../../review/plan-review.ts";
 import { createScriptedReviewBrowser } from "../../review/review-test-fixture.ts";
@@ -581,7 +583,7 @@ import {
     PROJECT_INTERNAL_RUNTIME_DIR_NAME,
     WORKTREE_REGISTRY_FILE,
 } from "@runwield/project-runtime/legacy-paths";
-import { getWorktreeRegistryPath } from "../../../shared/worktree-registry.ts";
+import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { enterProjectRuntime, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { isCurrentProjectRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { PLAN_STATUSES, type PlanStatus } from "@runwield/plans/lifecycle";
@@ -878,6 +880,12 @@ function inferGoldenPhase(agentName: string) {
 
 /** Classify lifecycle milestones without retaining the raw tool result or error text. */
 function completionMilestone(event: SessionRuntimeEvent) {
+    if (event.type === "tool_end" && event.toolName === "review_complete" && !Array.isArray(event.details)) {
+        if (event.details?.outcome === "rejected" && event.details.reason === "incomplete_inspection")
+            return "review-incomplete-inspection";
+        if (typeof event.details?.approved === "boolean") return "review-accepted";
+        return "review-other";
+    }
     if (event.type === "tool_end" && event.toolName === "task_completed") {
         const outcome = Array.isArray(event.details) ? undefined : event.details?.outcome;
         if (outcome === "task_completed") return "tool-accepted";
@@ -1144,7 +1152,7 @@ async function seedGoldenPriorSession(
     fauxProvider: ReturnType<typeof registerFauxProvider>,
 ) {
     if (!priorSession) return null;
-    const sessionStore = openFileSessionStore();
+    const sessionStore = openLocalFileSessionStore();
     const runtime = createSessionRuntime({ sessionStore, ownerProcessKind: "tui" });
     try {
         fauxProvider.setResponses([
@@ -1251,7 +1259,7 @@ async function seedGoldenPriorSession(
 
 /** @param {ReturnType<typeof registerFauxProvider>} fauxProvider */
 async function seedGoldenCorruptSession(fauxProvider: ReturnType<typeof registerFauxProvider>) {
-    const sessionStore = openFileSessionStore();
+    const sessionStore = openLocalFileSessionStore();
     const runtime = createSessionRuntime({ sessionStore, ownerProcessKind: "tui" });
     try {
         fauxProvider.setResponses([
@@ -1359,7 +1367,7 @@ async function runComposedTuiScenarioInScope(
             const attrs = parsePlanFrontMatter(fixture.text).attrs;
             await seedPlan(getCwd(), fixture.planName, fixture.text, { ...attrs, status: "draft" });
             if (attrs.status === "ready_for_work") {
-                const { recordPlanEvent } = await import("../../../plan-store/index.ts");
+                const { recordPlanEvent } = await import("../../../shared/testing/plan-state-fixture.ts");
                 await recordPlanEvent({
                     cwd: getCwd(),
                     planName: fixture.planName,
@@ -1806,7 +1814,7 @@ async function runComposedTuiScenarioInScope(
                     }
                     if (agent === "reviewer") events.push(`${scope}:fixture-route:reviewer-matched`);
                     events.push(`model:faux-provider:${agent}:${phase}`);
-                    return createFauxMessageForTurn(actor.consumed.at(-1) || /** @type {any} */ { response });
+                    return createFauxMessageForTurn(actor.consumed.at(-1) || { response }, context.messages);
                 },
             );
             fauxProvider?.setResponses(scriptedResponseFactories);
@@ -2205,9 +2213,9 @@ async function runComposedTuiScenarioInScope(
                     } catch (error) {
                         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
                     }
-                    const { inspectWorktreeRegistry } = await import("../../../shared/worktree-registry.ts");
+                    const { inspectWorktreeRegistry } = await import("@runwield/project-runtime/test-fixtures");
                     const projectWorktreeRegistry = await inspectWorktreeRegistry(getCwd());
-                    const plan = await loadPlan(getCwd(), "plan");
+                    const plan = await checkoutPlanDocuments.open(getCwd()).load("plan");
                     if (!plan) throw new Error("Expected the primary Plan locator for publication proof.");
                     const targetBranch = String(plan.attrs.targetBranch || plan.attrs.worktreeBaseBranch || "main");
                     const remote =
@@ -2350,7 +2358,7 @@ async function runComposedTuiScenarioInScope(
                     // Plan files itself — a harness that materialized children would be
                     // testing its own mirror of decomposition instead of the product's.
                     const epicPlanName = String(typed.planName || "epic");
-                    const epic = await loadPlan(getCwd(), epicPlanName);
+                    const epic = await checkoutPlanDocuments.open(getCwd()).load(epicPlanName);
                     if (!epic) throw new Error(`Expected PROJECT Epic Plan ${epicPlanName} to exist.`);
                     if (epic.attrs.classification !== "PROJECT") {
                         throw new Error(
@@ -2366,7 +2374,7 @@ async function runComposedTuiScenarioInScope(
                     if (!slicerResult?.ok) {
                         throw new Error(`Slicer decomposition failed: ${slicerResult?.error || "unknown error"}`);
                     }
-                    const materialized = (await findPlansByParent(getCwd(), epicPlanName))
+                    const materialized = (await checkoutPlanDocuments.open(getCwd()).children(epicPlanName))
                         .filter((child) => child.attrs.classification === "PLANNED_CHANGE")
                         .sort((left, right) => Number(left.attrs.order || 0) - Number(right.attrs.order || 0));
                     if (materialized.length < 2) {
@@ -2390,8 +2398,8 @@ async function runComposedTuiScenarioInScope(
                     // lifecycle, so the assertions describe what the product did rather
                     // than what the harness arranged.
                     const epicPlanName = String(typed.planName || "epic");
-                    const localParent = await loadPlan(getCwd(), epicPlanName);
-                    const localChildren = (await findPlansByParent(getCwd(), epicPlanName))
+                    const localParent = await checkoutPlanDocuments.open(getCwd()).load(epicPlanName);
+                    const localChildren = (await checkoutPlanDocuments.open(getCwd()).children(epicPlanName))
                         .filter((child) => child.attrs.classification === "PLANNED_CHANGE")
                         .sort((left, right) => Number(left.attrs.order || 0) - Number(right.attrs.order || 0));
                     const branch = await runGoldenGit(["branch", "--show-current"], getCwd());
@@ -2480,7 +2488,7 @@ async function runComposedTuiScenarioInScope(
                 } else if (typed.type === "mergeReviewedEpicToFinalTarget") {
                     const projectRoot = getCwd();
                     const planName = String(typed.planName || "");
-                    const plan = await loadPlan(projectRoot, planName);
+                    const plan = await checkoutPlanDocuments.open(projectRoot).load(planName);
                     const epicBranch = plan?.attrs.targetBranch;
                     const finalTarget = plan?.attrs.epicDeliveryTargetBranch;
                     const reviewedCommit = plan?.attrs.validatedCommit;
@@ -2565,7 +2573,7 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "deletePlanWorktreeBaseBranch") {
                     const planName = String(typed.planName || "");
-                    const loaded = await loadPlan(getCwd(), planName);
+                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot delete base branch for missing Plan ${planName}`);
                     const baseBranch = String(loaded.attrs.worktreeBaseBranch || "");
                     if (!baseBranch) throw new Error(`Plan ${planName} has no worktreeBaseBranch to delete`);
@@ -2578,7 +2586,7 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const path = String(typed.path || "");
                     if (!path) throw new Error("commitPlanWorktreeBaseBranchFile needs a path");
-                    const loaded = await loadPlan(getCwd(), planName);
+                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot edit base branch for missing Plan ${planName}`);
                     const baseBranch = String(loaded.attrs.worktreeBaseBranch || "");
                     if (!baseBranch) throw new Error(`Plan ${planName} has no worktreeBaseBranch to edit`);
@@ -2614,7 +2622,7 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const path = String(typed.path || "");
                     if (!path) throw new Error("advancePlanRemoteTarget needs a path");
-                    const loaded = await loadPlan(getCwd(), planName);
+                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot advance target for missing Plan ${planName}`);
                     const targetBranch = String(loaded.attrs.targetBranch || loaded.attrs.worktreeBaseBranch || "main");
                     const remote =
@@ -2642,7 +2650,7 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "setPlanRemotePushRejection") {
                     const planName = String(typed.planName || "");
-                    const loaded = await loadPlan(getCwd(), planName);
+                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot configure upstream for missing Plan ${planName}`);
                     const targetBranch = String(loaded.attrs.worktreeBaseBranch || "main");
                     const remote =
@@ -2662,7 +2670,7 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "setPlanRemoteUnavailable") {
                     const planName = String(typed.planName || "");
-                    const loaded = await loadPlan(getCwd(), planName);
+                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot configure upstream for missing Plan ${planName}`);
                     const targetBranch = String(loaded.attrs.worktreeBaseBranch || "main");
                     const remote =
@@ -2687,7 +2695,7 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "removePlanRemote") {
                     const planName = String(typed.planName || "");
-                    const loaded = await loadPlan(getCwd(), planName);
+                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot remove remote for missing Plan ${planName}`);
                     const targetBranch = String(loaded.attrs.worktreeBaseBranch || "main");
                     const remote =
@@ -2700,7 +2708,7 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "installPlanWorktreeFailingPreCommitHook") {
                     const planName = String(typed.planName || "");
-                    const loaded = await loadPlan(getCwd(), planName);
+                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot install hook for missing Plan ${planName}`);
                     const worktreePath = String(loaded.attrs.worktreePath || "");
                     if (!worktreePath) throw new Error(`Plan ${planName} has no worktreePath`);
@@ -2715,22 +2723,22 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "seedActiveWorktree") {
                     const planName = String(typed.planName || "");
-                    const loaded = await loadPlan(getCwd(), planName);
+                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot seed worktree for missing Plan ${planName}`);
                     const { createTestWorktreeAttempt } = await import("../../../shared/worktree-test-helpers.ts");
-                    const { updateEntry } = await import("../../../shared/worktree-registry.ts");
-                    const { updatePlanFrontMatter } = await import("../../../plan-store.ts");
+                    const { updateEntry } = await import("@runwield/project-runtime/test-fixtures");
+                    const { seedPlanState } = await import("../../../shared/testing/plan-state-fixture.ts");
                     const entry = await createTestWorktreeAttempt({
                         projectRoot: getCwd(),
                         planName,
                         planId: String(loaded.attrs.planId || `golden:${planName}`),
                     });
-                    let executionPlan = await loadPlan(entry.path, planName);
+                    let executionPlan = await checkoutPlanDocuments.open(entry.path).load(planName);
                     if (!executionPlan) {
                         const executionPlanPath = join(entry.path, "docs", "plans", `${planName}.md`);
                         await fsMkdir(dirname(executionPlanPath), { recursive: true });
                         await fsWriteFile(executionPlanPath, loaded.markdown);
-                        executionPlan = await loadPlan(entry.path, planName);
+                        executionPlan = await checkoutPlanDocuments.open(entry.path).load(planName);
                     }
                     if (!executionPlan) throw new Error(`Could not seed execution Plan: ${planName}`);
                     if (Array.isArray(typed.files)) {
@@ -2816,10 +2824,10 @@ async function runComposedTuiScenarioInScope(
                             : {}),
                         ...(isObject(typed.attrs) ? typed.attrs : {}),
                     };
-                    await updatePlanFrontMatter(getCwd(), planName, seededPlanUpdates, loaded.attrs, {
+                    await seedPlanState(getCwd(), planName, seededPlanUpdates, loaded.attrs, {
                         expectedRevision: loaded.revision,
                     });
-                    await updatePlanFrontMatter(entry.path, planName, seededPlanUpdates, executionPlan.attrs, {
+                    await seedPlanState(entry.path, planName, seededPlanUpdates, executionPlan.attrs, {
                         expectedRevision: executionPlan.revision,
                     });
                     if (legacyStrandedPublication) {
@@ -2839,13 +2847,13 @@ async function runComposedTuiScenarioInScope(
                     const status = typed.status;
                     if (!status || !PLAN_STATUSES.includes(status))
                         throw new Error(`Cannot set invalid primary Plan status: ${status}`);
-                    const loaded = await loadPlan(getCwd(), planName);
+                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot update missing primary Plan ${planName}`);
-                    const { updatePlanFrontMatter } = await import("../../../plan-store.ts");
+                    const { seedPlanState } = await import("../../../shared/testing/plan-state-fixture.ts");
                     const clearWorktreeEvidence = typed.clearWorktreeEvidence === true;
                     const clearPrimaryWorktreeEvidence =
                         clearWorktreeEvidence || typed.clearPrimaryWorktreeEvidence === true;
-                    await updatePlanFrontMatter(
+                    await seedPlanState(
                         getCwd(),
                         planName,
                         {
@@ -2866,7 +2874,7 @@ async function runComposedTuiScenarioInScope(
                         { expectedRevision: loaded.revision },
                     );
                     if (clearWorktreeEvidence && loaded.attrs.worktreeId) {
-                        const { pruneEntry } = await import("../../../shared/worktree-registry.ts");
+                        const { pruneEntry } = await import("@runwield/project-runtime/test-fixtures");
                         await pruneEntry(getCwd(), loaded.attrs.worktreeId);
                     }
                     events.push(`project:primary-plan-status:${planName}:${status}`);
@@ -2909,11 +2917,14 @@ async function runComposedTuiScenarioInScope(
                             const plans = [];
                             for (const planName of planNames) {
                                 const primaryPlan = primaryPlanNames.has(planName)
-                                    ? await loadPlan(getCwd(), planName)
+                                    ? await checkoutPlanDocuments.open(getCwd()).load(planName)
                                     : null;
                                 const entry = registry.entries.find((candidate) => candidate.planName === planName);
                                 const executionPlan = entry?.path
-                                    ? await loadPlan(entry.path, planName).catch(() => null)
+                                    ? await checkoutPlanDocuments
+                                          .open(entry.path)
+                                          .load(planName)
+                                          .catch(() => null)
                                     : null;
                                 const remotePlanText =
                                     !executionPlan && remotePath && branch
@@ -2929,7 +2940,10 @@ async function runComposedTuiScenarioInScope(
                                         : "";
                                 const localPlan =
                                     !executionPlan && !remotePlanText
-                                        ? await loadPlan(getCwd(), planName).catch(() => null)
+                                        ? await checkoutPlanDocuments
+                                              .open(getCwd())
+                                              .load(planName)
+                                              .catch(() => null)
                                         : null;
                                 const attrs =
                                     primaryPlan?.attrs ||
@@ -2948,7 +2962,7 @@ async function runComposedTuiScenarioInScope(
                                             : controller?.state || null,
                                 });
                             }
-                            const { listWorkRecords } = await import("../../../shared/work-records/store.ts");
+                            const { listWorkRecords } = await import("@runwield/plans/work-record-store");
                             const records = await listWorkRecords(getCwd(), { createDir: false }).catch(() => []);
                             return {
                                 runtimeSnapshot: captureComposition.runtime.getSessionSnapshot(
@@ -3146,7 +3160,10 @@ async function runComposedTuiScenarioInScope(
                                 )}; latest=${latestStatus || "unreadable"}`,
                             );
                         }
-                        const localPlan = await loadPlan(getCwd(), planName).catch(() => null);
+                        const localPlan = await checkoutPlanDocuments
+                            .open(getCwd())
+                            .load(planName)
+                            .catch(() => null);
                         const registry = await readScenarioRegistryForPoll(getCwd());
                         if (!registry) {
                             await terminal.flush();
@@ -3155,7 +3172,10 @@ async function runComposedTuiScenarioInScope(
                         }
                         const entry = registry.entries.find((candidate) => candidate.planName === planName);
                         const executionPlan = entry?.path
-                            ? await loadPlan(entry.path, planName).catch(() => null)
+                            ? await checkoutPlanDocuments
+                                  .open(entry.path)
+                                  .load(planName)
+                                  .catch(() => null)
                             : null;
                         const targetBranch = entry?.baseBranch || localBranch;
                         const remotePlanText =
@@ -3225,7 +3245,10 @@ async function runComposedTuiScenarioInScope(
                         }
                         const entry = registry.entries.find((candidate) => candidate.planName === planName);
                         const executionPlan = entry?.path
-                            ? await loadPlan(entry.path, planName).catch(() => null)
+                            ? await checkoutPlanDocuments
+                                  .open(entry.path)
+                                  .load(planName)
+                                  .catch(() => null)
                             : null;
                         latestStatus = String(executionPlan?.attrs.status || "");
                         await terminal.flush();
@@ -3235,10 +3258,15 @@ async function runComposedTuiScenarioInScope(
                 } else if (typed.type === "captureExecutionPlanState") {
                     const planName = String(typed.planName || "");
                     const registry = await (
-                        await import("../../../shared/worktree-registry.ts")
+                        await import("@runwield/project-runtime/test-fixtures")
                     ).inspectWorktreeRegistry(getCwd());
                     const entry = registry.entries.find((candidate) => candidate.planName === planName);
-                    const executionPlan = entry?.path ? await loadPlan(entry.path, planName).catch(() => null) : null;
+                    const executionPlan = entry?.path
+                        ? await checkoutPlanDocuments
+                              .open(entry.path)
+                              .load(planName)
+                              .catch(() => null)
+                        : null;
                     state.executionPlan = {
                         attrs: executionPlan?.attrs || null,
                         registryEntry: entry || null,
@@ -3296,11 +3324,11 @@ async function runComposedTuiScenarioInScope(
                 } else if (typed.type === "capturePendingPublicationState") {
                     const planName = String(typed.planName || "");
                     const registry = await (
-                        await import("../../../shared/worktree-registry.ts")
+                        await import("@runwield/project-runtime/test-fixtures")
                     ).inspectWorktreeRegistry(getCwd());
                     const entry = registry.entries.find((candidate) => candidate.planName === planName);
                     if (!entry) throw new Error(`Expected pending publication entry for ${planName}`);
-                    const executionPlan = await loadPlan(entry.path, planName);
+                    const executionPlan = await checkoutPlanDocuments.open(entry.path).load(planName);
                     const branchExists = await runGoldenGit(
                         ["show-ref", "--verify", `refs/heads/${entry.branch}`],
                         getCwd(),
@@ -3329,7 +3357,7 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const expectedStatuses = new Set((Array.isArray(typed.statuses) ? typed.statuses : []).map(String));
                     const timeoutMs = typed.timeoutMs || scenario.timeoutMs || 3000;
-                    const primaryPlan = await loadPlan(getCwd(), planName);
+                    const primaryPlan = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     const targetBranch = String(
                         primaryPlan?.attrs.targetBranch || primaryPlan?.attrs.worktreeBaseBranch || "main",
                     );
@@ -3376,7 +3404,7 @@ async function runComposedTuiScenarioInScope(
                 } else if (typed.type === "capturePublicationState") {
                     const planName = String(typed.planName || "");
                     const deliveredPath = String(typed.deliveredPath || "");
-                    const primaryPlan = await loadPlan(getCwd(), planName);
+                    const primaryPlan = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     const targetBranch = String(
                         primaryPlan?.attrs.targetBranch || primaryPlan?.attrs.worktreeBaseBranch || "main",
                     );
@@ -3395,7 +3423,7 @@ async function runComposedTuiScenarioInScope(
                         getCwd(),
                     );
                     const registry = await (
-                        await import("../../../shared/worktree-registry.ts")
+                        await import("@runwield/project-runtime/test-fixtures")
                     ).inspectWorktreeRegistry(getCwd());
                     const baselineFiles = state.publicationBaseline?.files || {};
                     /** @type {Record<string, string | null>} */
@@ -3464,6 +3492,15 @@ async function runComposedTuiScenarioInScope(
                         remoteHead,
                         remotePlanStatus: remotePlan.attrs.status,
                         remotePlanAttrs,
+                        deliveryEvidence: typed.includeDeliveryEvidence
+                            ? await captureGoldenDeliveryEvidence(
+                                  getCwd(),
+                                  remotePath,
+                                  remoteHead,
+                                  remotePlanAttrs,
+                                  deliveredPath,
+                              )
+                            : undefined,
                         remotePlanFields: remotePlanText.startsWith("---")
                             ? Object.keys(extractYaml(remotePlanText).attrs)
                             : [],
@@ -3492,9 +3529,9 @@ async function runComposedTuiScenarioInScope(
                 } else if (typed.type === "captureLocalPublicationState") {
                     const planName = String(typed.planName || "");
                     const deliveredPath = String(typed.deliveredPath || "");
-                    const plan = await loadPlan(getCwd(), planName);
+                    const plan = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     const registry = await (
-                        await import("../../../shared/worktree-registry.ts")
+                        await import("@runwield/project-runtime/test-fixtures")
                     ).inspectWorktreeRegistry(getCwd());
                     const baselineFiles = state.publicationBaseline?.files || {};
                     /** @type {Record<string, string | null>} */
@@ -3520,7 +3557,10 @@ async function runComposedTuiScenarioInScope(
                     const startedAt = performance.now();
                     let latestAttrs = null;
                     while (true) {
-                        const loaded = await loadPlan(getCwd(), planName).catch(() => null);
+                        const loaded = await checkoutPlanDocuments
+                            .open(getCwd())
+                            .load(planName)
+                            .catch(() => null);
                         latestAttrs = loaded?.attrs || null;
                         if (!latestAttrs) break;
                         if (performance.now() - startedAt > timeoutMs) {
@@ -3611,11 +3651,11 @@ async function runComposedTuiScenarioInScope(
                     `Expected every real Plan Review decision to resolve; pending=${pendingReviewLifecycleObservations.length}`,
                 );
                 reviewSurface.assertComplete();
-                const reviewPlanName = (await listPlans(getCwd()))[0]?.name;
+                const reviewPlanName = (await checkoutPlanDocuments.open(getCwd()).list())[0]?.name;
                 const canonicalPlan =
-                    (await loadPlan(getCwd(), "plan")) ||
-                    (await loadPlan(getCwd(), "epic")) ||
-                    (reviewPlanName ? await loadPlan(getCwd(), reviewPlanName) : null);
+                    (await checkoutPlanDocuments.open(getCwd()).load("plan")) ||
+                    (await checkoutPlanDocuments.open(getCwd()).load("epic")) ||
+                    (reviewPlanName ? await checkoutPlanDocuments.open(getCwd()).load(reviewPlanName) : null);
                 let parsedPlan =
                     canonicalPlan?.markdown ||
                     (await fsReadFile(join(getCwd(), "docs", "plans", "plan.md"), "utf8")

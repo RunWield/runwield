@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { publicationFixture } from "./package-publication-fixture.ts";
@@ -15,8 +16,14 @@ export async function recordingFixture(
     delete f.config.packageSelection.deliveryCopies;
     setExactProjectCustomSetting("codereview", "none", f.root);
     if (policy) {
-        setExactProjectCustomSetting("plans", { deliveryCopies: policy.plans }, f.root);
-        setExactProjectCustomSetting("workRecords", { deliveryCopies: policy.workRecords }, f.root);
+        await workflowExecutionPreferences.update(f.root, "project", {
+            key: "planDeliveryCopies",
+            enabled: policy.plans,
+        });
+        await workflowExecutionPreferences.update(f.root, "project", {
+            key: "workRecordDeliveryCopies",
+            enabled: policy.workRecords,
+        });
     }
     const countPath = join(f.root, ".wld/recorder-count");
     return {

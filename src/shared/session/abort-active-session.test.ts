@@ -3,19 +3,20 @@ import { getCwd } from "../../constants.ts";
 import { test } from "node:test";
 /**
  * Regression tests for HostedSession-scoped abort behavior. The root
- * AgentSession is long-lived, so abortActiveSession(hostedSession) must abort
+ * AgentSession is long-lived, so agentTurnControl.abortActive(hostedSession) must abort
  * only streaming roots and transient sub-agents owned by the target HostedSession.
  */
 
-import { abortActiveSession } from "./session.ts";
-import { HostedSession, type DisposableLike } from "@runwield/session-runtime/host";
+import { agentTurnControl, type AgentTurnTarget } from "@runwield/session-runtime/host/turn-control";
+import { HostedSession } from "@runwield/session-runtime/host";
 
 interface FakeSessionOptions {
     isStreaming?: boolean;
     onAbort?: () => void;
+    onClearQueue?: () => void;
 }
 
-interface FakeSession extends DisposableLike {
+interface FakeSession extends AgentTurnTarget {
     isStreaming: boolean;
     abort: () => void;
     clearQueue: () => void;
@@ -43,6 +44,7 @@ function makeFakeSession(opts: FakeSessionOptions = {}): FakeSession {
         },
         clearQueue() {
             state.clearQueueCalls++;
+            opts.onClearQueue?.();
         },
         get _abortCalls() {
             return state.abortCalls;
@@ -53,7 +55,7 @@ function makeFakeSession(opts: FakeSessionOptions = {}): FakeSession {
     };
 }
 
-test("abortActiveSession returns false when target root exists but is idle", () => {
+test("Agent turn cancellation returns false when target root exists but is idle", () => {
     const hostedSession = makeHostedSession("abort-idle");
     const otherHostedSession = makeHostedSession("abort-idle-other");
     const idleRoot = makeFakeSession({ isStreaming: false });
@@ -63,14 +65,14 @@ test("abortActiveSession returns false when target root exists but is idle", () 
     otherHostedSession.setRootAgentSession(otherRoot);
     otherHostedSession.setRootAgentName("router");
 
-    assertEquals(abortActiveSession(hostedSession), false);
+    assertEquals(agentTurnControl.abortActive(hostedSession), false);
     assertEquals(idleRoot._abortCalls, 0, "must not call abort() on an idle root session");
     assertEquals(idleRoot._clearQueueCalls, 1, "target root queue is cleared even when idle");
     assertEquals(otherRoot._abortCalls, 0, "other HostedSession root must not be aborted");
     assertEquals(otherRoot._clearQueueCalls, 0, "other HostedSession queue must not be cleared");
 });
 
-test("abortActiveSession aborts only the streaming root in the target HostedSession", () => {
+test("Agent turn cancellation aborts only the streaming root in the target HostedSession", () => {
     const hostedSession = makeHostedSession("abort-streaming");
     const otherHostedSession = makeHostedSession("abort-streaming-other");
     const streamingRoot = makeFakeSession({ isStreaming: true });
@@ -78,14 +80,14 @@ test("abortActiveSession aborts only the streaming root in the target HostedSess
     hostedSession.setRootAgentSession(streamingRoot);
     otherHostedSession.setRootAgentSession(otherStreamingRoot);
 
-    assertEquals(abortActiveSession(hostedSession), true);
+    assertEquals(agentTurnControl.abortActive(hostedSession), true);
     assertEquals(streamingRoot._abortCalls, 1);
     assertEquals(streamingRoot._clearQueueCalls, 1);
     assertEquals(otherStreamingRoot._abortCalls, 0);
     assertEquals(otherStreamingRoot._clearQueueCalls, 0);
 });
 
-test("abortActiveSession scopes transient sub-agents to the target HostedSession", () => {
+test("Agent turn cancellation scopes transient sub-agents to the target HostedSession", () => {
     const hostedSession = makeHostedSession("abort-sub");
     const otherHostedSession = makeHostedSession("abort-sub-other");
     const idleRoot = makeFakeSession({ isStreaming: false });
@@ -95,22 +97,39 @@ test("abortActiveSession scopes transient sub-agents to the target HostedSession
     hostedSession.addSubAgentSession(sub);
     otherHostedSession.addSubAgentSession(otherSub);
 
-    assertEquals(abortActiveSession(hostedSession), true);
+    assertEquals(agentTurnControl.abortActive(hostedSession), true);
     assertEquals(idleRoot._abortCalls, 0, "idle root must remain untouched even when target sub-agents exist");
     assertEquals(idleRoot._clearQueueCalls, 1);
     assertEquals(sub._abortCalls, 1);
     assertEquals(otherSub._abortCalls, 0, "other HostedSession sub-agent must not be aborted");
 });
 
-test("abortActiveSession swallows errors thrown by abort() and still reports true", () => {
+test("Agent turn cancellation clears the root queue between root and delegated aborts despite failures", () => {
     const hostedSession = makeHostedSession("abort-error");
-    const root = makeFakeSession({
-        isStreaming: true,
-        onAbort: () => {
-            throw new Error("boom");
-        },
-    });
-    hostedSession.setRootAgentSession(root);
+    const calls: string[] = [];
+    hostedSession.setRootAgentSession(
+        makeFakeSession({
+            isStreaming: true,
+            onAbort() {
+                calls.push("root abort");
+                throw new Error("abort failed");
+            },
+            onClearQueue() {
+                calls.push("root clear");
+                throw new Error("clear failed");
+            },
+        }),
+    );
+    hostedSession.addSubAgentSession(
+        makeFakeSession({
+            onAbort() {
+                calls.push("first child abort");
+                throw new Error("child abort failed");
+            },
+        }),
+    );
+    hostedSession.addSubAgentSession(makeFakeSession({ onAbort: () => calls.push("second child abort") }));
 
-    assertEquals(abortActiveSession(hostedSession), true);
+    assertEquals(agentTurnControl.abortActive(hostedSession), true);
+    assertEquals(calls, ["root abort", "root clear", "first child abort", "second child abort"]);
 });

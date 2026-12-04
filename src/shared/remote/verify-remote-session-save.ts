@@ -45,7 +45,7 @@ async function main() {
     const { makeControlFixture, deferred, within } = await import("./session-save-test-fixture.ts");
     const { makeSaveModelRuntime } = await import("./session-save-agent-fixture.ts");
     const { LocalModelBridge, handleModelRequest } = await import("@runwield/pi-ai/remote-models");
-    const { parseRemoteSessionTranscript } = await import("./session-protocol.ts");
+    const { parseRemoteSessionTranscript } = await import("@runwield/session-runtime/persistence/jsonl");
 
     interface LiveReply {
         entries?: number;

@@ -1,4 +1,4 @@
-import { FileSessionStoreOwner } from "../../../src/shared/session/file-session-store-owner.ts";
+import { FileSessionStoreOwner } from "../persistence/file-session-store-owner.ts";
 import { RemoteSessionPersistence } from "./remote-persistence.ts";
 import type { SessionRuntimeComposition } from "./types.ts";
 

@@ -17,13 +17,8 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
 
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import {
-    __resetSettingsForTests,
-    getCustomSetting,
-    getSettingsDir,
-    getSettingsManager,
-    setCustomSetting,
-} from "../settings.ts";
+import { __resetSettingsForTests, setCustomSetting } from "../settings.ts";
+import { getCustomSetting, getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import {
     approveMetricsExporter,
     listInstalledMetricsExporters,

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { equal, match, ok, rejects } from "node:assert/strict";
@@ -5,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { listPlans } from "../../shared/testing/plan-query-fixture.ts";
+
 import { runPlansDoctor } from "./doctor.ts";
 
 test("Doctor repairs a legacy Plan identity when its lock directory is absent", async () => {
@@ -17,14 +18,14 @@ test("Doctor repairs a legacy Plan identity when its lock directory is absent", 
             await mkdir(join(cwd, "docs/plans"), { recursive: true });
             await writeFile(planPath, "---\nclassification: FEATURE\nstatus: ready_for_work\n---\n# Legacy Plan\n");
             await rejects(stat(layout.selected.planLocksDir), { code: "ENOENT" });
-            equal((await listPlans(cwd))[0]?.attrs.planId, undefined);
+            equal((await checkoutPlanDocuments.open(cwd).list())[0]?.attrs.planId, undefined);
             const report = await runPlansDoctor(cwd, true);
             ok(report.repaired > 0);
             equal(
                 report.issues.some((issue) => issue.kind === "missing_plan_id"),
                 false,
             );
-            const repaired = (await listPlans(cwd)).find((plan) => plan.name === "legacy");
+            const repaired = (await checkoutPlanDocuments.open(cwd).list()).find((plan) => plan.name === "legacy");
             ok(repaired?.attrs.planId);
             match(await readFile(planPath, "utf8"), /# Legacy Plan/);
         } finally {

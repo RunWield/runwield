@@ -134,14 +134,15 @@ Global setting example in `~/.wld/settings.json`:
 }
 ```
 
-For one command, pass `--plan-server` instead of editing settings:
+To choose a server when first publishing a Plan, pass `--plan-server`:
 
 ```bash
 wld plans share my-plan --plan-server http://127.0.0.1:8080
 ```
 
-Pull, push, and unshare refuse a `--plan-server` override that does not match the Plan's stored
-`collaborationServerUrl`, so a maintainer cannot accidentally mutate a different Plan Server.
+RunWield saves the server and Shared Space with the Plan. Pull by name or ID and unshare use that saved binding,
+even after the default server changes. Pulling a maintainer link uses the server in the link. Pushing a later revision
+uses the saved binding too. If you pass `--plan-server` to push, the URL must match the saved server.
 
 ## Collaboration workflow
 
@@ -168,7 +169,9 @@ Pull, push, and unshare refuse a `--plan-server` override that does not match th
     ```
 
     Pull decrypts the latest Revision and its comments locally, updates or creates a locked local Plan, reports current
-    expiry when present, and launches Planner or Architect with decrypted review context for incorporation.
+    expiry when present, and launches Planner or Architect with decrypted review context for incorporation. Use
+    `--to` on the first import to choose the local name. On later pulls, use that name, the Plan ID, or the original
+    maintainer link to refresh the same Plan.
 
 4. After accepting the local Plan revision, publish it:
 
@@ -185,9 +188,10 @@ Pull, push, and unshare refuse a `--plan-server` override that does not match th
     wld plans unshare my-plan
     ```
 
-    Unshare is destructive and CLI-only in v1. It requires maintainer secrets, deletes the remote Shared Space, removes
-    matching local collaboration secrets, and clears local Shared Plan Lock metadata. `--force` skips prompts but not
-    authorization or safety checks.
+    Unshare shows the saved server, Shared Space, and revision before deleting the shared copy. It requires
+    maintainer access. The Plan Server checks that the approved revision and status still match. Upgrade an older
+    Plan Server before running unshare with an updated client. After confirmed removal, the local Plan keeps its
+    content and becomes editable, and RunWield removes the matching sharing credentials. `--force` skips the prompt.
 
 ## Privacy model
 

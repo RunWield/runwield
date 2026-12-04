@@ -5,7 +5,7 @@ import process from "node:process";
 import { getCwd } from "../../constants.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { setCustomSetting } from "../../shared/settings.ts";
-import { addEntry } from "../../shared/worktree-registry.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import {
     mkdir as fsMkdir,
     writeFile as fsWriteFile,

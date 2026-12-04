@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { readFile as fsReadFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -5,7 +6,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { git } from "../git-test-fixture.ts";
 import { setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -15,7 +16,7 @@ import { ExecutionMetricsRecorder } from "./execution-metrics.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "./metrics.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
-import { runLocalCI } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeUi, runValidationPhase } from "./validation-test-helpers.ts";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
 import type { WorkflowMetricFixtureRecord } from "../../testing/workflow-metrics-fixture.ts";
@@ -42,7 +43,7 @@ for (const completeRepair of [true, false]) {
                     await setCustomSetting("workflowMetrics", true, "project", runtime.projectRoot);
                     await ensureRootAgentSession({ hostedSession, agentName: "engineer", cwd: fixture.executionCwd });
                     setExactProjectCustomSetting("verification_command", "test -f repair-done", fixture.executionCwd);
-                    const plan = await loadPlan(fixture.executionCwd, "demo");
+                    const plan = await checkoutPlanDocuments.open(fixture.executionCwd).load("demo");
                     assert(plan);
                     hostedSession.setActiveExecutionWorkflow({
                         planName: "demo",
@@ -78,7 +79,10 @@ for (const completeRepair of [true, false]) {
                         planName: "demo",
                         planContent: plan.markdown,
                         triageMeta: plan.attrs,
-                        localCI: { run: (args) => runLocalCI({ ...args, settingsPolicy: "exact-project" }) },
+                        localCI: {
+                            run: (args) =>
+                                sessionMechanicalValidation.run({ ...args, settingsPolicy: "exact-project" }),
+                        },
                     });
                     assertEquals(result.kind, "paused");
                     const rows = await readRows(runtime.projectRoot);
@@ -186,7 +190,7 @@ test("a missing validation command records incomplete checks rather than a faile
             try {
                 await setCustomSetting("workflowMetrics", true, "project", runtime.projectRoot);
                 await ensureRootAgentSession({ hostedSession, agentName: "engineer", cwd: fixture.executionCwd });
-                const plan = await loadPlan(fixture.executionCwd, "demo");
+                const plan = await checkoutPlanDocuments.open(fixture.executionCwd).load("demo");
                 assert(plan);
                 hostedSession.setActiveExecutionWorkflow({
                     planName: "demo",
@@ -206,7 +210,9 @@ test("a missing validation command records incomplete checks rather than a faile
                     planName: "demo",
                     planContent: plan.markdown,
                     triageMeta: plan.attrs,
-                    localCI: { run: (args) => runLocalCI({ ...args, settingsPolicy: "exact-project" }) },
+                    localCI: {
+                        run: (args) => sessionMechanicalValidation.run({ ...args, settingsPolicy: "exact-project" }),
+                    },
                 });
                 const attempts = (await readRows(runtime.projectRoot)).filter(
                     (row) => row.event === "validation_attempt",

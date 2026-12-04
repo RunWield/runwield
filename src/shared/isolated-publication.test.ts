@@ -1,3 +1,4 @@
+import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { spawnSync } from "node:child_process";
@@ -17,22 +18,65 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import process from "node:process";
 import { mergeFrontMatterText } from "@runwield/plans/format";
 import { normalizePublicationFailure } from "./workflow/validation-merge-repair.ts";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../testing/assertions.ts";
 import {
-    isExecutionCommitPublishedUpstream,
     IsolatedPublicationError,
     type IsolatedPublicationProgress,
     publishExecutionWorktreeIsolated,
 } from "./isolated-publication.ts";
 import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helpers.ts";
-import { removeWorktreeGitArtifacts } from "./worktree.ts";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
 
-for (const change of ["formatting", "definition", "body", "staged", "committed"]) {
-    test(`publication retry recovers only unstaged formatting: ${change}`, async () => {
+const retainedValueChanges = new Map([
+    ["definition", ["src/a.ts", "src/b.ts"]],
+    ["extension", ["reviewed: true", "reviewed: false"]],
+    ["large numeric extension", ["9007199254740992", "9007199254740993"]],
+    ["body", ["# Validated", "# Changed intent"]],
+]);
+
+const retainedExtensionChanges = new Map([
+    ["collection tag", ["!!set {reviewed: null}", "{reviewed: null}"]],
+    ["boolean mapping key", ["{true: 3}", '{"true": 3}']],
+    ["large numeric mapping key", ["{9007199254740992: 3}", "{9007199254740993: 3}"]],
+    ["fractional timestamp", ["2026-12-04T12:00:00.123456Z", "2026-12-04T12:00:00.123457Z"]],
+    ["high precision float", ["1.00000000000000001", "1.00000000000000002"]],
+    ["retained block scalar whitespace", ["|+\n  proof\n", "|+\n  proof"]],
+]);
+
+for (const change of [
+    "formatting",
+    ...retainedValueChanges.keys(),
+    ...retainedExtensionChanges.keys(),
+    "ignored Plan mode",
+    "formatting with ignored Plan mode",
+    "tracked Plan mode",
+    "staged Plan mode with ignored working modes",
+    "ignored unrelated mode",
+    "staged",
+    "committed",
+    "renamed",
+    "noncanonical seal",
+    "leaf symlink",
+    "parent symlink",
+    "traversal",
+]) {
+    const ignoredMode = [
+        "ignored Plan mode",
+        "formatting with ignored Plan mode",
+        "ignored unrelated mode",
+        "staged Plan mode with ignored working modes",
+    ].includes(change);
+    const scriptMode = change === "ignored unrelated mode";
+    const planMode = !scriptMode && (ignoredMode || change === "tracked Plan mode");
+    const changedMode = planMode || scriptMode;
+    const formattingOnly = change === "formatting" || change === "formatting with ignored Plan mode";
+    const skip = changedMode && process.platform === "win32";
+    test(`publication retry recovers only unstaged formatting: ${change}`, { skip }, async () => {
         const projectRoot = await makeRepo();
         return await withRetainedPlanFixture(projectRoot, async () => {
             const worktreeRoot = await fsMkdtemp(join(tmpdir(), "publication-plan-format-"));
@@ -40,24 +84,67 @@ for (const change of ["formatting", "definition", "body", "staged", "committed"]
             try {
                 await enterProjectRuntime(worktree.path);
                 const path = "docs/plans/p.md";
+                const runtimeField = change === "noncanonical seal" ? 'worktreeId: "historical"\n' : "";
+                const extension = retainedExtensionChanges.get(change);
+                const replacement = extension ?? retainedValueChanges.get(change);
+                const precision = formattingOnly
+                    ? "precisionAudit: {timestamp: 2026-12-04T12:00:00.123456Z, value: 1.00000000000000001}\n"
+                    : "";
                 const sealed =
-                    '---\nplanId: "p"\nclassification: "PLANNED_CHANGE"\nstatus: "validated"\naffectedPaths:\n    - "src/a.ts"\ntargetBranch: "main"\n---\n# Validated\n';
+                    '---\nplanId: "p"\nclassification: "PLANNED_CHANGE"\nstatus: "validated"\naffectedPaths:\n    - "src/a.ts"\ntargetBranch: "main"\nextraProof:\n  reviewed: true\n' +
+                    "externalTicket: 9007199254740992\n" +
+                    runtimeField +
+                    precision +
+                    `extensionValue: ${extension?.[0] ?? '{"true": 3, "<<": "literal key"}'}\n` +
+                    "---\n# Validated\n";
                 await fsMkdir(`${worktree.path}/docs/plans`, { recursive: true });
                 await fsWriteFile(`${worktree.path}/${path}`, sealed);
-                await git(worktree.path, ["add", path, ".gitignore"]);
+                const script = "build.sh";
+                if (scriptMode) await fsWriteFile(join(worktree.path, script), "#!/bin/sh\n");
+                await git(worktree.path, ["add", path, ".gitignore", ...(scriptMode ? [script] : [])]);
                 await git(worktree.path, ["commit", "-m", "Seal formatted Plan"]);
                 const sealedCommit = await git(worktree.path, ["rev-parse", "HEAD"]);
-                const current =
-                    change === "definition"
-                        ? sealed.replace("src/a.ts", "src/b.ts")
-                        : change === "body"
-                          ? sealed.replace("# Validated", "# Changed intent")
-                          : sealed.replace("    -", "  -");
+                if (change === "formatting") await fsChmod(join(worktree.path, path), 0o600);
+                const current = replacement
+                    ? sealed.replace(replacement[0], replacement[1])
+                    : changedMode && !formattingOnly && change !== "tracked Plan mode"
+                      ? sealed
+                      : sealed.replace("    -", "  -");
                 await fsWriteFile(`${worktree.path}/${path}`, current);
+                const modeFile = join(worktree.path, scriptMode ? script : path);
+                if (changedMode) {
+                    await git(worktree.path, ["config", "core.filemode", ignoredMode ? "false" : "true"]);
+                    await fsChmod(modeFile, 0o751);
+                    if (ignoredMode)
+                        assertEquals(
+                            await git(worktree.path, ["status", "--porcelain"]),
+                            formattingOnly ? `M ${path}` : "",
+                        );
+                    if (change === "staged Plan mode with ignored working modes")
+                        await git(worktree.path, ["update-index", "--chmod=+x", path]);
+                }
                 if (change === "staged" || change === "committed") await git(worktree.path, ["add", path]);
                 if (change === "committed") await git(worktree.path, ["commit", "-m", "User Plan edit"]);
+                let preserved = join(worktree.path, path);
+                if (change === "leaf symlink" || change === "renamed") {
+                    const originalPath = preserved;
+                    preserved =
+                        change === "renamed"
+                            ? join(worktree.path, "docs/plans/renamed.md")
+                            : join(worktreeRoot, "foreign.md");
+                    await fsRename(originalPath, preserved);
+                    if (change === "leaf symlink") await fsSymlink(preserved, originalPath, "file");
+                }
+                if (change === "parent symlink") {
+                    const outside = join(worktreeRoot, "foreign-plans");
+                    const parent = join(worktree.path, "docs/plans");
+                    await fsRename(parent, outside);
+                    await fsSymlink(outside, parent, "dir");
+                    preserved = join(outside, "p.md");
+                }
                 const headBefore = await git(worktree.path, ["rev-parse", "HEAD"]);
                 const indexBefore = await git(worktree.path, ["write-tree"]);
+                const targetBefore = await git(projectRoot, ["rev-parse", "main"]);
                 const publish = () =>
                     publishExecutionWorktreeIsolated({
                         projectRoot,
@@ -66,13 +153,21 @@ for (const change of ["formatting", "definition", "body", "staged", "committed"]
                         targetBranch: "main",
                         planName: "p",
                         sealedExecutionCommit: sealedCommit,
-                        allowedPlanPaths: [path],
+                        allowedPlanPaths: change === "traversal" ? ["docs/plans/child/../p.md"] : [path],
                     });
-                if (change !== "formatting") {
+                if (!formattingOnly && change !== "ignored unrelated mode" && change !== "ignored Plan mode") {
                     await assertRejects(publish, Error, "changed after the validated candidate was sealed");
-                    assertEquals(await fsReadFile(`${worktree.path}/${path}`, "utf8"), current);
+                    assertEquals(await fsReadFile(preserved, "utf8"), current);
+                    if (change === "leaf symlink") assertEquals(await fsReadlink(join(worktree.path, path)), preserved);
+                    if (change === "parent symlink")
+                        assertEquals(
+                            await fsReadlink(join(worktree.path, "docs/plans")),
+                            join(worktreeRoot, "foreign-plans"),
+                        );
                     assertEquals(await git(worktree.path, ["rev-parse", "HEAD"]), headBefore);
                     assertEquals(await git(worktree.path, ["write-tree"]), indexBefore);
+                    assertEquals(await git(projectRoot, ["rev-parse", "main"]), targetBefore);
+                    assertEquals(await git(worktree.path, ["show", `${sealedCommit}:${path}`]), sealed.trimEnd());
                 } else {
                     await publish();
                     assertEquals(
@@ -80,8 +175,11 @@ for (const change of ["formatting", "definition", "body", "staged", "committed"]
                         mergeFrontMatterText(sealed, { status: "verified" }).trim(),
                     );
                     assertEquals(await fsReadFile(`${worktree.path}/${path}`, "utf8"), sealed);
+                    if (change === "formatting" && process.platform !== "win32")
+                        assertEquals((await fsStat(join(worktree.path, path))).mode & 0o777, 0o600);
                     assertEquals(await git(worktree.path, ["status", "--porcelain"]), "");
                 }
+                if (changedMode) assertEquals((await fsStat(modeFile)).mode & 0o777, 0o751);
             } finally {
                 await removeWorktreeGitArtifacts({ projectRoot, path: worktree.path, force: true });
                 await fsRm(projectRoot, { recursive: true });
@@ -108,8 +206,7 @@ test("publication without a remote safely advances the local target branch", asy
         const sealedCommit = await git(worktree.path, ["rev-parse", "HEAD"]);
         const oldMain = await git(projectRoot, ["rev-parse", "main"]);
         const progress: IsolatedPublicationProgress[] = [];
-
-        const published = await publishExecutionWorktreeIsolated({
+        const publication = {
             projectRoot,
             executionCwd: worktree.path,
             executionBranch: worktree.branch,
@@ -117,6 +214,17 @@ test("publication without a remote safely advances the local target branch", asy
             planName: "local-delivery",
             sealedExecutionCommit: sealedCommit,
             allowedPlanPaths: [],
+        };
+
+        const userIgnore = `local-only\n${RUNWIELD_GITIGNORE_BLOCK}`;
+        await fsWriteFile(`${projectRoot}/.gitignore`, userIgnore);
+        await assertRejects(() => publishExecutionWorktreeIsolated(publication), Error, "user edits to .gitignore");
+        assertEquals(await fsReadFile(`${projectRoot}/.gitignore`, "utf8"), userIgnore);
+        assertEquals(await git(projectRoot, ["rev-parse", "main"]), oldMain);
+        await fsWriteFile(`${projectRoot}/.gitignore`, RUNWIELD_GITIGNORE_BLOCK);
+
+        const published = await publishExecutionWorktreeIsolated({
+            ...publication,
             onProgress: (step) => progress.push(step),
         });
 
@@ -134,15 +242,7 @@ test("publication without a remote safely advances the local target branch", asy
             await fsReadFile(`${projectRoot}/.gitignore`, "utf8"),
             `node_modules\n${RUNWIELD_GITIGNORE_BLOCK}`,
         );
-        assertEquals(
-            await isExecutionCommitPublishedUpstream({
-                projectRoot,
-                executionBranch: worktree.branch,
-                targetBranch: "main",
-                executionCommit: sealedCommit,
-            }),
-            true,
-        );
+        assertEquals((await inspectTargetCommit(projectRoot, "main", sealedCommit)).kind, "contained");
     } finally {
         if (worktree) {
             await removeWorktreeGitArtifacts({ projectRoot, path: worktree.path, force: true }).catch(() => {});
@@ -188,15 +288,7 @@ test("isolated publication pushes the target upstream without touching the prima
         await fsWriteFile(`${projectRoot}/untracked.txt`, "leave me alone\n");
         const primaryHead = await git(projectRoot, ["rev-parse", "main"]);
         const primaryStatus = await git(projectRoot, ["status", "--porcelain", "--untracked-files=all"]);
-        assertEquals(
-            await isExecutionCommitPublishedUpstream({
-                projectRoot,
-                executionBranch: worktree.branch,
-                targetBranch: "main",
-                executionCommit: sealedCommit,
-            }),
-            false,
-        );
+        assertEquals((await inspectTargetCommit(projectRoot, "main", sealedCommit)).kind, "not_contained");
 
         const progress: IsolatedPublicationProgress[] = [];
         const published = await publishExecutionWorktreeIsolated({
@@ -227,15 +319,7 @@ test("isolated publication pushes the target upstream without touching the prima
         assertEquals(await git(projectRoot, ["show", "origin/main:.wld/skills/local/SKILL.md"]), "skill");
         assertEquals(await git(projectRoot, ["show", "origin/main:.wld/prompts/local.md"]), "prompt");
         await assertRejects(() => git(projectRoot, ["show", "origin/main:.wld/internal/state.json"]));
-        assertEquals(
-            await isExecutionCommitPublishedUpstream({
-                projectRoot,
-                executionBranch: worktree.branch,
-                targetBranch: "main",
-                executionCommit: sealedCommit,
-            }),
-            true,
-        );
+        assertEquals((await inspectTargetCommit(projectRoot, "main", sealedCommit)).kind, "contained");
     } finally {
         if (worktree) {
             await removeWorktreeGitArtifacts({ projectRoot, path: worktree.path, force: true }).catch(() => {});

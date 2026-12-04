@@ -3,16 +3,14 @@ import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 /**
  * @module shared/session/__tests__/agent-model-override
- * Tests for per-agent model override logic in session.ts.
+ * Tests for the configured Agent model in Pi-AI.
  *
  * Every assertion reads real settings through the production resolver.
  * The fixture isolates HOME and restores process-global state after each read.
  */
 
 import { withRuntimeCommandFixture } from "../../../cmd/testing/runtime-command-fixture.ts";
-import { getConfiguredAgentModel } from "../session.ts";
-
-import type { ModelPreset, ModelPresetsMap } from "../../model-presets.ts";
+import { modelPreferences, type ModelPreset, type ModelPresetsMap } from "@runwield/pi-ai/model-presets";
 
 async function readConfiguredAgentModel(
     agentName: string,
@@ -22,11 +20,11 @@ async function readConfiguredAgentModel(
 ): Promise<string | undefined> {
     return await withRuntimeCommandFixture("agent-model-settings-", async ({ projectRoot, settingsPath }) => {
         await fsWriteFile(settingsPath, JSON.stringify({ agents, activeModelPreset, modelPresets }));
-        return getConfiguredAgentModel(agentName, projectRoot);
+        return modelPreferences.forAgent(projectRoot, agentName).model;
     });
 }
 
-test("getConfiguredAgentModel returns preset model when active preset is set", async () => {
+test("Configured Agent model returns preset model when active preset is set", async () => {
     const agents = {
         router: { model: "openai/gpt-4" },
         operator: { model: "anthropic/claude-3" },
@@ -58,7 +56,7 @@ test("getConfiguredAgentModel returns preset model when active preset is set", a
     assertEquals(resultOperator, "anthropic/claude-3");
 });
 
-test("getConfiguredAgentModel returns preset model without base agents config", async () => {
+test("Configured Agent model returns preset model without base agents config", async () => {
     const modelPresets = {
         codex: {
             agents: {
@@ -71,7 +69,7 @@ test("getConfiguredAgentModel returns preset model without base agents config", 
     assertEquals(result, "crofai/deepseek-v4-pro");
 });
 
-test("getConfiguredAgentModel ignores missing preset gracefully", async () => {
+test("Configured Agent model ignores missing preset gracefully", async () => {
     const agents = {
         router: { model: "openai/gpt-4" },
     };
@@ -88,7 +86,7 @@ test("getConfiguredAgentModel ignores missing preset gracefully", async () => {
     assertEquals(result, "openai/gpt-4");
 });
 
-test("getConfiguredAgentModel ignores preset with no agents field", async () => {
+test("Configured Agent model ignores preset with no agents field", async () => {
     const agents = {
         router: { model: "openai/gpt-4" },
     };

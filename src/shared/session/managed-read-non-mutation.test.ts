@@ -16,7 +16,7 @@ import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { SESSION_RUNTIME_METHOD_POLICY } from "./session-runtime-method-policy.ts";
-import { getRunWieldSessionDir } from "./root-session.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 
 export interface WritablePiCall {
     name: string;
@@ -285,6 +285,14 @@ test("managed read sweep drives read paths without writable Pi calls or transcri
             });
             await run("listSessionSkills", async () => {
                 await runtime.listSessionSkills(adopted.sessionId);
+            });
+            await run("listCatalogedSessionCommands", async () => {
+                const snapshot = runtime.getSessionSnapshot(adopted.sessionId);
+                if (!snapshot?.managed) throw new Error("Expected an admitted saved Session.");
+                await runtime.listCatalogedSessionCommands(
+                    snapshot.managed.projectId,
+                    snapshot.managed.runwieldSessionId,
+                );
             });
             await run("listSessions", () => {
                 runtime.listSessions();

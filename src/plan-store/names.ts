@@ -1,8 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
+import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
-import { managedPlanStoreActive, renameManagedPlan } from "./managed.ts";
-import { loadPlan } from "../plan-store.ts";
-import { withLocalPlanWorkflow } from "./access.ts";
-import { currentPackageProject, currentPackageSelection, packageWorkflowLocks, selectedPackage } from "./workflows.ts";
+import { renameManagedPlan } from "./managed.ts";
+
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { packageWorkflowLocks, selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { renamePlanPackage } from "@runwield/plans/package-storage";
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 
@@ -14,13 +17,13 @@ export async function renamePlan(
     expectedRevision: string,
 ): Promise<void> {
     if (managedPlanStoreActive()) return await renameManagedPlan(cwd, reference, name, expectedRevision);
-    await withLocalPlanWorkflow(cwd, reference, async () => {
+    await checkoutPlanAccess.withWorkflow(cwd, reference, async () => {
         const owner = currentPackageProject();
         if (!owner) throw new Error("Renaming requires a canonical Plan; import the retained document first.");
         const identity = { planId: currentPackageSelection()!.planId };
         await packageWorkflowLocks([identity], async () => {
             const selected = await selectedPackage(identity);
-            const plan = await loadPlan(cwd, selected.metadata.name);
+            const plan = await checkoutPlanDocuments.open(cwd).load(selected.metadata.name);
             if (!plan || plan.revision !== expectedRevision)
                 throw new StalePlanWriteError(expectedRevision, plan?.revision || "missing");
             assertSharedPlanWriteAllowed(plan.attrs);

@@ -236,34 +236,43 @@ function sortBundledManifestAssets(source: string): string {
     );
 }
 
-/**
- * Astro can expose the entry before its chunks and final manifest are ready.
- * Wait for both before invoking `bun build`, so the runtime does not retain
- * Astro's temporary manifest placeholder.
- */
-async function waitForFinalServerEntry(serverEntry: string): Promise<void> {
+async function getWorkspaceServerEntryIssue(
+    serverEntry: string,
+    transpiler: Bun.Transpiler,
+): Promise<Error | undefined> {
+    const source = await fsReadFile(serverEntry, "utf8");
+    if (!source.trim() || source.includes("@@ASTRO_MANIFEST_REPLACE@@")) {
+        return new Error("Workspace server manifest is not finalized.");
+    }
+    // Astro overwrites the manifest-bearing module in place. A partial read can
+    // lose the placeholder while still containing invalid JavaScript.
+    try {
+        transpiler.scan(source);
+    } catch (error) {
+        if (!(error instanceof AggregateError)) throw error;
+        return new Error(`Workspace server entry is not valid JavaScript: ${serverEntry}`, { cause: error });
+    }
     const entryDir = dirname(serverEntry);
+    const missing: string[] = [];
+    for (const path of getServerEntryImportPaths(source, entryDir)) {
+        const stat = await fsStat(path).catch((error) => {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+            throw error;
+        });
+        if (!stat?.isFile()) missing.push(path);
+    }
+    if (missing.length > 0) return new Error(`Workspace server imports are missing: ${missing.join(", ")}`);
+}
+
+async function waitForFinalServerEntry(serverEntry: string): Promise<void> {
+    const transpiler = new Bun.Transpiler({ loader: "js" });
     const deadline = Date.now() + 5000;
     while (true) {
-        const source = await fsReadFile(serverEntry, "utf8");
-        const missing: string[] = [];
-        for (const path of getServerEntryImportPaths(source, entryDir)) {
-            const stat = await fsStat(path).catch((error) => {
-                if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-                throw error;
-            });
-            if (!stat?.isFile()) missing.push(path);
-        }
-        const manifestPending = source.includes("@@ASTRO_MANIFEST_REPLACE@@");
-        if (missing.length === 0 && !manifestPending) return;
-        if (Date.now() >= deadline) {
-            throw new Error(
-                manifestPending
-                    ? "Workspace server manifest is not finalized."
-                    : `Workspace server imports are missing: ${missing.join(", ")}`,
-            );
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        const issue = await getWorkspaceServerEntryIssue(serverEntry, transpiler);
+        if (!issue) return;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw issue;
+        await delay(Math.min(100, remaining));
     }
 }
 
@@ -295,7 +304,25 @@ export async function buildWorkspaceRuntime(
     await fsMkdir(dirname(serverOutput), { recursive: true });
 
     await waitForFinalServerEntry(serverEntry);
-    await port.run(process.execPath, ["build", "--target", "bun", "--minify", "--outfile", serverOutput, serverEntry]);
+    try {
+        await port.run(process.execPath, [
+            "build",
+            "--target",
+            "bun",
+            "--minify",
+            "--outfile",
+            serverOutput,
+            serverEntry,
+        ]);
+    } catch (error) {
+        await fsRm(serverOutput, { force: true }).catch((cleanupError) => {
+            throw new AggregateError(
+                [error, cleanupError],
+                `Could not remove the failed Workspace bundle: ${serverOutput}`,
+            );
+        });
+        throw error;
+    }
     await waitForFile(serverOutput);
     await fsWriteFile(
         serverOutput,

@@ -1,67 +1,134 @@
-import { openWorkflow } from "@runwield/workflow";
-import { assertEquals } from "../../testing/assertions.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { equal, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
+import { join } from "node:path";
 import { type ExtensionToolContext, SessionManager } from "@earendil-works/pi-coding-agent";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+
 import { createTaskCompletedTool } from "../../tools/task-completed.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { listPendingTaskCompletions } from "../session/task-completion-session.ts";
+import { SavedExecutionOriginError } from "@runwield/workflow";
+import { claimPendingTaskCompletion, listPendingTaskCompletions } from "@runwield/workflow/completion-outbox";
 import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
 
 const EXTENSION_CONTEXT = {} as ExtensionToolContext;
 type HostedSessionManager = NonNullable<ConstructorParameters<typeof HostedSession>[0]["sessionManager"]>;
 
-test("implementation checkpoint acknowledges its accepted task_completed JSONL event", async () => {
+test("a reopened Session preserves a report with no attempt and checkpoints fresh evidence independently", async () => {
     const projectRoot = await makeValidationProjectRoot("p", {
         classification: "PLANNED_CHANGE",
         status: "in_progress",
         executionMode: "non_git_in_place",
     });
-    const sessionManager = SessionManager.inMemory(projectRoot);
-    const hostedSession = new HostedSession({
-        id: "checkpoint-completion",
+    const before = await checkoutPlanDocuments.open(projectRoot).load("p");
+    ok(before?.attrs.planId);
+    const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName: "p", planId: before.attrs.planId });
+    const current = (await plan.resumeAttempt()).state;
+    ok(current.packageAttemptId);
+
+    const sessionDir = join(projectRoot, "sessions");
+    const manager = SessionManager.create(projectRoot, sessionDir);
+    manager.appendMessage({ role: "user", timestamp: Date.now(), content: "Implement the Plan." });
+    manager.appendMessage(fauxAssistantMessage(fauxText("Ready.")));
+    const old = new HostedSession({
+        id: "old-report",
         cwd: projectRoot,
-        sessionManager: sessionManager as HostedSessionManager,
+        sessionManager: manager as HostedSessionManager,
     });
-    const root = { dispose: () => {} };
-    hostedSession.setRootAgentSession(root);
-    const workflow: import("@runwield/workflow/state").ActiveExecutionWorkflow = {
-        planName: "p",
-        triageMeta: { classification: "PLANNED_CHANGE", status: "in_progress" },
-        executionAgent: "engineer" as const,
+    const oldRoot = { dispose: () => {} };
+    old.setRootAgentSession(oldRoot);
+    old.setActiveExecutionWorkflow({
+        ...current,
+        packageAttemptId: undefined,
+        worktreeId: undefined,
         executionStarted: true,
         executionAttemptStartedAtMs: 1234,
-        projectRoot,
-        executionCwd: projectRoot,
-        executionMode: "non_git_in_place" as const,
-        nonGitInPlace: true,
-    };
-    hostedSession.setActiveExecutionWorkflow(workflow);
-    const steeringTargetId = hostedSession.pushSteeringTargetSession(root);
-    const tool = createTaskCompletedTool({
-        hostedSession,
-        agentName: "plan-engineer",
     });
+    const oldTarget = old.pushSteeringTargetSession(oldRoot);
     try {
-        await tool.execute(
-            "checkpoint-completion-call",
-            { message: "- Implementation complete." },
+        await createTaskCompletedTool({ hostedSession: old, agentName: "plan-engineer" }).execute(
+            "old-completion",
+            { message: "Unverified old report." },
             undefined,
             undefined,
             EXTENSION_CONTEXT,
         );
     } finally {
-        hostedSession.popSteeringTargetSession(steeringTargetId);
+        old.popSteeringTargetSession(oldTarget);
     }
-    assertEquals(listPendingTaskCompletions(hostedSession).length, 1);
+    const path = manager.getSessionFile();
+    ok(path);
+    old.dispose();
 
-    await (
-        await openWorkflow({ cwd: projectRoot, planName: "p" }).resumeAttempt({
-            attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
-            hostedSession,
-        })
-    ).acceptCompletion({ executionReport: "- Implementation complete." });
+    const reopened = SessionManager.open(path, sessionDir, projectRoot);
+    const session = new HostedSession({
+        id: "reopened-report",
+        cwd: projectRoot,
+        sessionManager: reopened as HostedSessionManager,
+    });
+    const root = { dispose: () => {} };
+    session.setRootAgentSession(root);
+    try {
+        const [unverified] = listPendingTaskCompletions(session);
+        ok(unverified?.workflow);
+        await rejects(plan.resumeAttempt({ attemptId: undefined }), SavedExecutionOriginError);
+        await rejects(
+            plan.resumeSavedAttempt({ workflow: unverified.workflow, hostedSession: session }),
+            SavedExecutionOriginError,
+        );
+        equal((await checkoutPlanDocuments.open(projectRoot).load("p"))?.revision, before.revision);
+        equal(listPendingTaskCompletions(session).length, 1);
 
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "implemented");
-    assertEquals(listPendingTaskCompletions(hostedSession), []);
+        session.setActiveExecutionWorkflow({ ...current, executionStarted: true });
+        const target = session.pushSteeringTargetSession(root);
+        try {
+            await createTaskCompletedTool({ hostedSession: session, agentName: "plan-engineer" }).execute(
+                "fresh-completion",
+                { message: "Fresh implementation report." },
+                undefined,
+                undefined,
+                EXTENSION_CONTEXT,
+            );
+        } finally {
+            session.popSteeringTargetSession(target);
+        }
+        const fresh = claimPendingTaskCompletion(session, root);
+        ok(fresh?.workflow && fresh.completionId);
+        const otherTarget = session.pushSteeringTargetSession(root);
+        try {
+            await createTaskCompletedTool({ hostedSession: session, agentName: "plan-engineer" }).execute(
+                "unrelated-completion",
+                { message: fresh.report },
+                undefined,
+                undefined,
+                EXTENSION_CONTEXT,
+            );
+        } finally {
+            session.popSteeringTargetSession(otherTarget);
+        }
+        const other = listPendingTaskCompletions(session).find(
+            ({ report, completionId }) => report === fresh.report && completionId !== fresh.completionId,
+        );
+        ok(other?.completionId);
+        const attempt = await plan.resumeSavedAttempt({ workflow: fresh.workflow, hostedSession: session });
+        await attempt.acceptCompletion({ executionReport: fresh.report });
+        equal((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "implemented");
+        equal((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.executionReport, fresh.report);
+        const replay = new HostedSession({
+            id: "verified-report-replay",
+            cwd: projectRoot,
+            sessionManager: SessionManager.open(path, sessionDir, projectRoot) as HostedSessionManager,
+        });
+        try {
+            const pending = listPendingTaskCompletions(replay).map(({ completionId }) => completionId);
+            equal(pending.includes(fresh.completionId), true);
+            equal(pending.includes(other.completionId), true);
+            equal(pending.includes(unverified.completionId), true);
+        } finally {
+            replay.dispose();
+        }
+    } finally {
+        session.dispose();
+    }
 });

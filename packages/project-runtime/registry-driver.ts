@@ -1,0 +1,1058 @@
+import { projects } from "@runwield/projects";
+import { readRetainedExecutionPlan } from "@runwield/plan-storage-format/retained-execution";
+import { inspectEntryGit } from "./worktree-binding.ts";
+import {
+    duplicateLiveAttemptError,
+    selectRecordedActiveWorktree,
+    inspectWorktreeRegistryAtPath,
+    isNonterminalWorktreeStatus,
+    readWorktreeRegistryAtPath,
+    WorktreeRegistryAmbiguityError,
+    type WorktreeRegistryEntry,
+    type WorktreeRegistryInspection,
+} from "./registry-inspection.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
+import { recoverWindowsRename } from "@runwield/resources/fs";
+import { open as fsOpen } from "node:fs/promises";
+import { captureForegroundProcess } from "@runwield/resources/process";
+import { realpathSync as fsRealpathSync } from "node:fs";
+import {
+    mkdir as fsMkdir,
+    realpath as fsRealpath,
+    rename as fsRename,
+    rm as fsRm,
+    stat as fsStat,
+    writeFile as fsWriteFile,
+} from "node:fs/promises";
+import { pid, platform } from "node:process";
+/**
+ * @module shared/worktree-registry
+ * Durable registry for RunWield execution worktrees.
+ */
+
+import { dirname } from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
+import {
+    readLockFileSnapshot,
+    removeLockFileIfSnapshotMatches,
+    type LockFileSnapshot,
+    getLockHostname,
+    isPidAlive,
+} from "@runwield/resources/locks";
+import {
+    enterProjectRuntime,
+    checkedProjectRuntimeLayout,
+    resolveProjectRuntimeLayout,
+    withProjectRuntimeReadScope,
+    type ProjectRuntimeLayout,
+} from "./layout.ts";
+import { assertPublicationAttempt, type PublicationAttempt } from "@runwield/workflow-publication-format";
+
+interface RegistryMutation {
+    layout: ProjectRuntimeLayout;
+    active: boolean;
+}
+
+const registryMutation = new AsyncLocalStorage<RegistryMutation>();
+
+export function activeRegistryLayout(projectRoot?: string): ProjectRuntimeLayout | undefined {
+    const held = registryMutation.getStore();
+    if (!held?.active) return undefined;
+    if (
+        projectRoot &&
+        projectRoot !== held.layout.selected.checkoutRoot &&
+        projectRoot !== held.layout.primary.checkoutRoot &&
+        resolveProjectRuntimeLayout(projectRoot).primary.worktreeRegistryPath !==
+            held.layout.primary.worktreeRegistryPath
+    )
+        throw new Error("A registry mutation cannot access a different repository's registry.");
+    return held.layout;
+}
+
+const LOCK_TIMEOUT_MS = 30_000;
+const LOCK_RETRY_MS = 50;
+
+interface RegistryLockPayload {
+    createdAtMs?: number;
+    hostname?: string;
+    pid?: number;
+}
+
+interface RegistryPlanDocument {
+    name: string;
+    attrs: { planId?: string; worktreeId?: string | null };
+}
+type RegistryPlanResources = RegistryPlanDocument[];
+
+interface WorktreeLocation {
+    path: string;
+    branch: string;
+}
+
+type WorktreeIdentityUpdate = Pick<WorktreeRegistryEntry, "planId"> & Partial<Pick<WorktreeRegistryEntry, "planName">>;
+type CanonicalWorktreeIdentity = Required<WorktreeIdentityUpdate>;
+
+interface WorktreeRestoreResult {
+    restored: boolean;
+    reason?: string;
+    entry?: WorktreeRegistryEntry;
+}
+
+interface WorktreeEvidenceAvailable {
+    kind: "ok";
+    live: WorktreeRegistryEntry | null;
+    entries: WorktreeRegistryEntry[];
+}
+
+interface WorktreeEvidenceUnavailable {
+    kind: "ambiguous" | "unreadable";
+    message: string;
+    entryIds: string[];
+}
+
+type PlanActionWorktreeEvidence = WorktreeEvidenceAvailable | WorktreeEvidenceUnavailable;
+
+/**
+ * Render an ambiguity into one block of prose plus copy-ready commands.
+ *
+ * Surfaces that can only carry a string — blocked lifecycle results, CLI stderr —
+ * still have to give the user something to run, so the actions travel inline rather
+ * than being dropped on the way out.
+ * @returns null when this is not a registry ambiguity
+ */
+export function describeRegistryAmbiguity<Value>(error: Value): string | null {
+    if (!(error instanceof WorktreeRegistryAmbiguityError)) return null;
+    const lines = [error.message, "", "What you can do:"];
+    for (const action of error.recoveryActions) {
+        lines.push(`- ${action.label}: ${action.description}`);
+        if (action.command) lines.push(`    ${action.command}`);
+    }
+    return lines.join("\n");
+}
+
+function delay(ms: number) {
+    return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+async function runGitResult(cwd: string, args: string[]) {
+    const { code, stdout, stderr } = await captureForegroundProcess("git", {
+        args,
+        cwd,
+        env: { GIT_NO_LAZY_FETCH: "1" },
+    });
+    const decoder = new TextDecoder();
+    return { code, stdout: decoder.decode(stdout), stderr: decoder.decode(stderr) };
+}
+
+async function runGit(cwd: string, args: string[]): Promise<string> {
+    const result = await runGitResult(cwd, args);
+    if (result.code !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr || result.stdout}`.trim());
+    return result.stdout;
+}
+
+/**
+ * Keep registry callers on the named registry path instead of rebuilding the
+ * broader project runtime layout at each call site.
+ */
+export function getWorktreeRegistryPath(projectRoot: string) {
+    return resolveProjectRuntimeLayout(projectRoot).primary.worktreeRegistryPath;
+}
+
+/**
+ * Keep lock callers on the named registry lock path instead of rebuilding the
+ * broader project runtime layout at each call site.
+ */
+export function getWorktreeRegistryLockPath(projectRoot: string) {
+    return resolveProjectRuntimeLayout(projectRoot).primary.worktreeRegistryLockPath;
+}
+
+async function migrateLegacyRegistryEntries(
+    projectRoot: string,
+    entries: WorktreeRegistryEntry[],
+    resources: RegistryPlanResources,
+): Promise<boolean> {
+    const proposals = [];
+    for (const entry of entries) {
+        if (entry.planId || !entry.planName) continue;
+        const named = resources.filter((plan) => plan.name === entry.planName && plan.attrs.planId);
+        const exact = named.filter((plan) => plan.attrs.worktreeId === entry.id);
+        const attached = await inspectEntryGit(projectRoot, entry);
+        const retained =
+            attached.kind === "attached" ? await readRetainedExecutionPlan(attached.path, entry.planName) : null;
+        const planId =
+            retained?.worktreeId === entry.id &&
+            (!retained.worktreeBranch || retained.worktreeBranch === entry.branch) &&
+            (!retained.worktreeBaseCommit || retained.worktreeBaseCommit === entry.baseCommit) &&
+            (exact.length === 0 || (exact.length === 1 && exact[0].attrs.planId === retained.planId))
+                ? retained.planId
+                : undefined;
+        proposals.push({ entry, named, exact, attached, planId });
+    }
+    let changed = false;
+    const migrationIssues = [];
+    for (const { entry, named, exact, attached, planId } of proposals) {
+        const wouldDuplicateLiveAttempt = Boolean(
+            planId &&
+            isNonterminalWorktreeStatus(entry.status) &&
+            (entries.some(
+                (other) =>
+                    other.id !== entry.id && other.planId === planId && isNonterminalWorktreeStatus(other.status),
+            ) ||
+                proposals.some(
+                    (other) =>
+                        other.entry !== entry &&
+                        other.planId === planId &&
+                        isNonterminalWorktreeStatus(other.entry.status),
+                )),
+        );
+        if (planId && attached.kind === "attached" && !wouldDuplicateLiveAttempt) {
+            entry.planId = planId;
+            entry.checkoutId = attached.checkoutId ?? undefined;
+            delete entry.migrationIssue;
+            changed = true;
+            continue;
+        }
+        if (!isNonterminalWorktreeStatus(entry.status)) continue;
+        const reason = wouldDuplicateLiveAttempt
+            ? "duplicate_live_attempt_for_plan"
+            : named.length > 1 || exact.length > 1
+              ? "ambiguous_plan_name"
+              : exact.length > 0 && attached.kind !== "attached"
+                ? "unverified_git_attachment"
+                : named.length > 0 || attached.kind === "attached"
+                  ? "plan_attempt_identity_unproven"
+                  : "plan_not_found_or_missing_plan_id";
+        migrationIssues.push({
+            id: entry.id,
+            planName: entry.planName,
+            reason,
+            candidates: named.map((candidate) => candidate.name),
+            recordedAt: new Date().toISOString(),
+        });
+    }
+    if (migrationIssues.length > 0) {
+        const path = resolveProjectRuntimeLayout(projectRoot).primary.worktreeRegistryMigrationIssuesPath;
+        await fsMkdir(dirname(path), { recursive: true });
+        await fsWriteFile(path, JSON.stringify({ version: 1, issues: migrationIssues }, null, 2));
+    }
+    return changed;
+}
+
+function hasUnresolvedLegacyNonterminalEntries(entries: WorktreeRegistryEntry[]): boolean {
+    return entries.some((entry) => !entry.planId && isNonterminalWorktreeStatus(entry.status));
+}
+
+async function readRegistry(projectRoot: string): Promise<WorktreeRegistryEntry[]> {
+    const layout = activeRegistryLayout(projectRoot) || (await checkedProjectRuntimeLayout(projectRoot));
+    return await readWorktreeRegistryAtPath(layout.primary.worktreeRegistryPath);
+}
+
+function registryPlanKey(entry: WorktreeRegistryEntry) {
+    return entry.planId || entry.planName;
+}
+
+function assertNoDuplicateNonterminalAttempt(entries: WorktreeRegistryEntry[], candidate: WorktreeRegistryEntry) {
+    if (!isNonterminalWorktreeStatus(candidate.status)) return;
+    if (!candidate.planId) return;
+    const key = registryPlanKey(candidate);
+    const duplicate = entries.find(
+        (entry) =>
+            entry.id !== candidate.id &&
+            entry.planId &&
+            registryPlanKey(entry) === key &&
+            isNonterminalWorktreeStatus(entry.status),
+    );
+    if (duplicate) throw duplicateLiveAttemptError(candidate.planName, [duplicate, candidate]);
+}
+
+async function writeRegistry(entries: WorktreeRegistryEntry[], version = 2) {
+    const layout = activeRegistryLayout();
+    if (!layout) throw new Error("Registry writes require mutation admission and the registry lock.");
+    const path = layout.primary.worktreeRegistryPath;
+    await fsMkdir(dirname(path), { recursive: true });
+    const tmp = `${path}.${crypto.randomUUID()}.tmp`;
+    const payload = `${JSON.stringify({ version, entries }, null, 2)}\n`;
+    try {
+        const file = await fsOpen(tmp, "w");
+        try {
+            await file.writeFile(payload);
+            await file.sync();
+        } finally {
+            await file.close();
+        }
+        try {
+            await fsRename(tmp, path);
+        } catch (error) {
+            if (!(error instanceof Error && recoverWindowsRename(error, tmp, path))) throw error;
+        }
+        // Windows cannot fsync a directory; the file was flushed before atomic rename.
+        if (platform !== "win32") {
+            const dir = await fsOpen(dirname(path), "r");
+            try {
+                await dir.sync();
+            } finally {
+                await dir.close();
+            }
+        }
+    } catch (error) {
+        await fsRm(tmp).catch(() => {});
+        throw error;
+    }
+}
+
+async function isStaleLock(snapshot: LockFileSnapshot) {
+    try {
+        const parsed: RegistryLockPayload = JSON.parse(snapshot.text);
+        const age = Date.now() - Number(parsed.createdAtMs || 0);
+        if (parsed.hostname && parsed.hostname === getLockHostname()) {
+            return !(await isPidAlive(Number(parsed.pid)));
+        }
+        return age > LOCK_TIMEOUT_MS;
+    } catch {
+        return Date.now() - snapshot.mtime > LOCK_TIMEOUT_MS;
+    }
+}
+
+/**
+ * Run a registry mutation/read under a best-effort file lock at an exact path.
+ */
+export async function withWorktreeRegistryLockAtPath<Result>(
+    lockPath: string,
+    fn: () => Promise<Result>,
+): Promise<Result> {
+    await fsMkdir(dirname(lockPath), { recursive: true });
+    const deadline = Date.now() + LOCK_TIMEOUT_MS;
+    const token = crypto.randomUUID();
+
+    while (true) {
+        try {
+            const file = await fsOpen(lockPath, "wx");
+            try {
+                const payload = JSON.stringify({
+                    token,
+                    pid: pid,
+                    hostname: getLockHostname(),
+                    createdAtMs: Date.now(),
+                });
+                await file.writeFile(payload);
+                await file.sync();
+            } finally {
+                await file.close();
+            }
+            break;
+        } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+            const snapshot = await readLockFileSnapshot(lockPath);
+            if (!snapshot) continue;
+            if ((await isStaleLock(snapshot)) && (await removeLockFileIfSnapshotMatches(lockPath, snapshot))) {
+                continue;
+            }
+            if (Date.now() > deadline) throw new Error(`Timed out waiting for worktree registry lock: ${lockPath}`);
+            await delay(LOCK_RETRY_MS);
+        }
+    }
+
+    try {
+        return await fn();
+    } finally {
+        const snapshot = await readLockFileSnapshot(lockPath);
+        if (snapshot?.token === token) await removeLockFileIfSnapshotMatches(lockPath, snapshot);
+    }
+}
+
+/**
+ * Run a registry mutation/read under a best-effort file lock.
+ */
+export async function withWorktreeRegistryLock<Result>(
+    projectRoot: string,
+    fn: () => Promise<Result>,
+): Promise<Result> {
+    if (activeRegistryLayout(projectRoot)) return await fn();
+    return await withProjectRuntimeReadScope(async () => {
+        const layout = await enterProjectRuntime(projectRoot);
+        return await withWorktreeRegistryMutation(layout, fn);
+    });
+}
+
+export async function withWorktreeRegistryMutation<Result>(
+    layout: ProjectRuntimeLayout,
+    fn: () => Promise<Result>,
+): Promise<Result> {
+    const held = activeRegistryLayout();
+    if (held) {
+        if (held.primary.worktreeRegistryLockPath !== layout.primary.worktreeRegistryLockPath)
+            throw new Error("A registry mutation cannot acquire a different repository's registry lock.");
+        return await fn();
+    }
+    await fsMkdir(dirname(layout.primary.worktreeRegistryLockPath), { recursive: true, mode: 0o700 });
+    const lock = openNativeFileLock(layout.primary.worktreeRegistryLockPath);
+    const mutation = { layout, active: true };
+    try {
+        await lock.lock(true);
+        return await registryMutation.run(mutation, fn);
+    } finally {
+        mutation.active = false;
+        lock.close();
+    }
+}
+
+/**
+ * Read the registry without enforcing its invariants.
+ *
+ * Every other reader fails closed on a violated invariant, which is right for
+ * code about to mutate an attempt and wrong for the tool whose job is to explain
+ * the violation. `listEntries()` throwing means a diagnostic built on it reports
+ * "registry could not be loaded" and loses every per-entry fact it needed — the
+ * user is told their file is broken and handed nothing to act on. This returns the
+ * entries as they are, plus what is wrong with them.
+ *
+ * Never mutates or migrates. Diagnosis must not change what it is diagnosing.
+ */
+export async function inspectWorktreeRegistry(projectRoot: string): Promise<WorktreeRegistryInspection> {
+    const layout = activeRegistryLayout(projectRoot) || (await checkedProjectRuntimeLayout(projectRoot));
+    return await inspectWorktreeRegistryAtPath(layout.primary.worktreeRegistryPath);
+}
+
+export async function listEntries(projectRoot: string) {
+    return await withProjectRuntimeReadScope(() => readRegistry(projectRoot));
+}
+
+/**
+ * Upgrade registry schema and bind legacy identities only for a deliberate action.
+ */
+export async function prepareLockedWorktreeRegistry(projectRoot: string, resources: RegistryPlanResources) {
+    const layout = activeRegistryLayout();
+    if (!layout) throw new Error("Registry preparation requires its mutation lock.");
+    const inspection = await inspectWorktreeRegistryAtPath(layout.primary.worktreeRegistryPath);
+    const entries = await readRegistry(projectRoot);
+    const migrated = await migrateLegacyRegistryEntries(projectRoot, entries, resources);
+    const unresolved = hasUnresolvedLegacyNonterminalEntries(entries);
+    if (migrated || (!unresolved && inspection.version < 2)) {
+        await writeRegistry(entries, unresolved ? inspection.version : 2);
+    }
+    return entries;
+}
+
+export async function addEntry(projectRoot: string, entry: WorktreeRegistryEntry) {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        if (typeof entry.planId !== "string" || !entry.planId) {
+            throw new Error(`Worktree registry entry ${entry.id} requires a stable planId.`);
+        }
+        if (entries.some((existing) => existing.id === entry.id)) {
+            throw new Error(`Worktree registry entry already exists: ${entry.id}`);
+        }
+        assertNoDuplicateNonterminalAttempt(entries, entry);
+        entries.push(entry);
+        await writeRegistry(entries);
+        return entry;
+    });
+}
+
+export async function updateEntry(
+    projectRoot: string,
+    id: string,
+    updates: Partial<WorktreeRegistryEntry>,
+): Promise<WorktreeRegistryEntry | null> {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const index = entries.findIndex((entry) => entry.id === id);
+        if (index === -1) throw new Error(`Worktree registry entry not found: ${id}`);
+        if (
+            entries[index].checkoutId &&
+            Object.hasOwn(updates, "checkoutId") &&
+            updates.checkoutId !== entries[index].checkoutId
+        )
+            throw new Error("A registered worktree cannot be rebound to a different Git checkout.");
+        const immutableKeys: (keyof WorktreeRegistryEntry)[] = [
+            "id",
+            "planName",
+            "planId",
+            "baseBranch",
+            "baseRef",
+            "baseCommit",
+            "baseTree",
+            "branch",
+            "path",
+        ];
+        for (const key of immutableKeys) {
+            if (Object.hasOwn(updates, key) && updates[key] !== entries[index][key]) {
+                throw new Error(`Worktree registry identity field cannot be updated: ${key}`);
+            }
+        }
+        entries[index] = { ...entries[index], ...updates, updatedAt: updates.updatedAt || new Date().toISOString() };
+        assertNoDuplicateNonterminalAttempt(
+            entries.filter((entry) => entry.id !== id),
+            entries[index],
+        );
+        await writeRegistry(entries);
+        return entries[index];
+    });
+}
+
+/** Record the physical identity proved by the recovery operation under the repository lock. */
+export async function bindReattachedCheckout(
+    projectRoot: string,
+    expected: WorktreeRegistryEntry,
+    checkoutId: string,
+): Promise<WorktreeRegistryEntry> {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const entry = entries.find(({ id }) => id === expected.id);
+        if (
+            !entry?.reattachment ||
+            entry.reattachment.token !== expected.reattachment?.token ||
+            entry.checkoutId !== expected.checkoutId ||
+            entry.planId !== expected.planId ||
+            entry.path !== expected.path ||
+            entry.branch !== expected.branch ||
+            entry.baseCommit !== expected.baseCommit
+        )
+            throw new Error("The worktree changed while recording the recovered checkout.");
+        entry.checkoutId = checkoutId;
+        entry.reattachment.checkoutId = checkoutId;
+        entry.updatedAt = new Date().toISOString();
+        await writeRegistry(entries);
+        return entry;
+    });
+}
+
+export interface PlanningWorktreeBase {
+    baseRef: string;
+    baseCommit: string;
+    baseTree: string;
+}
+
+/**
+ * Advance a planning checkout's baseline after importing published child work.
+ * Once execution starts its original baseline is immutable.
+ */
+export async function refreshPlanningWorktreeBase(
+    projectRoot: string,
+    id: string,
+    expectedBaseCommit: string,
+    base: PlanningWorktreeBase,
+): Promise<WorktreeRegistryEntry> {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const entry = entries.find((entry) => entry.id === id);
+        if (!entry) throw new Error(`Worktree registry entry not found: ${id}`);
+        if (entry.status !== "planning" || entry.executionBaselineTree || entry.publication) {
+            throw new Error(`Cannot refresh the baseline of an execution worktree: ${id}`);
+        }
+        if (entry.baseCommit !== expectedBaseCommit) throw new Error(`Planning worktree baseline changed: ${id}`);
+        Object.assign(entry, base, { updatedAt: new Date().toISOString() });
+        await writeRegistry(entries);
+        return entry;
+    });
+}
+
+/**
+ * Follow a published rename after refreshing an unstarted planning checkout.
+ */
+export async function renamePlanningWorktreePlan(
+    projectRoot: string,
+    id: string,
+    expectedName: string,
+    nextName: string,
+) {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const entry = entries.find((candidate) => candidate.id === id);
+        if (!entry || entry.planName !== expectedName || entry.status !== "planning" || entry.publication) {
+            throw new Error(
+                "The planning attempt changed while following the published Plan rename. Retry loading it.",
+            );
+        }
+        if (
+            entries.some(
+                (candidate) =>
+                    candidate.id !== id &&
+                    candidate.planName === nextName &&
+                    isNonterminalWorktreeStatus(candidate.status),
+            )
+        ) {
+            throw new Error(`Another attempt already owns ${nextName}.`);
+        }
+        entry.planName = nextName;
+        entry.updatedAt = new Date().toISOString();
+        await writeRegistry(entries);
+        return entry;
+    });
+}
+
+/**
+ * Compare-and-swap the durable publication authority for one execution attempt.
+ * A stale process cannot overwrite a phase another process has already proven.
+ * @param expected null creates the first record. A snapshot also binds the write to its sealed candidate.
+ */
+export async function updatePublication(
+    projectRoot: string,
+    id: string,
+    expected: number | PublicationAttempt | null,
+    publication: PublicationAttempt,
+) {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const index = entries.findIndex((entry) => entry.id === id);
+        if (index === -1) throw new Error(`Worktree registry entry not found: ${id}`);
+        const current = entries[index].publication;
+        const currentRevision = current?.revision ?? null;
+        const expectedRevision = expected && typeof expected !== "number" ? expected.revision : expected;
+        if (currentRevision !== expectedRevision) {
+            throw new Error(
+                `Publication attempt ${id} changed concurrently: expected revision ${String(expectedRevision)}, ` +
+                    `found ${String(currentRevision)}.`,
+            );
+        }
+        if (
+            expected &&
+            typeof expected !== "number" &&
+            (current?.createdAt !== expected.createdAt ||
+                current.validatedCommit !== expected.validatedCommit ||
+                current.packageInput?.inputId !== expected.packageInput?.inputId)
+        ) {
+            throw new Error(`Publication attempt ${id} now owns a different sealed candidate.`);
+        }
+        assertPublicationAttempt(publication);
+        if (publication.attemptId !== id) {
+            throw new Error(`Publication attempt id ${publication.attemptId} does not match registry entry ${id}.`);
+        }
+        entries[index] = {
+            ...entries[index],
+            status: "validated",
+            publication,
+            updatedAt: publication.updatedAt,
+        };
+        await writeRegistry(entries);
+        return entries[index];
+    });
+}
+
+/**
+ * Retire only the snapshot whose durable revalidation request has been fulfilled.
+ * The caller holds the Plan locks and has preserved the old record and checkout.
+ */
+export async function retirePublicationForRevalidation(projectRoot: string, id: string, expectedRevision: number) {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const entry = entries.find((candidate) => candidate.id === id);
+        const publication = entry?.publication;
+        if (!entry || !publication || publication.revision !== expectedRevision || !publication.revalidation) {
+            throw new Error(`Publication ${id} changed while preparing revalidation.`);
+        }
+        assertPublicationAttempt(publication);
+        delete entry.publication;
+        entry.status = "active";
+        entry.updatedAt = new Date().toISOString();
+        await writeRegistry(entries);
+    });
+}
+
+export interface WorktreeRestoreEvidence {
+    id: string;
+    planName: string;
+    planId: string;
+    baseBranch: string;
+    baseRef?: string;
+    baseCommit?: string;
+    baseTree?: string;
+    executionBaselineTree?: string;
+    branch: string;
+    path: string;
+    status?: WorktreeRegistryEntry["status"];
+}
+
+function parseGitWorktreeRecords(porcelainText: string): WorktreeLocation[] {
+    return porcelainText
+        .trim()
+        .split("\n\n")
+        .filter(Boolean)
+        .map((record) => {
+            const lines = record.split("\n");
+            return {
+                path:
+                    lines
+                        .find((line) => line.startsWith("worktree "))
+                        ?.slice("worktree ".length)
+                        .trim() || "",
+                branch:
+                    lines
+                        .find((line) => line.startsWith("branch "))
+                        ?.slice("branch ".length)
+                        .trim() || "",
+            };
+        });
+}
+
+export async function restoreEntryFromPlanEvidence(
+    projectRoot: string,
+    evidence: WorktreeRestoreEvidence,
+): Promise<WorktreeRestoreResult> {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const existing = entries.find((entry) => entry.id === evidence.id);
+        if (existing) {
+            return {
+                restored: false,
+                reason: `Worktree registry entry already exists: ${evidence.id}`,
+                entry: existing,
+            };
+        }
+        if (!evidence.planId) return { restored: false, reason: "Plan evidence has no planId." };
+        if (!evidence.path || !evidence.branch || !evidence.baseBranch) {
+            return { restored: false, reason: "Plan evidence is missing worktree path, branch, or target branch." };
+        }
+
+        const worktreeList = await runGit(projectRoot, ["worktree", "list", "--porcelain"]);
+        const expectedRef = `refs/heads/${evidence.branch}`;
+        let evidenceRealPath = evidence.path;
+        try {
+            evidenceRealPath = await fsRealpath(evidence.path);
+        } catch {
+            return { restored: false, reason: `Recorded worktree path is missing: ${evidence.path}` };
+        }
+        const match = parseGitWorktreeRecords(worktreeList).find((record) => {
+            let recordRealPath = record.path;
+            try {
+                recordRealPath = fsRealpathSync(record.path);
+            } catch {
+                // Keep the recorded path; the equality will fail.
+            }
+            return (
+                (record.path === evidence.path || recordRealPath === evidenceRealPath) && record.branch === expectedRef
+            );
+        });
+        if (!match) {
+            return { restored: false, reason: `Git does not show ${evidence.path} attached to ${evidence.branch}.` };
+        }
+        if ((await runGitResult(projectRoot, ["rev-parse", "--verify", `refs/heads/${evidence.branch}`])).code !== 0) {
+            return { restored: false, reason: `Recorded worktree branch does not exist: ${evidence.branch}` };
+        }
+        if (
+            (await runGitResult(projectRoot, ["rev-parse", "--verify", `refs/heads/${evidence.baseBranch}`])).code !== 0
+        ) {
+            return { restored: false, reason: `Recorded target branch does not exist: ${evidence.baseBranch}` };
+        }
+
+        const gitDirectory = (await runGit(evidence.path, ["rev-parse", "--absolute-git-dir"])).trimEnd();
+        const checkoutId = projects.checkout.gitRegistrationId(gitDirectory);
+        const now = new Date().toISOString();
+        const entry: WorktreeRegistryEntry = {
+            id: evidence.id,
+            planName: evidence.planName,
+            planId: evidence.planId,
+            baseBranch: evidence.baseBranch,
+            baseRef: evidence.baseRef || `refs/heads/${evidence.baseBranch}`,
+            baseCommit:
+                evidence.baseCommit ||
+                (await runGit(projectRoot, ["rev-parse", `refs/heads/${evidence.baseBranch}`])).trim(),
+            ...(evidence.baseTree ? { baseTree: evidence.baseTree } : {}),
+            ...(evidence.executionBaselineTree ? { executionBaselineTree: evidence.executionBaselineTree } : {}),
+            branch: evidence.branch,
+            ...(checkoutId ? { checkoutId } : {}),
+            path: evidence.path,
+            status: evidence.status || "completed",
+            createdAt: now,
+            updatedAt: now,
+        };
+        try {
+            assertNoDuplicateNonterminalAttempt(entries, entry);
+        } catch (error) {
+            return { restored: false, reason: error instanceof Error ? error.message : String(error) };
+        }
+        entries.push(entry);
+        await writeRegistry(entries);
+        return { restored: true, entry };
+    });
+}
+
+/**
+ * Update a registry location only after a caller has proved it from Git.
+ */
+export async function reconcileEntryGitLocation(projectRoot: string, id: string, location: WorktreeLocation) {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const index = entries.findIndex((entry) => entry.id === id);
+        if (index === -1) throw new Error(`Worktree registry entry not found: ${id}`);
+        entries[index] = {
+            ...entries[index],
+            path: location.path,
+            branch: location.branch,
+            updatedAt: new Date().toISOString(),
+        };
+        assertNoDuplicateNonterminalAttempt(
+            entries.filter((entry) => entry.id !== id),
+            entries[index],
+        );
+        await writeRegistry(entries);
+        return entries[index];
+    });
+}
+
+/**
+ * Repair an entry's identity fields from proven Plan facts.
+ *
+ * `updateEntry` treats identity as immutable so ordinary callers cannot quietly
+ * rebind an attempt to a different Plan. Reconciliation still has to correct
+ * drift, so it gets this narrow door instead: a missing `planId` may be filled
+ * in, and `planName` may be corrected, but an existing `planId` is never
+ * reassigned and no path, branch, base, or status field is touched. Callers must
+ * have proven the pairing (Plan `worktreeId` naming this exact attempt, or the
+ * `planId` owner naming the Plan) before calling.
+ */
+export async function reconcileEntryIdentity(
+    projectRoot: string,
+    id: string,
+    identity: WorktreeIdentityUpdate & { checkoutId?: string },
+) {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const index = entries.findIndex((entry) => entry.id === id);
+        if (index === -1) throw new Error(`Worktree registry entry not found: ${id}`);
+        const entry = entries[index];
+        if (identity.planId && entry.planId && identity.planId !== entry.planId) {
+            throw new Error(
+                `Refusing to rebind worktree registry entry ${id} from planId ${entry.planId} to ${identity.planId}.`,
+            );
+        }
+        entries[index] = {
+            ...entry,
+            ...(identity.planName ? { planName: identity.planName } : {}),
+            ...(identity.planId && !entry.planId
+                ? { planId: identity.planId, ...(identity.checkoutId && { checkoutId: identity.checkoutId }) }
+                : {}),
+            updatedAt: new Date().toISOString(),
+        };
+        await writeRegistry(entries);
+        return entries[index];
+    });
+}
+
+export interface PlanIdAdoption {
+    rebound: boolean;
+    /** The superseded planId, when there was one. */
+    from?: string;
+    /** Why the rebind was declined. */
+    reason?: string;
+}
+
+/**
+ * Rebind an entry's `planId` to the canonical Plan's id.
+ *
+ * `reconcileEntryIdentity` refuses any rebind, which is the right guard against a
+ * different Plan claiming an existing attempt. It is the wrong answer when the id
+ * itself was minted twice for one Plan: the entry then carries a value that names
+ * nothing, and lookups by `planId` miss the very attempt they are recovering.
+ *
+ * The rebind is only allowed with the pairing proven by `planName`, which is the
+ * Plan store key. A caller must also have proven that this entry is the attempt the
+ * canonical Plan names, exactly as for `reconcileEntryIdentity`.
+ */
+export async function adoptCanonicalPlanId(
+    projectRoot: string,
+    id: string,
+    identity: CanonicalWorktreeIdentity,
+): Promise<PlanIdAdoption> {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const index = entries.findIndex((entry) => entry.id === id);
+        if (index === -1) return { rebound: false, reason: `Worktree registry entry not found: ${id}` };
+        const entry = entries[index];
+        if (entry.planId === identity.planId) return { rebound: false };
+        if (entry.planName && entry.planName !== identity.planName) {
+            return {
+                rebound: false,
+                reason: `Worktree registry entry ${id} belongs to ${entry.planName}, not ${identity.planName}.`,
+            };
+        }
+        const from = entry.planId;
+        entries[index] = {
+            ...entry,
+            planName: identity.planName,
+            planId: identity.planId,
+            updatedAt: new Date().toISOString(),
+        };
+        await writeRegistry(entries);
+        return { rebound: true, ...(from ? { from } : {}) };
+    });
+}
+
+export async function removeEntry(projectRoot: string, id: string) {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const index = entries.findIndex((entry) => entry.id === id);
+        if (index === -1) return;
+        const entry = entries[index];
+        entries[index] = {
+            ...entry,
+            status: isNonterminalWorktreeStatus(entry.status) ? "abandoned" : entry.status,
+            updatedAt: new Date().toISOString(),
+        };
+        await writeRegistry(entries);
+    });
+}
+
+/**
+ * Permanently prune a registry entry after an owning repair flow proves it is a stale settled artifact.
+ * Normal attempt removal should use removeEntry() so history is retained.
+ */
+export async function pruneEntry(projectRoot: string, id: string) {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const next = entries.filter((entry) => entry.id !== id);
+        await writeRegistry(next);
+    });
+}
+
+export async function findByPlanName(projectRoot: string, planName: string) {
+    const entries = await listEntries(projectRoot);
+    const legacyMatches = entries.filter(
+        (entry) => !entry.planId && entry.planName === planName && isNonterminalWorktreeStatus(entry.status),
+    );
+    if (legacyMatches.length > 1) throw duplicateLiveAttemptError(planName, legacyMatches);
+    return legacyMatches[0] || null;
+}
+
+/**
+ * Resolve the one live attempt for a Plan name regardless of whether it already
+ * has a stable Plan ID. This is the recovery path when caller-held IDs are stale.
+ */
+export async function findActiveByPlanName(projectRoot: string, planName: string) {
+    return selectRecordedActiveWorktree(await listEntries(projectRoot), planName);
+}
+
+export async function findByPlanId(projectRoot: string, planId: string) {
+    return (await findByPlanIds(projectRoot, [planId])).get(planId) || null;
+}
+
+/**
+ * Read one authoritative registry snapshot for a group of dashboard Plans.
+ */
+export async function findByPlanIds(projectRoot: string, planIds: string[]) {
+    const entries = await listEntries(projectRoot);
+    const matches = new Map<string, WorktreeRegistryEntry | null>();
+    for (const planId of planIds) {
+        const live = entries.filter(
+            (entry) =>
+                entry.planId === planId && entry.status !== "planning" && isNonterminalWorktreeStatus(entry.status),
+        );
+        // Never hide two active attempts for one Plan behind a batch lookup.
+        if (live.length > 1) throw duplicateLiveAttemptError(live[0].planName, live);
+        matches.set(planId, live[0] || null);
+    }
+    return matches;
+}
+
+/**
+ * Read-only evidence snapshot for Plan action preconditions.
+ */
+export async function readPlanActionWorktreeEvidence(
+    projectRoot: string,
+    planId: string,
+): Promise<PlanActionWorktreeEvidence> {
+    const inspected = await inspectWorktreeRegistry(projectRoot);
+    if (inspected.readError) {
+        return { kind: "unreadable", message: inspected.readError.message, entryIds: [] };
+    }
+    const entries = inspected.entries.filter((entry) => entry.planId === planId);
+    if (inspected.integrityIssues.length) {
+        const conflictingIds = new Set(
+            inspected.entries.filter((entry) => entry.planId !== planId).map(({ id }) => id),
+        );
+        const relatedIds = new Set(
+            entries.map(({ id }) => id).filter((id) => typeof id === "string" && id && !conflictingIds.has(id)),
+        );
+        const diagnosticIds = new Set(inspected.integrityIssues.flatMap(({ ids }) => ids));
+        const readableSchema = inspected.version === 1 || inspected.version === 2;
+        const entryIds = readableSchema
+            ? [
+                  ...new Set(
+                      entries
+                          .filter(
+                              ({ id, status }) =>
+                                  relatedIds.has(id) && (diagnosticIds.has(id) || isNonterminalWorktreeStatus(status)),
+                          )
+                          .map(({ id }) => id),
+                  ),
+              ]
+            : [];
+        const duplicateLive =
+            readableSchema &&
+            inspected.integrityIssues.some(
+                ({ kind, ids }) => kind === "duplicate_live_attempt" && ids.every((id) => relatedIds.has(id)),
+            );
+        return {
+            kind: "ambiguous",
+            message: duplicateLive
+                ? "RunWield found more than one unfinished worktree attempt and could not verify which one holds the saved Plan."
+                : "Worktree registry evidence needs recovery before this Plan can continue.",
+            entryIds,
+        };
+    }
+    const live = entries.filter((entry) => entry.status !== "planning" && isNonterminalWorktreeStatus(entry.status));
+    if (live.length > 1) {
+        return {
+            kind: "ambiguous",
+            message: duplicateLiveAttemptError(live[0].planName, live).message,
+            entryIds: live.map((entry) => entry.id),
+        };
+    }
+    return { kind: "ok", live: live[0] || null, entries };
+}
+
+/**
+ * Look up one registry entry by attempt id.
+ */
+export async function findById(projectRoot: string, id: string) {
+    const entries = await listEntries(projectRoot);
+    return entries.find((entry) => entry.id === id) || null;
+}
+
+async function addWorktreePathVariants(paths: Set<string>, path: string) {
+    paths.add(path);
+    try {
+        paths.add(await fsRealpath(path));
+    } catch {
+        // Missing paths are handled by the caller's stat check.
+    }
+}
+
+async function listGitWorktreePaths(projectRoot: string) {
+    const { code, stdout } = await captureForegroundProcess("git", {
+        args: ["worktree", "list", "--porcelain"],
+        cwd: projectRoot,
+    });
+    if (code !== 0) return null;
+    const text = new TextDecoder().decode(stdout);
+    const paths = new Set<string>();
+    for (const line of text.split("\n")) {
+        if (!line.startsWith("worktree ")) continue;
+        const path = line.slice("worktree ".length).trim();
+        if (!path) continue;
+        await addWorktreePathVariants(paths, path);
+    }
+    return paths;
+}
+
+export async function pruneStaleEntries(projectRoot: string) {
+    return await withWorktreeRegistryLock(projectRoot, async () => {
+        const entries = await readRegistry(projectRoot);
+        const gitWorktreePaths = await listGitWorktreePaths(projectRoot);
+        const kept = [];
+        const stale = [];
+        for (const entry of entries) {
+            try {
+                const stat = await fsStat(entry.path);
+                const realPath = await fsRealpath(entry.path);
+                const isRegisteredGitWorktree =
+                    !gitWorktreePaths || gitWorktreePaths.has(entry.path) || gitWorktreePaths.has(realPath);
+                if (stat.isDirectory() && isRegisteredGitWorktree) kept.push(entry);
+                else stale.push(entry);
+            } catch {
+                stale.push(entry);
+            }
+        }
+        return stale;
+    });
+}

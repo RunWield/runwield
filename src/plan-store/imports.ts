@@ -1,15 +1,15 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { projects } from "@runwield/projects";
-import { withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
-import { managedPlanStoreActive, importManagedPlans } from "./managed.ts";
+import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
+import { importManagedPlans } from "./managed.ts";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { inspectLocalHomeStore } from "./access.ts";
-import { withPlanPackageLocks } from "@runwield/plans/package-storage";
+import { withPlanPackageLocks, type PlanImportIssue, type PlanImportOptions } from "@runwield/plans/package-storage";
 import { importPlanPackages } from "./import-packages.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { writeJsonAtomically } from "../shared/private-json-file.ts";
-import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "../shared/settings.ts";
-import type { PlanImportIssue, PlanImportOptions } from "./import-source.ts";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
 export class PlanImportRefusedError extends Error {
     constructor(readonly issue: PlanImportIssue) {
@@ -63,11 +63,7 @@ export async function importedPlanCopyChoice(cwd: string, selection: string, ans
             if ("importDeliveryCopiesAnswer" in settings && typeof settings.importDeliveryCopiesAnswer === "boolean")
                 return false;
             if (answer === undefined) return true;
-            setExactProjectCustomSetting(
-                "plans",
-                { ...settings, deliveryCopies: answer, importDeliveryCopiesAnswer: answer },
-                projectRoot,
-            );
+            workflowExecutionPreferences.applyPlanImportCopyChoice(projectRoot, answer);
             return false;
         } finally {
             lock.close();
@@ -99,12 +95,8 @@ export async function importedPlanCopyChoice(cwd: string, selection: string, ans
             return false;
         }
         if (answer === undefined) return true;
-        setExactProjectCustomSetting(
-            "plans",
-            { ...settings, deliveryCopies: answer, importDeliveryCopiesAnswer: answer },
-            projectRoot,
-        );
-        writeJsonAtomically(choicePath, { version: 1, deliveryCopies: answer });
+        const savedAnswer = workflowExecutionPreferences.applyPlanImportCopyChoice(projectRoot, answer);
+        writeJsonAtomically(choicePath, { version: 1, deliveryCopies: savedAnswer });
         return false;
     });
 }

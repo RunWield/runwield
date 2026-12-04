@@ -1,36 +1,34 @@
-import { open as fsOpen } from "node:fs/promises";
-import { stat as fsStat } from "node:fs/promises";
+import { captureTranscriptEvidence, type TranscriptCaptureOptions } from "./persistence/transcript-evidence.ts";
+export { captureTranscriptEvidence } from "./persistence/transcript-evidence.ts";
 /*
  * @module session-runtime/session-transcript-projection
  * Non-mutating committed-prefix Session Transcript reader and semantic projector.
  */
 
 import { resolve } from "node:path";
-import { ACTIVE_AGENT_CUSTOM_TYPE, readActiveAgentFromEntry } from "../../src/shared/session/active-agent-session.ts";
-import { readPersistedWorkflowContext } from "../../src/shared/session/workflow-context-session.ts";
-import { readPersistedTutorialContext } from "../../src/shared/session/tutorial-context-session.ts";
-import { readPlanAssociations } from "../../src/shared/session/plan-association.ts";
+import { readActiveAgentMarker } from "./session-agent-selection.ts";
+import { readPersistedWorkflowContext } from "./workflow-context-session.ts";
+import { readPersistedTutorialContext } from "./tutorial-context-session.ts";
+import { readPlanAssociations } from "./plan-association.ts";
 import { normalizeRuntimeUsage } from "./provider-usage.ts";
 import { RuntimeEventTypes } from "./events.ts";
-import { describeRuntimeTool } from "../../src/shared/session/tool-event-title.ts";
+import { describeRuntimeTool } from "./tool-event-title.ts";
 import { normalizeToolResult, formatProviderError, type ToolResult } from "@runwield/pi-ai/turn";
-import {
-    formatTaskCompletedMarkdown,
-    readManualQaChecklistMessage,
-} from "../../src/shared/session/workflow-messages.ts";
-import { isPathInside, readCatalogSafeRootSessionLocator } from "../../src/shared/session/root-session.ts";
+import { formatTaskCompletedMarkdown, readManualQaChecklistMessage } from "./workflow-messages.ts";
+import { isPathInside, readCatalogSafeRootSessionLocator } from "@runwield/session-runtime/persistence/host";
 import {
     namedInvocationCompactText,
     namedInvocationDisplayText,
     namedInvocationImageReferences,
-} from "../../src/shared/session/named-invocation.ts";
-import { agentRegistry } from "../../src/shared/session/agent-registry.ts";
-import { RuntimeUsageTotals } from "../../src/shared/session/runtime-usage-totals.ts";
+} from "./named-invocation-record.ts";
+import { agentRegistry } from "@runwield/agents";
+import { RuntimeUsageTotals } from "./runtime-usage-totals.ts";
+import { REQUEST_ATTEMPT_CUSTOM_TYPE } from "./request-attempts.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 
-import type { SessionEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
+import type { TranscriptRecord } from "./transcript-records.ts";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
-import type { TranscriptEvidence } from "../../src/shared/session/file-session-store-types.ts";
+import type { TranscriptEvidence } from "@runwield/session-runtime/persistence";
 import type {
     RuntimeAssistantTextDeltaEvent,
     RuntimeAssistantThinkingDeltaEvent,
@@ -45,28 +43,9 @@ import type {
     SessionRuntimeEvent,
     WorkflowContext,
 } from "./events.ts";
-import type {
-    ContextProjectionCategory,
-    SessionContextProjection,
-} from "../../src/shared/session/session-context-report.ts";
-import type { TutorialContextCandidate } from "../../src/shared/session/tutorial-context-session.ts";
-import type { PlanAssociation } from "../../src/shared/session/plan-association.ts";
-
-/** A native Session transcript header or entry. */
-export type TranscriptEntry = SessionEntry | SessionHeader;
-type LegacyTranscriptValue =
-    string | number | boolean | null | undefined | LegacyTranscriptValue[] | LegacyTranscriptFields;
-
-interface LegacyTranscriptFields {
-    [key: string]: LegacyTranscriptValue;
-}
-
-interface LegacyTranscriptRecord extends LegacyTranscriptFields {
-    type: string;
-}
-
-/** An SDK entry or a decoded transcript record from another version or provider. */
-export type TranscriptRecord = TranscriptEntry | LegacyTranscriptRecord;
+import type { ContextProjectionCategory, SessionContextProjection } from "./session-context-report.ts";
+import type { TutorialContextCandidate } from "./tutorial-context-session.ts";
+import type { PlanAssociation } from "./plan-association.ts";
 
 type NamedInvocationEntry = Parameters<typeof namedInvocationDisplayText>[0];
 
@@ -190,12 +169,6 @@ type ProjectedEventWithAbsentFields<
 
 /** A display event derived from a transcript entry and addressable by a stable cursor. */
 export type ProjectedRuntimeEvent = ProjectedEventWithAbsentFields<ProjectedEventVariant>;
-
-interface TranscriptCaptureOptions {
-    transcriptPath: string;
-    transcriptCwd: string;
-    byteLength?: number;
-}
 
 type CommittedEvidence = Pick<TranscriptEvidence, "byteLength" | "terminalEntryId" | "digestHex"> &
     Required<Pick<TranscriptEvidence, "generation">>;
@@ -377,7 +350,7 @@ export function createReplayEvents(
         const value = entry as ReplayTranscriptEntry;
         if (
             value.type === "custom" &&
-            value.customType === "runwield.request_attempt" &&
+            value.customType === REQUEST_ATTEMPT_CUSTOM_TYPE &&
             value.data?.phase === "started"
         ) {
             pendingGeneratedTaskId =
@@ -691,9 +664,8 @@ export function createReplayEvents(
             replayThinkingLevel = nextThinkingLevel;
             continue;
         }
-        if (value.type === "custom" && value.customType === ACTIVE_AGENT_CUSTOM_TYPE) {
-            const activeAgent = readActiveAgentFromEntry(value);
-            if (!activeAgent) continue;
+        const activeAgent = readActiveAgentMarker(entry);
+        if (activeAgent?.agentName) {
             let canonicalName;
             try {
                 canonicalName = agentRegistry.normalizeName(activeAgent.agentName);
@@ -752,7 +724,7 @@ export function createReplayEvents(
             });
             continue;
         }
-        const manualQaChecklist = readManualQaChecklistMessage(value);
+        const manualQaChecklist = readManualQaChecklistMessage(entry);
         if (manualQaChecklist) {
             events.push({
                 ...common,
@@ -768,65 +740,6 @@ export function createReplayEvents(
         }
     }
     return events;
-}
-
-async function sha256Hex(bytes: Uint8Array) {
-    const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
-    return Array.from(new Uint8Array(digest))
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join("");
-}
-
-async function readPrefixBytes(path: string, byteLength: number) {
-    const file = await fsOpen(path, "r");
-    try {
-        const stat = await file.stat();
-        if (stat.size < byteLength) throw new Error("Committed transcript prefix is shorter than published evidence");
-        const bytes = new Uint8Array(byteLength);
-        let offset = 0;
-        while (offset < byteLength) {
-            const { bytesRead } = await file.read(bytes, offset, byteLength - offset, offset);
-            if (bytesRead === 0) break;
-            offset += bytesRead;
-        }
-        if (offset !== byteLength) throw new Error("Unable to read committed transcript prefix");
-        return bytes;
-    } finally {
-        await file.close();
-    }
-}
-
-function parseJsonlPrefix(bytes: Uint8Array): TranscriptEntry[] {
-    const text = new TextDecoder().decode(bytes);
-    if (text.length > 0 && !text.endsWith("\n")) {
-        throw new Error("Committed transcript prefix must end at a JSONL boundary");
-    }
-    return text
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
-}
-
-function terminalEntryId(entries: TranscriptEntry[]) {
-    const last = entries.at(-1);
-    return last && typeof last === "object" && typeof (last as ReplayTranscriptEntry).id === "string"
-        ? (last as ReplayTranscriptEntry).id!
-        : null;
-}
-
-/** Read the committed prefix and record the evidence needed to verify it later. */
-export async function captureTranscriptEvidence(options: TranscriptCaptureOptions) {
-    const path = resolve(options.transcriptPath);
-    const stat = await fsStat(path);
-    const byteLength = options.byteLength ?? stat.size;
-    const bytes = await readPrefixBytes(path, byteLength);
-    const entries = parseJsonlPrefix(bytes);
-    return {
-        byteLength,
-        terminalEntryId: terminalEntryId(entries),
-        digestHex: await sha256Hex(bytes),
-        entries,
-    };
 }
 
 /**
@@ -1116,9 +1029,8 @@ export function summarizeProjectedEntries(entries: TranscriptRecord[]) {
         if ((value.type === "session" || value.type === "session_info") && typeof value.name === "string") {
             name = value.name;
         }
-        if (value.type === "custom" && value.customType === ACTIVE_AGENT_CUSTOM_TYPE) {
-            if (typeof value.data?.agentName === "string") activeAgent = value.data.agentName.trim().toLowerCase();
-        }
+        const activeAgentMarker = readActiveAgentMarker(entry);
+        if (activeAgentMarker) activeAgent = activeAgentMarker.agentName.toLowerCase();
         if (value.type === "model_change") {
             if (typeof value.modelId === "string") model = value.modelId;
             if (typeof value.provider === "string") provider = value.provider;
@@ -1128,7 +1040,7 @@ export function summarizeProjectedEntries(entries: TranscriptRecord[]) {
         }
         const backendFact = readExecutionBackendFact(value);
         if (backendFact) executionBackend = backendFact;
-        const maybeWorkflow = readPersistedWorkflowContext({ getEntries: () => [value] });
+        const maybeWorkflow = readPersistedWorkflowContext({ getEntries: () => [entry] });
         if (maybeWorkflow) workflowContext = maybeWorkflow;
     }
     return {

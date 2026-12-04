@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan, seedPlanController } from "./testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { makeTempDirectory, makeTempFile } from "../testing/temp-file.ts";
@@ -19,7 +20,6 @@ import {
 import { assertEquals, assertRejects } from "../testing/assertions.ts";
 import { join } from "node:path";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
-import { listPlans, loadPlan } from "./testing/plan-query-fixture.ts";
 
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 import { defineCommittedGitFixture, git } from "./git-test-fixture.ts";
@@ -32,7 +32,7 @@ import {
     withProjectRuntimeReadScope,
 } from "@runwield/project-runtime/layout";
 
-import { listEntries } from "./worktree-registry.ts";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 
 const fixture = defineCommittedGitFixture({ "README.md": "# Runtime read scope\n" });
 
@@ -287,9 +287,9 @@ test("Plan lists share validation without caching Plan or controller contents", 
             await seedPlan(root, name, `# ${name}\n`, { planId: name, status: "draft" });
         }
         const before = await listings();
-        assertEquals((await listPlans(root)).length, 3);
+        assertEquals((await checkoutPlanDocuments.open(root).list()).length, 3);
         assert((await listings()) - before <= 1);
-        const first = await loadPlan(root, "first");
+        const first = await checkoutPlanDocuments.open(root).load("first");
         await seedPlanController(
             root,
             { planName: "first", planId: first?.attrs.planId },
@@ -297,12 +297,12 @@ test("Plan lists share validation without caching Plan or controller contents", 
                 validationCiAttempts: 2,
             },
         );
-        assertEquals((await loadPlan(root, "first"))?.attrs.validationCiAttempts, 2);
+        assertEquals((await checkoutPlanDocuments.open(root).load("first"))?.attrs.validationCiAttempts, 2);
         const runtimeFile = join(root, ".wld", "debug", "tracked.txt");
         await fsMkdir(join(root, ".wld", "debug"), { recursive: true });
         await fsWriteFile(runtimeFile, "must be detected after the previous read\n");
         await git(root, ["add", "-f", ".wld/debug/tracked.txt"]);
-        await assertRejects(() => listPlans(root), ProjectRuntimeEntryRefusedError);
+        await assertRejects(() => checkoutPlanDocuments.open(root).list(), ProjectRuntimeEntryRefusedError);
     });
 });
 

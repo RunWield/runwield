@@ -1,4 +1,7 @@
-import { openWorkflow } from "@runwield/workflow";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 import { join } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -8,10 +11,13 @@ import { tmpdir } from "node:os";
 import type { PlanFrontMatterInput } from "@runwield/plans";
 import type { runCodeReview } from "../../ui/review/code-review.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";
-import type { GitPort } from "../git-port.ts";
+import type { GitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession, type SessionRuntimeEventSink } from "@runwield/session-runtime/host";
-import type { RuntimeToolTitleArgs } from "../session/tool-event-title.ts";
-import { createSessionRuntimeEvent, type RuntimeSystemStatusEvent } from "@runwield/session-runtime/events";
+import {
+    createSessionRuntimeEvent,
+    type RuntimeSystemStatusEvent,
+    type RuntimeToolTitleArgs,
+} from "@runwield/session-runtime/events";
 import {
     runValidationLoop as runValidationLoopImpl,
     runValidationPhase as runValidationPhaseImpl,
@@ -194,7 +200,8 @@ export async function makeValidationProjectRoot(
     existingRoot?: string,
 ) {
     const root = existingRoot || (await fsMkdtemp(join(tmpdir(), "runwield-validation-root-")));
-    const { savePlan, ensurePlanIdentity, loadPlan, updatePlanFrontMatter } = await import("../../plan-store.ts");
+    const { ensurePlanIdentity } = await import("@runwield/plans/checkout-plan-identity");
+    const { seedPlanState } = await import("../testing/plan-state-fixture.ts");
     const { pickControllerState } = await import("@runwield/plans/controller-state");
     await savePlan(root, planName, markdown, {
         classification: "PLANNED_CHANGE",
@@ -206,23 +213,25 @@ export async function makeValidationProjectRoot(
     });
     await ensurePlanIdentity(root, planName);
     if (attrs.classification !== "PROJECT") {
-        const { withLocalPlanWorkflow } = await import("../../plan-store/index.ts");
-        const { rememberNonGitExecutionConsent } = await import("../non-git-execution-consent.ts");
-        const { recordPlanEvent } = await import("../../plan-store/index.ts");
-        await rememberNonGitExecutionConsent("featurePlan", root);
-        await withLocalPlanWorkflow(root, planName, async () => {
+        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
+
+        const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
+        workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
+        await checkoutPlanAccess.withWorkflow(root, planName, async () => {
             await recordPlanEvent({ cwd: root, planName, event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd: root, planName, event: "readiness_passed", currentStatus: "approved" });
-            const ready = await loadPlan(root, planName);
+            const ready = await checkoutPlanDocuments.open(root).load(planName);
             if (!ready) throw new Error("Validation fixture Plan was not saved.");
-            const attempt = await openWorkflow({ cwd: root, planName, planId: ready.attrs.planId }).startOrResume();
+            const attempt = await (
+                await openCheckoutWorkflow({ cwd: root, planName, planId: ready.attrs.planId })
+            ).startOrResume({ executionCheckout: root });
             await attempt.acceptCompletion({});
         });
     }
-    const plan = await loadPlan(root, planName);
+    const plan = await checkoutPlanDocuments.open(root).load(planName);
     if (!plan) throw new Error("Validation fixture Plan was not saved.");
     const supplied = parsePlanFrontMatter(injectFrontMatter(plan.markdown, { status: "in_progress", ...attrs })).attrs;
-    await updatePlanFrontMatter(
+    await seedPlanState(
         root,
         planName,
         {

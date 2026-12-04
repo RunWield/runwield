@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
 import type { ProjectStoreIdentity } from "@runwield/projects";
 import type { PlanFrontMatter } from "./document.ts";
 import type { PackageDocument, PackageDocuments } from "./package-data.ts";
 import { reviewSourceStillMatches, sameReviewedMarkdown } from "./review-markdown.ts";
 import {
+    canonicalReviewedDefinitionHash,
     readPlanPackageInput,
+    reviewedDefinitionHash,
     type LoadedPlanPackage,
     type PackageDefinition,
     type PackageWorkflowInput,
@@ -23,28 +24,8 @@ export type ReviewDocumentEquivalence =
 export type ReviewInputComparison =
     ReviewDocumentEquivalence | { kind: "captured-context"; planId: string; retained: string; live: string };
 
-/** Preserve the serialization and member order of persisted review digests. */
-export function definitionHash(packages: readonly LoadedPlanPackage[], ignoreCompletion = true): string {
-    return createHash("sha256")
-        .update(
-            JSON.stringify(
-                packages.map(({ metadata }) => {
-                    const { status: _status, ...definition } = metadata.definition;
-                    if (ignoreCompletion) {
-                        delete definition.epicCompletionMode;
-                        delete definition.epicDoneEnoughAt;
-                        delete definition.epicDoneEnoughSummary;
-                    }
-                    return {
-                        planId: metadata.planId,
-                        definition,
-                        parentPlanId: metadata.parentPlanId,
-                        dependencyPlanIds: metadata.dependencyPlanIds,
-                    };
-                }),
-            ),
-        )
-        .digest("hex");
+export function definitionHash(packages: readonly LoadedPlanPackage[]): string {
+    return reviewedDefinitionHash(packages.map(({ metadata }) => metadata));
 }
 function reviewedDefinitionChanged(current: LoadedPlanPackage, next: ReviewedDefinition) {
     return definitionHash([current]) !== definitionHash([{ ...current, metadata: { ...current.metadata, ...next } }]);
@@ -67,11 +48,13 @@ export function reviewInputWithDefinition(
 }
 
 export function assertReviewedDefinition(packages: LoadedPlanPackage[], input: PackageWorkflowInput): void {
-    // Accept legacy full-definition digests; new inputs omit Core-authored completion facts.
+    // Accept both legacy encodings for already retained reviews and readiness records.
     if (
-        (input.definitionHash !== definitionHash(packages) &&
-            input.definitionHash !== definitionHash(packages, false)) ||
-        input.inputs.length !== packages.length
+        input.inputs.length !== packages.length ||
+        !canonicalReviewedDefinitionHash(
+            packages.map(({ metadata }) => metadata),
+            input.definitionHash,
+        )
     ) {
         throw new Error("Required Plan definition or membership changed; review the current input.");
     }

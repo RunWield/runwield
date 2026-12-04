@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { legacyPlanFixturePath } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -8,7 +9,6 @@ import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { getCwd } from "../../constants.ts";
 
 import { PlanFrontMatterParseError } from "@runwield/plans/format";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
@@ -52,7 +52,7 @@ test("malformed Plan autocomplete stays quiet while loading still reports the pa
                 );
                 process.chdir(root);
                 assertEquals(await getLoadPlanCompletions("bro"), []);
-                await assertRejects(() => loadPlan(root, "broken"), PlanFrontMatterParseError);
+                await assertRejects(() => checkoutPlanDocuments.open(root).load("broken"), PlanFrontMatterParseError);
             });
         } finally {
             process.chdir(previousCwd);

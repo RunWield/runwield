@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { getSettingsManager, setCustomSetting } from "../../shared/settings.ts";
+import { setCustomSetting } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { getModelCompletions, runModelsCommand } from "./index.ts";
 

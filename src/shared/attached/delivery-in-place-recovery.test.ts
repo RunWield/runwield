@@ -1,3 +1,4 @@
+import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
 import { writeFile, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -7,9 +8,8 @@ import { EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
 import { join } from "node:path";
 import { getHomeDir } from "../../constants.ts";
 import { prepareIndexRuntime } from "./delivery-test-fixture.ts";
-import { listWorkRecords } from "../work-records/store.js";
-import { findIndexedDocumentIdsByRecordId } from "../work-records/index-adapter.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { crash } from "./delivery-recovery-test-fixture.ts";
 
 for (const timing of ["before", "after"] as const) {
@@ -59,7 +59,7 @@ for (const timing of ["before", "after"] as const) {
             assertEquals(records[0].attrs.status, "approved");
             assertEquals(
                 (
-                    await findIndexedDocumentIdsByRecordId(fixture.root, records[0].attrs.recordId, {
+                    await inspectWorkRecordIndex.documentIds(fixture.root, records[0].attrs.recordId, {
                         mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                     })
                 ).length,

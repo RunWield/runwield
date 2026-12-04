@@ -1,6 +1,42 @@
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { assertDeliveryCopies, type DeliveryCopy } from "./publication-copies.ts";
+import { assertPublicationMetadataFields, PlanPackageError } from "@runwield/plan-storage-format";
+import { decodePackageMarkdown } from "./format.ts";
+import type { DeliveryCopy } from "./publication-copies.ts";
+
+function invalidCopy(kind: PlanPackageError["kind"], message: string): never {
+    throw new PlanPackageError(kind, message);
+}
+
+export function assertDeliveryCopies(copies: DeliveryCopy[]): void {
+    if (!Array.isArray(copies)) invalidCopy("malformed_metadata", "Invalid delivery copies.");
+    const paths = new Set<string>();
+    for (const copy of copies) {
+        assertPublicationMetadataFields(JSON.parse(JSON.stringify(copy)), ["kind", "path", "text"]);
+        if (
+            typeof copy.text !== "string" ||
+            typeof copy.path !== "string" ||
+            !["plan", "work-record"].includes(copy.kind) ||
+            !copy.path.startsWith(copy.kind === "plan" ? "docs/plans/" : "docs/work-records/") ||
+            !copy.path.endsWith(".md") ||
+            copy.path.includes("\\") ||
+            copy.path
+                .split("/")
+                .some(
+                    (part) =>
+                        !part ||
+                        part === "." ||
+                        part === ".." ||
+                        [...part].some((character) => character.charCodeAt(0) < 32),
+                ) ||
+            paths.has(copy.path)
+        )
+            invalidCopy("unsafe_path", "Unsafe or duplicate delivery copy destination.");
+        if (decodePackageMarkdown(new TextEncoder().encode(copy.text)) !== copy.text)
+            invalidCopy("malformed_metadata", "Delivery copy is not valid UTF-8 Markdown.");
+        paths.add(copy.path);
+    }
+}
 
 /** The caller verifies any previous delivered copy before allowing replacement. */
 export async function materializeDeliveryCopy(cwd: string, copy: DeliveryCopy, base: string | null): Promise<void> {

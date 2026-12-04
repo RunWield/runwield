@@ -11,8 +11,8 @@ import { match as assertMatch, notDeepStrictEqual as assertNotEquals } from "nod
 import { assertEquals } from "../../testing/assertions.ts";
 import { bindRemoteMemory, remoteMemoryIdentity } from "./memory-binding.ts";
 import type { ResolvedRemoteTarget } from "./target.ts";
-import { ensureProject } from "../session/file-session-storage.ts";
-import { getRunWieldSessionsBaseDir } from "../session/root-session.ts";
+import { ensureProject } from "@runwield/session-runtime/persistence/testing";
+import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { createMnemotecaTools } from "../../extensions/mnemoteca/tools.ts";
 import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
 import { installMemoryProcessFixture } from "./memory-process-fixture.ts";

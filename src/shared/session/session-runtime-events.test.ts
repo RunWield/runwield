@@ -423,3 +423,50 @@ test("Runtime sync state event is sanitized and validated", () => {
         "ownerInstanceId",
     );
 });
+
+test("terminal delivery events accept legacy artifact kinds and reject unsupported kinds", () => {
+    const kinds = ["plan", "prd", "adr", "work-record", "epic-artifact", "report"] as const;
+    const draft = {
+        type: RuntimeEventTypes.SYSTEM_STATUS,
+        message: "Delivered",
+        validationProgress: {
+            kind: "workflow",
+            outcome: "verified",
+            stage: "terminal",
+            cycle: 1,
+            maxCycles: 3,
+            totalCycle: 1,
+            checks: { ci: "passed", semanticReview: "skipped", humanReview: "skipped", merge: "skipped" },
+            deliveryReport: {
+                version: 1,
+                planName: "Saved delivery",
+                heading: "Workflow complete",
+                rows: [{ label: "Human code review", outcome: "Skipped", detail: "", tone: "warning" }],
+                artifacts: kinds.map((kind) => ({ title: kind, path: "legacy.md", kind })),
+                settings: "codereview = none",
+                workRecordFailed: false,
+            },
+        },
+    } satisfies RuntimeEventDraft;
+
+    const expectedReport = structuredClone(draft.validationProgress.deliveryReport);
+    const event = createSessionRuntimeEvent("session-1", draft);
+    if (event.type !== RuntimeEventTypes.SYSTEM_STATUS) throw new Error("expected system status");
+    assertEquals(event.validationProgress?.deliveryReport, expectedReport);
+    assertThrows(
+        () =>
+            createSessionRuntimeEvent("session-1", {
+                ...draft,
+                validationProgress: {
+                    ...draft.validationProgress,
+                    deliveryReport: {
+                        ...draft.validationProgress.deliveryReport,
+                        // @ts-expect-error Exercise validation of a malformed saved artifact.
+                        artifacts: [{ title: "bad", path: "legacy.md", kind: "unsupported" }],
+                    },
+                },
+            }),
+        TypeError,
+        "delivery report artifact is invalid",
+    );
+});

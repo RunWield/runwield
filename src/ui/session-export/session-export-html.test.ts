@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import type { SessionExport, SessionExportTimelineEvent } from "../../shared/session/session-export.ts";
+import type { SessionExport, SessionExportTimelineEvent } from "@runwield/session-runtime/transcript";
 import { renderSessionExportHtml } from "./session-export-html.ts";
 import { createReplayEvents } from "@runwield/session-runtime/transcript";
 

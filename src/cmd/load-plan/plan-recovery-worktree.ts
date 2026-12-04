@@ -1,3 +1,5 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { resolveRecoveryWorktree } from "../../plan-store/index.ts";
 export { resolveRecoveryWorktree } from "../../plan-store/index.ts";
 import { stat as fsStat } from "node:fs/promises";
@@ -12,23 +14,21 @@ import { stat as fsStat } from "node:fs/promises";
 
 import { refreshPlanExecutionReference, reopenPlanReview } from "../../plan-store/index.ts";
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 
 import { resolveValidationExecutionContext } from "../../shared/workflow/execution-context.ts";
 import {
     buildPlanRecoveryUserMessage,
     buildValidationRecoveryNotice,
     planRecoveryMessage,
-} from "../../shared/workflow/validation-user-messages.ts";
-import { getWorkflowDiff } from "../../shared/workflow/git-snapshot.ts";
-import { getWorktreeStatus } from "../../shared/worktree.ts";
+} from "@runwield/workflow/decisions";
+import { getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
+import { getWorktreeStatus } from "@runwield/project-runtime/retained-worktree-git";
 
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
 
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 
-import { recordPlanEvent } from "../../plan-store/index.ts";
+import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { PlanStatus } from "@runwield/plans/lifecycle";
 import type { UiAPI } from "../../ui/tui/api.ts";
@@ -156,26 +156,21 @@ export async function reopenPlanForReview({
     worktreeContext,
     session,
 }: ReopenPlanForReviewOptions): Promise<void> {
+    const observed = await observeCheckoutPlan(projectRoot, plan);
     const priorWorktree =
         worktreeContext === undefined ? await resolveRecoveryWorktree(projectRoot, plan) : worktreeContext;
     if (!priorWorktree?.id) {
         assertRecoveryWorktreeIsManaged(plan.planName, priorWorktree);
         session.clearActiveExecutionWorkflow();
-        const updatedAttrs = await recordPlanEvent({
-            cwd: projectRoot,
-            planName: plan.planName,
-            event: "review_reopened",
-            currentStatus,
-            details: { triageMeta: plan.attrs },
-        });
+        const updatedAttrs = await applyObservedPlanEventAndRead(projectRoot, observed, "review_reopened");
         plan.attrs = { ...plan.attrs, ...updatedAttrs };
         return;
     }
     const priorWorktreeId = priorWorktree.id;
-    const { documentRoot } = await resolveWorkflowPlanLocation(projectRoot, plan.planName);
-    await reopenPlanReview(documentRoot, plan.planName, priorWorktreeId, currentStatus, plan.revision);
+    const { documentRoot } = await checkoutPlanLocations.resolve(projectRoot, plan.planName);
+    await reopenPlanReview(documentRoot, plan.planName, priorWorktreeId, currentStatus, observed.revision);
     session.clearActiveExecutionWorkflow();
-    const refreshed = await planDocumentsForCheckout(documentRoot).load(plan.planName);
+    const refreshed = await checkoutPlanDocuments.open(documentRoot).load(plan.planName);
     if (refreshed) Object.assign(plan, refreshed);
 }
 

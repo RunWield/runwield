@@ -2,7 +2,7 @@ import process from "node:process";
 import { hostname } from "node:os";
 import { appendFile } from "node:fs/promises";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import type { JsonMap } from "./config.ts";
+import type { JsonRecord } from "@runwield/parsing/jsonc";
 
 interface FixtureRequestMeta {
     progressToken?: string | number;
@@ -20,7 +20,7 @@ interface FixtureRequest {
     id?: string | number;
     method?: string;
     params?: FixtureRequestParams;
-    result?: JsonMap;
+    result?: JsonRecord;
 }
 
 const decoder = new TextDecoder();
@@ -42,7 +42,7 @@ function logSync(entry: Record<string, string | number | boolean | string[]>): v
     appendFileSync(logPath, `${JSON.stringify(entry)}\n`);
 }
 
-function send(message: JsonMap): void {
+function send(message: JsonRecord): void {
     writeFileSync(1, encoder.encode(`${JSON.stringify(message)}\n`));
 }
 
@@ -66,7 +66,7 @@ function fixtureShouldPaginate(): boolean {
     return process.env.RUNWIELD_MCP_FIXTURE_PAGINATED === "1";
 }
 
-function fixtureEnvironment(): JsonMap {
+function fixtureEnvironment(): JsonRecord {
     return {
         inherited: process.env.RUNWIELD_MCP_UNCONFIGURED_SECRET ?? null,
         configured: process.env.RUNWIELD_MCP_CONFIGURED_SECRET ?? null,
@@ -91,7 +91,7 @@ function watchToolChanges(): void {
 }
 watchToolChanges();
 
-function fixtureTools(): JsonMap[] {
+function fixtureTools(): JsonRecord[] {
     const names = (changedTools ?? process.env.RUNWIELD_MCP_FIXTURE_TOOLS ?? "fixture_echo")
         .split(",")
         .map((name) => name.trim())

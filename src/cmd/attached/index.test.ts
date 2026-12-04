@@ -1,7 +1,7 @@
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 
 import { parseAttachedMcpArgs } from "./index.ts";
-import { saveAttachedReviewChat } from "../../shared/attached/coordinator.ts";
+import { openAttachedReviewRound, saveAttachedReviewChat } from "../../shared/attached/coordinator.ts";
 import { compactResult, compactStatus } from "../../shared/attached/presentation.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { rm as fsRm } from "node:fs/promises";
@@ -150,9 +150,17 @@ test("CLI get_pending_chat returns the oldest pending Plan review turn", async (
     await withProject(async (projectRoot) => {
         const workflow = await submitReview(projectRoot);
         assert(workflow.review);
-        const { actionId, planRevision } = workflow.review;
+        const { actionId } = workflow.review;
+        const opened = await openAttachedReviewRound(projectRoot, workflow.workflowId);
+        assert(opened.kind === "opened");
         for (const feedback of ["First question", "Second question"]) {
-            await saveAttachedReviewChat(projectRoot, workflow.workflowId, actionId, { feedback }, planRevision);
+            await saveAttachedReviewChat(
+                projectRoot,
+                workflow.workflowId,
+                actionId,
+                { feedback },
+                opened.basis.displayedVersion,
+            );
         }
         const cli = await spawnAttachedCli("get_pending_chat", projectRoot, {
             evidence: EVIDENCE,

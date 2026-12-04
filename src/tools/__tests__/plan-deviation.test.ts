@@ -1,12 +1,16 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
+import { renamePlan } from "../../plan-store/index.ts";
+import { create as createPackageFixture, packageFixture } from "../../shared/testing/plan-package-fixture.ts";
+import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { createPlanDeviationTool } from "../plan-deviation.ts";
 
@@ -28,7 +32,7 @@ async function makePlan(projectRoot: string, planName = "demo-plan") {
         executionAgent: "engineer",
         collaborationRecommendation: "pair",
     });
-    const plan = await loadPlan(projectRoot, planName);
+    const plan = await checkoutPlanDocuments.open(projectRoot).load(planName);
     if (!plan) throw new Error("Plan fixture was not saved.");
     return plan;
 }
@@ -95,7 +99,7 @@ test("record_plan_deviation confirms and appends one Plan-owned entry", async ()
         const before = await makePlan(projectRoot);
         const fixture = makeSession(projectRoot, [{ outcome: "accepted", value: true }]);
         const result = await executeDeviation(createPlanDeviationTool({ hostedSession: fixture.session }), "call-1");
-        const after = await loadPlan(projectRoot, "demo-plan");
+        const after = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
         if (!after) throw new Error("Plan disappeared.");
 
         assertEquals(result.details.decision, "recorded");
@@ -109,6 +113,7 @@ test("record_plan_deviation confirms and appends one Plan-owned entry", async ()
         assertEquals(after.attrs.planDeviations?.[0].supersededRequirement, "Replace the old navigation.");
         assertEquals(after.attrs.planDeviations?.[0].replacementRequirement, "Keep the existing navigation.");
         assertEquals(after.markdown, before.markdown);
+        assertEquals(fixture.requests[0]._meta?.planId, before.attrs.planId);
         assertEquals(
             fixture.requests[0].prompt,
             [
@@ -130,7 +135,7 @@ test("record_plan_deviation is durable and idempotent after reload", async () =>
 
         const second = makeSession(projectRoot, [{ outcome: "accepted", value: true }]);
         const result = await executeDeviation(createPlanDeviationTool({ hostedSession: second.session }), "call-1");
-        const after = await loadPlan(projectRoot, "demo-plan");
+        const after = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
         if (!after) throw new Error("Plan disappeared.");
 
         const entry = after.attrs.planDeviations?.[0];
@@ -158,7 +163,7 @@ test("record_plan_deviation cancellation and unsupported capability do not write
             createPlanDeviationTool({ hostedSession: unsupported.session }),
             "call-unsupported",
         );
-        const after = await loadPlan(projectRoot, "demo-plan");
+        const after = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
         if (!after) throw new Error("Plan disappeared.");
 
         assertEquals(canceledResult.details, { decision: "canceled", reason: "deviation_confirmation_canceled" });
@@ -186,7 +191,7 @@ test("record_plan_deviation writes nothing when Pair execution stops after confi
         });
 
         const result = await executeDeviation(createPlanDeviationTool({ hostedSession: fixture.session }), "call-stop");
-        const after = await loadPlan(projectRoot, "demo-plan");
+        const after = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
         if (!after) throw new Error("Plan disappeared.");
 
         assertEquals(result.details, { decision: "stale", reason: "execution_context_changed" });
@@ -202,7 +207,7 @@ test("record_plan_deviation stale revision writes nothing", async () => {
             supportsInteraction: (type) => type === "plan_deviation_confirmation",
             requestInteraction: async (request) => {
                 fixture.requests.push(request);
-                const current = await loadPlan(projectRoot, "demo-plan");
+                const current = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
                 if (!current) throw new Error("Plan disappeared.");
                 await fsWriteFile(current.path, `${current.markdown}\n<!-- concurrent edit -->\n`);
                 return { outcome: "accepted", value: true };
@@ -213,13 +218,107 @@ test("record_plan_deviation stale revision writes nothing", async () => {
             createPlanDeviationTool({ hostedSession: fixture.session }),
             "call-stale",
         );
-        const after = await loadPlan(projectRoot, "demo-plan");
+        const after = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
         if (!after) throw new Error("Plan disappeared.");
 
         assertEquals(result.details, { decision: "stale", reason: "plan_revision_changed" });
         assertStringIncludes(after.markdown, "<!-- concurrent edit -->");
         assertEquals(after.attrs.planDeviations, undefined);
     });
+});
+
+test("record_plan_deviation refuses a different Plan at the confirmed name and revision", async () => {
+    const fixture = await packageFixture();
+    try {
+        const { root, identity } = fixture;
+        await createPackageFixture(identity, { name: "demo-plan", planId: "deviation-original" });
+        await createPackageFixture(identity, { name: "replacement", planId: "deviation-replacement" });
+        const documents = checkoutPlanDocuments.open(root);
+        const original = await documents.load("demo-plan");
+        const replacement = await documents.load("replacement");
+        if (!original || !replacement) throw new Error("Expected both Plans.");
+        await checkoutPlanUpdates.saveDefinition(
+            root,
+            "demo-plan",
+            { summary: "Shown Plan" },
+            {
+                expectedPlanId: original.attrs.planId,
+                expectedRevision: original.revision,
+            },
+        );
+        const shown = await documents.load("demo-plan");
+        if (!shown) throw new Error("Expected the displayed Plan.");
+        const session = makeSession(root, []).session;
+        session.setInteractionAdapter({
+            supportsInteraction: (type) => type === "plan_deviation_confirmation",
+            requestInteraction: async (request) => {
+                assertEquals(request._meta?.planId, "deviation-original");
+                assertEquals(request._meta?.expectedRevision, shown.revision);
+                await renamePlan(root, "deviation-original", "moved", shown.revision);
+                await renamePlan(root, "deviation-replacement", "demo-plan", replacement.revision);
+                const reused = await documents.load("demo-plan");
+                assertEquals(reused?.attrs.planId, "deviation-replacement");
+                assertEquals(reused?.revision, shown.revision);
+                return { outcome: "accepted", value: true };
+            },
+        });
+
+        const result = await executeDeviation(createPlanDeviationTool({ hostedSession: session }), "same-revision");
+        assertEquals(result.details, { decision: "stale", reason: "plan_revision_changed" });
+        const reused = await documents.load("demo-plan");
+        assertEquals(reused?.revision, shown.revision);
+        assertEquals(reused?.attrs.planDeviations, undefined);
+        assertEquals((await documents.load("moved"))?.attrs.planDeviations, undefined);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("record_plan_deviation accepts a genuinely unidentified retained Plan", async () => {
+    await withTempProject((root) =>
+        withRetainedPlanFixture(root, async () => {
+            const path = join(root, "docs/plans/demo-plan.md");
+            await fsMkdir(join(root, "docs/plans"), { recursive: true });
+            await fsWriteFile(
+                path,
+                '---\nclassification: "PLANNED_CHANGE"\nstatus: "in_progress"\n---\n# Retained Plan\n',
+            );
+            const documents = checkoutPlanDocuments.open(root);
+            const before = await documents.load("demo-plan");
+            assertEquals(before?.attrs.planId, undefined);
+            const confirmed = makeSession(root, [{ outcome: "accepted", value: true }]);
+            const result = await executeDeviation(
+                createPlanDeviationTool({ hostedSession: confirmed.session }),
+                "legacy-unidentified",
+            );
+            assertEquals(result.details.decision, "recorded");
+            const after = await documents.load("demo-plan");
+            assertEquals(after?.attrs.planId, undefined);
+            assertEquals(after?.attrs.planDeviations?.[0].id, "legacy-unidentified");
+            if (!after) throw new Error("Retained Plan is unavailable.");
+            const identified = after.markdown.replace("---\n", '---\nplanId: "newly-identified"\n');
+            await fsWriteFile(path, identified);
+            const current = await documents.load("demo-plan");
+            if (!current) throw new Error("Identified Plan is unavailable.");
+            await assertRejects(
+                () =>
+                    checkoutPlanUpdates.recordDeviation(
+                        root,
+                        "demo-plan",
+                        {
+                            id: "legacy-rebind",
+                            supersededRequirement: "Old requirement",
+                            replacementRequirement: "Replacement",
+                            approvedAt: "2026-12-04T00:00:00.000Z",
+                        },
+                        { expectedPlanId: undefined, expectedRevision: current.revision },
+                    ),
+                Error,
+                "confirmed Plan identity changed",
+            );
+            assertEquals((await documents.load("demo-plan"))?.attrs.planDeviations, after.attrs.planDeviations);
+        }),
+    );
 });
 
 test("record_plan_deviation confirms autonomous execution and survives reload", async () => {
@@ -231,7 +330,10 @@ test("record_plan_deviation confirms autonomous execution and survives reload", 
         fixture.session.setActiveExecutionWorkflow({ ...workflow, collaborationStyle: "autonomous" });
         const result = await executeDeviation(createPlanDeviationTool({ hostedSession: fixture.session }), "auto-call");
         assertEquals(result.details.decision, "recorded");
-        assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.planDeviations?.[0].id, "auto-call");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.planDeviations?.[0].id,
+            "auto-call",
+        );
     });
 });
 
@@ -245,7 +347,10 @@ test("record_plan_deviation rejects missing active Plan context", async () => {
         const result = await executeDeviation(createPlanDeviationTool({ hostedSession: fixture.session }), "no-plan");
         assertEquals(result.details, { decision: "inactive", reason: "missing_execution_context" });
         assertEquals(fixture.requests.length, 0);
-        assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.planDeviations, undefined);
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.planDeviations,
+            undefined,
+        );
     });
 });
 
@@ -269,7 +374,10 @@ test("record_plan_deviation rejects a changed autonomous execution identity", as
         });
         const result = await executeDeviation(createPlanDeviationTool({ hostedSession: fixture.session }), "changed");
         assertEquals(result.details, { decision: "stale", reason: "execution_context_changed" });
-        assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.planDeviations, undefined);
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.planDeviations,
+            undefined,
+        );
     });
 });
 
@@ -288,7 +396,10 @@ for (const supportsConfirmation of [false, true]) {
             assertEquals(result.details.decision, "unsupported");
             assertEquals(result.terminate, true);
             assertEquals(fixture.session.getActiveExecutionWorkflow()?.pairPauseReason, undefined);
-            assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.planDeviations, undefined);
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.planDeviations,
+                undefined,
+            );
         });
     });
 }
@@ -299,7 +410,10 @@ test("record_plan_deviation rejects a Session without active execution", async (
         const session = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot });
         const result = await executeDeviation(createPlanDeviationTool({ hostedSession: session }), "inactive");
         assertEquals(result.details, { decision: "inactive", reason: "plan_execution_inactive" });
-        assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.planDeviations, undefined);
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.planDeviations,
+            undefined,
+        );
         session.dispose();
     });
 });
@@ -319,7 +433,7 @@ async function makeEpicChild(projectRoot: string, type = "epic") {
         { ...child.attrs, parentPlan: "epic" },
         { expectedRevision: child.revision },
     );
-    return (await loadPlan(projectRoot, "epic"))!;
+    return (await checkoutPlanDocuments.open(projectRoot).load("epic"))!;
 }
 
 test("confirmed child deviations are projected on the Epic and retries repair a missing projection", async () => {
@@ -328,8 +442,8 @@ test("confirmed child deviations are projected on the Epic and retries repair a 
         const fixture = makeSession(projectRoot, [{ outcome: "accepted", value: true }]);
         const tool = createPlanDeviationTool({ hostedSession: fixture.session });
         const first = await executeDeviation(tool, "epic-call");
-        const projected = (await loadPlan(projectRoot, "epic"))!;
-        assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.parentPlan, "epic");
+        const projected = (await checkoutPlanDocuments.open(projectRoot).load("epic"))!;
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.parentPlan, "epic");
         assertStringIncludes(projected.body, "### Child Plan Deviations");
         assertStringIncludes(projected.body, "**demo-plan**");
         assertStringIncludes(projected.body, "Superseded requirement: Replace the old navigation.");
@@ -340,10 +454,13 @@ test("confirmed child deviations are projected on the Epic and retries repair a 
         await fsWriteFile(projected.path, epicBefore.markdown);
         const retry = await executeDeviation(tool, "epic-call");
         assertEquals(retry.details.decision, "recorded");
-        assertEquals((await loadPlan(projectRoot, "epic"))?.markdown, projected.markdown);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.markdown, projected.markdown);
         await executeDeviation(tool, "epic-call");
-        assertEquals((await loadPlan(projectRoot, "epic"))?.markdown, projected.markdown);
-        assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.planDeviations?.length, 1);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.markdown, projected.markdown);
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.planDeviations?.length,
+            1,
+        );
         assertEquals(fixture.requests.length, 1);
         fixture.session.dispose();
     });
@@ -358,7 +475,7 @@ for (const outcome of ["canceled", "unsupported", "stale"] as const) {
                 supportsInteraction: () => outcome !== "unsupported",
                 requestInteraction: async () => {
                     if (outcome === "stale") {
-                        const plan = (await loadPlan(projectRoot, "demo-plan"))!;
+                        const plan = (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))!;
                         await fsWriteFile(plan.path, `${plan.markdown}\nConcurrent edit.\n`);
                         return { outcome: "accepted", value: true };
                     }
@@ -367,7 +484,7 @@ for (const outcome of ["canceled", "unsupported", "stale"] as const) {
             });
             const result = await executeDeviation(createPlanDeviationTool({ hostedSession: fixture.session }), outcome);
             assertEquals(result.details.decision, outcome);
-            assertEquals((await loadPlan(projectRoot, "epic"))?.markdown, before.markdown);
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.markdown, before.markdown);
             fixture.session.dispose();
         });
     });
@@ -379,7 +496,7 @@ test("a Sequence child's deviation stays on the child", async () => {
         const fixture = makeSession(projectRoot, [{ outcome: "accepted", value: true }]);
         const result = await executeDeviation(createPlanDeviationTool({ hostedSession: fixture.session }), "sequence");
         assertEquals(result.details.decision, "recorded");
-        assertEquals((await loadPlan(projectRoot, "epic"))?.markdown, before.markdown);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.markdown, before.markdown);
         fixture.session.dispose();
     });
 });
@@ -396,7 +513,10 @@ test("Epic sync errors do not revoke a recorded child deviation", async () => {
             "sync-error",
         );
         assertEquals(result.details.decision, "recorded");
-        assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.planDeviations?.length, 1);
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.planDeviations?.length,
+            1,
+        );
         assertStringIncludes(JSON.stringify(result.content), "could not be synchronized");
         fixture.session.dispose();
     });

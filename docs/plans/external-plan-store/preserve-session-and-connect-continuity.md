@@ -9,7 +9,7 @@ affectedPaths:
     - "src/shared/session/file-session-store-local.ts"
     - "src/shared/session/file-session-control.ts"
     - "src/shared/session/root-session.js"
-    - "src/shared/session/session-resume-list.ts"
+    - "packages/session-runtime/live/resume-list.ts"
     - "src/shared/attached/record-store.ts"
     - "src/shared/attached/coordinator.ts"
     - "packages/projects/registration.ts"
@@ -53,7 +53,7 @@ Current constraints verified in source:
 - `file-session-storage.ts` assigns legacy Session Project IDs, derives bundle locations from `currentRoot`, and
   restores manifests through those paths. `FileSessionManifestCache` also assumes one directory per Project.
 - `root-session.js` validates transcript cwd separately but currently requires it to match the requested cwd.
-  `session-resume-list.ts` scans only that cwd's encoded directory.
+  `live/resume-list.ts` scans only that cwd's encoded directory.
 - `attached/record-store.ts` reports moved workflows instead of accepting another root. Its coordinator also checks
   root equality directly; changing the directory resolver alone cannot deliver continuation.
 - Workspace has separate registration IDs. Its bridge resolves them through roots, and owner Session membership
@@ -128,7 +128,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   Core and legacy IDs; enumerate multiple recorded stores; resolve caches, recovery descriptors, and new writes
   through the saved locator rather than recomputing a bundle from current cwd.
 - `src/shared/session/file-session-control.ts` — retain the original operation-scoped native lock and generation checks.
-- `src/shared/session/root-session.js`, `session-resume-list.ts`, `plan-session-lookup.ts`, and runtime loading callers —
+- `src/shared/session/root-session.js`, `live/resume-list.ts`, `plan-session-lookup.ts`, and runtime loading callers —
   list and resume bound history while separating current execution cwd from historical transcript validation.
 - `src/shared/attached/record-store.ts` and `coordinator.ts` — bind original record/lock directories and replace
   path-equality ownership decisions with verified Project/repository evidence, including callbacks and replay.
@@ -197,7 +197,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `./scripts/w
 planned test files, not existing passing evidence. Run them with the related regressions, then `./scripts/with-bun.sh run ci`:
 
 ```sh
-./scripts/with-bun.sh scripts/run-tests.ts src/shared/session/project-continuity.test.ts src/shared/attached/project-continuity.test.ts packages/projects/identity.test.ts packages/projects/identity.integration.test.ts src/shared/project-identity.integration.test.ts src/shared/session/file-session-storage.test.ts src/shared/session/file-session-store.test.ts src/shared/session/file-session-store-owner.test.ts src/shared/session/session-resume-list.test.ts src/shared/session/root-session-locator-classifier.test.ts src/shared/session/plan-session-lookup.test.ts src/shared/session/remote-project-identity.test.ts src/shared/session/local-project-visibility.test.ts src/shared/owner-coordination/file-session-bridge.test.ts packages/projects/registration.test.ts src/shared/owner-coordination/projects.test.ts src/shared/attached/status-restore.test.ts src/shared/attached/compatibility.test.ts src/ui/workspace/session-continuation.integration.test.ts
+./scripts/with-bun.sh scripts/run-tests.ts src/shared/session/project-continuity.test.ts src/shared/attached/project-continuity.test.ts packages/projects/identity.test.ts packages/projects/identity.integration.test.ts src/shared/project-identity.integration.test.ts src/shared/session/file-session-storage.test.ts src/shared/session/file-session-store.test.ts src/shared/session/file-session-store-owner.test.ts packages/session-runtime/live/resume-list.test.ts src/shared/session/root-session-locator-classifier.test.ts src/shared/session/plan-session-lookup.test.ts src/shared/session/remote-project-identity.test.ts src/shared/session/local-project-visibility.test.ts src/shared/owner-coordination/file-session-bridge.test.ts packages/projects/registration.test.ts src/shared/owner-coordination/projects.test.ts src/shared/attached/status-restore.test.ts src/shared/attached/compatibility.test.ts src/ui/workspace/session-continuation.integration.test.ts
 ./scripts/with-bun.sh run ci
 ```
 

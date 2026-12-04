@@ -21,7 +21,7 @@ import { join } from "node:path";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { addEntry, findById } from "../../shared/worktree-registry.ts";
+import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "./index.ts";
 import type { EditorAPI, UiAPI } from "../../ui/tui/api.ts";

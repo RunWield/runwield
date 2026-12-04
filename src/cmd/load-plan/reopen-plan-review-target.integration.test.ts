@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
@@ -7,8 +8,9 @@ import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 
-import { archivePlan, ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadArchivedPlan, loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
+
+import { archivePlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
@@ -59,7 +61,7 @@ test("the Session reopens B with its latest contents after reviews of A and B an
                 sessionId: stableSessionId,
             });
             assertEquals(runtime.getSessionSnapshot(resumed.sessionId)?.managed?.runwieldSessionId, stableSessionId);
-            const before = await loadPlan(root, "b");
+            const before = await checkoutPlanDocuments.open(root).load("b");
             assert(before);
             await seedPlan(root, "b", "# B\n\n## Context\n\nThe revised B, not A or C.\n", before.attrs, {
                 expectedRevision: before.revision,
@@ -89,7 +91,7 @@ test("the Session reopens B with its latest contents after reviews of A and B an
             assertEquals(result.kind, "unanswered", result.message);
             assertEquals(reviewCount, 1);
             assertEquals(modelTurns, 0);
-            assertEquals((await loadPlan(root, "b"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(root).load("b"))?.attrs.status, "draft");
 
             const other = await runtime.createSession({ cwd: root });
             assertEquals((await runtime.reopenPlanReview(other.sessionId)).kind, "no_reference");
@@ -155,7 +157,7 @@ test("a reused Plan name with a different identity is not reopened", async () =>
             );
             assert(replacement.attrs.planId !== target.attrs.planId);
             assertEquals((await runtime.reopenPlanReview(sessionId)).kind, "identity_mismatch");
-            assertEquals((await loadPlan(root, "target"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(root).load("target"))?.attrs.status, "draft");
         } finally {
             await runtime.closeAllSessionsWhenIdle();
             store.close();
@@ -179,7 +181,7 @@ for (const status of ["archived", "verified"] as const) {
                     prompt: "Review target",
                     _meta: { planId: target.attrs.planId, planName: "target", planningAgentName: "planner" },
                 });
-                const before = await loadPlan(root, "target");
+                const before = await checkoutPlanDocuments.open(root).load("target");
                 assert(before);
                 if (status === "archived") {
                     await archivePlan(root, "target", { force: true });
@@ -198,8 +200,10 @@ for (const status of ["archived", "verified"] as const) {
                     status === "archived" ? "missing_plan" : "not_reviewable",
                 );
                 assertEquals(
-                    (status === "archived" ? await loadArchivedPlan(root, "target") : await loadPlan(root, "target"))
-                        ?.attrs.status,
+                    (status === "archived"
+                        ? await checkoutPlanDocuments.open(root).archived("target")
+                        : await checkoutPlanDocuments.open(root).load("target")
+                    )?.attrs.status,
                     status === "archived" ? "draft" : status,
                 );
                 assertEquals(turns, 0);
@@ -253,7 +257,7 @@ test("an unrelated active turn reports busy rather than launching the saved revi
                 releaseTurn?.();
                 await pending;
             }
-            assertEquals((await loadPlan(root, "target"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(root).load("target"))?.attrs.status, "draft");
         } finally {
             await runtime.closeAllSessionsWhenIdle();
             store.close();

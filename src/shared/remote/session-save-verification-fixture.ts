@@ -6,7 +6,7 @@ import { serveHttp } from "../http-server.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { makeControlFixture, within } from "./session-save-test-fixture.ts";
-import { type RemoteSessionRequest } from "./session-protocol.ts";
+import { type RemoteSessionRequest } from "@runwield/session-runtime/remote";
 import process from "node:process";
 
 export type SaveControlFixture = Awaited<ReturnType<typeof makeControlFixture>>;

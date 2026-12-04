@@ -6,7 +6,7 @@
 import { theme } from "../../ui/theme/theme.ts";
 import { getHomeDir } from "../../constants.ts";
 import type { CommandContext } from "../registry.ts";
-import type { ContextProjectionItem, SessionContextReport } from "../../shared/session/session-context-report.ts";
+import type { ContextProjectionItem, SessionContextReport } from "@runwield/session-runtime/transcript";
 
 const SOURCE_ORDER = ["local", "home", "bundled", "external", "mnemoteca", "runtime", "agent"];
 

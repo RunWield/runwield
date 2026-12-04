@@ -3,7 +3,6 @@
  * Routes built-in slash commands, prompt templates, and skill macros.
  */
 
-import type { ProviderModelParseResult } from "@runwield/pi-ai";
 import type { EditorAPI, TuiAPI, UiAPI } from "./api.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
@@ -25,23 +24,6 @@ const IMMEDIATE_BUILTIN_SLASH_COMMANDS_WHILE_STREAMING = new Set([
     "version",
 ]);
 
-interface PromptTemplateMeta {
-    name: string;
-    argumentHint?: string;
-    description?: string;
-    model?: string;
-    path?: string;
-    source?: string;
-}
-
-export interface SkillMeta {
-    name: string;
-    description: string;
-    path: string;
-    source: "local" | "home" | "bundled" | "external";
-    disableModelInvocation?: boolean;
-}
-
 interface NotificationOptions {
     sessionName?: string;
     agentName?: string;
@@ -60,10 +42,6 @@ export interface SlashContext {
     sessionStartedAt: string;
     originalHandleInput(data: string): void;
     initCommandAvailable: boolean;
-    promptTemplateByName: Map<string, PromptTemplateMeta>;
-    skills: SkillMeta[];
-    chatPromptAgentName: string;
-    resolveTemplateModel(templateModel: string): ProviderModelParseResult;
     replaceRuntimeSession?(nextSessionId: string): void;
     notifyRunWieldEvent?(eventName: string, options?: NotificationOptions): Promise<void> | void;
     dispatchExpandedUserRequest?(text: string, images: ImageAttachment[]): Promise<void>;
@@ -130,22 +108,21 @@ export async function handleSlashCommand(ctx: SlashContext): Promise<boolean> {
         return true;
     }
 
-    const template = ctx.promptTemplateByName.get(command);
-    if (template) {
+    const skillName = command.startsWith("skill:") ? command.slice(6) : null;
+    const named =
+        skillName === null
+            ? (await ctx.sessionRuntime.listSessionPromptTemplates(ctx.sessionId)).some(({ name }) => name === command)
+            : (await ctx.sessionRuntime.listSessionSkills(ctx.sessionId)).some(
+                  ({ name, directoryName }) => name === skillName || directoryName === skillName,
+              );
+    if (named && ctx.generationGuard.isCurrent(thisGen)) {
         maybeUpdateTitleForSlashCommand(ctx.sessionRuntime, ctx.sessionId);
-        await dispatchTemplate(ctx, template, args.join(" "), thisGen);
+        if (!ctx.dispatchExpandedUserRequest)
+            throw new Error("Expanded commands require the runtime submission surface.");
+        await ctx.dispatchExpandedUserRequest(ctx.userRequest, ctx.savedImages);
         return true;
     }
-
-    if (command.startsWith("skill:")) {
-        const skillName = command.slice(6);
-        const skill = ctx.skills.find((candidate) => candidate.name === skillName);
-        if (skill) {
-            maybeUpdateTitleForSlashCommand(ctx.sessionRuntime, ctx.sessionId);
-            await dispatchSkill(ctx, skill, args.join(" "), thisGen);
-            return true;
-        }
-    }
+    if (!ctx.generationGuard.isCurrent(thisGen)) return true;
 
     await recordRejectedBuiltin(ctx);
     ctx.uiAPI.appendSystemMessage(`Unknown command: /${command}`);
@@ -239,44 +216,5 @@ async function dispatchBuiltin(
             outcome,
             errorReason: outcome === "failed" ? "failed" : outcome === "rejected" ? "rejected" : null,
         });
-    }
-}
-
-async function dispatchExpandedInput(
-    ctx: SlashContext,
-    expandedText: string,
-    images: ImageAttachment[],
-): Promise<void> {
-    if (!ctx.dispatchExpandedUserRequest) throw new Error("Expanded commands require the runtime submission surface.");
-    await ctx.dispatchExpandedUserRequest(expandedText, images);
-}
-
-async function dispatchSkill(
-    ctx: SlashContext,
-    _skill: SkillMeta,
-    _additionalInstructions: string,
-    thisGen: number,
-): Promise<void> {
-    try {
-        await dispatchExpandedInput(ctx, ctx.userRequest, ctx.savedImages);
-    } catch (error) {
-        if (ctx.generationGuard.isCurrent(thisGen)) {
-            ctx.uiAPI.appendSystemMessage(`Error: ${error instanceof Error ? error.message : String(error)}`);
-        }
-    }
-}
-
-async function dispatchTemplate(
-    ctx: SlashContext,
-    _template: PromptTemplateMeta,
-    _additionalInstructions: string,
-    thisGen: number,
-): Promise<void> {
-    try {
-        await dispatchExpandedInput(ctx, ctx.userRequest, ctx.savedImages);
-    } catch (error) {
-        if (ctx.generationGuard.isCurrent(thisGen)) {
-            ctx.uiAPI.appendSystemMessage(`Error: ${error instanceof Error ? error.message : String(error)}`);
-        }
     }
 }

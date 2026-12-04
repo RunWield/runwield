@@ -1,17 +1,29 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
-import { openWorkflow } from "@runwield/workflow";
-import type { PostExecutionReport } from "@runwield/workflow/decisions";
-import { readFrozenPlanExecutionDocuments, planDocumentReference } from "../../plan-store/index.ts";
-import { type PlanAccess } from "../../plan-store/index.ts";
-import { capturePlanAccess, selectPlanAccess, withPlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import {
+    acknowledgeTaskCompletion,
+    releaseTaskCompletion,
+    type PendingTaskCompletionClaim,
+} from "@runwield/workflow/completion-outbox";
+import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
+import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { parseProjectId } from "@runwield/projects";
+import { executionRoles, type PostExecutionReport } from "@runwield/workflow/decisions";
+import { readFrozenPlanExecutionDocuments } from "../../plan-store/index.ts";
+import { type PlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { isEpicPlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
-import { AGENTS, agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN } from "../../constants.ts";
 
 import { emitSystemStatus, requestHostedSessionInteraction, type HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { isExecutablePlanStatus } from "@runwield/plans/lifecycle";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+import { applyObservedPlanEventCommit } from "../../plan-store/index.ts";
+import { recoverAcceptedPlanReview } from "../../plan-store/index.ts";
+import { finishAcceptedIndividualPlanReadiness, readCommittedPlanReviewReference } from "./accepted-plan-review.ts";
+import { plans } from "@runwield/plans";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "./plan-approval.ts";
 import {
     appendSessionCompleteGuidance,
@@ -21,18 +33,24 @@ import {
 } from "./plan-review-recovery.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
-import { CollaborationStyles, selectRuntimeCollaborationStyle } from "./execution-collaboration.ts";
 import { runPlanningAgent } from "./planning-agent.ts";
-import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
-import { loadPlanActionEvidence, type PlanActionEvidence, type PlanWorktreeExpectation } from "./plan-actions.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import {
+    planActionEvidenceMismatch,
+    readApprovedExecutionEvidence,
+    SAVED_APPROVAL_CHANGED,
+} from "@runwield/workflow/plan-actions";
+import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { runEngineerWithPlan, runEngineerWithSegmentHandoff } from "./engineer-runner.ts";
-import { resolvePlanExecutionRuntimeAgent } from "./execution-agent.ts";
 import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
 import { emitLaunchingExecutionAgent } from "./execution-preparation-progress.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+import { retainedApprovedExecutionStillCurrent } from "../../plan-store/index.ts";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 function isPlanReviewRetryAccepted(response) {
     if (!response || typeof response !== "object") return false;
@@ -56,7 +74,7 @@ export interface PlanExecutionResult extends PostExecutionReport {
     pauseReason?: "stop" | "canceled";
     completionReport?: string;
     executionContext?: ActiveExecutionWorkflow;
-    executionSegmentHandoff?: import("./execution-segment-handoff.ts").ExecutionSegmentContinuation;
+    executionSegmentHandoff?: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
 }
 
 export interface ExecutePlanOptions {
@@ -68,6 +86,7 @@ export interface ExecutePlanOptions {
     routerMessage?: string;
     reviewFeedback?: string;
     reviewImages?: Array<{ base64: string; mimeType: string }>;
+    approvalImageSegmentId?: string;
     approvalEvidence?: PlanActionEvidence;
     prepareSegmentHandoff?: boolean;
     resumePreviousRequest?: boolean;
@@ -86,6 +105,7 @@ export interface ExecuteSingleEngineerPlanOptions {
     routerMessage?: string;
     reviewFeedback?: string;
     reviewImages?: Array<{ base64: string; mimeType: string }>;
+    approvalImageSegmentId?: string;
     collaborationStyle?: "autonomous" | "pair";
     collaborationRecommendation?: "autonomous" | "pair";
     prepareSegmentHandoff?: boolean;
@@ -96,10 +116,11 @@ export async function executePlan(options: ExecutePlanOptions): Promise<PlanExec
     options.hostedSession.getManagedOperationCapability?.()?.assertLive();
     const cwd = options.hostedSession.cwd;
     let selection = options.packageSelection;
-    if (!selection && options.approvalEvidence && !capturePlanAccess()) {
-        selection = await selectPlanAccess(cwd, options.planName, options.approvalEvidence.planId);
+    if (!selection && options.approvalEvidence && !checkoutPlanAccess.capture()) {
+        selection = await checkoutPlanAccess.select(cwd, options.planName, options.approvalEvidence.planId);
     }
-    if (selection) return await withPlanAccess(cwd, selection, () => executePlanInScope(options), options.planName);
+    if (selection)
+        return await checkoutPlanAccess.withAccess(cwd, selection, () => executePlanInScope(options), options.planName);
     return await executePlanInScope(options);
 }
 async function executePlanInScope({
@@ -110,6 +131,7 @@ async function executePlanInScope({
     routerMessage,
     reviewFeedback,
     reviewImages,
+    approvalImageSegmentId,
     approvalEvidence,
     prepareSegmentHandoff = false,
     resumePreviousRequest,
@@ -118,10 +140,11 @@ async function executePlanInScope({
     const projectRoot = hostedSession.cwd;
     let effectiveReviewFeedback = reviewFeedback;
     let effectiveReviewImages = reviewImages;
+    let effectiveApprovalEvidence = approvalEvidence;
 
     async function tryLoadPlanForExecution() {
         try {
-            const location = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+            const location = await checkoutPlanLocations.inspect(projectRoot, planName);
             return { plan: location.plan, error: null };
         } catch (error) {
             return { plan: null, error };
@@ -146,7 +169,6 @@ async function executePlanInScope({
             projectRoot,
         );
 
-        const planPath = await planDocumentReference(projectRoot, planName);
         let recoveryAttempt = 0;
         let recoveryReason = initialLoad.error ? "plan_load_failed" : "plan_not_found";
         let recoveryResponse = { outcome: RuntimeInteractionOutcomes.UNSUPPORTED, message: recoveryReason };
@@ -172,9 +194,15 @@ async function executePlanInScope({
                 };
             }
 
+            let reviewedPlanId: string | undefined;
             const recoverableReview = await requestRecoverablePlanReview({
-                requestReview: () =>
-                    requestHostedSessionInteraction(
+                requestReview: async () => {
+                    const { plan: reviewPlan } = await tryLoadPlanForExecution();
+                    reviewedPlanId = _triageMeta?.planId ?? reviewPlan?.attrs.planId;
+                    if (!reviewPlan || !reviewedPlanId || reviewPlan.attrs.planId !== reviewedPlanId) {
+                        throw new Error("The Plan could not be reopened for review.");
+                    }
+                    return await requestHostedSessionInteraction(
                         hostedSession,
                         {
                             type: RuntimeInteractionTypes.PLAN_REVIEW,
@@ -182,14 +210,18 @@ async function executePlanInScope({
                             _meta: {
                                 cwd: projectRoot,
                                 planName,
-                                planPath,
+                                planId: reviewedPlanId,
+                                planPath: reviewPlan.path,
                                 triageMeta: _triageMeta || {},
-                                planningAgentName: isEpicPlan(_triageMeta) ? AGENTS.ARCHITECT : AGENTS.PLANNER,
+                                planningAgentName: isEpicPlan(_triageMeta)
+                                    ? primaryAgentIds.ARCHITECT
+                                    : primaryAgentIds.PLANNER,
                             },
                         },
                         undefined,
                         hostedSession.getManagedOperationCapability?.() || null,
-                    ),
+                    );
+                },
                 requestRetry: (details) =>
                     requestPlanReviewRetryConfirmation(hostedSession, requestHostedSessionInteraction, details),
                 onUnanswered: ({ reason }) => {
@@ -210,7 +242,10 @@ async function executePlanInScope({
             }
 
             const reviewResponse = recoverableReview.response || {};
-            const reviewMeta = /** @type {any} */ reviewResponse._meta || reviewResponse || {};
+            const submission = readCommittedPlanReviewReference(reviewResponse._meta);
+            const committed = submission && (await recoverAcceptedPlanReview(projectRoot, submission, planName));
+            if (submission && !committed) throw new Error("The accepted Plan review is unavailable.");
+            const reviewMeta = { ...(reviewResponse._meta || reviewResponse), ...committed };
             if (reviewMeta.remoteReview === true) {
                 const message = reviewResponse.message || `Plan "${planName}" saved for remote review.`;
                 emitSystemStatus(hostedSession, message, { header: "RunWield" });
@@ -223,7 +258,7 @@ async function executePlanInScope({
                 };
             }
             if (!reviewMeta.approved) {
-                const planningAgentName = isEpicPlan(_triageMeta) ? AGENTS.ARCHITECT : AGENTS.PLANNER;
+                const planningAgentName = isEpicPlan(_triageMeta) ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
                 const revisionOutcome = await runPlanningAgent({
                     agentName: planningAgentName,
                     initialRequest: [
@@ -240,9 +275,18 @@ async function executePlanInScope({
                     hostedSession,
                 });
                 if (revisionOutcome.outcome === "approved_execute") {
+                    const approvedPlanName = revisionOutcome.planName || planName;
+                    const approval = revisionOutcome.approval;
+                    const approvalEvidence =
+                        approval && (await readApprovedExecutionEvidence(projectRoot, approvedPlanName, approval));
+                    if (approval && !approvalEvidence) {
+                        emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+                        return { repairRequired: false, executionComplete: false, message: SAVED_APPROVAL_CHANGED };
+                    }
                     return await executePlan({
-                        planName: revisionOutcome.planName || planName,
+                        planName: approvedPlanName,
                         triageMeta: revisionOutcome.triageMeta || _triageMeta,
+                        approvalEvidence,
                         sessionManager,
                         hostedSession,
                         routerMessage,
@@ -262,23 +306,9 @@ async function executePlanInScope({
                 };
             }
 
-            if (typeof reviewMeta.feedback === "string" && reviewMeta.feedback.trim()) {
-                effectiveReviewFeedback = reviewMeta.feedback;
-            }
-            if (Array.isArray(reviewMeta.images) && reviewMeta.images.length > 0) {
-                effectiveReviewImages = reviewMeta.images;
-            }
-            const approvedMeta =
-                /** @type {Partial<import('@runwield/plans').PlanFrontMatter>} */ reviewMeta.planAttrs ||
-                _triageMeta ||
-                {};
-            const approvalAction = normalizePlanApprovalAction({
-                classification: approvedMeta.classification,
-                action: reviewMeta.approvalAction,
-            });
             const recoveredLoad = await tryLoadPlanForExecution();
-            plan = recoveredLoad.plan;
-            if (!plan) {
+            const recoveredPlan = recoveredLoad.plan;
+            if (!recoveredPlan) {
                 emitSystemStatus(
                     hostedSession,
                     `Plan could not be loaded after recovered review (${
@@ -291,43 +321,68 @@ async function executePlanInScope({
                 continue;
             }
 
-            const currentStatus = plan.attrs?.status || "approved";
-            if (currentStatus !== "ready_for_work" && currentStatus !== "ready_for_decomposition") {
-                const readinessEvent =
-                    approvedMeta.classification === "PROJECT" ? "epic_readiness_passed" : "readiness_passed";
-                const readinessMeta = await recordPlanEvent({
-                    cwd: projectRoot,
-                    planName,
-                    event: readinessEvent,
-                    currentStatus,
-                    details: { triageMeta: { ...plan.attrs, ...approvedMeta } },
+            const approvedPlanId = plans.identity.parse(
+                reviewMeta.planId ?? reviewMeta.planAttrs?.planId ?? reviewedPlanId,
+            );
+            const approvedRevision = reviewMeta.revision;
+            const currentStatus = recoveredPlan.attrs.status;
+            const epic = isProjectPlan(recoveredPlan.attrs);
+            const readyStatus = epic ? "ready_for_decomposition" : "ready_for_work";
+            if (
+                !approvedPlanId ||
+                approvedPlanId !== reviewedPlanId ||
+                approvedPlanId !== recoveredPlan.attrs.planId ||
+                !approvedRevision ||
+                approvedRevision !== recoveredPlan.revision ||
+                (currentStatus !== "approved" && currentStatus !== readyStatus)
+            ) {
+                emitSystemStatus(hostedSession, "Plan changed after review. Review the current Plan again.", {
+                    header: "RunWield",
                 });
-                const latestLoad = await tryLoadPlanForExecution();
-                const latestPlan = latestLoad.plan;
-                if (latestPlan) {
-                    plan = latestPlan;
-                    if (readinessMeta) {
-                        plan.attrs = { ...plan.attrs, ...readinessMeta };
-                    } else if (plan.attrs.status === currentStatus) {
-                        plan.attrs = {
-                            ...plan.attrs,
-                            status:
-                                readinessEvent === "epic_readiness_passed"
-                                    ? "ready_for_decomposition"
-                                    : "ready_for_work",
-                        };
-                    }
-                } else if (readinessMeta) {
-                    plan.attrs = { ...plan.attrs, ...readinessMeta };
-                } else {
-                    plan.attrs = {
-                        ...plan.attrs,
-                        status:
-                            readinessEvent === "epic_readiness_passed" ? "ready_for_decomposition" : "ready_for_work",
-                    };
+                recoveryReason = "stale_plan_review";
+                recoveryResponse = reviewResponse;
+                continue;
+            }
+
+            let ready = { planId: approvedPlanId, revision: approvedRevision };
+            if (currentStatus === "approved") {
+                try {
+                    const prepared =
+                        submission &&
+                        committed &&
+                        (await finishAcceptedIndividualPlanReadiness(
+                            projectRoot,
+                            planName,
+                            committed,
+                            submission.operationId,
+                        ));
+                    ready = prepared
+                        ? {
+                              planId: approvedPlanId,
+                              revision: prepared.evidence.revision,
+                              reviewOperationId: submission.operationId,
+                              controllerEvidence: prepared.controllerEvidence,
+                          }
+                        : await applyObservedPlanEventCommit(
+                              projectRoot,
+                              { planName, planId: approvedPlanId, revision: approvedRevision, status: currentStatus },
+                              epic ? "epic_readiness_passed" : "readiness_passed",
+                          );
+                } catch (error) {
+                    const message = error instanceof Error ? error.message : String(error);
+                    emitSystemStatus(hostedSession, `Plan readiness could not be recorded: ${message}`, {
+                        header: "RunWield",
+                    });
+                    recoveryReason = "plan_readiness_failed";
+                    recoveryResponse = reviewResponse;
+                    continue;
                 }
             }
 
+            const approvalAction = normalizePlanApprovalAction({
+                classification: recoveredPlan.attrs.classification,
+                action: reviewMeta.approvalAction,
+            });
             if (approvalAction !== PLAN_APPROVAL_ACTIONS.RUN) {
                 emitSystemStatus(
                     hostedSession,
@@ -341,6 +396,25 @@ async function executePlanInScope({
                     intentionalCompleteReason: "saved_for_later",
                     message: SESSION_COMPLETE_GUIDANCE,
                 };
+            }
+            effectiveApprovalEvidence = await readApprovedExecutionEvidence(projectRoot, planName, ready);
+            if (!effectiveApprovalEvidence) {
+                emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+                recoveryReason = "stale_plan_review";
+                recoveryResponse = reviewResponse;
+                continue;
+            }
+
+            plan = {
+                ...recoveredPlan,
+                attrs: { ...recoveredPlan.attrs, status: readyStatus },
+                revision: ready.revision,
+            };
+            if (typeof reviewMeta.feedback === "string" && reviewMeta.feedback.trim()) {
+                effectiveReviewFeedback = reviewMeta.feedback;
+            }
+            if (Array.isArray(reviewMeta.images) && reviewMeta.images.length > 0) {
+                effectiveReviewImages = reviewMeta.images;
             }
         }
     }
@@ -360,12 +434,7 @@ async function executePlanInScope({
         );
         return { repairRequired: false, executionComplete: false, error: policy.error };
     }
-    if (policy.ok) {
-        effectiveMeta.executionAgent = policy.policy.executionAgent;
-        effectiveMeta.collaborationRecommendation = policy.policy.collaborationRecommendation;
-    }
-
-    if (isProjectPlan(plan.attrs)) {
+    if (!policy.ok) {
         const error = `Plan ${planName} is a PROJECT Epic container and cannot be executed directly.`;
         emitSystemStatus(hostedSession, `ERROR: ${error}`, { level: "error", header: "RunWield" });
         await recordWorkflowMetric(
@@ -380,7 +449,16 @@ async function executePlanInScope({
         return { repairRequired: false, executionComplete: false, error };
     }
 
-    if (!isExecutablePlanStatus(plan.attrs.status)) {
+    effectiveMeta.executionAgent = policy.policy.executionAgent;
+    effectiveMeta.collaborationRecommendation = policy.policy.collaborationRecommendation;
+
+    const continuingAcceptedPreparation =
+        prepareSegmentHandoff &&
+        effectiveApprovalEvidence?.reviewOperationId &&
+        effectiveApprovalEvidence.status === "in_progress" &&
+        plan.attrs.status === "in_progress" &&
+        effectiveApprovalEvidence.revision === plan.revision;
+    if (!isExecutablePlanStatus(plan.attrs.status) && !continuingAcceptedPreparation) {
         const error = `Plan ${planName} is not ready for work (status: ${plan.attrs.status}).`;
         emitSystemStatus(hostedSession, `ERROR: ${error}`, { level: "error", header: "RunWield" });
         await recordWorkflowMetric(
@@ -395,15 +473,15 @@ async function executePlanInScope({
         return { repairRequired: false, executionComplete: false, error };
     }
 
-    const collaboration = policy.ok
-        ? selectRuntimeCollaborationStyle(hostedSession, policy.policy)
-        : {
-              style: CollaborationStyles.AUTONOMOUS,
-              recommendation: CollaborationStyles.AUTONOMOUS,
-              pairCapable: false,
-              resolutionReason: "legacy_autonomous",
-          };
-    if (policy.ok && policy.policy.executionAgent === AGENTS.FRONTEND_ENGINEER) {
+    const collaboration = executionRoles.collaboration(policy.policy, Boolean(hostedSession.getInteractionAdapter?.()));
+    if (collaboration.resolutionReason === "canonical_pair_unavailable") {
+        emitSystemStatus(
+            hostedSession,
+            "Pair Execution is recommended by the Plan but unavailable in this host; continuing with autonomous Plan execution.",
+            { header: "RunWield" },
+        );
+    }
+    if (policy.policy.executionAgent === primaryAgentIds.FRONTEND_ENGINEER) {
         await recordWorkflowMetric(
             {
                 category: "execution",
@@ -438,7 +516,7 @@ async function executePlanInScope({
         planBody: projectEngineerPlanBody(plan.markdown),
         approvedMarkdown: plan.markdown,
         approvalTriageMeta: _triageMeta,
-        approvalEvidence,
+        approvalEvidence: effectiveApprovalEvidence,
         triageMeta: effectiveMeta,
         sessionManager,
         currentStatus: plan.attrs.status,
@@ -446,6 +524,7 @@ async function executePlanInScope({
         routerMessage,
         reviewFeedback: effectiveReviewFeedback,
         reviewImages: effectiveReviewImages,
+        approvalImageSegmentId,
         collaborationStyle: collaboration.style,
         collaborationRecommendation: collaboration.recommendation,
         prepareSegmentHandoff,
@@ -466,12 +545,30 @@ async function executePlanInScope({
 
     const executionContext = result.executionContext || hostedSession?.getActiveExecutionWorkflow?.();
     try {
-        const attempt = await openWorkflow({ cwd: projectRoot, planName, planId: effectiveMeta.planId }).resumeAttempt({
-            attemptId: executionContext?.packageAttemptId || executionContext?.worktreeId,
+        const workflow = await openCheckoutWorkflow({
+            cwd: projectRoot,
+            planName,
+            planId: executionContext?.triageMeta.planId ?? effectiveMeta.planId,
+            projectId: parseProjectId(hostedSession.getManagedMetadata?.()?.projectId),
+        });
+        const reported = result.completionClaim?.workflow;
+        const approval =
+            reported &&
+            readRetainedExecutionAssociation(
+                hostedSession.getRootSessionManager(),
+                reported,
+                hostedSession.getManagedMetadata()?.runwieldSessionId,
+            );
+        const attempt = await workflow.resumeSavedAttempt({
+            workflow: reported,
+            reviewOperationId: approval?.reviewOperationId,
+            reviewAttemptId: approval?.reviewAttemptId,
             hostedSession,
         });
         await attempt.acceptCompletion({ executionReport: result.completionReport });
+        if (result.completionClaim) acknowledgeTaskCompletion(hostedSession, result.completionClaim);
     } catch (error) {
+        if (result.completionClaim) releaseTaskCompletion(hostedSession, result.completionClaim);
         const reason = error instanceof Error ? error.message : String(error);
         try {
             await recordWorkflowOutcome(projectRoot, {
@@ -533,11 +630,12 @@ export async function executeSingleEngineerPlan({
     routerMessage,
     reviewFeedback,
     reviewImages,
-    collaborationStyle = CollaborationStyles.AUTONOMOUS,
-    collaborationRecommendation = CollaborationStyles.AUTONOMOUS,
+    approvalImageSegmentId,
+    collaborationStyle = "autonomous",
+    collaborationRecommendation = "autonomous",
     prepareSegmentHandoff = false,
     resumePreviousRequest = false,
-}: ExecuteSingleEngineerPlanOptions): Promise<PlanExecutionResult> {
+}: ExecuteSingleEngineerPlanOptions): Promise<PlanExecutionResult & { completionClaim?: PendingTaskCompletionClaim }> {
     hostedSession.getManagedOperationCapability?.()?.assertLive();
     const approvalSnapshot = approvalEvidence
         ? {
@@ -545,6 +643,7 @@ export async function executeSingleEngineerPlan({
               revision: approvalEvidence.revision,
               status: approvalEvidence.status,
               worktree: approvalEvidence.worktree,
+              controllerEvidence: approvalEvidence.controllerEvidence,
           }
         : normalizeApprovalSnapshotForHandoff(approvalTriageMeta);
     if (prepareSegmentHandoff) {
@@ -561,13 +660,22 @@ export async function executeSingleEngineerPlan({
     }
     let executionContext;
     try {
+        const workflow = await openCheckoutWorkflow({
+            cwd: hostedSession.cwd,
+            planName,
+            planId: approvalSnapshot?.planId || triageMeta?.planId,
+            projectId: parseProjectId(hostedSession.getManagedMetadata?.()?.projectId),
+        });
         executionContext = (
-            await openWorkflow({
-                cwd: hostedSession.cwd,
-                planName,
-                planId: approvalSnapshot?.planId || triageMeta?.planId,
-            }).startOrResume({
+            await workflow.startOrResume({
+                executionCheckout: hostedSession.cwd,
                 hostedSession,
+                expectedRevision:
+                    approvalEvidence?.status === "ready_for_work" || approvalEvidence?.reviewOperationId
+                        ? approvalEvidence.revision
+                        : undefined,
+                reviewOperationId: approvalEvidence?.reviewOperationId,
+                expectedControllerEvidence: approvalEvidence?.controllerEvidence,
                 collaborationStyle,
                 collaborationRecommendation,
             })
@@ -575,10 +683,10 @@ export async function executeSingleEngineerPlan({
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const failedWorkflow = hostedSession?.getActiveExecutionWorkflow?.();
-        if (failedWorkflow?.planName === planName && failedWorkflow.collaborationStyle === CollaborationStyles.PAIR) {
+        if (failedWorkflow?.planName === planName && failedWorkflow.collaborationStyle === "pair") {
             hostedSession?.setActiveExecutionWorkflow({
                 ...failedWorkflow,
-                collaborationStyle: CollaborationStyles.AUTONOMOUS,
+                collaborationStyle: "autonomous",
             });
         }
         emitSystemStatus(hostedSession, `Execution did not start: ${message}`, {
@@ -587,7 +695,7 @@ export async function executeSingleEngineerPlan({
         });
         return { repairRequired: false, executionComplete: false, error: message };
     }
-    const preparedPlan = (await resolveWorkflowPlanLocation(executionContext.executionCwd, planName)).plan;
+    const preparedPlan = (await checkoutPlanLocations.resolve(executionContext.executionCwd, planName)).plan;
     if (!preparedPlan) {
         return {
             repairRequired: false,
@@ -596,6 +704,10 @@ export async function executeSingleEngineerPlan({
         };
     }
     const frozenDocuments = await readFrozenPlanExecutionDocuments(planName, executionContext.packageInput);
+    if (approvalEvidence?.reviewOperationId && executionContext.nonGitInPlace && !frozenDocuments) {
+        if (!retainedApprovedExecutionStillCurrent(preparedPlan, approvalEvidence.reviewOperationId))
+            return { repairRequired: false, executionComplete: false, error: SAVED_APPROVAL_CHANGED };
+    }
     planBody = frozenDocuments?.planBody ?? projectEngineerPlanBody(preparedPlan.markdown);
     approvedMarkdown = frozenDocuments?.approvedMarkdown ?? preparedPlan.markdown;
     if (prepareSegmentHandoff) {
@@ -625,7 +737,7 @@ export async function executeSingleEngineerPlan({
             repairRequired: false,
             executionComplete: false,
             executionContext,
-            executionSegmentHandoff: buildExecutionSegmentContinuation({
+            executionSegmentHandoff: workflowSegmentHandoffs.prepareExecution({
                 runwieldSessionId: managed.runwieldSessionId,
                 planId: approvalSnapshot.planId,
                 planName,
@@ -633,16 +745,18 @@ export async function executeSingleEngineerPlan({
                 approvedStatus: approvalSnapshot.status,
                 approvedMarkdown: approvedMarkdown ? projectEngineerPlanBody(approvedMarkdown) : planBody,
                 approvalFeedback: reviewFeedback,
-                approvalImages: reviewImages,
+                approvalImages: approvalImageSegmentId ? undefined : reviewImages,
+                approvalImageSegmentId,
+                reviewOperationId: approvalEvidence?.reviewOperationId,
                 preparedEvidence: preparedEvidence.evidence,
                 activeWorkflow: executionContext,
-                executionOwner: resolvePlanExecutionRuntimeAgent(executionContext.executionAgent),
+                executionOwner: executionRoles.planRuntimeAgent(executionContext.executionAgent),
                 collaborationStyle,
                 collaborationRecommendation,
             }),
         };
     }
-    const runtimeExecutionAgent = resolvePlanExecutionRuntimeAgent(executionContext.executionAgent);
+    const runtimeExecutionAgent = executionRoles.planRuntimeAgent(executionContext.executionAgent);
     emitLaunchingExecutionAgent(
         hostedSession,
         agentRegistry.displayName(runtimeExecutionAgent, executionContext.projectRoot || hostedSession?.cwd),
@@ -677,6 +791,7 @@ export async function executeSingleEngineerPlan({
         executionComplete: true,
         ...(executionContext ? { executionContext } : {}),
         ...(engineerResult.completionReport ? { completionReport: engineerResult.completionReport } : {}),
+        ...(engineerResult.completionClaim ? { completionClaim: engineerResult.completionClaim } : {}),
     };
 }
 
@@ -695,30 +810,29 @@ async function validateApprovedPlanSnapshotForHandoff({
     }
     const evidence = await loadPlanActionEvidence(projectRoot, approvalSnapshot.planId);
     if (evidence.kind !== "success") return { kind: "rejected", message: evidence.message };
-    if (evidence.evidence.planName !== planName) {
+    const mismatch = planActionEvidenceMismatch(evidence.evidence, { ...approvalSnapshot, planName });
+    if (mismatch === "identity" || (triageMeta?.planId && triageMeta.planId !== approvalSnapshot.planId)) {
         return { kind: "rejected", message: "Plan action evidence no longer matches the approved Plan." };
     }
-    if (triageMeta?.planId && triageMeta.planId !== approvalSnapshot.planId) {
-        return { kind: "rejected", message: "Plan action evidence no longer matches the approved Plan." };
-    }
-    if (evidence.evidence.revision !== approvalSnapshot.revision) {
+    if (mismatch === "revision") {
         return {
             kind: "rejected",
             message: "Plan revision changed after approval. Refresh Plan review before execution handoff.",
         };
     }
-    if (evidence.evidence.status !== approvalSnapshot.status || currentStatus !== evidence.evidence.status) {
+    if (mismatch === "status" || currentStatus !== evidence.evidence.status) {
         return {
             kind: "rejected",
             message: "Plan status changed after approval. Refresh Plan review before execution handoff.",
         };
     }
-    if (!samePlanWorktreeEvidence(evidence.evidence.worktree, approvalSnapshot.worktree)) {
+    if (mismatch === "worktree") {
         return {
             kind: "rejected",
             message: "Plan worktree evidence changed after approval. Refresh Plan review before execution handoff.",
         };
     }
+    if (mismatch === "controller") return { kind: "rejected", message: SAVED_APPROVAL_CHANGED };
     return { kind: "ok" };
 }
 
@@ -751,26 +865,28 @@ function nonEmptyString(value): string {
     return typeof value === "string" && value.trim() ? value.trim() : "";
 }
 
-function samePlanWorktreeEvidence(left: PlanWorktreeExpectation, right: PlanWorktreeExpectation): boolean {
-    return JSON.stringify(left) === JSON.stringify(right);
-}
-
 export async function executePreparedPlanSegmentHandoff({
     continuation,
     sessionManager,
     hostedSession,
 }: {
-    continuation: import("./execution-segment-handoff.ts").ExecutionSegmentContinuation;
+    continuation: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
     sessionManager?: SessionManager;
     hostedSession: HostedSession;
 }): Promise<PlanExecutionResult> {
     const workflow = continuation.activeWorkflow as ActiveExecutionWorkflow;
     hostedSession.getManagedOperationCapability?.()?.assertLive();
+    const planWorkflow = await openCheckoutWorkflow({
+        cwd: workflow.projectRoot || hostedSession.cwd,
+        planName: continuation.plan.planName,
+        planId: continuation.plan.planId,
+        projectId: parseProjectId(hostedSession.getManagedMetadata?.()?.projectId),
+    });
     hostedSession.setActiveExecutionWorkflow(workflow);
     emitLaunchingExecutionAgent(
         hostedSession,
         agentRegistry.displayName(
-            resolvePlanExecutionRuntimeAgent(continuation.executionOwner),
+            executionRoles.planRuntimeAgent(continuation.executionOwner),
             workflow.projectRoot || hostedSession.cwd,
         ),
     );
@@ -792,13 +908,30 @@ export async function executePreparedPlanSegmentHandoff({
         };
     }
     try {
-        const attempt = await openWorkflow({
-            cwd: workflow.projectRoot || hostedSession.cwd,
-            planName: continuation.plan.planName,
-            planId: continuation.plan.planId,
-        }).resumeAttempt({ attemptId: workflow.packageAttemptId || workflow.worktreeId, hostedSession });
+        const reported = engineerResult.completionClaim?.workflow;
+        const approval =
+            reported &&
+            readRetainedExecutionAssociation(
+                hostedSession.getRootSessionManager(),
+                reported,
+                hostedSession.getManagedMetadata()?.runwieldSessionId,
+            );
+        const sameHandoff =
+            reported &&
+            workflow.executionAttemptStartedAtMs &&
+            reported.executionAttemptStartedAtMs === workflow.executionAttemptStartedAtMs &&
+            reported.triageMeta.planId === workflow.triageMeta.planId;
+        const attempt = await planWorkflow.resumeSavedAttempt({
+            workflow: reported,
+            reviewOperationId:
+                approval?.reviewOperationId ?? (sameHandoff ? continuation.reviewOperationId : undefined),
+            reviewAttemptId: approval?.reviewAttemptId,
+            hostedSession,
+        });
         await attempt.acceptCompletion({ executionReport: engineerResult.completionReport });
+        if (engineerResult.completionClaim) acknowledgeTaskCompletion(hostedSession, engineerResult.completionClaim);
     } catch (error) {
+        if (engineerResult.completionClaim) releaseTaskCompletion(hostedSession, engineerResult.completionClaim);
         const reason = error instanceof Error ? error.message : String(error);
         return {
             repairRequired: true,

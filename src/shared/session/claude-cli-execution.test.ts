@@ -1,3 +1,4 @@
+import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
 import { writeRuntimeExecutableFixture } from "../../testing/runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
 import process from "node:process";
@@ -15,18 +16,14 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { join } from "node:path";
 import { Type } from "typebox";
 import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
-import { AGENTS } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
+import { readExternalCliConversation } from "./external-cli-conversation.ts";
+import { readNamedInvocationText } from "@runwield/session-runtime/transcript";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { getRunWieldSessionDir, openPersistedRootSession } from "./root-session.ts";
+import { getRunWieldSessionDir, openPersistedRootSession } from "@runwield/session-runtime/persistence/host";
 import { __resetSettingsForTests } from "../settings.ts";
-import {
-    abortActiveSession,
-    ensureRootAgentSession,
-    runIsolatedAgentSession,
-    runRootTurn,
-    steerActiveSessionWithTarget,
-} from "./session.ts";
+import { ensureRootAgentSession, runIsolatedAgentSession, runRootTurn } from "./session.ts";
 import { ClaudeCliBackendError } from "./backends/claude-cli/failure.ts";
 import { CLAUDE_CLI_MCP_PROVENANCE } from "./backends/claude-cli/mcp-bridge.ts";
 import { readLatestTaskCompletedOutcome } from "../workflow/workflow-results.ts";
@@ -35,7 +32,9 @@ import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../mcp/integration-fixture.ts";
 import { runValidationAgentUntilEvent } from "./agent-workflow-step.ts";
 import { workflowEvents } from "@runwield/workflow/events";
-import { readRequestAttemptEntries } from "./request-dispatch.ts";
+import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 interface ToolResultDetails {
     outcome?: string;
@@ -72,8 +71,6 @@ interface BranchCustomData {
     kind?: string;
     requestId?: string;
     attemptId?: string;
-    phase?: string;
-    dispatchKind?: string;
 }
 
 interface BranchCustomEntry {
@@ -164,13 +161,46 @@ function createHostedSession(cwd: string, manager: SessionManager): HostedSessio
     return hostedSession;
 }
 
+test("Claude CLI replays partial Named Invocation records and skips their compact message", () => {
+    const manager = SessionManager.inMemory();
+    manager.appendCustomEntry("runwield.named_invocation", {
+        version: 1,
+        expandedRequest: "Expanded historic request",
+        compactInvocation: "/historic",
+    });
+    manager.appendMessage({ role: "user", content: [{ type: "text", text: "/historic" }], timestamp: 1 });
+    manager.appendCustomEntry("runwield.named_invocation", {
+        version: 1,
+        expandedRequest: "Expansion without compact text",
+    });
+    const malformedEntryId = manager.appendCustomEntry("runwield.named_invocation", {
+        version: 1,
+        expandedRequest: "Expansion with malformed compact text",
+        compactInvocation: 42,
+    });
+    manager.appendCustomEntry("runwield.named_invocation", { version: 1, expandedRequest: 42 });
+    manager.appendMessage({ role: "user", content: [{ type: "text", text: "Next request" }], timestamp: 2 });
+    const malformedEntry = manager.getEntry(malformedEntryId);
+    assertEquals(malformedEntry && readNamedInvocationText(malformedEntry), {
+        expandedRequest: "Expansion with malformed compact text",
+        compactInvocation: "",
+    });
+
+    assertEquals(readExternalCliConversation(manager), [
+        { role: "user", text: "Expanded historic request" },
+        { role: "user", text: "Expansion without compact text" },
+        { role: "user", text: "Expansion with malformed compact text" },
+        { role: "user", text: "Next request" },
+    ]);
+});
+
 test("Claude CLI selected root turn dispatches without Pi AgentSession", async () => {
     await withClaudeExecutionFixture(async (_home, cwd, logPath) => {
         const manager = SessionManager.inMemory(cwd);
         const hostedSession = createHostedSession(cwd, manager);
-        const root = await ensureRootAgentSession({ hostedSession, agentName: AGENTS.GUIDE });
+        const root = await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.GUIDE });
         assertEquals((root as never as RootSessionRef).kind, "claude-cli");
-        await runRootTurn({ hostedSession, agentName: AGENTS.GUIDE, userRequest: "hello" });
+        await runRootTurn({ hostedSession, agentName: primaryAgentIds.GUIDE, userRequest: "hello" });
         const log = JSON.parse((await fsReadFile(logPath, "utf8")).trim().split("\n")[0]);
         assertEquals(log.args.includes("--model"), true);
         assertEquals(log.args[log.args.indexOf("--model") + 1], "sonnet");
@@ -182,13 +212,13 @@ test("Claude CLI replacement waits for steering preparation before closing the h
     await withClaudeExecutionFixture(async (_home, cwd, logPath) => {
         const manager = SessionManager.inMemory(cwd);
         const hostedSession = createHostedSession(cwd, manager);
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.GUIDE });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.GUIDE });
         hostedSession.beginAgentTransition();
         hostedSession.beginAgentSteeringPreparation("early-steering");
 
         const turn = runRootTurn({
             hostedSession,
-            agentName: AGENTS.GUIDE,
+            agentName: primaryAgentIds.GUIDE,
             userRequest: "replacement request",
         });
         await new Promise((resolve) => setTimeout(resolve, 20));
@@ -210,17 +240,17 @@ test("Claude CLI selected root turn runs when Agent config has thinking level", 
         await fsMkdir(join(cwd, ".wld"), { recursive: true });
         await fsWriteFile(
             join(cwd, ".wld", "settings.json"),
-            JSON.stringify({ agents: { [AGENTS.ENGINEER]: { thinkingLevel: "medium" } } }),
+            JSON.stringify({ agents: { [primaryAgentIds.ENGINEER]: { thinkingLevel: "medium" } } }),
         );
         __resetSettingsForTests();
         const manager = SessionManager.inMemory(cwd);
         const hostedSession = createHostedSession(cwd, manager);
-        const root = await ensureRootAgentSession({ hostedSession, agentName: AGENTS.ENGINEER });
+        const root = await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.ENGINEER });
         assertEquals((root as never as RootSessionRef).kind, "claude-cli");
 
         const messages = await runRootTurn({
             hostedSession,
-            agentName: AGENTS.ENGINEER,
+            agentName: primaryAgentIds.ENGINEER,
             userRequest: "hello with configured thinking",
         });
 
@@ -234,8 +264,8 @@ test("Claude CLI root turn advertises RunWield skills and project tool permissio
     await withClaudeExecutionFixture(async (_home, cwd, logPath) => {
         const manager = SessionManager.inMemory(cwd);
         const hostedSession = createHostedSession(cwd, manager);
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.GUIDE });
-        await runRootTurn({ hostedSession, agentName: AGENTS.GUIDE, userRequest: "lookup current docs" });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.GUIDE });
+        await runRootTurn({ hostedSession, agentName: primaryAgentIds.GUIDE, userRequest: "lookup current docs" });
         const log = JSON.parse((await fsReadFile(logPath, "utf8")).trim().split("\n")[0]);
         const allowedIndex = log.args.indexOf("--allowedTools");
         assertEquals(allowedIndex >= 0, true);
@@ -285,7 +315,7 @@ test("Claude CLI roots discover initially empty MCP tools and refresh them betwe
         try {
             await ensureRootAgentSession({
                 hostedSession,
-                agentName: AGENTS.GUIDE,
+                agentName: primaryAgentIds.GUIDE,
                 mcpRootTools: poolResult.integration.getTools(),
                 mcpIntegration: poolResult.integration,
             });
@@ -297,7 +327,7 @@ test("Claude CLI roots discover initially empty MCP tools and refresh them betwe
             assertEquals(poolResult.integration.getTools().length, 1);
             const messages = await runRootTurn({
                 hostedSession,
-                agentName: AGENTS.GUIDE,
+                agentName: primaryAgentIds.GUIDE,
                 userRequest: "call external",
             });
 
@@ -333,7 +363,7 @@ test("Claude CLI roots discover initially empty MCP tools and refresh them betwe
                 callsPath,
                 JSON.stringify([{ name: "mcp__fixture__replacement", arguments: { marker: "claude-next-turn" } }]),
             );
-            await runRootTurn({ hostedSession, agentName: AGENTS.GUIDE, userRequest: "call replacement" });
+            await runRootTurn({ hostedSession, agentName: primaryAgentIds.GUIDE, userRequest: "call replacement" });
             const nextLines = (await fsReadFile(logPath, "utf8"))
                 .trim()
                 .split("\n")
@@ -362,8 +392,12 @@ test("Claude CLI root turn can set the Session Name through MCP", async () => {
         process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"] = callsPath;
         process.env["RUNWIELD_CLAUDE_FIXTURE_TEXT"] = "named session";
 
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.GUIDE });
-        const messages = await runRootTurn({ hostedSession, agentName: AGENTS.GUIDE, userRequest: "name this" });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.GUIDE });
+        const messages = await runRootTurn({
+            hostedSession,
+            agentName: primaryAgentIds.GUIDE,
+            userRequest: "name this",
+        });
 
         const lines = (await fsReadFile(logPath, "utf8"))
             .trim()
@@ -397,8 +431,8 @@ test("Claude CLI root turn emits live assistant text deltas", async () => {
         hostedSession.setEventSink((event: { type?: string; delta?: string }) => {
             if (event.type === "assistant_text_delta" && event.delta) events.push(event.delta);
         });
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.GUIDE });
-        await runRootTurn({ hostedSession, agentName: AGENTS.GUIDE, userRequest: "stream" });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.GUIDE });
+        await runRootTurn({ hostedSession, agentName: primaryAgentIds.GUIDE, userRequest: "stream" });
         assertEquals(events, ["live reply"]);
     });
 });
@@ -410,7 +444,7 @@ test("Claude CLI isolated turns persist only to the supplied isolated manager", 
         const hostedSession = createHostedSession(cwd, rootManager);
         const messages = await runIsolatedAgentSession({
             hostedSession,
-            agentName: AGENTS.GUIDE,
+            agentName: primaryAgentIds.GUIDE,
             userRequest: "isolated",
             sessionManager: isolatedManager,
         });
@@ -435,7 +469,7 @@ test("Claude CLI accepted workflow completion shuts down without recording a bac
             {
                 hostedSession,
                 cwd,
-                agentName: AGENTS.ENGINEER,
+                agentName: primaryAgentIds.ENGINEER,
                 userRequest: "Complete the repair using task_completed.",
                 sessionManager: manager,
             },
@@ -464,8 +498,8 @@ test("Claude CLI root turn persists normal messages and backend metadata in the 
         await fsMkdir(sessionDir, { recursive: true });
         const manager = SessionManager.create(cwd, sessionDir, { id: "claude-root-persist" });
         const hostedSession = createHostedSession(cwd, manager);
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.GUIDE });
-        await runRootTurn({ hostedSession, agentName: AGENTS.GUIDE, userRequest: "persist me" });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.GUIDE });
+        await runRootTurn({ hostedSession, agentName: primaryAgentIds.GUIDE, userRequest: "persist me" });
         const opened = await openPersistedRootSession({ cwd, sessionId: "claude-root-persist" });
         const serialized = JSON.stringify(opened.sessionManager.getBranch());
         assertStringIncludes(serialized, "persist me");
@@ -479,12 +513,12 @@ test("Claude CLI image turns fail before subprocess start or transcript append",
     await withClaudeExecutionFixture(async (_home, cwd, logPath) => {
         const manager = SessionManager.inMemory(cwd);
         const hostedSession = createHostedSession(cwd, manager);
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.GUIDE });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.GUIDE });
         await assertRejects(
             () =>
                 runRootTurn({
                     hostedSession,
-                    agentName: AGENTS.GUIDE,
+                    agentName: primaryAgentIds.GUIDE,
                     userRequest: "image",
                     images: [{ base64: btoa("image"), mimeType: "image/png" }],
                 }),
@@ -520,8 +554,12 @@ test("^Claude CLI MCP lifecycle bridge black-box contract$", async () => {
         process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"] = callsPath;
         process.env["RUNWIELD_CLAUDE_FIXTURE_TEXT"] = "final text";
 
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.ENGINEER });
-        const messages = await runRootTurn({ hostedSession, agentName: AGENTS.ENGINEER, userRequest: "implement" });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.ENGINEER });
+        const messages = await runRootTurn({
+            hostedSession,
+            agentName: primaryAgentIds.ENGINEER,
+            userRequest: "implement",
+        });
 
         // The old no-tools tracer bullet line is gone from the prompt appendix.
         const lines = (await fsReadFile(logPath, "utf8"))
@@ -595,13 +633,15 @@ test("Claude CLI plan_written rejects once when live user steering is pending", 
 
         const run = runIsolatedAgentSession({
             hostedSession,
-            agentName: AGENTS.PLANNER,
+            agentName: primaryAgentIds.PLANNER,
             userRequest: "draft plan",
             sessionManager: manager,
         });
         await waitForLogText(logPath, "draft plan");
 
-        const steered = await steerActiveSessionWithTarget(hostedSession, "include the timeout case", []);
+        const steered = await agentTurnControl.steer(hostedSession.getActiveSteeringTargetSession(), {
+            text: "include the timeout case",
+        });
         assertEquals(steered !== null, true);
         const messages = await run;
 
@@ -644,8 +684,12 @@ test("^Claude CLI Router exposes triage_report through the MCP lifecycle bridge$
         process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"] = callsPath;
         process.env["RUNWIELD_CLAUDE_FIXTURE_TEXT"] = "freeform text after triage";
 
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.ROUTER });
-        const messages = await runRootTurn({ hostedSession, agentName: AGENTS.ROUTER, userRequest: "route this" });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.ROUTER });
+        const messages = await runRootTurn({
+            hostedSession,
+            agentName: primaryAgentIds.ROUTER,
+            userRequest: "route this",
+        });
 
         const lines = (await fsReadFile(logPath, "utf8"))
             .trim()
@@ -673,15 +717,15 @@ test("^Claude CLI root turn abort reaches the subprocess and preserves workflow$
             executionStarted: true,
             executionCwd: cwd,
         });
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.ENGINEER });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.ENGINEER });
         const run = runRootTurn({
             hostedSession,
-            agentName: AGENTS.ENGINEER,
+            agentName: primaryAgentIds.ENGINEER,
             userRequest: "slow",
             dispatchKind: "quick_fix",
         });
         await waitForLogText(logPath, "slow");
-        assertEquals(abortActiveSession(hostedSession), true);
+        assertEquals(agentTurnControl.abortActive(hostedSession), true);
         const error = await assertRejects(() => run, ClaudeCliBackendError);
         assertEquals(error.kind, "canceled");
         assertEquals(hostedSession.getActiveExecutionWorkflow()?.planName, "quick-fix");
@@ -704,21 +748,14 @@ test("^Claude CLI root turn abort reaches the subprocess and preserves workflow$
                 ),
             true,
         );
-        const failedAttempt = manager
-            .getBranch()
-            .findLast(
-                (entry) =>
-                    entry.type === "custom" &&
-                    entry.customType === "runwield.request_attempt" &&
-                    (entry as BranchCustomEntry).data?.phase === "failed",
-            ) as BranchCustomEntry | undefined;
+        const failedAttempt = readRequestAttemptEntries(manager).findLast((entry) => entry.phase === "failed");
         const backendFailure = manager
             .getBranch()
             .findLast((entry) => entry.type === "custom" && entry.customType === "runwield.backend_status") as
             BranchCustomEntry | undefined;
-        assertEquals(failedAttempt?.data?.dispatchKind, "quick_fix");
-        assertEquals(failedAttempt?.data?.requestId, backendFailure?.data?.requestId);
-        assertEquals(failedAttempt?.data?.attemptId, backendFailure?.data?.attemptId);
+        assertEquals(failedAttempt?.dispatchKind, "quick_fix");
+        assertEquals(failedAttempt?.requestId, backendFailure?.data?.requestId);
+        assertEquals(failedAttempt?.attemptId, backendFailure?.data?.attemptId);
         const log = await fsReadFile(logPath, "utf8");
         assertStringIncludes(log, "slow");
     });
@@ -736,8 +773,12 @@ test("^Claude CLI missing terminal signal leaves workflow waiting like Pi$", asy
             executionStarted: true,
             executionCwd: cwd,
         });
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.ENGINEER });
-        const messages = await runRootTurn({ hostedSession, agentName: AGENTS.ENGINEER, userRequest: "question" });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.ENGINEER });
+        const messages = await runRootTurn({
+            hostedSession,
+            agentName: primaryAgentIds.ENGINEER,
+            userRequest: "question",
+        });
         assertEquals(readLatestTaskCompletedOutcome(messages), false);
         assertEquals(hostedSession.getActiveExecutionWorkflow()?.planName, "quick-fix");
         assertEquals(JSON.stringify(manager.getBranch()).includes("I need your answer first."), true);
@@ -763,8 +804,12 @@ test("^Claude CLI stops before post-terminal output after an accepted signal$", 
         process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"] = callsPath;
         process.env["RUNWIELD_CLAUDE_FIXTURE_TEXT"] = "final text";
         process.env["RUNWIELD_CLAUDE_FIXTURE_POST_TERMINAL_TEXT"] = " post-terminal prose";
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.ENGINEER });
-        const messages = await runRootTurn({ hostedSession, agentName: AGENTS.ENGINEER, userRequest: "finish" });
+        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.ENGINEER });
+        const messages = await runRootTurn({
+            hostedSession,
+            agentName: primaryAgentIds.ENGINEER,
+            userRequest: "finish",
+        });
         assertEquals(readLatestTaskCompletedOutcome(messages), true);
         const serialized = JSON.stringify(manager.getBranch());
         assertEquals(serialized.includes("post-terminal prose"), false);
@@ -786,10 +831,14 @@ test("Claude CLI caller-supplied review_diff reaches the bridged tool list", asy
             },
         });
 
-        await ensureRootAgentSession({ hostedSession, agentName: AGENTS.ENGINEER, customTools: [reviewDiffTool] });
+        await ensureRootAgentSession({
+            hostedSession,
+            agentName: primaryAgentIds.ENGINEER,
+            customTools: [reviewDiffTool],
+        });
         await runRootTurn({
             hostedSession,
-            agentName: AGENTS.ENGINEER,
+            agentName: primaryAgentIds.ENGINEER,
             userRequest: "review",
             customTools: [reviewDiffTool],
         });

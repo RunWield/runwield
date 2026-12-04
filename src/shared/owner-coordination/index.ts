@@ -21,7 +21,7 @@ import {
 import type { ProjectRegistry } from "@runwield/projects";
 import { openProjectOwnerCoordination } from "@runwield/projects/owner-coordination";
 import { openFileSessionStore, type FileSessionStore } from "../session/file-session-store.ts";
-import { getRunWieldSessionsBaseDir } from "../session/root-session.ts";
+import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { listDevices, revokeDevice, verifyDeviceCredential, verifyDeviceCsrf } from "./devices.ts";
 import {
     approvePairingRequest,

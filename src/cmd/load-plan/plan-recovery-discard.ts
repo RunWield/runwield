@@ -1,4 +1,10 @@
-import { addEntry, findById, updateEntry } from "../../shared/worktree-registry.ts";
+import type { WorktreeCleanupDecision, WorktreeCleanupResult } from "@runwield/project-runtime";
+import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
+import {
+    cleanupRetainedCheckout,
+    restoreRetainedCheckout,
+    type RetainedWorktreeReference,
+} from "@runwield/project-runtime/retained-recovery";
 import type { RecoveryWorktreeContext } from "./plan-session-types.ts";
 
 /** Preserve the attempt identity after confirmed discard, including retained rescue branches. */
@@ -15,29 +21,81 @@ export async function settleDiscardedRecoveryAttempt(
         }
         return;
     }
-    if (await findById(projectRoot, attempt.id)) {
-        await updateEntry(projectRoot, attempt.id, { status: "abandoned" });
+    const worktrees = await openHostCheckoutWorktrees(projectRoot);
+    const registered = worktrees.forAttempt(attempt.id);
+    const entry = await registered.read();
+    if (entry) {
+        if (entry.status !== "abandoned") {
+            await registered.recordOutcome({
+                planId: requireWorktreePlanId(planId),
+                status: "abandoned",
+                expectedStatus: entry.status,
+            });
+        }
         return;
     }
     if (!retained) return;
-    if (!attempt.path || !attempt.branch || !attempt.baseBranch || !attempt.baseCommit) {
-        throw new Error(
-            `Rescue branch ${attempt.branch} remains; its attempt record is incomplete. Recovery was kept active.`,
-        );
-    }
-    const now = new Date().toISOString();
-    await addEntry(projectRoot, {
-        ...attempt,
-        id: attempt.id,
+    await restoreRetainedCheckout(
+        projectRoot,
+        { ...retainedWorktreeReference(attempt, planName, planId), id: attempt.id },
+        "abandoned",
+        "retain",
+    );
+}
+
+export function retainedWorktreeReference(
+    context: RecoveryWorktreeContext,
+    planName: string,
+    planId: string | undefined,
+): RetainedWorktreeReference {
+    if (!context.path || !context.branch)
+        throw new Error("The retained Plan does not identify the original path, branch, and target.");
+    return {
+        id: context.id,
+        planId: requireWorktreePlanId(planId),
         planName,
-        planId,
-        path: attempt.path,
-        branch: attempt.branch,
-        baseBranch: attempt.baseBranch,
-        baseRef: attempt.baseRef || attempt.baseCommit,
-        baseCommit: attempt.baseCommit,
-        status: "abandoned",
-        createdAt: now,
-        updatedAt: now,
-    });
+        path: context.path,
+        branch: context.branch,
+        baseBranch: context.baseBranch || "HEAD",
+        baseRef: context.baseRef,
+        baseCommit: context.baseCommit,
+        baseTree: context.baseTree,
+        executionBaselineTree: context.executionBaselineTree,
+    };
+}
+
+type ConfirmedDiscard = Extract<WorktreeCleanupDecision, { kind: "abandonment" | "user_verified" }>;
+
+export async function cleanupConfirmedCheckoutWorktree(
+    projectRoot: string,
+    context: RecoveryWorktreeContext,
+    decision: ConfirmedDiscard & { planName: string },
+): Promise<WorktreeCleanupResult> {
+    if (context.id) {
+        const worktrees = await openHostCheckoutWorktrees(projectRoot);
+        const attempt = worktrees.forAttempt(context.id);
+        let entry = await attempt.read();
+        if (!entry?.planId) {
+            const recovery = await attempt.recover();
+            if (recovery.kind === "recovered" || recovery.kind === "unchanged") entry = recovery.worktree;
+            if (recovery.kind === "blocked") throw new Error(recovery.reason);
+        }
+        if (entry) {
+            if (
+                (context.path && context.path !== entry.path) ||
+                (context.branch && context.branch !== entry.branch) ||
+                (context.baseCommit && context.baseCommit !== entry.baseCommit)
+            )
+                throw new Error("The confirmed worktree reservation changed before cleanup.");
+            return await attempt.cleanup({
+                ...decision,
+                expected: { path: entry.path, branch: entry.branch, baseCommit: entry.baseCommit },
+            });
+        }
+    }
+    return await cleanupRetainedCheckout(
+        projectRoot,
+        retainedWorktreeReference(context, decision.planName, decision.planId),
+        decision,
+    );
 }

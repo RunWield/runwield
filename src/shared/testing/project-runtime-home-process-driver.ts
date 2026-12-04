@@ -1,7 +1,12 @@
-import { withWorktreeRegistryLockAtPath } from "../worktree-registry.ts";
+import { withWorktreeRegistryLockAtPath } from "@runwield/project-runtime/test-fixtures";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { enterProjectRuntime, inspectProjectRuntimeReadAccess } from "@runwield/project-runtime/layout";
+import {
+    enterProjectRuntime,
+    inspectProjectRuntimeReadAccess,
+    resolveProjectRuntimeLayout,
+} from "@runwield/project-runtime/layout";
 import { spawnSync } from "node:child_process";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { openNativeFileLock } from "../native-file-lock.ts";
@@ -32,6 +37,85 @@ if (command === "hold-registry") {
     console.log("held");
     setInterval(() => {}, 1000);
     await new Promise(() => {});
+} else if (command === "check-migration-lock") {
+    const lock = openNativeFileLock(boundary, false);
+    try {
+        console.log(lock.tryLockSync(true) ? "migration lock was available" : "migration lock was held");
+    } finally {
+        lock.close();
+    }
+} else if (command === "detach-on-registry-lock-contention") {
+    const { primary } = resolveProjectRuntimeLayout(root);
+    const lock = openNativeFileLock(primary.worktreeRegistryLockPath);
+    lock.lockSync(true);
+    const schedule = globalThis.setTimeout;
+    let removed = false;
+    Object.defineProperty(globalThis, "setTimeout", {
+        value: (...args: Parameters<typeof setTimeout>) => {
+            // The native lock polls every 10 ms. Finish cleanup on the first poll.
+            if (args[1] === 10 && !removed) {
+                removed = true;
+                try {
+                    console.log(existsSync(primary.layoutMigrationJournalPath) ? "journal saved early" : "no journal");
+                    const cleanup = spawnSync("git", ["worktree", "remove", boundary], { cwd: root, encoding: "utf8" });
+                    if (cleanup.status !== 0) throw new Error(`Git worktree removal failed: ${cleanup.stderr}`);
+                } finally {
+                    lock.close();
+                }
+            }
+            return schedule(...args);
+        },
+    });
+    try {
+        await enterProjectRuntime(root);
+        if (!removed) throw new Error("Entry never waited for the registry lock.");
+    } finally {
+        if (!removed) lock.close();
+        Object.defineProperty(globalThis, "setTimeout", { value: schedule });
+    }
+} else if (command === "change-prunable-sibling-after-realpath") {
+    const originalRealpath = fs.realpath;
+    const { primary } = resolveProjectRuntimeLayout(root);
+    const effect = process.env.RW_PRUNABLE_EFFECT;
+    const arriving = process.env.RW_PRUNABLE_ARRIVING;
+    let observed = false;
+    Object.defineProperty(fs, "realpath", {
+        value: async (path: Parameters<typeof fs.realpath>[0]) => {
+            const resolved = await originalRealpath(path);
+            if (!observed && resolved === boundary) {
+                observed = true;
+                const lock = openNativeFileLock(primary.layoutMigrationLockPath, false);
+                try {
+                    if (lock.tryLockSync(true)) throw new Error("The first inventory must hold the migration lock");
+                } finally {
+                    lock.close();
+                }
+                if (effect === "remove-directory") await fs.rm(boundary, { recursive: true });
+                if (effect === "prune-registration") {
+                    const prune = spawnSync("git", ["worktree", "prune", "--expire", "now"], {
+                        cwd: root,
+                        encoding: "utf8",
+                    });
+                    if (prune.status !== 0) throw new Error(`Git worktree prune failed: ${prune.stderr}`);
+                }
+                if (arriving && effect !== "keep-registration") {
+                    const add = spawnSync("git", ["worktree", "add", "-b", "arriving-prunable", arriving], {
+                        cwd: root,
+                        encoding: "utf8",
+                    });
+                    if (add.status !== 0) throw new Error(`Git worktree add failed: ${add.stderr}`);
+                }
+                console.log("checked prunable sibling path before the Git link lookup");
+            }
+            return resolved;
+        },
+    });
+    try {
+        await enterProjectRuntime(root);
+        if (!observed) throw new Error("Admission never resolved the prunable sibling path.");
+    } finally {
+        Object.defineProperty(fs, "realpath", { value: originalRealpath });
+    }
 } else if (command === "inspect-after-directory-change") {
     const originalRead = fs.readdir;
     let changed = false;

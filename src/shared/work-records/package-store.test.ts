@@ -1,6 +1,12 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { HostRecorderState } from "@runwield/plans/controller-state";
 import { workRecords } from "@runwield/plans/work-records";
-import { workRecordFiles } from "@runwield/plans/work-record-files";
+import {
+    workRecordFiles,
+    withWorkRecordOwner,
+    workRecordOwnerLayout,
+    withWorkRecordMutation,
+} from "@runwield/plans/work-record-files";
 import { projects } from "@runwield/projects";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -8,19 +14,18 @@ import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { basename, join } from "node:path";
 import { packageFixture, create, read } from "../testing/plan-package-fixture.ts";
-import { withPlanAccess, selectPlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { runWorkRecordBackfill } from "./generation.ts";
-import { loadArchivedPlan } from "../testing/plan-query-fixture.ts";
-import { withWorkRecordOwner, workRecordOwnerLayout, withWorkRecordMutation } from "./owner.ts";
+
 import {
     restoreWorkRecordDocument,
     listWorkRecords,
     readWorkRecord,
     replaceWorkRecord,
     deleteWorkRecord,
-} from "./store.ts";
+} from "@runwield/plans/work-record-store";
 import { recordAttrs, recordBody } from "./test-fixtures/package-records.ts";
-import { applyWorkRecordSupersession } from "./supersession.ts";
+import { applyWorkRecordSupersession } from "@runwield/plans/work-record-supersession";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 import { importPlans } from "../../plan-store/index.ts";
 import { retryWorkRecordForPlan } from "./auto-generation.ts";
@@ -47,20 +52,24 @@ Mutable live prose.
             const plan = await read(f.identity, "imported-plan");
             equal(plan.metadata.definition.status, "verified");
             const port = createWorkRecordMnemotecaFixture();
-            await withPlanAccess(f.root, (await selectPlanAccess(f.root, plan.metadata.planId))!, async () => {
-                const options = {
-                    mnemotecaPort: port,
-                    runRecorderStep: () => Promise.resolve({ title: "Unproved outcome", summary: "Live content." }),
-                };
-                const result =
-                    operation === "retry"
-                        ? await retryWorkRecordForPlan({ cwd: f.root, planName: "imported", ...options })
-                        : (await runWorkRecordBackfill(f.root, options)).outcomes[0];
-                equal(result?.status, "failed", JSON.stringify(result));
-                ok(result.error?.includes("retained publication source"), JSON.stringify(result));
-                equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
-                equal(port.snapshot().length, 0);
-            });
+            await checkoutPlanAccess.withAccess(
+                f.root,
+                (await checkoutPlanAccess.select(f.root, plan.metadata.planId))!,
+                async () => {
+                    const options = {
+                        mnemotecaPort: port,
+                        runRecorderStep: () => Promise.resolve({ title: "Unproved outcome", summary: "Live content." }),
+                    };
+                    const result =
+                        operation === "retry"
+                            ? await retryWorkRecordForPlan({ cwd: f.root, planName: "imported", ...options })
+                            : (await runWorkRecordBackfill(f.root, options)).outcomes[0];
+                    equal(result?.status, "failed", JSON.stringify(result));
+                    ok(result.error?.includes("retained publication source"), JSON.stringify(result));
+                    equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
+                    equal(port.snapshot().length, 0);
+                },
+            );
             equal((await read(f.identity, "imported-plan")).metadata.workflow?.workRecord, undefined);
         } finally {
             await f.cleanup();
@@ -92,16 +101,20 @@ Untrusted archive prose.
             mnemotecaPort: port,
             runRecorderStep: () => Promise.resolve({ title: "Legacy outcome", summary: "Legacy archive outcome." }),
         };
-        await withPlanAccess(f.root, (await selectPlanAccess(f.root, plan.metadata.planId))!, async () => {
-            const result = await runWorkRecordBackfill(f.root, options);
-            equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
-            equal(port.snapshot().length, 0);
-            equal(result.outcomes.length, 0, JSON.stringify(result.outcomes));
-            equal(
-                result.sources.some((source) => source.sourceKind === "archived"),
-                false,
-            );
-        });
+        await checkoutPlanAccess.withAccess(
+            f.root,
+            (await checkoutPlanAccess.select(f.root, plan.metadata.planId))!,
+            async () => {
+                const result = await runWorkRecordBackfill(f.root, options);
+                equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
+                equal(port.snapshot().length, 0);
+                equal(result.outcomes.length, 0, JSON.stringify(result.outcomes));
+                equal(
+                    result.sources.some((source) => source.sourceKind === "archived"),
+                    false,
+                );
+            },
+        );
         equal(await fs.readFile(archivePath, "utf8"), archive);
         equal((await runWorkRecordBackfill(f.root, options)).outcomes.length, 0);
         await withRetainedPlanFixture(f.root, async () => {
@@ -110,7 +123,10 @@ Untrusted archive prose.
             equal(legacy.outcomes[0].status, "generated", JSON.stringify(legacy.outcomes));
             const record = (await listWorkRecords(f.root))[0];
             ok(record.path.startsWith(join(f.root, "docs/work-records/")));
-            equal((await loadArchivedPlan(f.root, "legacy"))?.attrs.workRecord?.recordId, record.attrs.recordId);
+            equal(
+                (await checkoutPlanDocuments.open(f.root).archived("legacy"))?.attrs.workRecord?.recordId,
+                record.attrs.recordId,
+            );
         });
         await withWorkRecordOwner(f.root, f.identity, async () => {
             equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
@@ -449,7 +465,7 @@ test("retention prunes records exactly at and before the cutoff while preserving
 test("the personal store reserves one Work Record identity for each recording attempt", async () => {
     const f = await packageFixture();
     try {
-        const { reservePreparedPackageRecord } = await import("./package-recording.ts");
+        const { reservePreparedPackageRecord } = await import("@runwield/plans/prepared-work-record");
         await withWorkRecordOwner(f.root, f.identity, async () => {
             const [first, replay] = await Promise.all([
                 reservePreparedPackageRecord("concurrent-attempt"),
@@ -489,7 +505,7 @@ test("a new Recorder pin survives earlier confirmation and its release restores 
     try {
         const { previewRecordRetention, confirmRetention } = await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("../settings.ts");
-        const { reservePreparedPackageRecord } = await import("./package-recording.ts");
+        const { reservePreparedPackageRecord } = await import("@runwield/plans/prepared-work-record");
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
         await withWorkRecordOwner(f.root, f.identity, async () => {
             const reserved = {
@@ -533,7 +549,8 @@ test("retry after canonical unlink clears the old index and copy locations befor
     try {
         const { previewRecordRetention, confirmRetention } = await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("../settings.ts");
-        const { importWorkRecords, readWorkRecordLocations } = await import("./import.ts");
+        const { readWorkRecordLocations } = await import("@runwield/plans/work-record-store");
+        const { importWorkRecords } = await import("./import.ts");
         const options = { mnemotecaPort: createWorkRecordMnemotecaFixture() };
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
         await withWorkRecordOwner(f.root, f.identity, async () => {
@@ -637,7 +654,7 @@ test("interrupted confirmation resumes its original set and skips unsafe, moved 
         const { previewRecordRetention, confirmPruneRequest, pendingPruneRequest } =
             await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("../settings.ts");
-        const { retainWorkRecordLocation, workRecordDigest } = await import("./import.ts");
+        const { retainWorkRecordLocation, workRecordDigest } = await import("@runwield/plans/work-record-store");
         const port = createWorkRecordMnemotecaFixture();
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
         await withWorkRecordOwner(f.root, f.identity, async () => {

@@ -1,4 +1,5 @@
 import { projects, type ProjectStorageLocator } from "@runwield/projects";
+import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import type { Dirent } from "node:fs";
 import { writeJsonAtomically } from "../private-json-file.ts";
 import { realpathSync, readdirSync, readFileSync } from "node:fs";
@@ -28,6 +29,7 @@ import {
     type AttachedPendingConsent,
     type AttachedPlanReference,
     type AttachedReviewRound,
+    type AttachedSequenceView,
     type AttachedWorkflowClosure,
     type AttachedWorkflowState,
     type PendingHostAction,
@@ -53,6 +55,20 @@ const ATTACHED_DIR_NAME = "attached";
 const WORKFLOWS_DIR_NAME = "workflows";
 const LOCK_WAIT_MS = 10_000;
 const LOCK_RETRY_MS = 20;
+/** Private evidence for the version displayed by the review carrier. */
+interface StoredAttachedReviewRound extends AttachedReviewRound {
+    documentRevision?: string;
+    submission?: AttachedReviewSubmission;
+    approvalRevision?: string;
+    approvalControllerEvidence?: string;
+    approvalOperationId?: string;
+}
+
+/** A private reference to the displayed answer at its Plan owner. */
+export interface AttachedReviewSubmission extends ReviewAnswerReference {
+    imagePaths?: string[];
+}
+
 /** A lock that names no checkable holder is a crash leftover once it is this old. */
 const UNATTRIBUTABLE_LOCK_STALE_MS = 30_000;
 
@@ -78,9 +94,10 @@ export interface AttachedWorkflowRecord {
     acceptedOperations: Record<string, AcceptedOperation>;
     triageOutcome: TriageOutcome | null;
     plan: AttachedPlanReference | null;
+    sequence?: Pick<AttachedSequenceView, "parent">;
     /** Marks explicit preparation of this Planner action; paths remain Core-resolved. */
     planningActionId?: string;
-    review: AttachedReviewRound | null;
+    review: StoredAttachedReviewRound | null;
     execution: AttachedExecution | null;
     pendingConsent: AttachedPendingConsent | null;
     closure: AttachedWorkflowClosure | null;
@@ -483,7 +500,10 @@ export interface AttachedRecordDecision<Result> {
 export async function transactAttachedWorkflowRecord<Result>(
     location: AttachedWorkflowLocation,
     workflowId: string,
-    decide: (current: AttachedWorkflowRecord | null) => Promise<AttachedRecordDecision<Result>>,
+    decide: (
+        current: AttachedWorkflowRecord | null,
+        checkpoint: (record: AttachedWorkflowRecord) => Promise<void>,
+    ) => Promise<AttachedRecordDecision<Result>>,
 ): Promise<{ status: "committed"; result: Result } | { status: "busy" }> {
     const path = await boundRecordPath(location, workflowId);
     await fsMkdir(dirname(path), { recursive: true });
@@ -492,11 +512,12 @@ export async function transactAttachedWorkflowRecord<Result>(
     if (!token) return { status: "busy" };
     try {
         const stored = await readRecordAt(path);
-        const decision = await decide(stored ? projectRecord(location, stored) : null);
-        if (decision.next) {
+        const checkpoint = async (record: AttachedWorkflowRecord) => {
             await removeAbandonedTemporaryFiles(path);
-            await atomicWrite(path, decision.next);
-        }
+            await atomicWrite(path, record);
+        };
+        const decision = await decide(stored ? projectRecord(location, stored) : null, checkpoint);
+        if (decision.next) await checkpoint(decision.next);
         return { status: "committed", result: decision.result };
     } finally {
         await releaseLock(lockPath, token);
@@ -508,7 +529,7 @@ export interface AttachedValidationCheckpoint {
     chat?: AttachedReviewChat;
     actionId?: string;
     request?: import("@runwield/workflow/host-contract").ValidationHostRequest;
-    coverage: import("../workflow/review-inspection.ts").ReviewDiffSpan[];
+    coverage: import("@runwield/workflow/state").ReviewDiffSpan[];
     resume?: import("@runwield/workflow/host-contract").ValidationHostResume;
     operationId?: string;
     operation?: AttachedOperationName;
@@ -516,7 +537,7 @@ export interface AttachedValidationCheckpoint {
     holder?: AttachedValidationHolder;
     reason?: string;
     resultKind?: "paused" | "failed";
-    recovery?: import("../workflow/validation-recovery.ts").ValidationRecoveryResult;
+    recovery?: import("@runwield/plans/controller-state").ValidationRecoveryResult;
 }
 
 export interface AttachedValidationHolder {

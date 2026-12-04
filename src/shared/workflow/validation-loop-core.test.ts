@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import type { TriageMeta } from "@runwield/workflow/state";
@@ -18,30 +19,27 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 
 import { setCustomSetting } from "../settings.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { readCheckoutWorktree, readCheckoutWorktreeForPlan } from "@runwield/project-runtime/retained-worktrees";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { removeWorktreeGitArtifacts } from "../worktree.ts";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt, makeRepo } from "../worktree-test-helpers.ts";
 import { createEngineValidationArgs } from "./validation.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { runPublicationPhase } from "./validation-publication.ts";
 import { continueWorkflowValidation } from "./validation.ts";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
-import {
-    createValidationProgress,
-    getCurrentValidationProgress,
-    setCurrentValidationProgress,
-} from "./validation-progress.ts";
+import { createValidationProgress } from "@runwield/workflow/state";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import {
     attachRecorder,
@@ -62,6 +60,7 @@ const footerExecutionRepo = defineGitFixture((repoPath) =>
             summary: "validation fixture",
             affectedPaths: [],
         });
+        await ensurePlanIdentity(repoPath, "footer-plan");
         await git(repoPath, ["add", "."]);
         await git(repoPath, ["commit", "-m", "fixture base"]);
     }),
@@ -203,7 +202,7 @@ for (const interruption of ["abandoned catalog lock", "Git commit hook"]) {
             return await withRetainedPlanFixture(fixture.projectRoot, async () => {
                 let obstruction = "";
                 try {
-                    const plan = await loadPlan(fixture.executionCwd, "p");
+                    const plan = await checkoutPlanDocuments.open(fixture.executionCwd).load("p");
                     if (!plan) throw new Error("Missing execution Plan");
                     await seedPlan(
                         fixture.executionCwd,
@@ -237,7 +236,7 @@ for (const interruption of ["abandoned catalog lock", "Git commit hook"]) {
                         await fsWriteFile(obstruction, "#!/bin/sh\necho 'commit hook rejected' >&2\nexit 1\n");
                         await fsChmod(obstruction, 0o755);
                     }
-                    setCurrentValidationProgress(
+                    sessionValidationFeedback.setProgress(
                         fixture.hostedSession,
                         createValidationProgress({
                             kind: "workflow",
@@ -285,9 +284,12 @@ for (const interruption of ["abandoned catalog lock", "Git commit hook"]) {
                             fixture.uiAPI.messages.filter((message: string) => message === result.reason).length,
                             1,
                         );
-                        assertEquals(getCurrentValidationProgress(fixture.hostedSession)?.outcome, "paused");
+                        assertEquals(sessionValidationFeedback.getProgress(fixture.hostedSession)?.outcome, "paused");
                         assertEquals(await git(fixture.projectRoot, ["rev-parse", "main"]), mainBefore);
-                        assertEquals((await loadPlan(fixture.executionCwd, "p"))?.attrs.status, "reviewed");
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(fixture.executionCwd).load("p"))?.attrs.status,
+                            "reviewed",
+                        );
                         assertEquals(
                             await fsReadFile(`${fixture.executionCwd}/delivered.txt`, "utf8"),
                             "reviewed implementation\n",
@@ -318,7 +320,7 @@ for (const malformed of [false, true])
                 let secondRemoved = false;
                 let nextRead = false;
                 try {
-                    const plan = await loadPlan(fixture.executionCwd, "p");
+                    const plan = await checkoutPlanDocuments.open(fixture.executionCwd).load("p");
                     if (!plan) throw new Error("Missing execution Plan");
                     await seedPlan(
                         fixture.executionCwd,
@@ -470,7 +472,7 @@ for (const sealed of [false, true]) {
                         targetHeadAtSeal: mainBefore,
                     });
                 }
-                const plan = await loadPlan(worktree.path, "p");
+                const plan = await checkoutPlanDocuments.open(worktree.path).load("p");
                 if (!plan) throw new Error("Missing execution Plan");
                 await seedPlan(
                     worktree.path,
@@ -496,7 +498,7 @@ for (const sealed of [false, true]) {
                     assertEquals(result.result.continueValidation, true);
                     assertEquals(await git(projectRoot, ["rev-parse", "release/next"]), mainBefore);
                     assertEquals(await openPublication(projectRoot).attempt(worktree.id).load(), null);
-                    const currentPlan = await loadPlan(worktree.path, "p");
+                    const currentPlan = await checkoutPlanDocuments.open(worktree.path).load("p");
                     assertEquals(currentPlan?.attrs.status, "implemented");
                     assertEquals(currentPlan?.attrs.targetBranch, "release/next");
                     assertEquals(await fsReadFile(`${worktree.path}/delivered.txt`, "utf8"), "late target edit\n");
@@ -518,7 +520,7 @@ for (const targetBranch of ["release/next", " origin/release/next ", undefined])
             try {
                 await git(fixture.projectRoot, ["branch", "release/next"]);
                 const mainBefore = await git(fixture.projectRoot, ["rev-parse", "main"]);
-                const plan = await loadPlan(fixture.executionCwd, "p");
+                const plan = await checkoutPlanDocuments.open(fixture.executionCwd).load("p");
                 if (!plan) throw new Error("Missing execution Plan");
                 // The Session, registry and primary Plan still describe the old target.
                 // Only the execution document changes after the workflow was loaded.
@@ -536,7 +538,7 @@ for (const targetBranch of ["release/next", " origin/release/next ", undefined])
                     { expectedRevision: plan.revision },
                 );
                 await fsWriteFile(`${fixture.executionCwd}/delivered.txt`, "selected target\n");
-                setCurrentValidationProgress(
+                sessionValidationFeedback.setProgress(
                     fixture.hostedSession,
                     createValidationProgress({
                         kind: "workflow",
@@ -557,14 +559,18 @@ for (const targetBranch of ["release/next", " origin/release/next ", undefined])
                     semanticReviewPort: NO_ISOLATED_AGENT_PORT,
                 });
                 assertEquals(result.kind, "verified", JSON.stringify(result));
-                assertEquals(getCurrentValidationProgress(fixture.hostedSession)?.checks, {
+                assertEquals(sessionValidationFeedback.getProgress(fixture.hostedSession)?.checks, {
                     ci: "passed",
                     semanticReview: "passed",
                     humanReview: "skipped",
                     merge: "passed",
                 });
-                assertEquals(getCurrentValidationProgress(fixture.hostedSession)?.outcome, "verified");
-                assertEquals(await openPublication(fixture.projectRoot).attempt(fixture.worktree.id).load(), null);
+                assertEquals(sessionValidationFeedback.getProgress(fixture.hostedSession)?.outcome, "verified");
+                assertEquals(
+                    await openPublication(fixture.projectRoot).attempt(fixture.worktree.id).load(),
+                    null,
+                    fixture.uiAPI.messages.join("\n"),
+                );
                 assertEquals(fixture.uiAPI.messages.join("\n").includes("could not finish adding"), false);
                 const expectedTarget = targetBranch ? "release/next" : "main";
                 assertEquals(
@@ -587,7 +593,7 @@ for (const targetBranch of ["release/next", " origin/release/next ", undefined])
 test("startActiveExecutionWorkflow seeds footer workflow context from Plan front matter", async () => {
     const projectRoot = await footerExecutionRepo.checkout({ prefix: "footer-context-start-" });
     return await withRetainedPlanFixture(projectRoot, async () => {
-        const plan = await loadPlan(projectRoot, "footer-plan");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("footer-plan");
         const uiAPI = makeUi();
         const hostedSession = attachRecorder(
             new HostedSession({ id: "footer-context-start-test", cwd: projectRoot }),
@@ -651,7 +657,7 @@ test("shouldContinueParentEpicAfterValidation ignores standalone FEATURE plans",
         semanticReviewPort: NO_ISOLATED_AGENT_PORT,
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(result.kind, "verified");
     assertEquals(result.epicContinuation, undefined);
     assertEquals(plan?.attrs.status, "verified");
@@ -671,7 +677,7 @@ test("runValidationLoop shows why FEATURE validation fails when workflow diff is
                 semanticReviewPort: NO_ISOLATED_AGENT_PORT,
             });
 
-            const plan = await loadPlan(executionCwd, "p");
+            const plan = await checkoutPlanDocuments.open(executionCwd).load("p");
             assertEquals(result.kind, "failed");
             assertStringIncludes(result.reason || "", "No implementation changes detected");
             assertEquals(plan?.attrs.status, "implemented");
@@ -697,7 +703,7 @@ test("runValidationLoop fails PROJECT validation when workflow diff only changes
         await git(projectRoot, ["add", "."]);
         await git(projectRoot, ["commit", "-m", "validation baseline"]);
         const baselineTree = await git(projectRoot, ["rev-parse", "HEAD^{tree}"]);
-        const baselinePlan = await loadPlan(projectRoot, "p");
+        const baselinePlan = await checkoutPlanDocuments.open(projectRoot).load("p");
         await seedPlan(
             projectRoot,
             "p",
@@ -731,7 +737,7 @@ test("runValidationLoop fails PROJECT validation when workflow diff only changes
             semanticReviewPort: NO_ISOLATED_AGENT_PORT,
         });
 
-        const plan = await loadPlan(projectRoot, "p");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertEquals(result.kind, "failed");
         assertStringIncludes(result.reason || "", "only plan document changes");
         assertEquals(plan?.attrs.status, "implemented");
@@ -763,7 +769,7 @@ test("runValidationLoop starts at implemented and records only the mechanical pa
         },
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(ciCalls, 1);
     assertEquals(result.kind, "paused");
     const { validationProgress, ...workflowContext } = hostedSession.getWorkflowContext() || {};
@@ -813,40 +819,56 @@ test("validation recovers an unregistered execution checkout before selecting a 
             makeUi(),
         );
         try {
-            await ensurePlanIdentity(projectRoot, "footer-plan");
+            const primary = await checkoutPlanDocuments.open(projectRoot).load("footer-plan");
+            assertExists(primary);
+            const planId = primary.attrs.planId;
+            assertExists(planId);
+            assertEquals(primary.attrs.status, "ready_for_work");
+            const planPath = join("docs", "plans", "footer-plan.md");
+            const primaryBefore = await fsReadFile(join(projectRoot, planPath));
+            const baseCommit = await git(projectRoot, ["rev-parse", "HEAD"]);
             const baselineTree = await git(projectRoot, ["rev-parse", "HEAD^{tree}"]);
             const branch = "runwield/worktree/footer-plan-recovered";
+            const worktreeId = "recovered-validation-attempt";
             await git(projectRoot, ["worktree", "add", "-b", branch, executionCwd, "HEAD"]);
             await enterProjectRuntime(executionCwd);
-            const executionPlan = await loadPlan(executionCwd, "footer-plan");
+            const executionPlan = await checkoutPlanDocuments.open(executionCwd).load("footer-plan");
+            assertExists(executionPlan);
+            assertEquals(executionPlan.attrs.planId, planId);
             await seedPlan(
                 executionCwd,
                 "footer-plan",
                 "# Implemented execution Plan\n",
                 {
-                    planId: "recovered-validation-plan",
                     classification: "PLANNED_CHANGE",
                     status: "implemented",
                 },
-                { expectedRevision: executionPlan?.revision },
+                { expectedRevision: executionPlan.revision },
             );
-            const primaryBefore = await fsReadFile(join(projectRoot, "docs/plans/footer-plan.md"), "utf8");
+            const savedExecution = parsePlanFrontMatter(await fsReadFile(join(executionCwd, planPath), "utf8"));
+            assertEquals(savedExecution.attrs.planId, planId);
+            assertEquals(savedExecution.attrs.status, "implemented");
+            assertEquals(savedExecution.attrs.worktreeId, undefined);
+            assertEquals(await readCheckoutWorktree(projectRoot, worktreeId), null);
+            assertEquals(await readCheckoutWorktreeForPlan(projectRoot, planId), null);
+            const staleTriage: TriageMeta = { planId, classification: "PLANNED_CHANGE", status: "ready_for_work" };
             let ciCwd = "";
             const result = await runValidationPhase({
                 hostedSession,
                 planName: "footer-plan",
                 planContent: "# Cached Plan",
-                triageMeta: { classification: "PLANNED_CHANGE", status: "ready_for_work" },
+                triageMeta: staleTriage,
                 executionContext: {
                     planName: "footer-plan",
-                    triageMeta: { classification: "PLANNED_CHANGE", status: "ready_for_work" },
+                    triageMeta: staleTriage,
                     projectRoot,
                     executionMode: "worktree",
                     executionCwd,
                     executionAgent: "engineer",
-                    worktreeId: "recovered-validation-attempt",
+                    worktreeId,
                     worktreeBranch: branch,
                     worktreeBaseBranch: "main",
+                    worktreeBaseCommit: baseCommit,
                     baselineTree,
                 },
                 semanticReviewPort: NO_ISOLATED_AGENT_PORT,
@@ -857,13 +879,23 @@ test("validation recovers an unregistered execution checkout before selecting a 
                     },
                 },
             });
-            assertEquals(ciCwd, await fsRealpath(executionCwd));
+            const canonicalExecutionCwd = await fsRealpath(executionCwd);
+            assertEquals(ciCwd, canonicalExecutionCwd);
             assertEquals(result.kind, "paused");
             assertEquals(result.continueValidation, true);
-            const recovered = await loadPlan(executionCwd, "footer-plan");
+            const receipt = await readCheckoutWorktree(projectRoot, worktreeId);
+            assertExists(receipt);
+            assertEquals(receipt.planId, planId);
+            assertEquals(receipt.planName, "footer-plan");
+            assertEquals(await fsRealpath(receipt.path), canonicalExecutionCwd);
+            assertEquals(receipt.branch, branch);
+            assertEquals(receipt.baseCommit, baseCommit);
+            assertEquals(receipt.executionBaselineTree, baselineTree);
+            const recovered = await checkoutPlanDocuments.open(executionCwd).load("footer-plan");
+            assertEquals(recovered?.attrs.planId, planId);
             assertEquals(recovered?.attrs.validationPhase, "semantic");
-            assertEquals(recovered?.attrs.worktreeId, "recovered-validation-attempt");
-            assertEquals(await fsReadFile(join(projectRoot, "docs/plans/footer-plan.md"), "utf8"), primaryBefore);
+            assertEquals(recovered?.attrs.worktreeId, worktreeId);
+            assertEquals(await fsReadFile(join(projectRoot, planPath)), primaryBefore);
         } finally {
             hostedSession.dispose();
             await fsRm(projectRoot, { recursive: true });

@@ -1,3 +1,8 @@
+import { catalogedTranscriptCheckout } from "./cataloged-checkout.ts";
+import { executionRoles } from "@runwield/workflow/decisions";
+import { findLatestSavedSession } from "../persistence/local-root-session.ts";
+import { currentResumeSegment, SESSION_CHECKOUT_UNAVAILABLE } from "../persistence/session-checkout.ts";
+import { sessionDirForCheckout } from "../persistence/file-session-storage.ts";
 import type { ResumedSession, SetInteractionAdapterResult } from "../contract.ts";
 import { isRemovedAgyProvider } from "@runwield/pi-ai/models";
 import { parseProviderModel } from "@runwield/pi-ai";
@@ -5,21 +10,20 @@ import {
     readPersistedManualModelState,
     readPersistedModelState,
     resolveResumeAgentName,
-} from "../../../src/shared/session/active-agent-session.ts";
-import { resolveActiveWorkflowRuntimeAgent } from "../../../src/shared/workflow/execution-agent.ts";
+} from "../session-agent-selection.ts";
 import {
     classifyRootSessionLocator,
-    findLatestSavedSession,
     getRootSessionBranchEntries,
     isPathInside,
     listPersistedRootSessions,
     openPersistedRootSession,
-} from "../../../src/shared/session/root-session.ts";
+} from "@runwield/session-runtime/persistence/host";
 import { createSessionRuntimeEvent, RuntimeEventTypes } from "../events.ts";
 import { createReplayEvents as createProjectedReplayEvents } from "../session-transcript-projection.ts";
-import { requestHostedSessionInteraction } from "../interaction-broker.ts";
-import { sessionDirForCheckout } from "../../../src/shared/session/file-session-storage.ts";
-import { recordSegmentLineageEvidence } from "../../../src/shared/session/workflow-context-session.ts";
+import { emitSystemStatus } from "../event-publication.ts";
+import { recordHostedPlanReviewSubmission, requestHostedSessionInteraction } from "../interaction-broker.ts";
+
+import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { isAbsolute } from "node:path";
 
 import { enterGitProjectRuntime, isRuntimeRootSessionManager } from "./support.ts";
@@ -50,7 +54,7 @@ type RuntimeManagedOperationsDependency = Pick<
     "currentCapability" | "runManagedStandaloneMutation" | "setPendingCreationProof"
 >;
 type RuntimeReadsDependency = Pick<RuntimeReads, "getRuntimeActiveAgentName">;
-type RuntimeLifecycleDependency = Pick<RuntimeLifecycle, "adoptManagedSession" | "closeSession" | "hasPendingProject">;
+type RuntimeLifecycleDependency = Pick<RuntimeLifecycle, "adoptResumedSession" | "closeSession" | "hasPendingProject">;
 type RuntimeAgentSettingsDependency = Pick<
     RuntimeAgentSettings,
     "activateSessionAgent" | "ensureSessionProjectForCwd" | "refreshMcpTools" | "renameSession" | "switchAgent"
@@ -59,10 +63,11 @@ type RuntimeManagedSyncDependency = Pick<
     RuntimeManagedSync,
     "ensureInitialSessionGeneration" | "synchronizeManagedSession"
 >;
-type RuntimeWorkflowsDependency = Pick<RuntimeWorkflows, "recordPlanAssociation">;
+type RuntimeWorkflowsDependency = Pick<RuntimeWorkflows, "recordPlanAssociation" | "recoverAcceptedPlanReview">;
 type RuntimeTurnsDependency = Pick<RuntimeTurns, "rollManagedSessionSegment">;
 
 export class RuntimeLifecycleLoading {
+    private readonly resumedSessions = new Set<string>();
     private events!: RuntimeEventsDependency;
     private managedOperations!: RuntimeManagedOperationsDependency;
     private reads!: RuntimeReadsDependency;
@@ -103,7 +108,7 @@ export class RuntimeLifecycleLoading {
         if (!executionCwd || !isAbsolute(executionCwd)) {
             throw new Error("SessionRuntime.replaceSessionForExecutionFollowUp requires an absolute execution cwd");
         }
-        const executionAgent = resolveActiveWorkflowRuntimeAgent(workflow);
+        const executionAgent = executionRoles.activeRuntimeAgent(workflow);
         if (!executionAgent) {
             throw new Error("SessionRuntime.replaceSessionForExecutionFollowUp requires an execution Agent");
         }
@@ -195,8 +200,8 @@ export class RuntimeLifecycleLoading {
         if (sessionId === undefined && sessionPath !== undefined) {
             throw new Error("SessionRuntime.resumeSession requires a session id when given a session path");
         }
-        await enterGitProjectRuntime(cwd);
         if (this.services.remotePersistence) {
+            await enterGitProjectRuntime(cwd);
             sessionId ??= (await this.services.remotePersistence.control.list())[0]?.id;
             if (!sessionId) return null;
             const hostedSession = this.services.sessionHost.createSession({
@@ -218,6 +223,7 @@ export class RuntimeLifecycleLoading {
                     type: RuntimeEventTypes.SESSION_LOADED,
                     cwd: hostedSession.cwd,
                 });
+                this.resumedSessions.add(hostedSession.id);
                 return {
                     sessionId: hostedSession.id,
                     cwd: hostedSession.cwd,
@@ -239,6 +245,21 @@ export class RuntimeLifecycleLoading {
         if (!managedProject) throw new Error("Session Manager load is blocked: project_identity_unavailable");
         const cataloged =
             sessionId === undefined ? null : ownerCoordinationStore.getSessionById(sessionId, managedProject.projectId);
+        if (cataloged) {
+            const saved = ownerCoordinationStore.readSessionManifest(cataloged.runwieldSessionId, cataloged.projectId);
+            const selected = saved && currentResumeSegment(saved);
+            if (
+                saved &&
+                selected &&
+                (await catalogedTranscriptCheckout(
+                    cwd,
+                    ownerCoordinationStore.sessionStorageDirectory ?? ownerCoordinationStore.path,
+                    saved,
+                    selected,
+                )) === null
+            )
+                throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
+        }
         if (sessionId === undefined) {
             const checkout = await classifyRootSessionLocator({ cwd, ownerCoordinationStore });
             if (checkout.kind === "blocked") {
@@ -274,6 +295,23 @@ export class RuntimeLifecycleLoading {
             throw new Error("Session Manager load is blocked: session_identity_unavailable");
         }
         const managedSession = classified.session;
+        const manifest = ownerCoordinationStore.readSessionManifest(
+            managedSession.runwieldSessionId,
+            managedSession.projectId,
+        );
+        const segment = manifest && currentResumeSegment(manifest);
+        const admitted =
+            manifest && segment
+                ? await catalogedTranscriptCheckout(
+                      cwd,
+                      ownerCoordinationStore.sessionStorageDirectory ?? ownerCoordinationStore.path,
+                      manifest,
+                      segment,
+                  )
+                : undefined;
+        if (admitted === null) throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
+        const executionCheckout = admitted?.kind === "execution" ? admitted.cwd : undefined;
+        await enterGitProjectRuntime(executionCheckout ?? cwd);
         let inspected = ownerCoordinationStore.inspectSessionActivation(managedSession.runwieldSessionId);
         if (
             ["uncertain", "reconcile_required"].includes(inspected.activation?.state || "") ||
@@ -283,11 +321,10 @@ export class RuntimeLifecycleLoading {
             inspected = ownerCoordinationStore.inspectSessionActivation(managedSession.runwieldSessionId);
         }
         if (inspected.generation) {
-            const adopted = this.lifecycle.adoptManagedSession({
-                session: managedSession,
-                cwd,
-                generation: inspected.generation.generation,
-            });
+            const adopted = this.lifecycle.adoptResumedSession(
+                { session: managedSession, cwd, generation: inspected.generation.generation },
+                executionCheckout,
+            );
             try {
                 const sync = await this.sync.synchronizeManagedSession(adopted.sessionId, { emitEvents: false });
                 const hostedSession = this.services.sessionHost.requireSession(adopted.sessionId);
@@ -301,6 +338,7 @@ export class RuntimeLifecycleLoading {
                       )
                     : setupEvents;
                 this.events.replacePendingReplayEvents(adopted.sessionId, replayEvents);
+                this.resumedSessions.add(adopted.sessionId);
                 return {
                     sessionId: adopted.sessionId,
                     cwd: hostedSession.cwd,
@@ -416,6 +454,7 @@ export class RuntimeLifecycleLoading {
                 cwd: hostedSession.cwd,
                 _meta: { sessionManagerId: resolved.sessionId, sessionPath: resolved.sessionPath },
             });
+            this.resumedSessions.add(hostedSession.id);
             return {
                 sessionId: hostedSession.id,
                 cwd: hostedSession.cwd,
@@ -445,6 +484,13 @@ export class RuntimeLifecycleLoading {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return { ok: false, error: "not_found" };
         session.setInteractionAdapter(adapter);
+        if (adapter && this.resumedSessions.delete(sessionId)) {
+            queueMicrotask(() => {
+                void this.workflows.recoverAcceptedPlanReview(sessionId).catch((error: Error) => {
+                    emitSystemStatus(session, error.message, { level: "error" });
+                });
+            });
+        }
         return { ok: true };
     }
 
@@ -462,6 +508,19 @@ export class RuntimeLifecycleLoading {
         } catch {
             return false;
         }
+    }
+
+    recordPlanReviewSubmission(
+        sessionId: string,
+        interactionId: string,
+        submission: import("@runwield/plans/lifecycle").ReviewAnswerReference,
+        action?: "record" | "release",
+        approvalImages?: import("@runwield/session-runtime/persistence").PlanReviewImages,
+    ) {
+        const session = this.services.sessionHost.getSession(sessionId);
+        return session
+            ? recordHostedPlanReviewSubmission(session, interactionId, submission, action, approvalImages)
+            : false;
     }
 
     async requestInteraction(

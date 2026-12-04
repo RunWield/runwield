@@ -1,4 +1,6 @@
-import { openWorkflow } from "@runwield/workflow";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { parseProjectId } from "@runwield/projects";
 /** Separate process. Exercise workflow boundaries with a real remote managed operation. */
 import type { ExtensionToolContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -8,9 +10,10 @@ import { dirname, join } from "node:path";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { configureRemotePersonalResources } from "./personal-resources.ts";
-import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
-import { RemoteSessionControl, type RemoteSessionControlConnection } from "./session-control-client.ts";
+import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
+import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { SessionHost } from "@runwield/session-runtime/host";
 import { runValidationPhase, createEngineValidationArgs } from "../workflow/validation.ts";
@@ -19,11 +22,11 @@ import { runPublicationPhase } from "../workflow/validation-publication.ts";
 import { resolvePhaseContext } from "../workflow/validation-context.ts";
 import type { PhaseContext } from "../workflow/validation-types.ts";
 import { createValidationSessionPort } from "../workflow/validation-session-adapter.ts";
-import { createGitPort } from "../git-port.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
-import { remoteBackgroundTaskLogDirectory } from "./background-task-logs.ts";
+import { remoteBackgroundTaskLogDirectory } from "@runwield/session-runtime/background-tasks";
 import { git } from "../workflow/validation-test-helpers.ts";
 
 interface Input {
@@ -50,6 +53,7 @@ configureRemotePersonalResources({
     personalOwner: { kind: "managed-remote", identity: input.laptopHome },
 });
 configureRemoteSettingsConnection(input.connection);
+const clearMcp = configureRemoteMcpConnection(input.connection);
 const clearModels = await configureRemoteModelConnection(input.connection);
 const host = new SessionHost();
 const runtime = new SessionRuntime({
@@ -108,11 +112,18 @@ async function runScenario() {
                         } else {
                             const manager = session.getRootSessionManager() as SessionManager | null;
                             if (!manager) throw new Error("Missing root manager");
-                            let plan = await planDocumentsForCheckout(input.cwd).load("effect-gate");
+                            let plan = await checkoutPlanDocuments.open(input.cwd).load("effect-gate");
                             if (!plan) throw new Error("Missing fixture Plan");
+                            const planWorkflow = await openCheckoutWorkflow({
+                                cwd: session.cwd,
+                                planName: "effect-gate",
+                                planId: plan.attrs.planId,
+                                projectId: parseProjectId(session.getManagedMetadata()?.projectId),
+                            });
                             let executionCwd = input.cwd;
                             if (input.scenario !== "handoff") {
-                                await openWorkflow({ cwd: session.cwd, planName: "effect-gate" }).startOrResume({
+                                await planWorkflow.startOrResume({
+                                    executionCheckout: session.cwd,
                                     hostedSession: session,
                                 });
                                 const workflow = session.getActiveExecutionWorkflow();
@@ -121,12 +132,12 @@ async function runScenario() {
                                 executionCwd = workflow.executionCwd;
                                 await writeFile(join(executionCwd, "sentinel.txt"), "remote implementation\n");
                                 await (
-                                    await openWorkflow({ cwd: input.cwd, planName: "effect-gate" }).resumeAttempt({
+                                    await planWorkflow.resumeAttempt({
                                         attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
                                         hostedSession: session,
                                     })
                                 ).acceptCompletion({});
-                                plan = (await planDocumentsForCheckout(executionCwd).load("effect-gate"))!;
+                                plan = (await checkoutPlanDocuments.open(executionCwd).load("effect-gate"))!;
                             }
                             const args = {
                                 hostedSession: session,
@@ -161,7 +172,7 @@ async function runScenario() {
                                 { planName: "effect-gate", planId: "effect-gate-plan", status: plan.attrs.status },
                                 { persist: true },
                             );
-                            const canonicalPlan = await planDocumentsForCheckout(executionCwd).load("effect-gate");
+                            const canonicalPlan = await checkoutPlanDocuments.open(executionCwd).load("effect-gate");
                             const beforePlan = await readFile(join(executionCwd, "docs/plans/effect-gate.md"), "utf8");
                             const beforeRefs = await git(input.cwd, ["show-ref"]);
                             const beforeCommands = await readFile(input.commandLog, "utf8");
@@ -176,7 +187,8 @@ async function runScenario() {
                             let boundaryError = "";
                             try {
                                 if (input.scenario === "handoff") {
-                                    await openWorkflow({ cwd: session.cwd, planName: "effect-gate" }).startOrResume({
+                                    await planWorkflow.startOrResume({
+                                        executionCheckout: session.cwd,
                                         hostedSession: session,
                                     });
                                 } else if (input.scenario === "supervisor") {
@@ -235,5 +247,6 @@ try {
     else await withRetainedPlanReadFixture(input.cwd, runScenario);
 } finally {
     await runtime.closeAllSessionsWhenIdle();
+    await clearMcp();
     clearModels();
 }

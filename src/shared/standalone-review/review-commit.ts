@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { git } from "./git.ts";
 export interface ApprovalPublicationState {
@@ -12,7 +12,7 @@ export async function approveAndCommit(cwd: string, signal?: AbortSignal, state:
     const before = (state.baselineHead ??= currentHead);
     const pendingPush = currentHead !== before && !(await git(cwd, ["status", "--porcelain"]));
     const runtime = createSessionRuntime({ ownerProcessKind: "workspace" });
-    const { sessionId: id } = await runtime.createSession({ cwd, agentName: AGENTS.OPERATOR });
+    const { sessionId: id } = await runtime.createSession({ cwd, agentName: agentRegistry.ids.primary.OPERATOR });
     let turnError = "";
     const cancel = () => {
         void runtime.cancelSession(id);

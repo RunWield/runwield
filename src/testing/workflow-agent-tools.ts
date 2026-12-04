@@ -11,10 +11,7 @@ export type WorkflowTestToolCall = {
 type CoreToolExecute = (id: string, args: WorkflowTestToolCall["arguments"]) => ReturnType<ToolDefinition["execute"]>;
 
 /** Fake only Agent decisions; execute the production tools and their acceptance checks. */
-export async function executeWorkflowTestTools(
-    options: IsolatedAgentSessionOptions,
-    calls: WorkflowTestToolCall[],
-): Promise<void> {
+export async function executeWorkflowTestTools(options: IsolatedAgentSessionOptions, calls: WorkflowTestToolCall[]) {
     const owner = {
         sessionManager: options.sessionManager || SessionManager.inMemory(options.cwd),
         abort() {},
@@ -26,6 +23,7 @@ export async function executeWorkflowTestTools(
         createTaskCompletedTool({ hostedSession: options.hostedSession, agentName: options.agentName }),
         createReviewCompletedTool({ hostedSession: options.hostedSession, agentName: options.agentName }),
     ];
+    const results: Awaited<ReturnType<CoreToolExecute>>[] = [];
     try {
         for (const call of calls) {
             const tool = tools.find((candidate) => candidate.name === call.name);
@@ -38,8 +36,9 @@ export async function executeWorkflowTestTools(
                 arguments: call.arguments,
             });
             // Core defineTool implementations do not use Pi extension context.
-            await (tool.execute as CoreToolExecute)(id, arguments_);
+            results.push(await (tool.execute as CoreToolExecute)(id, arguments_));
         }
+        return results;
     } finally {
         options.hostedSession.popSteeringTargetSession(token);
     }

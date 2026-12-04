@@ -5,6 +5,7 @@ import type { AttachedJsonObject, AttachedWorkflowView } from "./operations.ts";
 import type { ReviewConversation } from "@runwield/session-runtime/interactions";
 
 export interface BrowserConversation extends ReviewConversation {
+    documentRevision?: string;
     reviewRevision: number;
     plan: string;
     rawPatch: string;

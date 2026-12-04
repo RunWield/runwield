@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
@@ -10,7 +11,6 @@ import {
     type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
@@ -81,7 +81,7 @@ test("reopened saved Epic chat hands feedback to Architect and shows its model-a
                 const modelResponse = async (context: TranscriptContext) => {
                     modelTurns++;
                     prompts.push(`${getCurrentSystemPrompt(context.messages)}\n${JSON.stringify(context.messages)}`);
-                    const current = await loadPlan(projectRoot, "epic");
+                    const current = await checkoutPlanDocuments.open(projectRoot).load("epic");
                     assert(current);
                     await seedPlan(
                         projectRoot,
@@ -134,7 +134,7 @@ test("reopened saved Epic chat hands feedback to Architect and shows its model-a
                     await waitForReviewSurface(surfaces[1].promise, 1);
                     assertEquals(readyCount, 2, "plan_written must reopen review after the Architect turn");
                     assertEquals(url, firstUrl);
-                    const saved = await loadPlan(projectRoot, "epic");
+                    const saved = await checkoutPlanDocuments.open(projectRoot).load("epic");
                     assert(saved);
                     assertStringIncludes(saved.markdown, "Architect revision 1.");
                     const page = new URL(url);
@@ -166,7 +166,7 @@ test("reopened saved Epic chat hands feedback to Architect and shows its model-a
                     );
                     assertEquals(modelTurns, 2);
                     assertEquals(url, firstUrl, "The second revision must stay on the same review page");
-                    const latest = await loadPlan(projectRoot, "epic");
+                    const latest = await checkoutPlanDocuments.open(projectRoot).load("epic");
                     assert(latest);
                     assertStringIncludes(latest.markdown, "Architect revision 2.");
                     const latestResponse = await fetch(

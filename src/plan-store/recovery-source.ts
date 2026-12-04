@@ -1,14 +1,13 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { findExistingProjectPath } from "@runwield/project-runtime/checkout";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { type PlanFrontMatter } from "@runwield/plans";
-import { loadPlan } from "../plan-store.ts";
-import { slugify } from "../shared/worktree.ts";
-import { WORKTREE_BRANCH_PREFIX } from "../constants.ts";
-import {
-    findActiveByPlanName as findWorktreeByPlanName,
-    findById as findWorktreeById,
-} from "../shared/worktree-registry.ts";
+
+import { slugify } from "@runwield/project-runtime/retained-worktree-git";
+import { WORKTREE_BRANCH_PREFIX } from "@runwield/project-runtime/legacy-paths";
+import { readPublicationRegistryEntry } from "@runwield/project-runtime/publication-registry";
+import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 export interface PlanRecoveryIdentity {
     planName: string;
     attrs: PlanFrontMatter;
@@ -76,7 +75,10 @@ async function discoverAttachedPlanWorktree(
         if (!isOwnExecutionBranch(record.branch)) continue;
         const recordPath = await findExistingProjectPath(record.path);
         if (!recordPath || recordPath === projectPath) continue;
-        const executionPlan = await loadPlan(record.path, plan.planName).catch(() => null);
+        const executionPlan = await checkoutPlanDocuments
+            .open(record.path)
+            .load(plan.planName)
+            .catch(() => null);
         if (!executionPlan || executionPlan.attrs.executionMode !== "worktree") continue;
         const attrs = executionPlan.attrs;
         if (
@@ -109,8 +111,8 @@ export async function resolveRecoveryWorktree(
     plan: PlanRecoveryIdentity,
 ): Promise<RecoveryWorktreeContext | null> {
     let entry = null;
-    if (plan.attrs.worktreeId) entry = await findWorktreeById(projectRoot, plan.attrs.worktreeId);
-    if (!entry) entry = await findWorktreeByPlanName(projectRoot, plan.planName);
+    if (plan.attrs.worktreeId) entry = await readPublicationRegistryEntry(projectRoot, plan.attrs.worktreeId);
+    if (!entry) entry = await readLegacyActiveCheckoutWorktree(projectRoot, plan.planName);
     if (!entry && !plan.attrs.worktreePath && !plan.attrs.worktreeBranch && !plan.attrs.worktreeId) {
         const discovered = await discoverAttachedPlanWorktree(projectRoot, plan);
         if (discovered) return discovered;

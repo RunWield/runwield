@@ -9,13 +9,13 @@ import { toolRegistry, type ReviewOutcomeDetails } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import { emitReviewResultMessage } from "../shared/session/workflow-messages.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { recordWorkflowOutcome, workflowOutcomeEventId } from "../shared/workflow/outcome-observations.ts";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { ReviewLedger } from "@runwield/plans/controller-state";
-import type { ReviewInspection } from "../shared/workflow/review-inspection.ts";
+import type { ReviewInspection } from "@runwield/workflow/state";
 
-import { normalizeReviewOutcome } from "../shared/workflow/review-outcome.ts";
+import { normalizeReviewOutcome } from "@runwield/workflow/decisions";
 
 const definition = toolRegistry.get("review_complete").definition;
 
@@ -73,7 +73,7 @@ export function createReviewCompletedTool({
             const { details, message } = result;
             const { approved, outcome, findings, advisories } = details;
 
-            emitReviewResultMessage(hostedSession, agentName, message, approved, toolCallId);
+            sessionValidationFeedback.presentReviewResult(hostedSession, agentName, message, approved, toolCallId);
             const event = workflowEvents(hostedSession).publish({
                 toolCallId,
                 kind: "review_complete",

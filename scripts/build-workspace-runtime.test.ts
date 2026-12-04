@@ -1,16 +1,20 @@
 import process from "node:process";
 import { captureScriptProcess } from "./script-process.ts";
-import { assertEquals } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
+    open as fsOpen,
     readFile as fsReadFile,
     rm as fsRm,
+    truncate as fsTruncate,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { buildWorkspaceRuntime } from "./build-workspace-runtime.ts";
 
 test("standalone Workspace bundle omits runner environment without changing build flags", async () => {
@@ -37,28 +41,96 @@ test("standalone Workspace bundle omits runner environment without changing buil
     }
 });
 
-test("standalone Workspace bundle waits for Astro to replace its manifest placeholder", async () => {
-    const root = await fsMkdtemp(join(tmpdir(), "wld-workspace-manifest-"));
+for (const initialManifest of ["placeholder", "partial rewrite"]) {
+    test(`standalone Workspace bundle waits for Astro to finish its manifest ${initialManifest}`, async () => {
+        const root = await fsMkdtemp(join(tmpdir(), "wld-workspace-manifest-"));
+        const serverEntry = join(root, "entry.mjs");
+        const clientDir = join(root, "client");
+        const runtimeDir = join(root, "runtime");
+        const finalized = 'export const manifest = { key: "ready" };\n';
+        let producer: Promise<void> | undefined;
+        try {
+            await fsWriteFile(serverEntry, 'export const manifest = "@@ASTRO_MANIFEST_REPLACE@@";\n');
+            await fsMkdir(clientDir);
+            if (initialManifest === "partial rewrite") {
+                // Overwrite the prefix but retain the old tail that CI observed.
+                const file = await fsOpen(serverEntry, "r+");
+                try {
+                    await file.write(finalized, 0);
+                } finally {
+                    await file.close();
+                }
+                assertEquals(await fsReadFile(serverEntry, "utf8"), `${finalized}REPLACE@@";\n`);
+            }
+            producer = delay(120).then(() =>
+                initialManifest === "placeholder"
+                    ? fsWriteFile(serverEntry, finalized)
+                    : fsTruncate(serverEntry, Buffer.byteLength(finalized)),
+            );
+            await buildWorkspaceRuntime(
+                { serverEntry, clientDir, runtimeDir },
+                {
+                    run: async (command, args) => {
+                        assertEquals(await fsReadFile(serverEntry, "utf8"), finalized);
+                        const result = await captureScriptProcess(command, { args });
+                        assertEquals(result.code, 0, new TextDecoder().decode(result.stderr));
+                    },
+                },
+            );
+            const { manifest } = await import(pathToFileURL(join(runtimeDir, "server.mjs")).href);
+            assertEquals(manifest, { key: "ready" });
+        } finally {
+            await producer;
+            await fsRm(root, { recursive: true });
+        }
+    });
+}
+
+test("standalone Workspace bundle reports a persistently malformed manifest entry", async () => {
+    const root = await fsMkdtemp(join(tmpdir(), "wld-workspace-invalid-manifest-"));
     const serverEntry = join(root, "entry.mjs");
-    const clientDir = join(root, "client");
     const runtimeDir = join(root, "runtime");
-    const finalized = 'export const manifest = { key: "ready" };\n';
-    let delayedWrite: Promise<void> | undefined;
     try {
-        await fsWriteFile(serverEntry, 'export const manifest = "@@ASTRO_MANIFEST_REPLACE@@";\n');
-        await fsMkdir(clientDir);
-        delayedWrite = new Promise<void>((resolve, reject) => {
-            setTimeout(() => fsWriteFile(serverEntry, finalized).then(resolve, reject), 120);
-        });
-        await buildWorkspaceRuntime(
-            { serverEntry, clientDir, runtimeDir },
-            {
-                run: async () => fsWriteFile(join(runtimeDir, "server.mjs"), await fsReadFile(serverEntry, "utf8")),
-            },
+        await fsWriteFile(serverEntry, 'export const manifest = { key: "ready" };\nREPLACE@@";\n');
+        const error = await assertRejects(
+            () =>
+                buildWorkspaceRuntime(
+                    { serverEntry, runtimeDir },
+                    {
+                        run: () => Promise.reject(new Error("Bun started before the manifest was ready")),
+                    },
+                ),
+            Error,
+            `Workspace server entry is not valid JavaScript: ${serverEntry}`,
         );
-        assertEquals(await fsReadFile(join(runtimeDir, "server.mjs"), "utf8"), finalized);
+        assertEquals(error.cause instanceof AggregateError, true);
     } finally {
-        await delayedWrite;
+        await fsRm(root, { recursive: true });
+    }
+});
+
+test("standalone Workspace bundle removes partial compiler output and preserves the failure", async () => {
+    const root = await fsMkdtemp(join(tmpdir(), "wld-workspace-failed-build-"));
+    const serverEntry = join(root, "entry.mjs");
+    const runtimeDir = join(root, "runtime");
+    const serverOutput = join(runtimeDir, "server.mjs");
+    const failure = new Error("Bun could not finish this build");
+    try {
+        await fsWriteFile(serverEntry, "export default true;\n");
+        const error = await assertRejects(() =>
+            buildWorkspaceRuntime(
+                { serverEntry, runtimeDir },
+                {
+                    run: async () => {
+                        await fsWriteFile(serverOutput, "export default");
+                        throw failure;
+                    },
+                },
+            ),
+        );
+        assertEquals(error, failure);
+        await assertRejects(() => fsReadFile(serverOutput), Error, "ENOENT");
+    } finally {
         await fsRm(root, { recursive: true });
     }
 });

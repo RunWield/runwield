@@ -1,18 +1,18 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { holdPlanFixtureCatalogLock } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { assertEquals } from "../../testing/assertions.ts";
 
-import { archiveSavedPlan } from "../../plan-store/index.ts";
-import { loadArchivedPlan, loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+import { archiveObservedPlan } from "../../plan-store/index.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "./index.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import { createTestWorktreeAttempt, git } from "../../shared/worktree-test-helpers.ts";
-import { updateEntry } from "../../shared/worktree-registry.ts";
+import { updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { ok, rejects } from "node:assert/strict";
 
 import { archiveEpicWithChildren } from "./plan-epic-archive.ts";
@@ -39,7 +39,7 @@ test("Epic archive uses the child document in its planning worktree", async () =
                 worktreeRoot: `${homeDir}/worktrees`,
             });
             await updateEntry(projectRoot, entry.id, { status: "planning" });
-            const child = await loadPlan(entry.path, "epic/repair");
+            const child = await checkoutPlanDocuments.open(entry.path).load("epic/repair");
             if (!child) throw new Error("Missing fixture child");
             await seedPlan(
                 entry.path,
@@ -65,7 +65,7 @@ test("Epic archive uses the child document in its planning worktree", async () =
                 promptText: () => Promise.resolve(null),
                 showModelSelector: () => {},
             };
-            const epic = await loadPlan(projectRoot, "epic");
+            const epic = await checkoutPlanDocuments.open(projectRoot).load("epic");
             if (!epic) throw new Error("Missing fixture Epic");
             ok(
                 await archiveEpicWithChildren({ projectRoot, plan: { planName: "epic", attrs: epic.attrs }, uiAPI }),
@@ -83,11 +83,42 @@ test("Epic archive uses the child document in its planning worktree", async () =
                 ),
             ]);
             assertEquals(message.startsWith("Archived Epic"), true, message);
-            const archivedChild = await loadArchivedPlan(entry.path, "epic/repair");
+            const archivedChild = await checkoutPlanDocuments.open(entry.path).archived("epic/repair");
             assertEquals(archivedChild?.body, "# Current repair notes");
             assertEquals(archivedChild?.attrs.order, 14);
-            assertEquals(await loadPlan(entry.path, "epic/repair"), null);
-            assertEquals((await loadArchivedPlan(projectRoot, "epic"))?.body, "# Epic");
+            assertEquals(await checkoutPlanDocuments.open(entry.path).load("epic/repair"), null);
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).archived("epic"))?.body, "# Epic");
+        });
+    });
+});
+
+test("an Epic edited while its menu is open keeps its catalog entry and its children", async () => {
+    await withRuntimeCommandFixture("archive-stale-epic-", async ({ projectRoot }) => {
+        await withRetainedPlanFixture(projectRoot, async () => {
+            await seedPlan(projectRoot, "epic", "# Original", { classification: "PROJECT", status: "verified" });
+            await seedPlan(projectRoot, "epic/child", "# Child", { parentPlan: "epic", status: "draft" });
+            const opened = await checkoutPlanDocuments.open(projectRoot).load("epic");
+            ok(opened);
+            await seedPlan(projectRoot, "epic", "# Edited", opened.attrs, { expectedRevision: opened.revision });
+            const messages: string[] = [];
+            const uiAPI: UiAPI = {
+                abortActivePrompt: () => {},
+                appendSystemMessage: (message) => messages.push(message),
+                appendAgentMessageStart: () => ({ appendText: () => {} }),
+                requestRender: () => {},
+                promptText: () => Promise.resolve(null),
+                showModelSelector: () => {},
+                promptSelect: () => {
+                    throw new Error("Stale archive reached confirmation");
+                },
+            };
+            assertEquals(
+                await archiveEpicWithChildren({ projectRoot, plan: { ...opened, planName: "epic" }, uiAPI }),
+                false,
+            );
+            ok(messages.some((message) => message.includes("selected Epic changed")));
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.body, "# Edited");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic/child"))?.body, "# Child");
         });
     });
 });
@@ -96,7 +127,11 @@ test("stale archive metadata blocks without claiming an interrupted Plan update"
     await withRuntimeCommandFixture("archive-stale-metadata-", async ({ projectRoot }) => {
         await seedPlan(projectRoot, "finished", "# Finished", { status: "verified" });
         await rejects(
-            archiveSavedPlan(projectRoot, "finished", { expectedRevision: "unread-revision" }),
+            archiveObservedPlan(
+                projectRoot,
+                { planName: "finished", revision: "unread-revision", status: "verified" },
+                {},
+            ),
             (error: Error) => {
                 assertEquals(error.message.includes("changed after this operation read it"), true);
                 assertEquals(error.message.includes("Reload the Plan and retry"), true);
@@ -105,8 +140,8 @@ test("stale archive metadata blocks without claiming an interrupted Plan update"
                 return true;
             },
         );
-        assertEquals((await loadPlan(projectRoot, "finished"))?.body, "# Finished");
-        assertEquals(await loadArchivedPlan(projectRoot, "finished"), null);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("finished"))?.body, "# Finished");
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).archived("finished"), null);
     });
 });
 
@@ -190,7 +225,7 @@ for (const epic of [false, true]) {
                         new Promise((_, reject) => setTimeout(() => reject(new Error("Archive did not finish")), 5000)),
                     ]);
                     assertEquals(
-                        (await loadArchivedPlan(projectRoot, "finished"))?.attrs.archivedFromStatus,
+                        (await checkoutPlanDocuments.open(projectRoot).archived("finished"))?.attrs.archivedFromStatus,
                         "verified",
                     );
                     runtime.closeAllSessions();
@@ -233,7 +268,10 @@ test("load-plan reports a background archive failure and keeps the active Plan",
                     ),
                 ]);
                 assertEquals(message.includes("Archived Plan already exists"), true);
-                assertEquals((await loadPlan(projectRoot, "finished"))?.attrs.status, "verified");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("finished"))?.attrs.status,
+                    "verified",
+                );
                 assertEquals(
                     messages.some((entry) => entry.startsWith("Archived")),
                     false,

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -6,7 +7,6 @@ import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { withIntegrationNotes } from "../../plan-store/epic-context.ts";
@@ -147,10 +147,10 @@ test("recording notes writes the Epic's managed section; nothing to note writes 
             },
             EPIC_BODY,
         );
-        const before = (await loadPlan(repo, "epic"))?.markdown;
+        const before = (await checkoutPlanDocuments.open(repo).load("epic"))?.markdown;
 
         assertEquals(await recordIntegrationNotes(repo, "epic", "epic/01-index", []), null);
-        assertEquals((await loadPlan(repo, "epic"))?.markdown, before);
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.markdown, before);
 
         await git(repo, ["add", "."]);
         await git(repo, ["commit", "-m", "Epic requirements"]);
@@ -165,8 +165,8 @@ test("recording notes writes the Epic's managed section; nothing to note writes 
         ]);
 
         assertEquals(written, "docs/plans/epic.md");
-        assertEquals((await loadPlan(repo, "epic"))?.markdown, before);
-        const epic = await loadPlan(executionRoot, "epic");
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.markdown, before);
+        const epic = await checkoutPlanDocuments.open(executionRoot).load("epic");
         assertStringIncludes(epic?.markdown || "", "### Integration Notes");
         assertStringIncludes(epic?.markdown || "", "- Index is read");
         assertEquals(epic?.attrs.status, "ready_for_work");
@@ -186,7 +186,7 @@ test("Epic projections preserve sibling blocks and repair a missing block withou
     const repo = await repoFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
         await seedPlan(repo, "epic", EPIC_BODY, { classification: "PROJECT", status: "ready_for_work" });
-        const original = (await loadPlan(repo, "epic"))!;
+        const original = (await checkoutPlanDocuments.open(repo).load("epic"))!;
         for (const name of ["epic/a", "epic/b"]) {
             await seedPlan(repo, name, "# Child", {
                 classification: "PLANNED_CHANGE",
@@ -195,19 +195,19 @@ test("Epic projections preserve sibling blocks and repair a missing block withou
             });
             assertEquals(await syncEpicChildPlanDeviations(repo, name), "docs/plans/epic.md");
         }
-        const both = (await loadPlan(repo, "epic"))!;
+        const both = (await checkoutPlanDocuments.open(repo).load("epic"))!;
         assertEquals(both.attrs, original.attrs);
         assertStringIncludes(both.body, "## Objective\n\nShip search across Plans.");
         assert(both.body.indexOf("### Child Plan Deviations") < both.body.indexOf("## Verification Plan"));
         assertStringIncludes(both.body, "Approved at: 2026-10-24T00:00:00.000Z");
         assertEquals(await syncEpicChildPlanDeviations(repo, "epic/a"), null);
-        assertEquals((await loadPlan(repo, "epic"))?.revision, both.revision);
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.revision, both.revision);
         const aBlock = both.markdown.slice(
             both.markdown.indexOf('<!-- runwield:child-plan-deviations:start child="epic/a"'),
             both.markdown.indexOf('<!-- runwield:child-plan-deviations:end child="epic/a"') +
                 '<!-- runwield:child-plan-deviations:end child="epic/a" -->'.length,
         );
-        const b = (await loadPlan(repo, "epic/b"))!;
+        const b = (await checkoutPlanDocuments.open(repo).load("epic/b"))!;
         await seedPlan(
             repo,
             "epic/b",
@@ -221,12 +221,12 @@ test("Epic projections preserve sibling blocks and repair a missing block withou
             { expectedRevision: b.revision },
         );
         await syncEpicChildPlanDeviations(repo, "epic/b");
-        const updated = (await loadPlan(repo, "epic"))!;
+        const updated = (await checkoutPlanDocuments.open(repo).load("epic"))!;
         assertStringIncludes(updated.markdown, aBlock);
         assertStringIncludes(updated.markdown, "2. Superseded requirement");
         await fsWriteFile(updated.path, updated.markdown.replace(aBlock, ""));
         assertEquals(await syncEpicChildPlanDeviations(repo, "epic/a"), "docs/plans/epic.md");
-        assertStringIncludes((await loadPlan(repo, "epic"))!.markdown, aBlock);
+        assertStringIncludes((await checkoutPlanDocuments.open(repo).load("epic"))!.markdown, aBlock);
     });
 });
 
@@ -243,13 +243,13 @@ for (const heading of ["## Deferred work", "### Deferred work"]) {
             await syncEpicChildPlanDeviations(repo, "epic/a");
             await seedPlan(repo, "epic/b", "# Child B", { parentPlan: "epic", planDeviations: [DEVIATION] });
             await syncEpicChildPlanDeviations(repo, "epic/b");
-            const both = (await loadPlan(repo, "epic"))!;
+            const both = (await checkoutPlanDocuments.open(repo).load("epic"))!;
             assert(
                 both.body.indexOf('<!-- runwield:child-plan-deviations:end child="epic/a" -->') <
                     both.body.indexOf('<!-- runwield:child-plan-deviations:start child="epic/b" -->'),
             );
             assert(both.body.indexOf("**epic/b**") < both.body.indexOf("## Verification Plan"));
-            const child = (await loadPlan(repo, "epic/a"))!;
+            const child = (await checkoutPlanDocuments.open(repo).load("epic/a"))!;
             const updatedRequirement = `${replacementRequirement}\n\nKeep the existing index.`;
             await seedPlan(
                 repo,
@@ -260,7 +260,7 @@ for (const heading of ["## Deferred work", "### Deferred work"]) {
             );
             await syncEpicChildPlanDeviations(repo, "epic/a");
             assertEquals(
-                (await loadPlan(repo, "epic"))!.body,
+                (await checkoutPlanDocuments.open(repo).load("epic"))!.body,
                 both.body.replace(replacementRequirement, updatedRequirement),
             );
         });
@@ -281,14 +281,14 @@ for (const parent of ["missing", "standalone", "ordinary", "sequence"]) {
                 ...(parent !== "standalone" ? { parentPlan: "parent" } : {}),
                 planDeviations: [DEVIATION],
             });
-            const before = await loadPlan(repo, "parent");
+            const before = await checkoutPlanDocuments.open(repo).load("parent");
             if (parent === "missing")
                 await rejects(
                     () => syncEpicChildPlanDeviations(repo, "child"),
                     /Parent Plan parent is unavailable for the child deviation projection/,
                 );
             else assertEquals(await syncEpicChildPlanDeviations(repo, "child"), null);
-            assertEquals((await loadPlan(repo, "parent"))?.markdown, before?.markdown);
+            assertEquals((await checkoutPlanDocuments.open(repo).load("parent"))?.markdown, before?.markdown);
         });
     });
 }
@@ -299,10 +299,10 @@ test("removing a child's deviations removes only its managed block", async () =>
         await seedPlan(repo, "epic", EPIC_BODY, { classification: "PROJECT" });
         await seedPlan(repo, "child", "# Child", { parentPlan: "epic", planDeviations: [DEVIATION] });
         await syncEpicChildPlanDeviations(repo, "child");
-        const child = (await loadPlan(repo, "child"))!;
+        const child = (await checkoutPlanDocuments.open(repo).load("child"))!;
         await seedPlan(repo, "child", child.markdown, { planDeviations: [] }, { expectedRevision: child.revision });
         await syncEpicChildPlanDeviations(repo, "child");
-        const epic = (await loadPlan(repo, "epic"))!;
+        const epic = (await checkoutPlanDocuments.open(repo).load("epic"))!;
         assertStringIncludes(epic.body, "### Child Plan Deviations");
         assertEquals(epic.body.includes("**child**"), false);
         assertStringIncludes(epic.body, "Ship search across Plans.");

@@ -1,10 +1,11 @@
+import { SessionTurnInProgressError } from "@runwield/session-runtime";
 /** Boot summary printed at the top of an interactive session. */
 
 import { getCwd, getHomeDir } from "../../constants.ts";
 import { recordSnipMissingWarningShown, shouldShowSnipMissingWarning } from "../../cmd/init/init-state.ts";
 import { hasSnipBinary } from "../../shared/runtime-preflight.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import { getSettingsManager } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 
 interface PromptTemplate {
     name: string;
@@ -101,7 +102,10 @@ export async function renderBootBanner({
         uiAPI.appendSystemMessage("Snip", false, "Runtime Optimizers:", headerStyle);
     }
 
-    const agentMdFiles = await sessionRuntime.listSessionContextFiles(sessionId);
+    const agentMdFiles = await sessionRuntime.listSessionContextFiles(sessionId).catch((error: Error) => {
+        if (error instanceof SessionTurnInProgressError) return [];
+        throw error;
+    });
     if (agentMdFiles.length > 0) {
         const lines = agentMdFiles.map((file) => `- ${toUserFacingAgentMdPath(file, projectRoot)}`).join("\n");
         uiAPI.appendSystemMessage(`\n${lines}`, false, "Context:", headerStyle);

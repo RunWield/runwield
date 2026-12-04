@@ -1,11 +1,13 @@
 // @ts-nocheck: Owner-service result records have implicit types.
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -13,7 +15,7 @@ import { createOwnerWorkspaceApp } from "./server.ts";
 
 const origin = "http://127.0.0.1:8787";
 
-test("owner Workspace reopens an Architect Epic review and projects the revised live review", async () => {
+test("owner Workspace approves an Architect’s live revised Epic and sends its image to Slicer", async () => {
     await withRuntimeCommandFixture("owner-epic-live-review-", async ({ projectRoot, setModelResponseFactories }) => {
         const store = openOwnerCoordinationStore();
         const project = store.projects.register({ root: projectRoot, displayName: "Epic Project" });
@@ -58,11 +60,30 @@ test("owner Workspace reopens an Architect Epic review and projects the revised 
             const sessionBase = `${origin}/api/owner/projects/${project.projectId}/sessions/${managed.runwieldSessionId}`;
             const post = (url, body) => app(new Request(url, { method: "POST", headers, body: JSON.stringify(body) }));
             const live = () => app(new Request(`${sessionBase}/live`, { headers: { cookie } }));
+            const readReviewPageRevision = async (review, text: string) => {
+                const reference = JSON.stringify(review.request.planReview);
+                for (const privateField of ["reviewedSource", "displayedVersion", "packageInput"]) {
+                    assert(!reference.includes(`"${privateField}"`));
+                }
+                const response = await app(
+                    new Request(`${origin}${review.request.reviewUrl}`, { headers: { cookie } }),
+                );
+                assertEquals(response.status, 200);
+                const html = await response.text();
+                assertStringIncludes(html, text);
+                assertStringIncludes(html, "interactionAnswerUrl");
+                const revision = html
+                    .replaceAll("&quot;", '"')
+                    .match(/"documentRevision"\s*:\s*(?:\[0,\s*)?"([a-f0-9]{64})"/)?.[1];
+                assertExists(revision);
+                return revision;
+            };
+
             const generation = store.inspectSessionActivation(managed.runwieldSessionId).generation?.generation;
             let modelTurns = 0;
             const reviseArchitecture = async () => {
                 modelTurns++;
-                const current = await loadPlan(projectRoot, "epic-review");
+                const current = await checkoutPlanDocuments.open(projectRoot).load("epic-review");
                 assertExists(current);
                 await seedPlan(
                     projectRoot,
@@ -77,7 +98,19 @@ test("owner Workspace reopens an Architect Epic review and projects the revised 
                 );
                 return fauxAssistantMessage(fauxToolCall("plan_written", { planName: "epic-review" }));
             };
-            setModelResponseFactories([reviseArchitecture, reviseArchitecture]);
+            const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+            const imagePath = join(projectRoot, "decomposition-review.png");
+            await writeFile(imagePath, Buffer.from(png, "base64"));
+            const slicerTurns: Extract<Message, { role: "user" }>[] = [];
+            setModelResponseFactories([
+                reviseArchitecture,
+                reviseArchitecture,
+                ({ messages }) => {
+                    const turn = messages.findLast((message) => message.role === "user");
+                    if (turn) slicerTurns.push(turn);
+                    return fauxAssistantMessage(fauxText("Reviewed the Epic evidence."));
+                },
+            ]);
             // Start the route while observing its live review. The route waits for the review URL.
             const opening = post(`${sessionBase}/plan-workflow`, {
                 action: "review_plan",
@@ -105,10 +138,7 @@ test("owner Workspace reopens an Architect Epic review and projects the revised 
                 store.getLastPlanReview(managed.runwieldSessionId, project.projectId)?.planId,
                 "epic-review-id",
             );
-            assertStringIncludes(
-                firstReview.request.planReview.reviewedSource.markdown,
-                "First architecture proposal.",
-            );
+            const firstRevision = await readReviewPageRevision(firstReview, "First architecture proposal.");
             operationId = firstLive.operation.operationId;
             assertStringIncludes(firstReview.request.reviewUrl, `operation=${operationId}`);
             assertStringIncludes(firstReview.request.reviewUrl, `interaction=${firstReview.interactionId}`);
@@ -124,6 +154,7 @@ test("owner Workspace reopens an Architect Epic review and projects the revised 
                     requestId: crypto.randomUUID(),
                     response: {
                         approved: false,
+                        documentRevision: firstRevision,
                         feedback: "Clarify the architecture boundaries.",
                         conversationTurn: true,
                     },
@@ -149,14 +180,11 @@ test("owner Workspace reopens an Architect Epic review and projects the revised 
             assert(secondReview.interactionId !== firstReview.interactionId);
             assert(secondReview.request.planReview.expectedRevision !== originalRevision);
             assertEquals(secondReview.request.planReview.agentLabel, "Architect");
-            assertStringIncludes(
-                secondReview.request.planReview.reviewedSource.markdown,
-                "Revised architecture proposal.",
-            );
+            const secondRevision = await readReviewPageRevision(secondReview, "Revised architecture proposal.");
             assertStringIncludes(secondReview.request.reviewUrl, `interaction=${secondReview.interactionId}`);
             assertStringIncludes(secondReview.request.reviewUrl, `operation=${operationId}`);
             assertStringIncludes(
-                (await loadPlan(projectRoot, "epic-review")).markdown,
+                (await checkoutPlanDocuments.open(projectRoot).load("epic-review")).markdown,
                 "Revised architecture proposal.",
             );
             const secondAnswer = await post(
@@ -166,6 +194,7 @@ test("owner Workspace reopens an Architect Epic review and projects the revised 
                     requestId: crypto.randomUUID(),
                     response: {
                         approved: false,
+                        documentRevision: secondRevision,
                         feedback: "Clarify the revised architecture boundaries.",
                         conversationTurn: true,
                     },
@@ -191,21 +220,55 @@ test("owner Workspace reopens an Architect Epic review and projects the revised 
             assert(thirdReview.interactionId !== secondReview.interactionId);
             assert(thirdReview.interactionId !== firstReview.interactionId);
             assertEquals(thirdReview.request.planReview.agentLabel, "Architect");
-            assertStringIncludes(
-                thirdReview.request.planReview.reviewedSource.markdown,
-                "Revised architecture proposal round 2.",
-            );
+            const finalRevision = await readReviewPageRevision(thirdReview, "Revised architecture proposal round 2.");
             assertStringIncludes(thirdReview.request.reviewUrl, `interaction=${thirdReview.interactionId}`);
             assertStringIncludes(thirdReview.request.reviewUrl, `operation=${operationId}`);
             assertStringIncludes(
-                (await loadPlan(projectRoot, "epic-review")).markdown,
+                (await checkoutPlanDocuments.open(projectRoot).load("epic-review")).markdown,
                 "Revised architecture proposal round 2.",
             );
             const opened = await opening;
             assertEquals(opened.status, 202);
             assertEquals((await opened.json()).reviewUrl, firstReview.request.reviewUrl);
+            const approval = await post(
+                `${origin}/api/owner/projects/${project.projectId}/session-operations/${operationId}/interactions/${thirdReview.interactionId}/answer`,
+                {
+                    runwieldSessionId: managed.runwieldSessionId,
+                    requestId: crypto.randomUUID(),
+                    response: {
+                        approved: true,
+                        approvalAction: "decompose",
+                        documentRevision: finalRevision,
+                        feedback: "Use the review image in the decomposition.",
+                        annotations: [{ images: [{ path: imagePath, name: "Epic review image" }] }],
+                    },
+                },
+            );
+            assertEquals(approval.status, 202, await approval.text());
+            for (let i = 0; i < 500; i++) {
+                const operation = ownerApp.sessionContinuation.getOperation(operationId);
+                if (["completed", "failed", "interrupted", "canceled"].includes(operation.status)) break;
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            const finalReview = store.getLastPlanReview(managed.runwieldSessionId, project.projectId);
+            assertExists(finalReview?.submission);
+            assertEquals(finalReview.handledOperationId, finalReview.submission.operationId);
+            assertEquals(slicerTurns.length, 1);
+            assertExists(slicerTurns[0]?.content);
+            assertStringIncludes(JSON.stringify(slicerTurns[0].content), "Use the review image in the decomposition.");
+            assertEquals(
+                slicerTurns[0].content.find((block) => block.type === "image"),
+                {
+                    type: "image",
+                    mimeType: "image/png",
+                    data: png,
+                },
+            );
         } finally {
-            if (operationId) await ownerApp?.sessionContinuation.cancelOperation({ operationId });
+            if (operationId) {
+                const operation = ownerApp?.sessionContinuation.getOperation(operationId);
+                if (operation?.liveInteraction) await ownerApp.sessionContinuation.cancelOperation({ operationId });
+            }
             await ownerApp?.close();
             await runtime.closeAllSessionsWhenIdle();
             store.close();

@@ -101,6 +101,11 @@ proof must settle it before a durable package settlement releases the old bindin
 abandonment must be deliberate. This avoids both duplicate execution and indefinite dependence on the old checkout
 once settlement succeeds. Managed-remote ownership activation is explicitly not accepted by this local cutover.
 
+An ordinary Project body edit can use the same verified original execution owner. The displayed revision binds the
+observed document to its source. The owner rechecks the binding and revision under the original Plan lock before
+replacing the Markdown body. A Git snapshot can supply a passive read while the checkout is missing. The snapshot
+carries a separate revision and has no write target. Checkout recovery remains an explicit workflow operation.
+
 The preceding implementation history describes the incremental prerequisites. Its internal-only/public-activation
 limits are superseded for local/manual-SSH use by this section. The managed owner transport is described below;
 Confirmed retention and pruning now run through the personal owner.
@@ -132,7 +137,7 @@ Named operations express authoring, review decisions, lifecycle events, imports,
 reservation. The caller supplies intent and observed revisions. It does not receive a raw metadata mutator or coordinate
 select/lock/read/write steps. Target resolution supplies a Git branch to the owner; binding that target and reserving an
 attempt are one locked operation. Frozen document assembly is also an owner query. Generic atomic filesystem helpers
-belong to `src/shared/atomic-text-file.ts`, not the public Plan API.
+belong to the `@runwield/resources/fs` entry point.
 
 A facade that merely reexports package CRUD or wraps callers in a selected scope was rejected: it leaves invariant
 ordering distributed across callers. Putting all workflow behavior in the lifecycle state machine was also rejected:

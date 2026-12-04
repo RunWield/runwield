@@ -7,11 +7,14 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { type RuntimeCommandFixture, withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
-import { getRunWieldSessionDir } from "../session/root-session.ts";
-import { listWorkRecords, restoreWorkRecordDocument } from "../work-records/store.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
+import { listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
-import { runFeaturePostVerificationHandoffs } from "./validation-helpers.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
+import { runPostVerificationHandoffs } from "./validation-publication.ts";
+import { createEngineValidationArgs } from "./validation.ts";
 
 const PREDECESSOR_RECORD_ID = "33333333-3333-4333-8333-333333333333";
 type SupersessionInteractionDecision = "confirm" | "reject" | "later" | null;
@@ -88,13 +91,16 @@ async function runWorkRecordHandoff(
         );
 
         try {
-            await runFeaturePostVerificationHandoffs({
+            const validation = createEngineValidationArgs({
                 hostedSession,
                 planName: "verified-feature",
                 planContent: "# Verified Feature",
-                projectRoot,
-                mnemotecaPort,
+                triageMeta: { classification: "PLANNED_CHANGE", status: "verified" },
+                git: createGitPort(),
+                localCI: sessionMechanicalValidation,
+                workRecordMnemotecaPort: mnemotecaPort,
             });
+            await runPostVerificationHandoffs(validation, projectRoot);
             return {
                 records: await listWorkRecords(projectRoot),
                 indexCount: mnemotecaPort.snapshot().length,
@@ -107,7 +113,7 @@ async function runWorkRecordHandoff(
     });
 }
 
-test("post-verification handoffs run real Work Record machinery through the Mnemoteca port", async () => {
+test("Session validation forwards the supplied Mnemoteca port through post-verification handoffs", async () => {
     await withRuntimeCommandFixture("validation-work-record-", async (fixture) => {
         const { records, indexCount, sessionManager, ui } = await runWorkRecordHandoff(fixture);
         const generated = records.find((record) =>

@@ -31,6 +31,12 @@ authorizes API requests with an access token. The authenticated server associate
 The account key stays private to the account. The caller supplies neither a destination flag nor credentials to
 the share operation.
 
+The Plan store records the server URL and space when a Plan is shared. Pull by name or ID and unshare use that
+binding. The configured default can change between publications. Pulling a maintainer link uses the server and space
+in the link. Clients open sharing by Project ID. The owner checks the saved server and space before using credentials.
+New credential records include the server URL. Existing records without a URL can still serve their saved Plan
+binding when there is no conflicting space or server evidence.
+
 A new share binds its server and credentials when it starts. A retry uses the same binding and encrypted request
 even if the configured server or signed-in account has since changed. This keeps an interrupted operation from
 publishing a second copy or publishing under a different account.
@@ -38,6 +44,11 @@ publishing a second copy or publishing under a different account.
 Creation requires a Plan Server that records a random request ID before confirming the share. Clients use the
 request-ID endpoint for the first attempt and subsequent retries. This prevents a retry against an older server
 from allocating another space. Older spaces remain accessible through their existing links.
+
+A maintainer approves unsharing a particular Plan, space, revision, and status. The current client sends a distinct
+guarded deletion action. The server checks the approved values and deletes the space within one write transaction.
+An older server rejects that action. Clients surface the need to upgrade and keep the local binding. A matching
+404 allows the maintainer to confirm local cleanup. A lost connection alone cannot authorize cleanup.
 
 On deletion or expiry, the server removes the space and its contents in the same transaction that clears the
 request ID’s link to the space. The random ID alone lets the server return HTTP 410 if a delayed create arrives.

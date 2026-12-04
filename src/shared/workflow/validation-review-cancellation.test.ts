@@ -1,23 +1,23 @@
-import { openWorkflow } from "@runwield/workflow";
-import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { test } from "node:test";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
-
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { defineGitFixture } from "../git-test-fixture.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SessionHost } from "@runwield/session-runtime/host";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import type { RuntimeValidationProgress } from "@runwield/session-runtime/events";
 import { createTuiInteractionAdapter } from "../../ui/tui/runtime-interaction-adapter.ts";
-import { readDeliveryEvidence } from "./delivery-evidence.ts";
+import { readDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import {
     attachRecorder,
     git,
@@ -57,7 +57,7 @@ for (const response of [
         const host = new SessionHost();
         const session = attachRecorder(host.createSession({ cwd: projectRoot }), makeUi());
         try {
-            const plan = await loadPlan(projectRoot, "p");
+            const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertExists(plan);
             session.setActiveExecutionWorkflow({
                 planName: "p",
@@ -81,12 +81,12 @@ for (const response of [
                 semanticReviewPort: NO_ISOLATED_AGENT_PORT,
             });
             assertEquals(result.kind, "paused");
-            const saved = await loadPlan(projectRoot, "p");
+            const saved = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertEquals(saved?.attrs.status, "reviewed");
             assertEquals(saved?.attrs.humanReviewDecision, null);
             const evidence = await readDeliveryEvidence(projectRoot, "p", "in-place");
             assertEquals(
-                evidence.entries.filter((entry) => entry.kind === "human" || entry.kind === "human-revision"),
+                evidence.filter((entry) => entry.kind === "human" || entry.kind === "human-revision"),
                 [],
             );
         } finally {
@@ -113,7 +113,7 @@ test("real broker cancellation twice preserves review for a fresh Session and HT
             ownerProcessKind: "test",
             ownerInstanceId: crypto.randomUUID(),
         });
-        const plan = await loadPlan(projectRoot, "p");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertExists(plan);
         session.setActiveExecutionWorkflow({
             planName: "p",
@@ -173,14 +173,14 @@ test("real broker cancellation twice preserves review for a fresh Session and HT
         assertEquals(runtime.getSessionSnapshot(session.id)?.workflowContext?.liveCodeReview, false);
         unsubscribe();
         await runtime.closeSession(session.id);
-        const saved = await loadPlan(projectRoot, "p");
+        const saved = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertExists(saved);
         assertEquals(saved.attrs.status, "reviewed");
         const evidence = await readDeliveryEvidence(projectRoot, "p", "in-place");
-        assertEquals(evidence.entries.filter((entry) => entry.kind === "human-revision").length, 0);
+        assertEquals(evidence.filter((entry) => entry.kind === "human-revision").length, 0);
         if (round < 2) {
             assertEquals(saved.attrs.humanReviewDecision, null);
-            assertEquals(evidence.entries.filter((entry) => entry.kind === "human").length, 0);
+            assertEquals(evidence.filter((entry) => entry.kind === "human").length, 0);
             assertEquals(
                 events.some(
                     (event) => event.type === "interaction_canceled" && event.message === "Interaction canceled.",
@@ -191,7 +191,7 @@ test("real broker cancellation twice preserves review for a fresh Session and HT
         } else {
             assertEquals(saved.attrs.humanReviewDecision, "approved");
             assertEquals(
-                evidence.entries.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
+                evidence.filter((entry) => entry.kind === "human").map((entry) => entry.outcome),
                 ["Approved"],
             );
         }
@@ -234,7 +234,7 @@ for (const revise of [false, true]) {
                 classification: "PLANNED_CHANGE",
                 status: "draft",
             });
-            const execution = await withLocalPlanWorkflow(projectRoot, "p", async () => {
+            const execution = await checkoutPlanAccess.withWorkflow(projectRoot, "p", async () => {
                 await recordPlanEvent({
                     cwd: projectRoot,
                     planName: "p",
@@ -247,7 +247,7 @@ for (const revise of [false, true]) {
                     event: "readiness_passed",
                     currentStatus: "approved",
                 });
-                const ready = await loadPlan(projectRoot, "p");
+                const ready = await checkoutPlanDocuments.open(projectRoot).load("p");
                 assertExists(ready);
                 const active = await startActiveExecutionWorkflow({
                     cwd: projectRoot,
@@ -259,7 +259,9 @@ for (const revise of [false, true]) {
                 assertExists(active.executionCwd);
                 await writeFile(join(active.executionCwd, "label.ts"), "export const label = 'first';\n");
                 await (
-                    await openWorkflow({ cwd: projectRoot, planName: "p" }).resumeAttempt({
+                    await (
+                        await openCheckoutWorkflow({ cwd: projectRoot, planName: "p" })
+                    ).resumeAttempt({
                         attemptId: active.packageAttemptId || active.worktreeId,
                     })
                 ).acceptCompletion({});
@@ -279,7 +281,7 @@ for (const revise of [false, true]) {
                 return active;
             });
             assertExists(execution.executionCwd);
-            const plan = await loadPlan(projectRoot, "p");
+            const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertExists(plan);
             const host = new SessionHost();
             const session = attachRecorder(host.createSession({ cwd: projectRoot }), makeUi());
@@ -333,6 +335,7 @@ for (const revise of [false, true]) {
                 planName: "p",
                 planContent: plan.body,
                 triageMeta: plan.attrs,
+                git: createGitPort(),
                 localCI: {
                     run: () => {
                         ciRuns++;

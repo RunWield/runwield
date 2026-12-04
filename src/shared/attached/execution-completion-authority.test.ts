@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openPlanFixturePackageLocks } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
@@ -8,8 +9,7 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
-import { loadPlan } from "../testing/plan-query-fixture.ts";
-import { findById } from "../worktree-registry.ts";
+import { findById } from "@runwield/project-runtime/test-fixtures";
 import { withProject } from "./attached-test-fixture.ts";
 import { completionInput, implementing } from "./execution-test-fixture.ts";
 import type { AttachedOperationResult } from "./operations.ts";
@@ -109,7 +109,7 @@ test("completion rejects a Plan body edit made while Core waits for the real Pla
         const started = await implementing(root);
         const execution = started.workflow.execution;
         assert(execution?.executionCwd && execution.worktreeId);
-        const plan = await loadPlan(execution.executionCwd, "dark-mode-toggle");
+        const plan = await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle");
         assert(plan);
         const locks = await openPlanFixturePackageLocks(execution.executionCwd, "dark-mode-toggle");
         const completion = startCompletion(root, locks.planPath);
@@ -130,7 +130,10 @@ test("completion rejects a Plan body edit made while Core waits for the real Pla
             assertEquals(code, 1);
             assert(!result.ok, JSON.stringify(result));
             assertStringIncludes(result.rejection.message, "Required Plan documents changed");
-            assertEquals((await loadPlan(execution.executionCwd, "dark-mode-toggle"))?.attrs.status, "in_progress");
+            assertEquals(
+                (await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle"))?.attrs.status,
+                "in_progress",
+            );
             assertEquals((await findById(root, execution.worktreeId))?.status, "active");
         } finally {
             await completion.stop();

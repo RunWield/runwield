@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { preparePlanDependencies } from "../../plan-store/index.ts";
 /**
  * @module cmd/load-plan/plan-epic-children
@@ -8,7 +9,7 @@ import { preparePlanDependencies } from "../../plan-store/index.ts";
  */
 
 import { isPlannedChangeClassification } from "@runwield/plans/format";
-import { resolveSiblingChildPlanDependencies as resolveSiblingChildPlanDependenciesFn } from "../../plan-store/index.ts";
+
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { buildPlanSummary, type SummarisablePlan } from "../../shared/plan-presentation.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
@@ -254,25 +255,21 @@ export function formatDependencyWarning(unmetDependencies: UnmetChildDependency[
  * @param {string} projectRoot
  * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter }} plan
  * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
- * @param {typeof resolveSiblingChildPlanDependenciesFn} resolveSiblingChildPlanDependencies
  * @returns {Promise<boolean>}
  */
 export async function confirmChildFeatureDependencies(
     projectRoot: string,
     plan: EpicPlanRef,
     uiAPI: UiAPI,
-    resolveSiblingChildPlanDependencies: typeof resolveSiblingChildPlanDependenciesFn,
 ): Promise<boolean> {
     if (!isPlannedChangeClassification(plan.attrs.classification) || !plan.attrs.parentPlan) return true;
     const dependencies = Array.isArray(plan.attrs.dependencies) ? plan.attrs.dependencies : [];
     if (dependencies.length === 0) return true;
 
     await preparePlanDependencies(projectRoot, plan.attrs.parentPlan);
-    const dependencyStates = await resolveSiblingChildPlanDependencies(
-        projectRoot,
-        plan.attrs.parentPlan,
-        dependencies,
-    );
+    const dependencyStates = await checkoutPlanDocuments
+        .open(projectRoot)
+        .siblingDependencies(plan.attrs.parentPlan, dependencies);
     const unmetDependencies = dependencyStates.filter(
         (dependency) => dependency.state !== "verified" && dependency.state !== "user_verified",
     );

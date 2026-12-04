@@ -1,4 +1,5 @@
 import type { BrowserPort } from "../../shared/browser-port.ts";
+import type { PlanSequenceDocumentDecision, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 
 export interface ReviewImageDecision {
     path: string;
@@ -22,7 +23,7 @@ export interface ReviewAnnotationDecision {
 
 export interface ReviewDecisionBody {
     reviewRevision?: number;
-    documents?: import("../../plan-store/index.ts").SequenceDocumentDecision[];
+    documents?: PlanSequenceDocumentDecision[];
     approved?: boolean;
     conversationTurn?: boolean;
     feedback?: string;
@@ -43,6 +44,23 @@ export interface ScriptedReviewBrowser {
     urls: string[];
 }
 
+interface ReviewPagePayload {
+    documentRevision?: string;
+    reviewRevision?: number;
+    plan: string;
+    sequenceDocuments?: SequenceReviewPresentation[];
+    linkedFiles?: Record<string, string>;
+}
+
+export async function readReviewPagePayload(url: string | URL, socketPath?: string): Promise<ReviewPagePayload> {
+    const page = await fetch(url, { unix: socketPath });
+    if (!page.ok) throw new Error(`Review page failed: ${page.status}`);
+    const html = await page.text();
+    const embedded = html.match(/<script[^>]*data-(?:code-)?review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1];
+    if (!embedded) throw new Error("Review page did not contain a payload.");
+    return JSON.parse(embedded);
+}
+
 export function createScriptedReviewBrowser(
     route: ReviewDecisionRoute,
     body: ReviewDecisionBody,
@@ -57,12 +75,7 @@ export function createScriptedReviewBrowser(
                 const reviewUrl = new URL(url);
                 const token = reviewUrl.searchParams.get("token");
                 if (!token) throw new Error("Review URL did not contain a token.");
-                const page = await fetch(reviewUrl);
-                if (!page.ok) throw new Error(`Review page failed: ${page.status}`);
-                const html = await page.text();
-                const embedded = html.match(/<script[^>]*data-(?:code-)?review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1];
-                if (!embedded) throw new Error("Review page did not contain a payload.");
-                const { reviewRevision, documentRevision } = JSON.parse(embedded);
+                const { reviewRevision, documentRevision } = await readReviewPagePayload(reviewUrl);
                 const response = await fetch(
                     new URL(`/api/review/${route}?token=${encodeURIComponent(token)}`, reviewUrl.origin),
                     {

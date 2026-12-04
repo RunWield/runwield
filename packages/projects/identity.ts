@@ -11,6 +11,7 @@ import {
     readdirSync,
     realpathSync,
     renameSync,
+    statSync,
     unlinkSync,
     writeFileSync,
 } from "node:fs";
@@ -36,7 +37,7 @@ import {
     sessionStoragePath,
 } from "@runwield/session-files";
 import { encodeCwdForSessionDir } from "./directory-key.ts";
-import { resolvePrimaryCheckoutRoot } from "./checkout.ts";
+import { normalizeGitWorktreeList, resolvePrimaryCheckoutRoot } from "./checkout.ts";
 import { preferredRegisteredProjectId } from "./legacy-registration-identity.ts";
 
 export type { ProjectPersonalOwner } from "@runwield/resources/personal";
@@ -268,13 +269,14 @@ function parseMarker(contents: string, path: string): IdentityMarker {
 function markerAt(path: string): IdentityMarker | null {
     return regularFile(path) ? parseMarker(readFileSync(path, "utf8"), path) : null;
 }
-function checkoutIdAt(admin: string): string | null {
+/** Read the committed ID from the Git administrative directory of a checkout. */
+export function checkoutIdAt(admin: string): string | null {
     const path = join(admin, "runwield-checkout-id");
     return regularFile(path) ? requireId(readFileSync(path, "utf8").trim(), "checkout ID") : null;
 }
 function gitWorktreeRoots(cwd: string): string[] {
     // Git lists the main worktree first. Use NUL separators so paths can contain newlines.
-    return git(cwd, ["worktree", "list", "--porcelain", "-z"])!
+    return normalizeGitWorktreeList(git(cwd, ["worktree", "list", "--porcelain", "-z"])!)
         .split("\0")
         .filter((record) => record.startsWith("worktree "))
         .map((record) => record.slice(9));
@@ -747,6 +749,26 @@ export function inspectProjectCheckoutRoots(identity: ProjectIdentity): string[]
     return checkout ? [...new Set([checkout.root, ...(checkout.historicalRoots ?? [])])] : [];
 }
 
+/** Detect another Git checkout previously registered at this path for the same repository. */
+export function hasOtherCheckoutRegistration(
+    identity: ProjectIdentity,
+    path = identity.checkoutRoot,
+    currentGitId: string | null = identity.checkoutId,
+): boolean {
+    if (identity.personalOwner.kind !== "execution-account") return false;
+    const record = readRecord(recordPath(identity.executionAccountHome, identity.projectId), identity.projectId);
+    if (record?.personalOwner.identity !== identity.personalOwner.identity) return false;
+    return Boolean(
+        record.repositories
+            .find((repository) => repository.repositoryId === identity.repositoryId)
+            ?.checkouts.some(
+                (checkout) =>
+                    checkout.checkoutId !== currentGitId &&
+                    (checkout.root === path || checkout.historicalRoots?.includes(path)),
+            ),
+    );
+}
+
 /** A historical path can carry private data for a different admitted Project. */
 export function isOtherProjectCheckoutRoot(identity: ProjectIdentity, root: string): boolean {
     if (identity.personalOwner.kind !== "execution-account") return false;
@@ -783,6 +805,41 @@ export function inspectSessionStorageBindings(): ProjectSessionStorageBinding[] 
         }
     }
     return bindings;
+}
+
+/** Verify the current checkout registered for an admitted Session storage binding. */
+export function verifyCurrentStorageCheckout(binding: ProjectSessionStorageBinding): string | undefined {
+    const context = projectLaunchContext();
+    if (context.personalOwner.kind !== "execution-account") return;
+    const record = readRecord(recordPath(context.executionAccountHome, binding.projectId), binding.projectId);
+    if (
+        record?.personalOwner.kind !== context.personalOwner.kind ||
+        record.personalOwner.identity !== context.personalOwner.identity
+    )
+        return;
+    if (
+        !record.storageLocators?.some(
+            (locator) =>
+                locator.sessionDirectory === binding.sessionDirectory &&
+                locator.checkoutId === binding.checkoutId &&
+                locator.repositoryId === binding.repositoryId,
+        )
+    )
+        return;
+    const registered = record.repositories
+        .find((repository) => repository.repositoryId === binding.repositoryId)
+        ?.checkouts.find((checkout) => checkout.checkoutId === binding.checkoutId);
+    if (!registered) return;
+    const current = inspectProjectIdentity(registered.root);
+    if (
+        current.kind === "existing" &&
+        current.identity.projectId === binding.projectId &&
+        current.identity.repositoryId === binding.repositoryId &&
+        current.identity.checkoutId === binding.checkoutId &&
+        current.identity.checkoutRoot === registered.root &&
+        matchesProjectCheckout(registered.root, registered.root, binding.projectId)
+    )
+        return registered.root;
 }
 
 function readOwnedProjectRecords(): ProjectRecord[] {
@@ -1018,6 +1075,69 @@ function identity(e: IdentityEvidence, context: ProjectLaunchContext): ProjectId
         ...context,
     };
 }
+function isRegisteredGitWorktree(checkout: IdentityEvidence): boolean {
+    return gitWorktreeRoots(checkout.cwd).some((root) => resolve(root) === checkout.root);
+}
+
+/** Verify a checkout's current repository and Project against an already admitted Session Project root. */
+export function matchesProjectCheckout(path: string, projectRoot: string, projectId: string): boolean {
+    try {
+        const context = projectLaunchContext();
+        const project = evidence(projectRoot, context);
+        const checkout = evidence(path, context);
+        const selected = relative(checkout.root, checkout.cwd);
+        return (
+            selected !== ".." &&
+            !selected.startsWith(`..${sep}`) &&
+            !isAbsolute(selected) &&
+            project.projectId === projectId &&
+            checkout.projectId === project.projectId &&
+            checkout.repositoryId === project.repositoryId &&
+            (checkout.common
+                ? checkout.common === project.common && isRegisteredGitWorktree(checkout)
+                : checkout.root === project.root)
+        );
+    } catch {
+        return false;
+    }
+}
+
+/** Bind subsequent resource reads to the physical checkout admitted by a remote host. */
+export function bindProjectCheckoutPath(path: string): ((selectedPath: string) => boolean) | undefined {
+    try {
+        const context = projectLaunchContext();
+        const admitted = evidence(path, context);
+        const bindingPath = admitted.common ?? admitted.root;
+        const binding = statSync(bindingPath, { bigint: true });
+        return (selectedPath) => {
+            try {
+                const current = statSync(bindingPath, { bigint: true });
+                if (current.dev !== binding.dev || current.ino !== binding.ino) return false;
+                const selected = evidence(selectedPath, context);
+                if (admitted.projectId && selected.projectId !== admitted.projectId) return false;
+                if (admitted.repositoryId && selected.repositoryId !== admitted.repositoryId) return false;
+                if (admitted.common) {
+                    const suffix = relative(selected.root, selected.cwd);
+                    return (
+                        selected.common === admitted.common &&
+                        suffix !== ".." &&
+                        !suffix.startsWith(`..${sep}`) &&
+                        !isAbsolute(suffix) &&
+                        isRegisteredGitWorktree(selected)
+                    );
+                }
+                if (selected.common || (selected.projectId && selected.root !== admitted.root)) return false;
+                const suffix = relative(admitted.root, selected.cwd);
+                return suffix !== ".." && !suffix.startsWith(`..${sep}`) && !isAbsolute(suffix);
+            } catch {
+                return false;
+            }
+        };
+    } catch {
+        return undefined;
+    }
+}
+
 /** Pure lookup, including malformed evidence. Does not probe or create writer locks. */
 export function inspectProjectIdentity(path: string, options: ProjectIdentityOptions = {}): ProjectIdentityInspection {
     try {
@@ -1055,15 +1175,33 @@ interface RegistrationIdentityBinding {
     projectId: ProjectId;
 }
 
+interface RegisteredGitCheckout {
+    root: string;
+    projectId: ProjectId;
+    repositoryId: string;
+}
+
+function assertRegisteredGitCheckout(evidence: IdentityEvidence, expected: RegisteredGitCheckout): void {
+    if (
+        !evidence.common ||
+        evidence.root !== expected.root ||
+        evidence.projectId !== expected.projectId ||
+        evidence.repositoryId !== expected.repositoryId
+    )
+        throw new Error("Linked checkout identity does not match its Project owner.");
+}
+
 /** Core owns the binding procedure. Both entry modes acquire the same locks in the same order. */
 function* projectAdmission(
     path: string,
     options: ProjectIdentityOptions,
     binding?: RegistrationIdentityBinding,
+    registeredCheckout?: RegisteredGitCheckout,
 ): Generator<NativeFileLock, ProjectIdentityAdmission, void> {
     try {
         const context = contextFor(options);
         let e = evidence(path, context);
+        if (registeredCheckout) assertRegisteredGitCheckout(e, registeredCheckout);
         const candidates = e.projectId ? [] : candidatesFor(e, context);
         if (options.choice?.kind === "cancel") return { kind: "canceled" };
         if (candidates.length && !options.choice) return { kind: "pending", candidates };
@@ -1079,6 +1217,7 @@ function* projectAdmission(
         try {
             yield lock;
             e = evidence(path, context);
+            if (registeredCheckout) assertRegisteredGitCheckout(e, registeredCheckout);
             if (
                 e.projectId &&
                 ((options.choice?.kind === "link" && options.choice.projectId !== e.projectId) ||
@@ -1281,7 +1420,7 @@ function* projectAdmission(
             } finally {
                 writer.close();
             }
-            return yield* projectAdmission(path, options, binding);
+            return yield* projectAdmission(path, options, binding, registeredCheckout);
         }
         return { kind: "invalid", message: String(error), ...(error instanceof Error && { cause: error }) };
     }
@@ -1291,7 +1430,26 @@ export async function admitProjectIdentity(
     path: string,
     options: ProjectIdentityOptions = {},
 ): Promise<ProjectIdentityAdmission> {
-    const admission = projectAdmission(path, options);
+    return await waitForProjectAdmission(projectAdmission(path, options));
+}
+
+/** Admit a checkout from the caller's Git inventory without rebinding another repository or Project. */
+export async function admitRegisteredGitCheckout(
+    path: string,
+    owner: ProjectIdentity,
+): Promise<ProjectIdentityAdmission> {
+    return await waitForProjectAdmission(
+        projectAdmission(path, { context: owner }, undefined, {
+            root: path,
+            projectId: owner.projectId,
+            repositoryId: owner.repositoryId,
+        }),
+    );
+}
+
+async function waitForProjectAdmission(
+    admission: Generator<NativeFileLock, ProjectIdentityAdmission, void>,
+): Promise<ProjectIdentityAdmission> {
     let step = admission.next();
     while (!step.done) {
         try {

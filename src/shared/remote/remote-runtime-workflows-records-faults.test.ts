@@ -11,7 +11,7 @@ import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 // Seed the checkout contract still owned by the managed remote runtime.
 const savePlan: typeof saveOwnedPlan = (root, ...args) =>
     withRetainedPlanFixture(root, () => saveOwnedPlan(root, ...args));
-import type { RemoteSessionRequest } from "./session-protocol.ts";
+import type { RemoteSessionRequest } from "@runwield/session-runtime/remote";
 import {
     assertRemoteStorageAbsent,
     withRemoteRuntimeFixture,

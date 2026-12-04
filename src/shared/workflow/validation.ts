@@ -1,6 +1,9 @@
+import type { GitPort } from "@runwield/project-runtime/git-port";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
-import { capturePlanAccess } from "../../plan-store/index.ts";
-import { resumePlanAttempt } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 /**
  * @module shared/workflow/validation
  * Workflow Validation public entry point.
@@ -15,29 +18,22 @@ import { resumePlanAttempt } from "../../plan-store/index.ts";
 
 import * as engine from "./validation-engine.ts";
 import { runValidationAttempt, type ValidationTrigger } from "./validation-supervisor.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { findActiveByPlanName as findWorktreeByPlanName } from "../worktree-registry.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+
+import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { emitProgress, emitStatus } from "./validation-emit.ts";
-import { getCurrentValidationProgress } from "./validation-progress.ts";
-import { validationUserMessage } from "./validation-user-messages.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
+import { validationUserMessage } from "@runwield/workflow/decisions";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import type { ReviewerInput, SemanticReviewPort } from "./validation-session-adapter.ts";
 import { runMechanicalValidation as runQuickFixMechanicalValidation } from "./validation-helpers.ts";
-import type { ValidationSessionPort } from "./validation-ports.ts";
+import type { ValidationSessionPort } from "./validation-types.ts";
 import type { ValidationPhaseResult, WorkflowValidationResult } from "./validation-types.ts";
 import type { ValidationLoopArgs as EngineValidationLoopArgs } from "./validation-types.ts";
-import type { LocalCIPort } from "./validation-local-ci.ts";
+import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
 
-export {
-    runLocalCI,
-    runManualQaChecklistPrompt,
-    shouldContinueParentEpicAfterValidation,
-    shouldRunWorkflowValidation,
-    unaccountedOpenItems,
-} from "./validation-helpers.ts";
+export { runManualQaChecklistPrompt } from "./validation-helpers.ts";
 
 export { type SemanticReviewPort, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation-session-adapter.ts";
 
@@ -47,8 +43,7 @@ type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
 type TriageMeta = import("@runwield/workflow/state").TriageMeta & Partial<PlanFrontMatter>;
 type ActiveExecutionWorkflow = import("@runwield/workflow/state").ActiveExecutionWorkflow;
 type HostedSession = import("@runwield/session-runtime/host").HostedSession;
-type GitPort = import("../git-port.ts").GitPort;
-type WorkRecordMnemotecaPort = import("../work-records/mnemoteca-port.ts").WorkRecordMnemotecaPort;
+type WorkRecordMnemotecaPort = import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort;
 
 /**
  * The public loop arguments, unchanged from before the split.
@@ -126,6 +121,7 @@ export function createEngineValidationArgs(args: ValidationLoopArgs): EngineVali
     const session: ValidationSessionPort = createValidationSessionPort(args.hostedSession, {
         semanticReviewPort: args.semanticReviewPort,
         reviewerInput: args.reviewerInput,
+        workRecordMnemotecaPort: args.workRecordMnemotecaPort,
     });
     return {
         planName: args.planName,
@@ -153,9 +149,9 @@ function validationProjectRoot(args: ContinueWorkflowValidationArgs): string {
 }
 
 async function validationPlanCwd(projectRoot: string, planName: string): Promise<string> {
-    const attempt = await findWorktreeByPlanName(projectRoot, planName);
+    const attempt = await readLegacyActiveCheckoutWorktree(projectRoot, planName);
     if (attempt) return attempt.path;
-    return (await resolveWorkflowPlanLocation(projectRoot, planName)).documentRoot;
+    return (await checkoutPlanLocations.resolve(projectRoot, planName)).documentRoot;
 }
 
 function presentPausedProgress(args: ContinueWorkflowValidationArgs, result: WorkflowValidationResult): void {
@@ -186,9 +182,9 @@ export async function continueWorkflowValidation(
     args: ContinueWorkflowValidationArgs,
 ): Promise<WorkflowValidationResult> {
     const active = args.hostedSession.getActiveExecutionWorkflow();
-    if (active?.packageSelection && !capturePlanAccess()) {
+    if (active?.packageSelection && !checkoutPlanAccess.capture()) {
         const selection = active.packageSelection;
-        return await resumePlanAttempt(
+        return await checkoutPlanAccess.resumeAttempt(
             args.hostedSession.cwd,
             selection,
             active.packageAttemptId || active.worktreeId,
@@ -209,11 +205,11 @@ export async function continueWorkflowValidation(
         result.recovery?.code !== "validation_owner_active" &&
         result.recovery?.code !== "task_completion_already_settled"
     ) {
-        const settledPlan = await planDocumentsForCheckout(await validationPlanCwd(projectRoot, args.planName)).load(
-            args.planName,
-        );
+        const settledPlan = await checkoutPlanDocuments
+            .open(await validationPlanCwd(projectRoot, args.planName))
+            .load(args.planName);
         if (settledPlan) {
-            const progress = getCurrentValidationProgress(args.hostedSession);
+            const progress = sessionValidationFeedback.getProgress(args.hostedSession);
             const active = args.hostedSession.getActiveExecutionWorkflow();
             const triageMeta = settledPlan.attrs as TriageMeta;
             if (active) args.hostedSession.setActiveExecutionWorkflow({ ...active, triageMeta });
@@ -256,7 +252,8 @@ export async function runWorkflowValidationToStableBoundary(
     for (let phase = 0; phase < 5; phase += 1) {
         if (result?.kind !== "paused" || !result.continueValidation) break;
         const planCwd = await validationPlanCwd(validationProjectRoot(args), args.planName);
-        const plan = await planDocumentsForCheckout(planCwd)
+        const plan = await checkoutPlanDocuments
+            .open(planCwd)
             .load(args.planName)
             .catch(() => null);
         const status = String(plan?.attrs.status || "");

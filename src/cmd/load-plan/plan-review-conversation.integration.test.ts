@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
@@ -7,14 +8,14 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 
 import { parsePlanFrontMatter, planDocumentMarkdown } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
-import type { SequenceReviewDocument } from "../../plan-store/index.ts";
+import type { SequenceReviewPresentation as SequenceReviewDocument } from "@runwield/plans/lifecycle";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { requestLocalReviewInteraction } from "../../shared/session/local-review-interactions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import type { ReviewConversation } from "@runwield/session-runtime/interactions";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 interface ReviewAnswer {
     approved: boolean;
@@ -101,7 +102,7 @@ for (const source of ["tool", "saved", "epic"] as const) {
                         async (context) => {
                             transcript = context;
                             if (reply === "unreviewable Plan") {
-                                const current = await loadPlan(projectRoot, "target");
+                                const current = await checkoutPlanDocuments.open(projectRoot).load("target");
                                 assert(current);
                                 await seedPlanState(projectRoot, "target", { status: "implemented" }, current.attrs, {
                                     expectedRevision: current.revision,
@@ -171,7 +172,7 @@ for (const source of ["tool", "saved", "epic"] as const) {
                         await waitForReview(surfaces[0].promise, running);
                         assertEquals(rounds, 1);
                         const firstUrl = reviewUrl;
-                        const before = await loadPlan(projectRoot, "target");
+                        const before = await checkoutPlanDocuments.open(projectRoot).load("target");
                         assert(before);
                         await answer(reviewUrl, {
                             approved: false,
@@ -220,7 +221,10 @@ for (const source of ["tool", "saved", "epic"] as const) {
                         assertEquals(reviewUrl, firstUrl);
                         assertEquals(conversations[1], conversations[0]);
                         assertEquals(await readFile(before.path, "utf8"), before.markdown);
-                        assertEquals((await loadPlan(projectRoot, "target"))?.attrs, before.attrs);
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs,
+                            before.attrs,
+                        );
                         if (reply === "Agent error")
                             assertStringIncludes(
                                 conversations[1].events.map((event) => event.delta).join(""),
@@ -237,7 +241,7 @@ for (const source of ["tool", "saved", "epic"] as const) {
                         await answer(reviewUrl, { approved: true, approvalAction: "later" });
                         await running;
                         assertEquals(
-                            (await loadPlan(projectRoot, "target"))?.attrs.status,
+                            (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
                             source === "epic" ? "ready_for_decomposition" : "ready_for_work",
                         );
                     } finally {
@@ -324,7 +328,10 @@ for (const status of ["approved", "ready_for_work", "ready_for_decomposition"] a
                         void running.catch(() => {});
                         await waitForReview(surfaces[0].promise, running);
                         assert(reviewUrl);
-                        assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "draft");
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
+                            "draft",
+                        );
                         await answer(reviewUrl, { approved: true, approvalAction: "later" });
                         await running;
                     } finally {
@@ -408,7 +415,10 @@ test("explicit review cancellation does not run a conversation turn or re-arm", 
                     true,
                 );
                 assertEquals(runtime.getSessionSnapshot(sessionId)?.livePlanReview, false);
-                assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "ready_for_work");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
+                    "ready_for_work",
+                );
             } finally {
                 await runtime.closeAllSessions();
                 store.close();
@@ -478,7 +488,9 @@ test("saved Sequence conversation re-arms every tab without losing child readine
             await waitForReview(surfaces[0].promise, running);
             assertEquals(rounds, 1);
             const firstUrl = reviewUrl;
-            const before = await Promise.all(["target", "target/child"].map((name) => loadPlan(projectRoot, name)));
+            const before = await Promise.all(
+                ["target", "target/child"].map((name) => checkoutPlanDocuments.open(projectRoot).load(name)),
+            );
             await answer(reviewUrl, {
                 approved: false,
                 conversationTurn: true,
@@ -493,14 +505,21 @@ test("saved Sequence conversation re-arms every tab without losing child readine
                 assert(plan);
                 assertEquals(await readFile(plan.path, "utf8"), plan.markdown);
                 assertEquals(
-                    (await loadPlan(projectRoot, plan === before[0] ? "target" : "target/child"))?.attrs.status,
+                    (await checkoutPlanDocuments.open(projectRoot).load(plan === before[0] ? "target" : "target/child"))
+                        ?.attrs.status,
                     plan.attrs.status,
                 );
             }
             await answer(reviewUrl, { approved: true, approvalAction: "later", documents });
             await running;
-            assertEquals((await loadPlan(projectRoot, "target/child"))?.attrs.status, "ready_for_work");
-            assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("target/child"))?.attrs.status,
+                "ready_for_work",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
+                "ready_for_work",
+            );
         } finally {
             await runtime.closeAllSessions();
             store.close();
@@ -578,9 +597,12 @@ test("Approve and Run after a reply-only tool turn starts execution through the 
                 }),
             ]);
             assertEquals(outcome.outcome, "approved_execute");
-            assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "ready_for_work");
-            const { loadPlanActionEvidence } = await import("../../shared/workflow/plan-actions.ts");
-            const approved = await loadPlan(projectRoot, "target");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
+                "ready_for_work",
+            );
+            const { loadPlanActionEvidence } = await import("@runwield/plans/workflow-observations");
+            const approved = await checkoutPlanDocuments.open(projectRoot).load("target");
             assert(approved?.attrs.planId);
             const evidence = await loadPlanActionEvidence(projectRoot, approved.attrs.planId);
             assertEquals(evidence.kind, "success");
@@ -590,7 +612,7 @@ test("Approve and Run after a reply-only tool turn starts execution through the 
                 triageMeta: outcome.triageMeta,
                 approvalEvidence: evidence.evidence,
             });
-            const saved = await loadPlan(projectRoot, "target");
+            const saved = await checkoutPlanDocuments.open(projectRoot).load("target");
             assert(saved);
             assertEquals(saved.attrs.executionMode, "non_git_in_place");
             assert(["in_progress", "implemented", "failed", "ready_for_work"].includes(saved.attrs.status));
@@ -617,7 +639,7 @@ test("direct conversation revision defers Approve and Run until the review write
             setModelResponseFactories([
                 async () => {
                     const { writeFile } = await import("node:fs/promises");
-                    const current = await loadPlan(projectRoot, "target");
+                    const current = await checkoutPlanDocuments.open(projectRoot).load("target");
                     assert(current);
                     await writeFile(current.path, current.markdown.replace("Original scope.", "The revised scope."));
                     return fauxAssistantMessage(fauxToolCall("plan_written", { planName: "target" }));
@@ -666,10 +688,28 @@ test("direct conversation revision defers Approve and Run until the review write
                 void running.catch(() => {});
                 await waitForReview(surfaces[0].promise, running);
                 assertEquals(rounds, 1);
+                const firstUrl = url;
+                const firstTab = await readReviewPagePayload(url);
                 await answer(url, { approved: false, conversationTurn: true, feedback: "Change the scope." });
                 await waitForReview(surfaces[1].promise, running);
                 assertEquals(rounds, 2);
-                assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "draft");
+                assertEquals(url, firstUrl);
+                const staleApproval = new URL(firstUrl);
+                staleApproval.pathname = "/api/review/decision";
+                const rejected = await fetch(staleApproval, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({
+                        approved: true,
+                        approvalAction: "later",
+                        documentRevision: firstTab.documentRevision,
+                    }),
+                });
+                assertEquals(rejected.status, 409, await rejected.text());
+                const secondTab = await readReviewPagePayload(url);
+                assert(secondTab.documentRevision !== firstTab.documentRevision);
+                assertStringIncludes(secondTab.plan, "The revised scope.");
+                assertEquals((await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status, "draft");
                 await answer(url, {
                     approved: true,
                     approvalAction: "run",
@@ -678,7 +718,17 @@ test("direct conversation revision defers Approve and Run until the review write
                 });
                 const result = await running;
                 assertEquals(result.kind, "complete");
-                assertEquals((await loadPlan(projectRoot, "target"))?.attrs.executionMode, "non_git_in_place");
+                assertEquals(
+                    await fetch(firstUrl).then(
+                        (page) => page.ok,
+                        () => false,
+                    ),
+                    false,
+                );
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.executionMode,
+                    "non_git_in_place",
+                );
             } finally {
                 await runtime.closeAllSessions();
                 store.close();
@@ -708,7 +758,7 @@ test("a ready Sequence child revision presents one draft snapshot and accepts ch
             const initial = await ensurePlanIdentity(projectRoot, "target");
             setModelResponseFactories([
                 async () => {
-                    const child = await loadPlan(projectRoot, "target/child");
+                    const child = await checkoutPlanDocuments.open(projectRoot).load("target/child");
                     assert(child);
                     await writeFile(
                         child.path,
@@ -767,7 +817,7 @@ test("a ready Sequence child revision presents one draft snapshot and accepts ch
                 assertEquals(rounds, 2);
                 const child = documents.find((document) => document.planName === "target/child");
                 assert(child);
-                const saved = await loadPlan(projectRoot, "target/child");
+                const saved = await checkoutPlanDocuments.open(projectRoot).load("target/child");
                 assert(saved);
                 assertEquals(child.frontmatter.status, "draft");
                 assertEquals(parsePlanFrontMatter(child.plan).attrs.status, "draft");
@@ -786,7 +836,10 @@ test("a ready Sequence child revision presents one draft snapshot and accepts ch
                 await answer(reviewUrl, { approved: true, approvalAction: "later", documents });
                 await running;
                 for (const name of ["target", "target/child"]) {
-                    assertEquals((await loadPlan(projectRoot, name))?.attrs.status, "ready_for_work");
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(projectRoot).load(name))?.attrs.status,
+                        "ready_for_work",
+                    );
                 }
             } finally {
                 await runtime.closeAllSessions();

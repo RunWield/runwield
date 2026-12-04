@@ -34,8 +34,8 @@ import {
 import { runSnipFiltersCommand } from "./snip-filters/index.ts";
 import { runMcpCommand } from "./mcp/index.ts";
 import { runWorkspaceCommand } from "./workspace/index.ts";
-import { agentRegistry } from "../shared/session/agent-registry.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../shared/work-records/mnemoteca-port.ts";
+import { agentRegistry } from "@runwield/agents";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
 /** Known CLI / slash command names. Defined alongside the registry so adding a new command only touches one file. */
 export const COMMAND_NAMES = Object.freeze({
@@ -501,16 +501,14 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("plans history restore <plan-name-or-id> <version>")}`,
             `${bin("plans doctor [--repair] [--help]")}`,
             `${bin("plans share <plan-name-or-id> [--plan-server <url>] [--project-secrets] [--help]")}`,
-            `${bin(
-                "plans pull <maintainer-url-or-plan-name-or-id> [--plan-server <url>] [--project-secrets] [--to <plan-name>] [--help]",
-            )}`,
+            `${bin("plans pull <maintainer-url-or-plan-name-or-id> [--project-secrets] [--to <plan-name>] [--help]")}`,
             `${bin("plans push <plan-name-or-id> [--plan-server <url>] [--project-secrets] [--help]")}`,
-            `${bin("plans unshare <plan-name-or-id> [--plan-server <url>] [--project-secrets] [--force] [--help]")}`,
+            `${bin("plans unshare <plan-name-or-id> [--project-secrets] [--force] [--help]")}`,
             `${bin("plans archive [--help]")}`,
             `${bin("plans import <file-or-folder> [--include-archived]")}`,
             `${bin("plans archive <plan-name-or-id> [--reason <text>] [--force] [--help]")}`,
             `${bin("plans archive --all --status <status> [--reason <text>] [--force] [--help]")}`,
-            `${bin("plans archive restore <archived-plan-name-or-id> [--to <plan-name>] [--help]")}`,
+            `${bin("plans archive restore <archived-plan-name-or-id> [--help]")}`,
             `${bin("plans prune [--dry-run] [--yes] [--help]")}`,
             `${bin("plans ui [--bind <host>|--host <host>] [--port <port>] [--no-open]")}`,
             `${bin("plans --help")}`,
@@ -521,7 +519,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Use plans archive with no target to list archived Plans, and plans read to open active or archived markdown in a local read-only browser view.",
             "Use plans share to publish an active saved Plan to a Plan Server; --plan-server overrides planServerUrl for one invocation.",
             "Share output prints secret reviewer and maintainer URLs once; anyone with the maintainer URL can pull, push, close, or unshare.",
-            "Use plans pull with a maintainer URL to import secrets and create/update a locked local Plan; --to chooses the local filename for fresh URL pulls.",
+            "Use plans pull by name or ID to sync from the saved Plan Server. A maintainer URL supplies the server and secrets for an import, and --to chooses the filename for a fresh import.",
             "Use plans push to publish the current local shared Plan as a new encrypted remote Revision; it refuses stale remote state and no-op duplicates.",
             "Push output never prints maintainer URLs by default; existing reviewer links remain valid across revisions.",
             "Use plans unshare to destructively delete a remote Shared Space with maintainer secrets, remove local collaboration secrets, and clear local lock metadata; --force skips the prompt but not safety checks.",
@@ -574,7 +572,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("wr supersede <successorRecordId>")}`,
             `${bin("wr supersede <successorRecordId> --confirm <predecessorRecordId>")}`,
             `${bin("wr supersede <successorRecordId> --reject <predecessorRecordId>")}`,
-            `${bin("wr retry <plan-name>")}`,
+            `${bin("wr retry [--] <plan-name>")}`,
             `${bin("wr backfill")}`,
             `${bin("wr backfill --dry-run")}`,
             `${bin("wr backfill --yes")}`,

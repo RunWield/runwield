@@ -12,7 +12,7 @@ import {
     resolveProjectRuntimeLayout,
 } from "@runwield/project-runtime/layout";
 
-import { StaleControllerWriteError } from "../plan-store/index.ts";
+import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 
 const fixture = defineCommittedGitFixture();
 

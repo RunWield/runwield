@@ -10,7 +10,7 @@ import {
     type FauxResponseFactory,
 } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../testing/assertions.ts";
-import { parseRemoteSessionTranscript } from "./session-protocol.ts";
+import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
 import { assertRemoteStorageAbsent, withRemoteRuntimeFixture } from "./remote-runtime-test-fixture.ts";
 
 for (const mode of ["read", "write", "background"] as const) {

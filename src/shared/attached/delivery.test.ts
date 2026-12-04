@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -5,9 +6,8 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { prepareIndexRuntime, toDelivery } from "./delivery-test-fixture.ts";
-import { listWorkRecords } from "../work-records/store.js";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { git } from "../git-test-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 test("Attached FEATURE records Claude sections and proves publication before delivered closure", async () => {
     const fixture = await attachedValidationFixture({ attrs: { workKind: "FEATURE", humanReviewMode: "none" } });
@@ -15,7 +15,7 @@ test("Attached FEATURE records Claude sections and proves publication before del
         const result = await toDelivery(fixture);
         assert(
             result.workflow.nextAction.kind === "recorder",
-            JSON.stringify({ result, plan: await loadPlan(fixture.root, "p") }),
+            JSON.stringify({ result, plan: await checkoutPlanDocuments.open(fixture.root).load("p") }),
         );
         assertStringIncludes(result.instructions?.text || "", "Attached Recorder");
         const action = result.workflow.nextAction;
@@ -26,7 +26,7 @@ test("Attached FEATURE records Claude sections and proves publication before del
         });
         assert(completed.ok, JSON.stringify(completed));
         assertEquals(completed.workflow.closure?.reason, "delivered");
-        const plan = await loadPlan(fixture.root, "p");
+        const plan = await checkoutPlanDocuments.open(fixture.root).load("p");
         assertEquals(plan?.attrs.status, "verified");
         const records = await listWorkRecords(fixture.root);
         assertEquals(records.length, 1);
@@ -82,7 +82,7 @@ test("two invalid Recorder submissions are rejected and recording failure does n
             summary: "",
         });
         assert(!second.ok && second.workflow?.nextAction.kind === "delivered", JSON.stringify(second));
-        const plan = await loadPlan(fixture.root, "p");
+        const plan = await checkoutPlanDocuments.open(fixture.root).load("p");
         assertEquals(plan?.attrs.workRecord?.status, "failed");
         assertEquals(plan?.attrs.status, "verified");
         assertEquals((await listWorkRecords(fixture.root)).length, 0);

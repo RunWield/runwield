@@ -6,7 +6,7 @@ import { stat as fsStat } from "node:fs/promises";
  */
 
 import { dirname, resolve } from "node:path";
-import { readCatalogSafeRootSessionLocator } from "../../src/shared/session/root-session.ts";
+import { readCatalogSafeRootSessionLocator } from "@runwield/session-runtime/persistence/host";
 import {
     buildProjectedSessionInfo,
     captureTranscriptEvidence,
@@ -18,8 +18,8 @@ import {
     type ProjectedRuntimeEvent,
     type ProjectionFailure,
     type ResumableTranscriptSummary,
-    type TranscriptEntry,
 } from "./session-transcript-projection.ts";
+import type { TranscriptEntry } from "./transcript-records.ts";
 
 type TranscriptSegment = {
     segmentId: string;
@@ -146,7 +146,8 @@ async function verifyPath(segment: TranscriptSegment) {
     return transcriptPath;
 }
 
-async function verifySealedSegment(segment: TranscriptSegment) {
+export async function readVerifiedSealedTranscript(segment: TranscriptSegment) {
+    if (!segment.sealedAt) throw new Error("Predecessor segment is unsealed");
     if (!Number.isInteger(segment.sealedByteLength) || !segment.sealedDigestHex) {
         throw new Error("Sealed segment evidence is missing");
     }
@@ -179,7 +180,10 @@ function segmentLabel(kind: string, ordinal: number) {
     return `Session segment ${ordinal + 1}`;
 }
 
-async function verifyCurrentSegment(segment: TranscriptSegment, generation: CommittedGeneration) {
+export async function readVerifiedCurrentTranscript(segment: TranscriptSegment, generation: CommittedGeneration) {
+    if (segment.segmentId !== generation.currentSegmentId) {
+        throw new Error("The transcript does not belong to the committed Session segment");
+    }
     const transcriptPath = await verifyPath(segment);
     const evidence = await captureTranscriptEvidence({
         transcriptPath,
@@ -204,8 +208,8 @@ export async function readVerifiedTranscriptSegments(
     for (const segment of segments) {
         const isCurrent = segment.segmentId === current.segmentId;
         const evidence = isCurrent
-            ? await verifyCurrentSegment(segment, options.generation)
-            : await verifySealedSegment(segment);
+            ? await readVerifiedCurrentTranscript(segment, options.generation)
+            : await readVerifiedSealedTranscript(segment);
         const kind = normalizeSegmentKind(segment.kind);
         verified.push({
             segmentId: segment.segmentId,

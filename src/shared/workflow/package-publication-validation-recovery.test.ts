@@ -1,3 +1,5 @@
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
@@ -7,10 +9,9 @@ import { publicationFixture } from "./testing/package-publication-fixture.ts";
 import { read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { readPublishedDeliverySources } from "../../plan-store/index.ts";
 
 for (const boundary of ["artifact_effect", "copy_write"]) {
     test(`validation restart reconciles ${boundary} before deciding whether code changed`, async () => {
@@ -134,22 +135,7 @@ for (const scenario of ["untracked", "staged", "prior-copy"] as const) {
                 scenario === "prior-copy" ? "# A Plan\n\nProse — 世界\n" : null,
             );
             equal(await git(f.workflow.executionCwd!, ["diff", "--cached", "--name-only"]), "");
-            await f.scope(async () => {
-                await recordPlanEvent({
-                    cwd: f.root,
-                    planName: "one",
-                    event: "mechanical_validation_passed",
-                    currentStatus: "implemented",
-                });
-                await recordPlanEvent({
-                    cwd: f.root,
-                    planName: "one",
-                    event: "semantic_review_passed",
-                    currentStatus: "implemented",
-                });
-            });
-            const delivered = await f.drive();
-            equal(delivered.code, 0, delivered.text);
+            await f.reviewAndPublish("changed implementation\n");
             equal(await git(f.remote, ["show", "main:code.txt"]), "changed implementation");
             equal(
                 (await git(f.remote, ["log", "--format=%B", "main"])).split("RunWield-Publication-Attempt:").length - 1,

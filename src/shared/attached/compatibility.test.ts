@@ -3,7 +3,7 @@ import { ok as assert } from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { getWorktreeRegistryPath } from "../worktree-registry.ts";
+import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import {
     ATTACHED_OPERATIONS,
     type AttachedJsonObject,
@@ -144,6 +144,7 @@ for (const adapterContract of [undefined, -1, 1.5, "1"]) {
 
 const payloads: Record<AttachedLifecycleOperationName, AttachedJsonObject> = {
     activate: { requestText: "Add value", hostRequestId: "host-request" },
+    open_sequence_review: { planId: "sequence" },
     triage_report: {
         actionId: "pending",
         outcome: { routingIntent: "PLANNED_CHANGE", complexity: "LOW", summary: "Add value", workKind: "FEATURE" },

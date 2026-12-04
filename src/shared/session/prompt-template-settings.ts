@@ -1,38 +1,37 @@
-import { AGENTS, agentRegistry } from "./agent-registry.ts";
-import { readPersistedActiveAgentName, readPersistedManualModelState } from "./active-agent-session.ts";
-import {
-    assertThinkingLevelBackendSupportedForInvocation,
-    assertThinkingLevelSupportedForInvocation,
-    resolveExecutionThinkingLevel,
-    resolveModel,
-} from "./session.ts";
-import { getNativeModelRegistry } from "@runwield/pi-ai/models";
+import { executionRoles } from "@runwield/workflow/decisions";
+import { agentRegistry } from "@runwield/agents";
+import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
+import { invocationModels } from "@runwield/pi-ai/invocation-models";
+import { selectInvocationModel } from "./invocation-model-selection.ts";
 import { formatProviderModelReference } from "@runwield/pi-ai";
-import { resolveActiveWorkflowRuntimeAgent } from "../workflow/execution-agent.ts";
-import type { HostedSession } from "@runwield/session-runtime/host";
-import type { PromptTemplateInvocation, ThinkingLevel } from "./named-invocation.ts";
+import type { HostedSession, ThinkingLevel } from "@runwield/session-runtime/host";
+import type { PromptTemplateInvocation } from "@runwield/session-runtime/native-commands";
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 /** Template omissions inherit the conversation; an untouched new session starts with Operator. */
 export async function resolvePromptTemplateSettings(
     session: HostedSession,
     invocation: PromptTemplateInvocation,
     manager = session.getRootSessionManager(),
+    cwd = session.getActiveExecutionCwd(),
 ) {
     const pending = session.getPendingManagedTurnIntent();
     const managed = session.getManagedMetadata();
     const entries = (manager?.getBranch?.() || []) as SessionEntry[];
     const hasConversation = entries.some((entry) => entry.type === "message" && entry.message.role === "user");
     const currentAgent =
-        resolveActiveWorkflowRuntimeAgent(session.getActiveExecutionWorkflow()) ||
+        executionRoles.activeRuntimeAgent(session.getActiveExecutionWorkflow()) ||
         pending.agentName ||
         session.getRootAgentName() ||
         readPersistedActiveAgentName(manager || undefined) ||
         session.getActiveAgentInfo()?.agentName ||
         managed?.activeAgent ||
         "";
-    const sessionAgent = currentAgent !== AGENTS.ROUTER || hasConversation || pending.agentName ? currentAgent : "";
-    const agentName = invocation.agentName || sessionAgent || AGENTS.OPERATOR;
+    const sessionAgent =
+        currentAgent !== primaryAgentIds.ROUTER || hasConversation || pending.agentName ? currentAgent : "";
+    const agentName = invocation.agentName || sessionAgent || primaryAgentIds.OPERATOR;
     const keepsAgent = agentName === currentAgent;
     const activeModel = session.getActiveModelState();
     const manualModel = session.isUserModelOverride() ? activeModel : null;
@@ -43,24 +42,25 @@ export async function resolvePromptTemplateSettings(
             : null;
     const modelOverride =
         invocation.model || (inheritedModel?.model ? formatProviderModelReference(inheritedModel) : undefined);
-    const agentDef = await agentRegistry.get(agentName, session.cwd);
-    const model = await resolveModel(modelOverride, agentDef, agentName, getNativeModelRegistry(), session, session.cwd, {
-        ignoreManualModelOverride: true,
-    });
+    const agentDef = await agentRegistry.get(agentName, cwd);
+    const { model } = await selectInvocationModel(
+        { projectRoot: cwd, agent: agentDef, agentName, modelOverride },
+        session,
+        true,
+    );
     const thinkingOverride =
         invocation.thinkingLevel ||
         (keepsAgent || !invocation.agentName ? pending.thinkingLevel : undefined) ||
         (keepsAgent && (hasConversation || sessionAgent)
             ? managed?.thinkingLevel || session.getThinkingLevel()
             : undefined);
-    const thinkingLevel = resolveExecutionThinkingLevel({
+    const thinkingLevel = invocationModels.resolveThinking({
         agentName,
-        cwd: session.cwd,
-        agentDef,
+        projectRoot: cwd,
+        agent: agentDef,
         thinkingLevelOverride: thinkingOverride,
     }).resolvedThinkingLevel as ThinkingLevel | undefined;
-    assertThinkingLevelSupportedForInvocation(model, thinkingLevel || "off", Boolean(invocation.thinkingLevel));
-    assertThinkingLevelBackendSupportedForInvocation(model, thinkingLevel);
+    invocationModels.assertNamedThinking(model, thinkingLevel, Boolean(invocation.thinkingLevel));
     return {
         agentName,
         model: `${model.provider}/${model.id}`,
@@ -74,7 +74,7 @@ export function promptTemplateWorkflowConflict(session: HostedSession, agentName
     const workflow = session.getActiveExecutionWorkflow();
     const manager = session.getRootSessionManager() as SessionManager | null;
     const currentAgent =
-        resolveActiveWorkflowRuntimeAgent(workflow) ||
+        executionRoles.activeRuntimeAgent(workflow) ||
         session.getRootAgentName() ||
         readPersistedActiveAgentName(manager || undefined) ||
         session.getManagedMetadata()?.activeAgent ||
@@ -86,7 +86,7 @@ export function promptTemplateWorkflowConflict(session: HostedSession, agentName
     const hasConversation = manager
         ?.getBranch()
         .some((entry) => entry.type === "message" && entry.message.role === "user");
-    if (hasConversation && (currentAgent === AGENTS.PLANNER || currentAgent === AGENTS.ARCHITECT)) {
+    if (hasConversation && (currentAgent === primaryAgentIds.PLANNER || currentAgent === primaryAgentIds.ARCHITECT)) {
         return "an unfinished planning workflow";
     }
     return null;

@@ -1,16 +1,18 @@
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { type ProjectIdentity } from "@runwield/projects";
 import { mock } from "bun:test";
 import { existsSync } from "node:fs";
-import { openNativeFileLock } from "../../shared/native-file-lock.ts";
+import * as resourceFiles from "@runwield/resources/fs";
 interface ReviewContender {
     identity: ProjectIdentity;
     barrier: string;
 }
 
 const request: ReviewContender = JSON.parse(process.argv[2]);
-const open = openNativeFileLock;
+const open = resourceFiles.openNativeFileLock;
 let enteringReview = false;
-mock.module("../../shared/native-file-lock.ts", () => ({
+mock.module("@runwield/resources/fs", () => ({
+    ...resourceFiles,
     openNativeFileLock: (path: string, create?: boolean | "exclusive") => {
         const lock = open(path, create);
         return {
@@ -23,8 +25,7 @@ mock.module("../../shared/native-file-lock.ts", () => ({
         };
     },
 }));
-const { withPackageWorkflow } = await import("../workflows.ts");
-const { runPlanReviewDecisionTransition } = await import("../transitions.ts");
+const { runPackagePlanReviewDecisionTransition } = await import("@runwield/plans/transition-journal");
 const result = await withPackageWorkflow(
     request.identity.checkoutRoot,
     { identity: request.identity, planId: "plan-one", expectedRevision: 1 },
@@ -32,7 +33,7 @@ const result = await withPackageWorkflow(
         console.log("ready");
         while (!existsSync(request.barrier!)) await new Promise((resolve) => setTimeout(resolve, 5));
         enteringReview = true;
-        return await runPlanReviewDecisionTransition({
+        return await runPackagePlanReviewDecisionTransition({
             projectRoot: request.identity.checkoutRoot,
             planName: "one",
             approved: true,

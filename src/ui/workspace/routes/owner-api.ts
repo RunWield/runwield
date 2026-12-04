@@ -20,7 +20,7 @@ import {
     UsageSettingsError,
     type UsageSettingsRequest,
 } from "../server/owner-usage-settings.ts";
-import type { PlanActionRequest } from "../../../shared/workflow/plan-actions.ts";
+import type { PlanActionRequest } from "@runwield/workflow/plan-actions";
 import type { OwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import type { WorkspaceLiveInteraction, WorkspaceSessionContinuationService } from "../server/session-continuation.ts";
 import type { createWorkspaceSearchService } from "../server/workspace-search.ts";
@@ -806,6 +806,7 @@ interface ProjectDocumentParams extends ProjectPlanParams {
 interface PlanDocumentBody {
     body?: string;
     revision?: string;
+    expectedBodyHash?: string;
 }
 export async function ownerProjectPlanDocumentApi(ctx: OwnerRouteContext<OwnerStoreState, ProjectDocumentParams>) {
     try {
@@ -815,10 +816,17 @@ export async function ownerProjectPlanDocumentApi(ctx: OwnerRouteContext<OwnerSt
         const body = await readJson<PlanDocumentBody>(ctx.req);
         if (typeof body.body !== "string" || typeof body.revision !== "string")
             return ownerJson({ error: "Document body and revision are required." }, 400);
+        if (body.expectedBodyHash !== undefined && typeof body.expectedBodyHash !== "string")
+            return ownerJson({ error: "Document body hash must be a string." }, 400);
         return ownerJson(
-            await documents.saveDocument(planId, document, { expectedRevision: body.revision, body: body.body }),
+            await documents.saveDocument(planId, document, {
+                expectedRevision: body.revision,
+                expectedBodyHash: body.expectedBodyHash,
+                body: body.body,
+            }),
         );
     } catch (error) {
-        return ownerErrorJson(error, error instanceof Error && error.name === "StalePlanWriteError" ? 409 : 403);
+        const stale = error instanceof Error && ["StalePlanWriteError", "StalePlanBodyError"].includes(error.name);
+        return ownerErrorJson(error, stale ? 409 : 403);
     }
 }

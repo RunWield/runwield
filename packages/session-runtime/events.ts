@@ -1,23 +1,43 @@
+import type { BackgroundTaskState } from "./background-tasks.ts";
+
 /**
  * @module @runwield/session-runtime/events
  * Adapter-neutral SessionRuntime event vocabulary.
  */
+
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { ActiveModelState } from "@runwield/pi-ai";
 import type { ToolResult } from "@runwield/pi-ai/turn";
-import type { DeliveryReport } from "../../src/shared/workflow/delivery-report.ts";
-import type { SequenceReviewDocument } from "../../src/plan-store/index.ts";
-import type { PlanActionEvidence } from "../../src/shared/workflow/plan-actions.ts";
-import type { RuntimeInteractionOutcome, RuntimeInteractionType } from "./interactions.ts";
-import type { WorkflowProgressFact } from "../../src/shared/workflow/workflow-presentation.ts";
+import { isArtifactKind } from "@runwield/resources/artifact-kind";
 
-/** An image carried by a user message or queued input, with optional persisted reference. */
-export type ImageAttachment = {
-    base64: string;
-    mimeType: string;
-    ref?: string;
-    path?: string;
-};
+import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
+import type { RuntimeInteractionOutcome, RuntimeInteractionType } from "./interactions.ts";
+import type {
+    ValidationCheckResults,
+    ValidationProgressRecord as RuntimeValidationProgress,
+} from "@runwield/workflow/state";
+export type { ValidationProgressRecord as RuntimeValidationProgress } from "@runwield/workflow/state";
+import type { WorkflowContext } from "./workflow-context-session.ts";
+export type { WorkflowContext };
+
+export { mergePlanAssociations } from "./plan-association.ts";
+export { TUTORIAL_CONTEXT_VERSION } from "./tutorial-context-session.ts";
+export type { TutorialContext, TutorialContextUpdate } from "./tutorial-context-session.ts";
+export { RuntimeUsageTotals } from "./runtime-usage-totals.ts";
+export type { MeasurementAvailability, UsageAvailability } from "./runtime-usage-totals.ts";
+export { describeRuntimeTool } from "./tool-event-title.ts";
+export type { RuntimeToolDescriptor, RuntimeToolTitleArgs } from "./tool-event-title.ts";
+
+import type { ImageAttachment } from "./image-attachment.ts";
+export type { ImageAttachment } from "./image-attachment.ts";
+
+/** Event fields used by in-process observers and Plan Review capture. */
+export interface HostedRuntimeEventObservation {
+    type: string;
+    delta?: string;
+    messageId?: string;
+    agentName?: string;
+}
 
 /** Image data or a persisted reference displayed with a user message. */
 export interface RuntimeMessageImage {
@@ -30,30 +50,6 @@ export interface RuntimeMessageImage {
 /** Display category supplied with every tool event. */
 export type RuntimeToolKind =
     "read" | "edit" | "delete" | "move" | "search" | "execute" | "think" | "fetch" | "switch_mode" | "other";
-
-/** Workflow context projected in a Session. It reflects workflow state for display. */
-export type WorkflowContext = {
-    routingIntent?: string;
-    complexity?: string;
-    summary?: string;
-    planName?: string;
-    parentPlan?: string;
-    planId?: string;
-    status?: string;
-    classification?: string;
-    progressFacts?: WorkflowProgressFact[];
-    validationProgress?: RuntimeValidationProgress;
-    canRun?: boolean;
-    canResume?: boolean;
-    canRecover?: boolean;
-    liveQuestion?: boolean;
-    livePlanReview?: boolean;
-    liveCodeReview?: boolean;
-    liveReviewUrl?: string;
-};
-
-/** Current state of a background task. */
-export type BackgroundTaskState = "running" | "completed" | "failed" | "cancelled" | "timed_out";
 
 /** A keyboard shortcut and its label for display. */
 export interface RuntimeKeyboardHelpItem {
@@ -254,34 +250,6 @@ export type RuntimeToolEndEvent = RuntimeEventBase &
     RuntimeToolIdentity &
     ToolResult & { type: "tool_end"; isError: boolean; durationMs: number | null };
 
-/** Disposition of one validation check within a workflow. */
-export type RuntimeValidationCheckResult = "pending" | "running" | "passed" | "failed" | "skipped" | "canceled";
-
-/** Current reported disposition of each validation check. */
-export interface RuntimeValidationCheckResults {
-    ci: RuntimeValidationCheckResult;
-    semanticReview: RuntimeValidationCheckResult;
-    humanReview: RuntimeValidationCheckResult;
-    merge: RuntimeValidationCheckResult;
-}
-
-/** Progress and publication evidence displayed during workflow validation. */
-export interface RuntimeValidationProgress {
-    kind: "workflow" | "mechanical";
-    outcome: "running" | "paused" | "verified" | "failed";
-    stage: "cycle" | "ci" | "engineer_repair" | "semantic_review" | "human_review" | "merge" | "manual_qa" | "terminal";
-    checks: RuntimeValidationCheckResults;
-    cycle?: number;
-    maxCycles?: number;
-    totalCycle?: number;
-    repairAttempt?: number;
-    maxRepairAttempts?: number;
-    message?: string;
-    workRecordFailed?: boolean;
-    workRecordPlanName?: string;
-    deliveryReport?: DeliveryReport;
-}
-
 /** Publish a status message with its severity and optional validation progress. */
 export type RuntimeSystemStatusEvent = RuntimeEventBase & {
     type: "system_status";
@@ -402,13 +370,12 @@ export type RuntimeTerminalErrorEvent = RuntimeEventBase & {
 
 /** Review facts available to clients while the interaction is pending. */
 export interface RuntimePlanReviewEventDetails {
-    sequenceDocuments?: SequenceReviewDocument[];
+    sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
     planId?: string;
     planName?: string;
     classification?: string;
     expectedRevision?: string;
     expectedStatus?: string;
-    expectedWorktree?: PlanActionEvidence["worktree"];
 }
 
 /** Report when a user interaction starts, resolves, or is canceled. */
@@ -447,12 +414,17 @@ export type RuntimeAttentionRequestedEvent = RuntimeEventBase & {
     sessionName?: string;
 };
 
-/** Publish the title and shortcuts for a keyboard help display. */
-export type RuntimeKeyboardHelpEvent = RuntimeEventBase & {
-    type: "keyboard_help";
+/** Title and shortcuts for a keyboard help display. */
+export interface RuntimeKeyboardHelpPayload {
     title: string;
     items: RuntimeKeyboardHelpItem[];
-};
+}
+
+/** Publish the shortcuts requested by an interactive client. */
+export type RuntimeKeyboardHelpEvent = RuntimeEventBase &
+    RuntimeKeyboardHelpPayload & {
+        type: "keyboard_help";
+    };
 
 /** State of the local Session view relative to the managed transcript and its current owner. */
 export type RuntimeManagedSyncStatus = "current" | "syncing" | "active_elsewhere" | "blocked" | "degraded";
@@ -514,7 +486,7 @@ type WithEventDefaults<Event extends SessionRuntimeEvent> = Event extends Sessio
 
 /** Semantic fields supplied by a producer before the Runtime applies event defaults. */
 export type RuntimeEventDraft = WithEventDefaults<SessionRuntimeEvent>;
-type ValidationCheck = keyof RuntimeValidationCheckResults;
+type ValidationCheck = keyof ValidationCheckResults;
 type ValidationCounter = "cycle" | "maxCycles" | "totalCycle" | "repairAttempt" | "maxRepairAttempts";
 type UsageMeasurement = Exclude<keyof RuntimeUsage, "contextWindow">;
 
@@ -737,7 +709,7 @@ function validateRuntimeValidationProgress(progress: RuntimeValidationProgress, 
             requireRuntimeEvent(
                 typeof artifact.title === "string" &&
                     typeof artifact.path === "string" &&
-                    ["plan", "prd", "adr", "work-record", "epic-artifact", "report"].includes(artifact.kind),
+                    isArtifactKind(artifact.kind),
                 type,
                 "delivery report artifact is invalid",
             );

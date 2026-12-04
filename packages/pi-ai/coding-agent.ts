@@ -14,7 +14,7 @@ import { normalizeProviderStream } from "./provider-stream.ts";
 import { projectProviderSystemPrompt, projectSystemPromptExtension } from "./provider-system-prompt.ts";
 import { applySessionTemperature } from "./temperature.ts";
 import { validateToolArguments, toolCallMessage, toolResultMessage } from "./tool-transcript.ts";
-import type { CompletedTurn, TurnInput } from "./turn.ts";
+import type { CompletedTurn, TurnImage, TurnInput, QueuedTurnInputDisposition } from "./turn.ts";
 
 export type { GeneratedImage, GenerateImageOptions } from "./image-generation.ts";
 export type { ToolCallModel, ToolCallInput, ToolResultMessageInput } from "./tool-transcript.ts";
@@ -51,7 +51,11 @@ export interface CompleteTurnOptions {
     runtime?: ModelRuntime;
 }
 
-type StreamingAgent = Partial<Pick<AgentSession, "isStreaming" | "steer">>;
+/** Backend operations needed to deliver a message into a stream. */
+export interface StreamingAgent {
+    readonly isStreaming?: boolean;
+    steer?(text: string, images?: TurnImage[]): Promise<void | QueuedTurnInputDisposition>;
+}
 
 /** Pi-native SDK integration. The host owns the session manager, subscriptions, and disposal. */
 export interface CodingAgent {

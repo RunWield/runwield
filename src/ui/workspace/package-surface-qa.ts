@@ -1,3 +1,4 @@
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
 /** Disposable composed owner Workspace for package surface verification. */
 import { projects } from "@runwield/projects";
 import fs from "node:fs/promises";
@@ -5,15 +6,15 @@ import { join } from "node:path";
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { packageFixture, create } from "../../shared/testing/plan-package-fixture.ts";
 import { readPlanPackage } from "@runwield/plans/package-storage";
-import { withPackageWorkflow } from "../../plan-store/workflows.ts";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
-import { restoreWorkRecordDocument } from "../../shared/work-records/store.ts";
+import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { recordAttrs, recordBody } from "../../shared/work-records/test-fixtures/package-records.ts";
 import {
-    prepareSequenceReview,
-    registeredWorkRecords,
-    validateSequenceReviewDecision,
-} from "../../plan-store/index.ts";
+    prepareSequenceReviewPresentation,
+    prepareSequenceReviewVersion,
+    validatePlanReviewSequence,
+} from "@runwield/plans/retained-plan-review";
 import { startPlanReviewSurface } from "../review/review-launcher.ts";
 import { submitPlanForReview } from "../review/plan-review.ts";
 import { startWorkspaceServer } from "./server.ts";
@@ -107,18 +108,21 @@ await withPackageWorkflow(
         expectedRevision: plan.metadata.revision,
     },
     async () => {
-        if (!(await registeredWorkRecords(project.projectId, store.projects).list()).length)
+        if (!(await workRecordCollections.forRegistration(project.projectId, store.projects).list()).length)
             await restoreWorkRecordDocument(root, recordAttrs(), recordBody);
         startWorkspaceServer({ mode: "owner", host: "127.0.0.1", port, store });
         if (sequence) {
-            const documents = await prepareSequenceReview(root, plan.metadata.name);
+            const documents = await prepareSequenceReviewPresentation(root, plan.metadata.name);
+            const displayedVersion = await prepareSequenceReviewVersion(root, plan.metadata.name, documents);
             const surface = await startPlanReviewSurface({
                 cwd: root,
                 plan: documents[0].plan,
                 planPath: documents[0].planPath,
                 sequenceDocuments: documents,
                 browser: { open: () => Promise.resolve(false) },
-                onDecision: (decision) => validateSequenceReviewDecision(root, documents, decision),
+                onDecision: async (decision) => {
+                    if (!decision.exit) await validatePlanReviewSequence(root, displayedVersion, decision);
+                },
             });
             await fs.writeFile(join(directory, "review-url.txt"), surface.url);
             console.log(`Sequence review: ${surface.url}`);
