@@ -1,5 +1,9 @@
 import { projects, type ProjectIdentity } from "@runwield/projects";
-import { readCheckoutWorktrees, readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import {
+    findReusableCheckoutWorktree,
+    readCheckoutWorktrees,
+    readLegacyActiveCheckoutWorktree,
+} from "@runwield/project-runtime/retained-worktrees";
 import { isNonterminalWorktreeStatus, readWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
 import {
     checkedProjectRuntimeLayout,
@@ -76,6 +80,21 @@ async function readBoundPublicationExecution(checkout: ProjectIdentity, attemptI
     );
 }
 
+function requireExecutionRepository(cwd: string, expected: ProjectIdentity): ProjectIdentity {
+    const caller = projects.checkout.inspect(cwd, { context: expected });
+    if (caller.kind === "invalid") throw caller.cause ?? new Error(caller.message);
+    if (
+        caller.kind !== "existing" ||
+        caller.identity.projectId !== expected.projectId ||
+        caller.identity.repositoryId !== expected.repositoryId ||
+        caller.identity.personalOwner.kind !== expected.personalOwner.kind ||
+        caller.identity.personalOwner.identity !== expected.personalOwner.identity ||
+        caller.identity.executionAccountHome !== expected.executionAccountHome
+    )
+        throw new PlanAccessMismatchError("Publication requires the recorded execution repository.");
+    return caller.identity;
+}
+
 async function readPublicationExecution(cwd: string, name: string): Promise<PublicationExecution> {
     const selection = currentPackageSelection();
     const managed = managedPlanStoreActive() ? currentManagedPlanSelection() : undefined;
@@ -90,15 +109,7 @@ async function readPublicationExecution(cwd: string, name: string): Promise<Publ
         if (!attempt) return null;
         const checkout = inspectPackageAttemptOwner(selection.identity, planId, attempt);
         if (!checkout) return null;
-        const caller = projects.checkout.inspect(cwd, { context: checkout });
-        if (caller.kind === "invalid") throw caller.cause ?? new Error(caller.message);
-        if (
-            caller.kind !== "existing" ||
-            caller.identity.projectId !== checkout.projectId ||
-            caller.identity.repositoryId !== checkout.repositoryId ||
-            caller.identity.personalOwner.identity !== checkout.personalOwner.identity
-        )
-            throw new PlanAccessMismatchError("Publication requires the recorded execution repository.");
+        requireExecutionRepository(cwd, checkout);
         if (attempt.executionMode === "non_git_in_place") return null;
         entry = await readBoundPublicationExecution(checkout, attempt.attemptId);
     } else {
@@ -156,6 +167,45 @@ async function withPlanPublication<T>(
         )
             throw new ProjectRuntimeReadPendingError();
         return await publish(current);
+    });
+}
+
+type ReviewedCandidateExecution = Pick<
+    NonNullable<PublicationExecution>,
+    "id" | "planId" | "path" | "branch" | "baseBranch" | "baseRef"
+>;
+
+/** A reviewed checkpoint can identify a validation source before a publication reservation exists. */
+async function withReviewedCandidate<T>(
+    cwd: string,
+    name: string,
+    validate: (execution: ReviewedCandidateExecution | null) => Promise<T>,
+): Promise<T> {
+    return await withPlanPublication(cwd, name, async (execution) => {
+        if (execution) return await validate(execution.publication ? null : execution);
+
+        const selection = currentPackageSelection();
+        if (!selection) return await validate(null);
+        const selected = await selectedPackage(name);
+        if (selected.metadata.definition.status !== "reviewed") return await validate(null);
+        const { validationCheckpoint } = await projectPlanFiles.forOwner(selection.identity).readController(selected);
+        if (!validationCheckpoint?.candidateIdentity) return await validate(null);
+        if (selected.metadata.workflow?.attempt || projects.home.isOwner(selection.identity))
+            throw new PlanAccessMismatchError("Cannot verify the execution checkout for the reviewed candidate.");
+
+        // The checkpoint can invalidate review. Only the reservation can authorize publication.
+        const checkout = requireExecutionRepository(cwd, selection.identity);
+        const candidate = await projects.launch.withContext(checkout, () =>
+            findReusableCheckoutWorktree({
+                projectRoot: checkout.checkoutRoot,
+                planId: selected.metadata.planId,
+                planName: name,
+                worktreeId: validationCheckpoint.attemptId,
+            }),
+        );
+        if (!candidate || candidate.id !== validationCheckpoint.attemptId || candidate.publication)
+            throw new PlanAccessMismatchError("Cannot verify the execution checkout for the reviewed candidate.");
+        return await validate(candidate);
     });
 }
 
@@ -711,6 +761,7 @@ async function preparePlanInPlacePublication(planName: string, policy: Execution
 /** Admitted Plan operations for a checkout host's publication workflow. */
 export const checkoutPlanPublication = {
     withScope: withPlanPublication,
+    withReviewedCandidate,
     readReference: readPlanPublicationReference,
     recoverRecordingPreparation: recoverPackageRecordingPreparation,
     prepareGeneratedArtifacts: preparePlanGeneratedArtifacts,

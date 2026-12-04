@@ -14,7 +14,7 @@ import { preparePlanController } from "../../plan-store/index.ts";
 import { resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { findExistingProjectPath } from "@runwield/project-runtime/checkout";
-import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
+import { resolveReviewTarget, type ReviewTarget } from "@runwield/workflow/review-target";
 /**
  * Fail-closed resolver for Workflow Validation execution context.
  */
@@ -30,7 +30,6 @@ import {
     ProjectRuntimeReadPendingError,
     withProjectRuntimeReadScope,
 } from "@runwield/project-runtime/layout";
-import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
@@ -432,7 +431,7 @@ async function resolveValidationExecutionContextInScope({
         asString(recoveredRegistryEntry?.branch) ||
         asString(candidate.worktreeBranch) ||
         asString(attrs.worktreeBranch);
-    let worktreeBaseBranch =
+    const worktreeBaseBranch =
         asString(recoveredRegistryEntry?.baseBranch) ||
         asString(candidate.worktreeBaseBranch) ||
         asString(attrs.worktreeBaseBranch);
@@ -691,21 +690,22 @@ async function resolveValidationExecutionContextInScope({
     }
     // The registry describes where execution started. The freshly loaded Plan
     // owns where it will be delivered; session snapshots cannot override an edit.
-    const requestedTarget = effectiveDeliveryBranch(attrs);
-    if (requestedTarget) {
-        try {
-            worktreeBaseBranch = await resolveTargetBranchName(projectRoot, requestedTarget);
-        } catch (error) {
-            return blocked("invalid_target_branch", error instanceof Error ? error.message : String(error));
-        }
+    let reviewTarget: ReviewTarget;
+    try {
+        reviewTarget = await resolveReviewTarget(projectRoot, attrs, {
+            branch: registryEntry.baseBranch,
+            baseRef: registryEntry.baseRef,
+        });
+    } catch (error) {
+        return blocked("invalid_target_branch", error instanceof Error ? error.message : String(error));
     }
-    const targetBranchExists = await runGit(projectRoot, ["rev-parse", `refs/heads/${worktreeBaseBranch}`])
+    const targetBranchExists = await runGit(projectRoot, ["rev-parse", `refs/heads/${reviewTarget.branch}`])
         .then(() => true)
         .catch(() => false);
     if (!targetBranchExists) {
         return blocked(
             "missing_target_branch",
-            `Target branch ${worktreeBaseBranch} is missing. Restore or create that branch, then run validation again.`,
+            `Target branch ${reviewTarget.branch} is missing. Restore or create that branch, then run validation again.`,
         );
     }
     const actualBaselineTree = await runGit(canonicalWorktreePath, ["rev-parse", `${baselineTree}^{tree}`]);
@@ -795,8 +795,8 @@ async function resolveValidationExecutionContextInScope({
             baselineTree,
             worktreeId,
             worktreeBranch,
-            worktreeBaseBranch,
-            worktreeBaseRef: candidateBaseRef,
+            worktreeBaseBranch: reviewTarget.branch,
+            worktreeBaseRef: reviewTarget.baseRef,
             worktreeBaseCommit: candidateBaseCommit,
             worktreeBaseTree,
             source: selected.source,

@@ -86,7 +86,7 @@ export async function runValidationPhase(args: ValidationLoopArgs): Promise<Vali
             message: error.message,
         });
     }
-    await validationHostEvidence.reviewer.validateResume(args);
+    await validationHostEvidence.reviewer.validateResume({ ...args, projectRoot: getProjectRoot(args) });
     // Let an answer reach the existing diff-bound check before resetting its wait.
     const answeringDecision = args.hostTurn?.resume?.kind === "decision" && !args.hostTurn.consumed;
     const publication = openPublication(getProjectRoot(args));

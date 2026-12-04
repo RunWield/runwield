@@ -3,6 +3,7 @@ import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { getWorktreeReviewDiff, getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
+import { resolveReviewTarget } from "./review-target.ts";
 import { semanticReviewMode } from "./validation-policy.ts";
 import { readValidationReviewState } from "./validation-checkpoint.ts";
 import { buildDiffInspectionSection, requiredReviewDiffFiles } from "./review-diff.ts";
@@ -108,6 +109,7 @@ interface HostReviewerContext extends ValidationCheckpointContext {
 }
 
 interface HostReviewerResumeContext {
+    projectRoot: string;
     hostTurn?: ValidationHostTurn;
     validationCheckpoint?: ValidationCheckpoint;
     triageMeta: Partial<PlanFrontMatter>;
@@ -123,6 +125,7 @@ async function validateHostReviewerResume(args: HostReviewerResumeContext): Prom
     const checkpoint = args.validationCheckpoint;
     if (!workflow?.executionCwd || !workflow.worktreeBaseBranch || !checkpoint) throw new ValidationHostRejected();
     await assertHostReviewerCandidate({
+        projectRoot: args.projectRoot,
         cwd: workflow.executionCwd,
         baseBranch: workflow.worktreeBaseBranch,
         baseRef: workflow.worktreeBaseRef,
@@ -134,6 +137,7 @@ async function validateHostReviewerResume(args: HostReviewerResumeContext): Prom
 }
 
 interface HostReviewerCandidateArgs {
+    projectRoot: string;
     cwd: string;
     baseBranch: string;
     baseRef?: string;
@@ -148,7 +152,8 @@ export async function assertHostReviewerCandidate(args: HostReviewerCandidateArg
     const { checkpoint, resume, cwd, baseBranch, baseRef } = args;
     const durableReview = readValidationReviewState(checkpoint);
     const baseline = durableReview?.repairBaselineTree || "";
-    const fullDiff = await getWorktreeReviewDiff(cwd, baseBranch, baseRef);
+    const target = await resolveReviewTarget(args.projectRoot, args.triageMeta, { branch: baseBranch, baseRef });
+    const fullDiff = await getWorktreeReviewDiff(cwd, target.branch, target.baseRef);
     const repairDiff = baseline ? await getWorkflowDiff(cwd, baseline) : "";
     const semanticRound = (durableReview?.semanticRound || readSemanticRound(args.triageMeta)) + 1;
     const reviewMode = semanticReviewMode(semanticRound);

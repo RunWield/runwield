@@ -8,7 +8,7 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { defineGitFixture } from "../git-test-fixture.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
+import { ok as assert, rejects, strictEqual as assertStrictEquals } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
@@ -30,6 +30,9 @@ import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { parseDiffFiles } from "@runwield/workflow/review";
+import { candidateIdentity } from "@runwield/workflow/decisions";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import {
     attachRecorder,
@@ -1170,18 +1173,34 @@ test("Core resumes an edited reviewed candidate through CI and Semantic Review b
     const projectRoot = await stoppedReviewRepository.checkout();
     const worktreeRoot = await fsMkdtemp(join(tmpdir(), "core-reviewed-candidate-"));
     try {
+        const origin = join(projectRoot, ".git", "review-origin.git");
+        await git(projectRoot, ["clone", "--bare", "--single-branch", "--branch", "main", ".", origin]);
+        await git(projectRoot, ["remote", "add", "origin", origin]);
+        await git(projectRoot, ["fetch", "origin"]);
         const entry = await createTestWorktreeAttempt({
             projectRoot,
             worktreeRoot,
             planName: "p",
             planId: "core-reviewed-candidate",
+            baseBranch: "main",
+            baseRef: "refs/remotes/origin/main",
         });
+        assertEquals(entry.baseRef, "refs/remotes/origin/main");
         const initial = await checkoutPlanDocuments.open(entry.path).load("p");
         assert(initial);
         await seedPlanState(entry.path, "p", { humanReviewMode: "always" }, {}, { expectedRevision: initial.revision });
         const plan = await checkoutPlanDocuments.open(entry.path).load("p");
         assert(plan);
         await fsWriteFile(join(entry.path, "implementation.ts"), "export const value = 1;\n");
+        await git(entry.path, ["add", "implementation.ts"]);
+        await git(entry.path, ["commit", "-m", "First implementation"]);
+        await git(entry.path, ["branch", "release"]);
+        await git(entry.path, ["config", "branch.release.remote", "."]);
+        assertEquals(await git(entry.path, ["merge-base", entry.baseBranch, "HEAD"]), entry.baseCommit);
+        assertEquals(
+            await git(entry.path, ["merge-base", "release", "HEAD"]),
+            await git(entry.path, ["rev-parse", "HEAD"]),
+        );
         const uiAPI = makeUi();
         const hostedSession = attachRecorder(new HostedSession({ id: "core-resume", cwd: projectRoot }), uiAPI);
         hostedSession.setActiveExecutionWorkflow({
@@ -1194,13 +1213,16 @@ test("Core resumes an edited reviewed candidate through CI and Semantic Review b
             worktreeId: entry.id,
             worktreeBranch: entry.branch,
             worktreeBaseBranch: entry.baseBranch,
+            worktreeBaseRef: entry.baseRef,
         });
         const events: string[] = [];
         const diffs: string[] = [];
+        const titles: string[] = [];
         setInteraction(hostedSession, (request) => {
             if (request.type === "code_review") {
                 events.push("code_review");
                 diffs.push(String(request._meta?.diffText));
+                titles.push(String(request._meta?.planTitle));
                 return Promise.resolve({ outcome: "canceled" });
             }
             return Promise.resolve({ outcome: "selected", value: "stop" });
@@ -1243,17 +1265,67 @@ test("Core resumes an edited reviewed candidate through CI and Semantic Review b
         };
         const first = await runValidationLoop(args);
         assertEquals(first.kind, "paused");
-        assertEquals((await checkoutPlanDocuments.open(entry.path).load("p"))?.attrs.status, "reviewed");
+        const reviewed = await checkoutPlanDocuments.open(entry.path).load("p");
+        assertEquals(reviewed?.attrs.status, "reviewed");
         assertEquals(events, ["ci", "reviewer", "code_review"], JSON.stringify({ first, messages: uiAPI.messages }));
+        assertStringIncludes(diffs[0], "+export const value = 1;");
+        assertEquals(reviewed?.attrs.validationCheckpoint?.attemptId, entry.id);
+        assertEquals(reviewed?.attrs.validationCheckpoint?.candidateIdentity, candidateIdentity(diffs[0], "p"));
         await fsWriteFile(join(entry.path, "implementation.ts"), "export const value = 9;\n");
         assertEquals((await runValidationLoop(args)).kind, "paused");
         assertEquals(events, ["ci", "reviewer", "code_review", "ci", "reviewer", "code_review"]);
         assertStringIncludes(diffs[1], "+export const value = 9;");
-        assertEquals((await checkoutPlanDocuments.open(entry.path).load("p"))?.attrs.status, "reviewed");
+        const revised = await checkoutPlanDocuments.open(entry.path).load("p");
+        assert(revised);
+        assertEquals(revised.attrs.status, "reviewed");
+        const checkpoint = revised.attrs.validationCheckpoint;
+        assert(checkpoint);
+        assertEquals(checkpoint.candidateIdentity, candidateIdentity(diffs[1], "p"));
+        await checkoutPlanAccess.withWorkflow(projectRoot, "p", async () => {
+            assertEquals(
+                await checkoutPlanPublication.withScope(projectRoot, "p", (entry) => Promise.resolve(entry)),
+                null,
+            );
+        });
         assertEquals(
-            uiAPI.messages.some((message) => message.includes("code changed after review")),
+            uiAPI.messages.some((message) => message.includes("reviewed diff changed")),
             true,
         );
+        await seedPlanState(
+            entry.path,
+            "p",
+            { deliveryBranch: "release" },
+            {},
+            { expectedRevision: revised.revision, expectedControllerRevision: revised.controllerRevision },
+        );
+        assertEquals((await runValidationLoop(args)).kind, "paused");
+        assertEquals(events.slice(6), ["ci", "reviewer", "code_review"]);
+        assertStringIncludes(diffs[1], "-export const value = 0;");
+        assertStringIncludes(diffs[2], "-export const value = 1;");
+        assertStringIncludes(diffs[2], "+export const value = 9;");
+        const retargeted = await checkoutPlanDocuments.open(entry.path).load("p");
+        assert(retargeted);
+        assertEquals(retargeted.attrs.validationCheckpoint?.candidateIdentity, candidateIdentity(diffs[2], "p"));
+
+        await seedPlan(entry.path, "p", "# Review for release\n", retargeted.attrs, {
+            expectedRevision: retargeted.revision,
+        });
+        assertEquals((await runValidationLoop(args)).kind, "paused");
+        assertEquals(events.slice(9), ["code_review"]);
+        assertEquals(candidateIdentity(diffs[3], "p"), candidateIdentity(diffs[2], "p"));
+        assertEquals(titles[3], "Review for release");
+
+        const renamed = await checkoutPlanDocuments.open(entry.path).load("p");
+        assert(renamed?.attrs.validationCheckpoint);
+        await seedPlanState(
+            entry.path,
+            "p",
+            { validationCheckpoint: { ...renamed.attrs.validationCheckpoint, attemptId: "different-attempt" } },
+            {},
+            { expectedRevision: renamed.revision, expectedControllerRevision: renamed.controllerRevision },
+        );
+        await rejects(runValidationLoop(args), /Cannot verify the execution checkout for the reviewed candidate/);
+        assertEquals(events.slice(9), ["code_review"]);
     } finally {
         await fsRm(worktreeRoot, { recursive: true });
         await fsRm(projectRoot, { recursive: true });
