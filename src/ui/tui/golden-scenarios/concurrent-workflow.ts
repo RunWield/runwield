@@ -71,31 +71,43 @@ function reviewTurns(planName: string, artifact: string, firstTurn: number): Gol
     const label = revalidating ? "revalidates" : "approves";
     return [
         {
-            id: `reviewer-${label}-${planName}-inspects-diff`,
+            id: `reviewer-${label}-${planName}-lists-diff`,
             agent: "reviewer",
             phase: "semantic_review",
             planName,
             ordinal: firstTurn,
             optional: revalidating,
             requiredTools: ["review_diff"],
-            toolCalls: [
-                { name: "review_diff", arguments: { command: "list", scope: "full" } },
-                ...(!revalidating
-                    ? [{ name: "review_diff", arguments: { command: "show", scope: "full", path: ".gitignore" } }]
-                    : []),
-                { name: "review_diff", arguments: { command: "show", scope: "full", path: artifact } },
-                {
+            toolCalls: [{ name: "review_diff", arguments: { command: "list", scope: "full" } }],
+        },
+        {
+            id: `reviewer-${label}-${planName}-inspects-diff`,
+            agent: "reviewer",
+            phase: "semantic_review",
+            planName,
+            ordinal: firstTurn + 1,
+            optional: revalidating,
+            requiredTools: ["review_diff"],
+            toolCallsFromTranscript(messages) {
+                const result = messages.findLast(
+                    (message) => message.role === "toolResult" && message.toolName === "review_diff",
+                );
+                assert(result?.role === "toolResult" && !result.isError, `Could not list the diff for ${planName}`);
+                const listing = result.content.find((block) => block.type === "text")?.text ?? "";
+                const paths = [...listing.matchAll(/^\| `([^`]+)` \|/gm)].map((match) => match[1]);
+                assert(paths.includes(artifact), `Expected ${artifact} in the review diff for ${planName}`);
+                return paths.map((path) => ({
                     name: "review_diff",
-                    arguments: { command: "show", scope: "full", path: `docs/plans/${planName}.md` },
-                },
-            ],
+                    arguments: { command: "show", scope: "full", path },
+                }));
+            },
         },
         {
             id: `reviewer-${label}-${planName}`,
             agent: "reviewer",
             phase: "semantic_review",
             planName,
-            ordinal: firstTurn + 1,
+            ordinal: firstTurn + 2,
             optional: revalidating,
             requiredTools: ["review_complete"],
             toolCalls: [{ name: "review_complete", arguments: { approved: true, feedback: `Reviewed ${planName}.` } }],
@@ -197,8 +209,8 @@ export const concurrentPlansIdentityScenario = {
         ...reviewTurns("concurrent-b", "golden-concurrent-b.txt", 1),
         // Permit the real recovery path if a candidate changes. The deterministic
         // source-drift cases in publication-revalidation.test.ts cover that policy.
-        ...reviewTurns("concurrent-a", "golden-concurrent-a.txt", 3),
-        ...reviewTurns("concurrent-b", "golden-concurrent-b.txt", 3),
+        ...reviewTurns("concurrent-a", "golden-concurrent-a.txt", 4),
+        ...reviewTurns("concurrent-b", "golden-concurrent-b.txt", 4),
     ],
     actions: [
         { type: "type", text: "/load-plan concurrent-a" },
@@ -248,6 +260,8 @@ export const concurrentPlansIdentityScenario = {
             assertEventIncludes(result, "concurrent:plan-b:terminal:type:/load-plan concurrent-b");
             assertEventIncludes(result, "runtime:tool:start:bash");
             assertEventIncludes(result, "concurrent:plan-b:runtime:tool:start:bash");
+            assertEventIncludes(result, "runtime:completion:review-accepted");
+            assertEventIncludes(result, "concurrent:plan-b:runtime:completion:review-accepted");
             const registryEntries = result.state.concurrentActiveProjectState?.registryEntries || [];
             assert(
                 registryEntries.length >= 1,
