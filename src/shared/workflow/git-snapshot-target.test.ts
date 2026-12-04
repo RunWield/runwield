@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
+import { resolveReviewTarget } from "@runwield/workflow/review-target";
 import { prepareTargetBranchRef } from "@runwield/project-runtime/test-fixtures";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import {
@@ -200,10 +201,41 @@ test("a recorded remote target stays required after its remote configuration is 
     try {
         await git(cwd, ["remote", "remove", "origin"]);
         const baseRef = "refs/remotes/origin/target";
-        await assertRejects(() => getWorktreeReviewDiff(cwd, "target", baseRef), WorktreeReviewTargetError);
+        const target = await resolveReviewTarget(
+            cwd,
+            { deliveryBranch: "origin/target" },
+            { branch: "target", baseRef },
+        );
+        assertEquals(target, { branch: "target", baseRef });
+        await assertRejects(() => getWorktreeReviewDiff(cwd, target.branch, target.baseRef), WorktreeReviewTargetError);
         await assertRejects(
             () => readWorktreeReviewBaseFile(cwd, "target", "shared.md", baseRef),
             WorktreeReviewTargetError,
+        );
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("an edited review target uses its current remote and rejects a missing renamed tracking ref", async () => {
+    const { cwd } = await remoteCheckout();
+    try {
+        const recorded = { branch: "main", baseRef: "refs/remotes/origin/main" };
+        const plan = { deliveryBranch: "target" };
+        await git(cwd, ["config", "branch.target.remote", "."]);
+        const local = await resolveReviewTarget(cwd, plan, recorded);
+        assertEquals(local, { branch: "target" });
+        assertStringIncludes(await getWorktreeReviewDiff(cwd, local.branch, local.baseRef), "delivered.ts");
+
+        await git(cwd, ["remote", "rename", "origin", "delivery"]);
+        await git(cwd, ["config", "branch.target.remote", "delivery"]);
+        const current = await resolveReviewTarget(cwd, plan, recorded);
+        assertEquals(await getWorktreeReviewDiff(cwd, current.branch, current.baseRef), "");
+        await git(cwd, ["update-ref", "-d", "refs/remotes/delivery/target"]);
+        await assertRejects(
+            () => getWorktreeReviewDiff(cwd, current.branch, current.baseRef),
+            WorktreeReviewTargetError,
+            "refs/remotes/delivery/target",
         );
     } finally {
         await rm(cwd, { recursive: true, force: true });

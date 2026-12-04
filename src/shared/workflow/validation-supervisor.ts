@@ -691,6 +691,10 @@ async function continueValidationAttempt(
                           registryEntry?.baseBranch ||
                           claim.triageMeta.worktreeBaseBranch ||
                           engineArgs.executionContext?.worktreeBaseBranch,
+                      worktreeBaseRef:
+                          registryEntry.baseRef ||
+                          activeWorkflow?.worktreeBaseRef ||
+                          engineArgs.executionContext?.worktreeBaseRef,
                   }
                 : { executionMode: "non_git_in_place", executionCwd: claim.planCwd }),
             validationGeneration: claim.checkpoint.generation,

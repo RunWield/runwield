@@ -92,7 +92,7 @@ export async function resolvePhaseContext(
                   worktreeId: context.worktreeId,
                   worktreeBranch: context.worktreeBranch,
                   ...(context.worktreeBaseBranch ? { worktreeBaseBranch: context.worktreeBaseBranch } : {}),
-                  ...(context.worktreeBaseRef ? { worktreeBaseRef: context.worktreeBaseRef } : {}),
+                  worktreeBaseRef: context.worktreeBaseRef,
               }
             : { executionMode: "non_git_in_place", nonGitInPlace: true }),
     };
