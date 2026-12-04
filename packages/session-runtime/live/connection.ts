@@ -28,8 +28,19 @@ import {
     serializePlanReviewVersion,
 } from "@runwield/plans/retained-plan-review";
 
+export interface LiveSessionCommandCatalog {
+    templates: { name: string; description: string }[];
+    skills: { name: string; description: string }[];
+}
+
 type LiveSessionCommand = {
-    action: "answer" | "cancel" | "steer" | "record_plan_review_submission" | "release_plan_review_submission";
+    action:
+        | "answer"
+        | "cancel"
+        | "steer"
+        | "record_plan_review_submission"
+        | "release_plan_review_submission"
+        | "read_command_catalog";
     inputSurface?: NotificationSurface;
     requestId?: string;
     text?: string;
@@ -40,7 +51,7 @@ type LiveSessionCommand = {
     approvalImages?: PlanReviewImages;
 };
 type SteeringReceipt = { input: string; result: Promise<SteerSessionResult> };
-type LiveSessionCommandResult = { ok: boolean; queued?: boolean; error?: string };
+type LiveSessionCommandResult = { ok: boolean; queued?: boolean; error?: string; catalog?: LiveSessionCommandCatalog };
 type LiveSessionSnapshot = {
     operationId: string;
     events: SessionRuntimeEvent[];
@@ -88,6 +99,7 @@ function socketPath(sessionId: string, operationId: string) {
 type LiveSessionRuntime = Pick<SessionRuntime, "steerSession" | "cancelSession" | "subscribeSessionEvents"> & {
     getSessionSnapshot(sessionId: string): LiveSessionInfo | null;
     getQueuedMessages(sessionId: string): RuntimeQueuedMessage[];
+    listSessionCommandDisplayMetadata(sessionId: string): Promise<LiveSessionCommandCatalog>;
 };
 
 export async function openLiveSessionConnection(
@@ -156,6 +168,21 @@ export async function openLiveSessionConnection(
             const command: LiveSessionCommand = JSON.parse(body);
             if (command.inputSurface && !["tui", "workspace", "acp", "test"].includes(command.inputSurface)) {
                 throw new Error("Invalid input surface.");
+            }
+            if (command.action === "read_command_catalog") {
+                const capability = session.getManagedOperationCapability();
+                if (closing || !session.getRootSessionManager() || capability?.operationId !== operationId)
+                    throw new Error("The Session writer is changing.");
+                const catalog = await runtime.listSessionCommandDisplayMetadata(session.id);
+                capability.assertLive();
+                if (
+                    closing ||
+                    !session.getRootSessionManager() ||
+                    session.getManagedOperationCapability() !== capability
+                )
+                    throw new Error("The Session writer is changing.");
+                response.end(JSON.stringify({ ok: true, catalog }));
+                return;
             }
             if (command.action === "steer" && command.requestId) {
                 if (!command.text?.trim() && !command.images?.length) {

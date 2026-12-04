@@ -218,7 +218,7 @@ guard checks the exact keys. Session, admission, and operation IDs must match `[
 | Client method | Request fields in addition to `kind` | Laptop response |
 | --- | --- | --- |
 | `create(sessionId: string, name = ""): Promise<string>` | `create` carries `sessionId`, `name`, `admissionId` | `{ operation }` with a newly admitted writer |
-| `begin(sessionId: string): Promise<string>` | `begin` carries `sessionId`, `admissionId` | `{ operation }` for an existing saved Session |
+| `begin(sessionId: string, expectedGeneration?: number \| null): Promise<string>` | `begin` carries `sessionId`, `admissionId`, and optional `expectedGeneration` | `{ operation }` for an existing saved Session. `{ refreshRequired: true }` releases the unchanged writer when the admitted generation differs. |
 | `checkpoint(operation: string): Promise<void>` | `checkpoint` carries `operation` | `{}` after publication and release |
 | `markUncertain(operation: string): Promise<void>` | `markUncertain` carries `operation` | `{}` after marking uncertainty and releasing ownership |
 | Admission failure handler | `markUncertain` carries `admissionId` | `{}` after cancelling or recording cancellation of that admission |
@@ -228,7 +228,8 @@ guard checks the exact keys. Session, admission, and operation IDs must match `[
 
 Create and begin generate one admission ID and send one request. If the request fails or the reply
 lacks a valid operation ID, the client attempts cancellation by admission ID and propagates the original
-failure. The laptop handles cancellation even if it arrives before writer acquisition. For an operation
+failure. A generation mismatch is a completed refusal and needs no cancellation. The client preserves the submitted
+draft and the next submission reads the current Session. The laptop handles cancellation even if it arrives before writer acquisition. For an operation
 ID, control uncertainty follows a transferred writer from the predecessor to its current successor.
 History summaries
 contain `id`, `name`, `firstMessage`, `messageCount`, `modified`, optional `generation`, and optional

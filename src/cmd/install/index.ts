@@ -9,8 +9,8 @@ import { relative } from "node:path";
 import { getCwd } from "../../constants.ts";
 import { approveMetricsExporter, listInstalledMetricsExporters } from "../../shared/extensions/metrics-exporter.ts";
 import { filterWldCompatibleExtensionResources } from "../../shared/extensions/wld-extension-manifest.ts";
-import { countPackageResourcesForSource, resolveConfiguredUserPackageSource } from "../../shared/package-resources.ts";
-import { getSettingsDir, getSettingsManager } from "../../shared/settings.ts";
+import { countPackageResourcesForSource, resolveConfiguredUserPackageSource } from "@runwield/pi-ai/package-resources";
+import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { discoverAndRegisterThemes } from "../../ui/theme/theme.ts";
 
 type CommandLog = (message?: string) => void;

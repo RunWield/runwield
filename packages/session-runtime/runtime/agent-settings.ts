@@ -13,12 +13,8 @@ import { runIsolatedAgentSession } from "./isolated-agent.ts";
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { assertModelExecutionBackendSupported, getModelRegistry, parseProviderModel } from "@runwield/pi-ai";
-import {
-    clearMascotEnabledCache,
-    getSettingsDir,
-    getSettingsManager,
-    setGlobalCompactionSetting,
-} from "../../../src/shared/settings.ts";
+import { clearMascotEnabledCache } from "../../../src/shared/settings.ts";
+import { getSettingsDir, getSettingsManager, setGlobalCompactionSetting } from "@runwield/pi-ai/settings";
 import { getSessionKeyboardHelp } from "../../../src/shared/session/session-help.ts";
 import { type McpRequestServer, resolveMcpConfig } from "../mcp/host.ts";
 import { type McpIntegration, startMcpIntegration } from "@runwield/pi-ai/mcp";

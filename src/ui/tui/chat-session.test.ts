@@ -11,12 +11,12 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
+import { setCustomSetting } from "../../shared/settings.ts";
 import {
     getCustomSetting,
     getSettingsManager,
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
-    setCustomSetting,
-} from "../../shared/settings.ts";
+} from "@runwield/pi-ai/settings";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 

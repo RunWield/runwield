@@ -593,6 +593,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     );
     const mcpHostFile = session && join(session.directory, "mcp", "host.ts");
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
+    const pi = byName.get("@runwield/pi-ai");
+    const nativeCommandFile = session && join(session.directory, "native-commands.ts");
+    const nativeCommandDirectory = session && join(session.directory, "native-commands");
+    const nativeSettingsFiles = new Set(
+        pi && ["settings.ts", "remote-settings.ts", "package-resources.ts"].map((file) => join(pi.directory, file)),
+    );
+    const isNativeCommandFile = (path: string) =>
+        path === nativeCommandFile || Boolean(nativeCommandDirectory && contains(nativeCommandDirectory, path));
     const sessionRecoveryFiles = new Set(
         session &&
             ["execution-workflow-recovery.ts", "workflow-context-recovery.ts"].map((file) =>
@@ -835,6 +843,17 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     });
                 }
                 if (
+                    destinations.some(
+                        (destination) => isNativeCommandFile(destination) || nativeSettingsFiles.has(destination),
+                    )
+                ) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Session command discovery and resource settings are available only to native hosts.",
+                    });
+                }
+                if (
                     path === "@runwield/session-runtime/workflow-recovery" ||
                     path === "@runwield/workflow/checkout" ||
                     destinations.some(
@@ -876,6 +895,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !remoteSaveFiles.has(target) &&
                     target !== mcpHostFile &&
                     target !== workflowSegmentHandoff &&
+                    !isNativeCommandFile(target) &&
+                    !nativeSettingsFiles.has(target) &&
                     fileDependencies.has(target)
                 ) {
                     visited.add(target);
@@ -982,6 +1003,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         boundary,
                         files.filter((file) => contains(join(boundary.directory, "mcp"), file)),
                         fileDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter(isNativeCommandFile),
+                        runtimeDependencies,
                     ),
                     ...checkRootSourceDependencies(
                         root,

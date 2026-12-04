@@ -1042,3 +1042,42 @@ test("native Session transcript rollover is independent of application code and 
     );
     assert(diagnostics.some(({ message }) => message.includes(`${rollover} -> ${helper} -> src/writer.ts`)));
 });
+
+test("native Session command discovery does not depend on root host or enter the Workspace browser graph", async (context) => {
+    const entry = "@runwield/session-runtime/native-commands";
+    const settings = "@runwield/pi-ai/settings";
+    const catalog = "packages/session-runtime/native-commands.ts";
+    const discovery = "packages/session-runtime/native-commands/prompts.ts";
+    const native = "src/ui/workspace/server/session-commands.ts";
+    const browser = "src/ui/workspace/browser/session-commands.ts";
+    const helper = "src/shared/workspace-command-helper.ts";
+    const typeOnly = "src/ui/workspace/react/command-types.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./native-commands": "./native-commands.ts" },
+        }),
+        "packages/pi-ai/package.json": JSON.stringify({
+            name: "@runwield/pi-ai",
+            exports: { "./settings": "./settings.ts" },
+        }),
+        "packages/pi-ai/settings.ts": "export function loadSettings() {}",
+        [catalog]: 'export { list } from "./native-commands/prompts.ts"; export type Command = string;',
+        [discovery]: 'import "../../../src/host.ts"; export function list() {}',
+        "src/host.ts": "export {};",
+        [native]: `import { list } from "${entry}"; import { loadSettings } from "${settings}";`,
+        [browser]: `import { list } from "${entry}";\nimport "../../../shared/workspace-command-helper.ts";`,
+        [helper]: `void import("${settings}");`,
+        [typeOnly]: `import type { Command } from "${entry}";`,
+    });
+    const nativeOnly = "Session command discovery and resource settings are available only to native hosts.";
+    assert.deepEqual(lintRepository(), [
+        {
+            file: discovery,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${discovery} -> src/host.ts.`,
+        },
+        { file: browser, line: 1, message: nativeOnly },
+        { file: helper, line: 1, message: nativeOnly },
+    ]);
+});

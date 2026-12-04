@@ -19,23 +19,23 @@ import {
     assertPersonalResourcePathSync,
     configureRemotePersonalResources,
 } from "./personal-resources.ts";
+import { getMergedCustomSetting, setCustomSetting } from "../settings.ts";
 import {
     getCustomSetting,
     getExactProjectCustomSetting,
-    getMergedCustomSetting,
     getSettingsDir,
     getSettingsManager,
-    setCustomSetting,
-} from "../settings.ts";
+} from "@runwield/pi-ai/settings";
 import {
     expandPromptTemplate,
     getGlobalAgentMdPaths,
     getPromptTemplatePaths,
     listPromptTemplates,
     readGlobalAgentMd,
-} from "../session/session.ts";
-import { resolveInstalledPackagePromptResources } from "../package-resources.ts";
-import { expandSkillRecord, listSkills } from "../session/skill-catalog.ts";
+    resolveNamedInvocation,
+} from "@runwield/session-runtime/native-commands";
+import { resolveInstalledPackagePromptResources } from "@runwield/pi-ai/package-resources";
+import { expandSkillRecord, listSkills } from "@runwield/session-runtime/native-commands";
 import { agentRegistry } from "@runwield/agents";
 import { createRootSessionManager, getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { openFileSessionStore } from "../session/file-session-store.ts";
@@ -85,7 +85,7 @@ test("remote personal resources select mounted files while project settings keep
             JSON.stringify({
                 name: "personal-package",
                 version: "1.0.0",
-                pi: { prompts: ["prompts/*.md"] },
+                pi: { prompts: ["prompts/personal-package.md", "prompts/*.md"] },
             }),
         );
         await fsWriteFile(join(packageRoot, "prompts", "personal-package.md"), "# Laptop package prompt");
@@ -186,6 +186,21 @@ test("remote personal resources select mounted files while project settings keep
             (await listPromptTemplates({ cwd: project })).find((prompt) => prompt.name === "personal-package")?.path,
             join(project, ".wld", "prompts", "personal-package.md"),
         );
+        const packageCommit = join(packageRoot, "prompts", "commit.md");
+        await fsWriteFile(packageCommit, "# PACKAGE COMMIT SHADOW");
+        assertEquals(
+            (await resolveInstalledPackagePromptResources({ cwd: project })).some(({ path }) => path === packageCommit),
+            true,
+        );
+        const commits = (await listPromptTemplates({ cwd: project })).filter(({ name }) => name === "commit");
+        assertEquals(commits.length, 1);
+        assertEquals(commits[0].source, "bundled");
+        const commit = await resolveNamedInvocation({ cwd: project, text: "/commit include the command tests" });
+        assertEquals(commit.kind, "prompt_template");
+        if (commit.kind !== "prompt_template") throw new Error("Expected a bundled prompt invocation");
+        assertEquals(commit.payload.source.layer, "bundled");
+        assertEquals(commit.expandedRequest.startsWith("# Commit\n"), true);
+        assertEquals(commit.expandedRequest.endsWith("include the command tests"), true);
         const skills = await listSkills({ cwd: project });
         assertEquals(
             skills.find((skill) => skill.name === "personal")?.path,
@@ -314,13 +329,21 @@ test("remote personal resources select mounted files while project settings keep
         assertThrows(() => agentRegistry.displayName("router", project), Error, mountedRouter);
         assertThrows(() => agentRegistry.busyLines("router", project), Error, mountedRouter);
         const packagePrompt = join(packageRoot, "prompts", "personal-package.md");
+        const redirectedPackagePrompt = join(remoteAccount, "package.md");
+        await fsWriteFile(redirectedPackagePrompt, "# Remote package bytes");
         await fsRm(packagePrompt);
-        await symlink(remoteFile, packagePrompt);
+        await symlink(redirectedPackagePrompt, packagePrompt);
         await assertRejects(
             () => assertPersonalResourcePath(packagePrompt, "package prompt", { packageResource: true }),
             Error,
             packagePrompt,
         );
+        await assertRejects(() => resolveInstalledPackagePromptResources({ cwd: project }), Error, packagePrompt);
+        const projectTarget = join(project, "outside-package.md");
+        await fsWriteFile(projectTarget, "# Project bytes");
+        await fsRm(packagePrompt);
+        await symlink(projectTarget, packagePrompt);
+        await assertRejects(() => resolveInstalledPackagePromptResources({ cwd: project }), Error, packagePrompt);
         const packageManifest = join(packageRoot, "package.json");
         await fsRm(packageManifest);
         await symlink(remoteFile, packageManifest);

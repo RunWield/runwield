@@ -1,10 +1,6 @@
 /** Retain a full-project command chosen during planning, including without Init. */
-import {
-    getCustomSetting,
-    getExactProjectCustomSetting,
-    setCustomSetting,
-    setExactProjectCustomSetting,
-} from "../settings.ts";
+import { setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
+import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
     captureValidationSettingsWrite,
     recordValidationSettingsWrite,

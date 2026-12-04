@@ -1,10 +1,11 @@
+import { hostedCommandDirectory } from "./cataloged-directory.ts";
 import { agentTurnControl, type AgentTurnTarget } from "../agent-turn-control.ts";
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
 import { agentRegistry } from "@runwield/agents";
 import { readPersistedManualModelState, resolveResumeAgentName } from "../session-agent-selection.ts";
 import { resolveModel } from "../../../src/shared/session/session.ts";
 import { resolvePromptTemplateSettings } from "../../../src/shared/session/prompt-template-settings.ts";
-import { resolveNamedInvocation } from "../../../src/shared/session/named-invocation.ts";
+import { resolveNamedInvocation } from "../native-commands.ts";
 import { isPathInside, openPersistedRootSession, sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
 
 import {
@@ -202,8 +203,9 @@ export class RuntimeImages {
         if (!session) return { ok: false, message: "Runtime session not found." };
         const images = options.initialImages || [];
         if (images.length === 0) return { ok: true, mode: "none" };
+        const cwd = await hostedCommandDirectory(this.services, session);
         const namedInvocation = await resolveNamedInvocation({
-            cwd: session.cwd,
+            cwd,
             text: options.initialRequest,
             images,
         });
@@ -223,7 +225,7 @@ export class RuntimeImages {
                 ? options.preparedModelOverride || namedInvocation.model
                 : options.preparedModelOverride || options.modelOverride;
         const ignoreManualModelOverride = namedInvocation.kind === "prompt_template";
-        const agentDef = await agentRegistry.get(agentName, session.cwd);
+        const agentDef = await agentRegistry.get(agentName, cwd);
         const modelRegistry = getNativeModelRegistry();
         const currentSessionManager = session.getRootSessionManager?.();
         let sessionManager: import("./support.ts").RuntimeRootSessionManager | null = isRuntimeRootSessionManager(
@@ -272,6 +274,7 @@ export class RuntimeImages {
                               model: options.preparedModelOverride || namedInvocation.model,
                           },
                           sessionManager,
+                          cwd,
                       )
                     : null;
             let effectiveModelOverride = templateProfile?.model || modelOverride;
@@ -292,7 +295,7 @@ export class RuntimeImages {
                 templateProfile?.agentName || agentName,
                 modelRegistry,
                 session,
-                session.cwd,
+                cwd,
                 { ignoreManualModelOverride },
             );
             const result = await this.preflightImagesForModel(session, images, activeModel, modelRegistry);

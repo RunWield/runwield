@@ -90,7 +90,7 @@ export interface PromptSessionOptions extends UserPromptOptions {
     modelOverride?: string;
     preparedModelOverride?: string;
     namedInvocationPayload?: NamedInvocationPayload;
-    promptTemplate?: import("../../../src/shared/session/named-invocation.ts").PromptTemplateInvocation;
+    promptTemplate?: import("../native-commands/named-invocation.ts").PromptTemplateInvocation;
     initialTutorialContext?: import("../tutorial-context-session.ts").TutorialContext;
     planName?: string;
     planContent?: string;

@@ -9,7 +9,8 @@ import type {
 } from "../../../shared/extensions/metrics-exporter.ts";
 import { MeasurementProjectUnavailableError } from "../../../shared/workflow/metrics.ts";
 import { remotePersonalResourcesActive } from "../../../shared/remote/personal-resources.ts";
-import { getCustomSetting, getMergedCustomSetting } from "../../../shared/settings.ts";
+import { getMergedCustomSetting } from "../../../shared/settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import {
     hasWorkflowMetricsEnablementOverride,
     isWorkflowMetricsEnabled,

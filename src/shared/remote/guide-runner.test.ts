@@ -85,7 +85,7 @@ test("remote guide uses the laptop model bridge with remote files and no remote 
         const moduleUrl = (name: string) => JSON.stringify(new URL(name, import.meta.url).href);
         const script = `
             import { configureRemotePersonalResources } from ${moduleUrl("./personal-resources.ts")};
-            import { configureRemoteSettingsConnection } from ${moduleUrl("./settings-bridge.ts")};
+            import { configureRemoteSettingsConnection } from ${JSON.stringify(import.meta.resolve("@runwield/pi-ai/settings/remote"))};
             import { configureRemoteMcpConnection } from ${JSON.stringify(import.meta.resolve("@runwield/session-runtime/mcp/host"))};
             import { configureRemoteMemoryConnection } from ${moduleUrl("./memory-bridge.ts")};
             import { configureRemoteModelConnection } from ${JSON.stringify(import.meta.resolve("@runwield/pi-ai/models"))};

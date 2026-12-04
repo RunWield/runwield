@@ -8,7 +8,8 @@ import { withPlanPackageLocks, type PlanImportIssue, type PlanImportOptions } fr
 import { importPlanPackages } from "./import-packages.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { writeJsonAtomically } from "../shared/private-json-file.ts";
-import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "../shared/settings.ts";
+import { setExactProjectCustomSetting } from "../shared/settings.ts";
+import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
 export class PlanImportRefusedError extends Error {
     constructor(readonly issue: PlanImportIssue) {

@@ -20,12 +20,8 @@ import {
     listInstalledMetricsExporters,
     type MetricsExporterApproval,
 } from "../../shared/extensions/metrics-exporter.ts";
-import {
-    __resetSettingsForTests,
-    getCustomSetting,
-    getSettingsDir,
-    getSettingsManager,
-} from "../../shared/settings.ts";
+import { __resetSettingsForTests } from "../../shared/settings.ts";
+import { getCustomSetting, getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { discoverAndRegisterThemes, getAvailableThemes, initRunWieldTheme, setTheme } from "../../ui/theme/theme.ts";
 import { runRemoveCommand } from "./index.ts";

@@ -1,6 +1,6 @@
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
 import { getModelRegistry } from "@runwield/pi-ai";
-import { getSettingsManager } from "../settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 
 export interface ModelAvailability {
     available: boolean;

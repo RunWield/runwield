@@ -7,7 +7,7 @@ import { Container, Editor, Image, Spacer, Text, type TUI, TuiMainScreen } from 
 import { RunWieldModelSelectorComponent } from "./model-selector.ts";
 import { runModelsCommand } from "../../cmd/models/index.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { getSettingsManager } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { getEditorTheme, initRunWieldTheme } from "../theme/theme.ts";
 import { createUiApi } from "./api.ts";
 import { SpinnerBlock, ToolExecutionGroupBlock } from "./blocks.ts";

@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { withPlanCommandFixture } from "./plans-command-test-fixture.ts";
 import { runPlansCommand } from "./index.ts";
 
-import { getDeliveryCopyPolicy, getExactProjectCustomSetting } from "../../shared/settings.ts";
+import { getDeliveryCopyPolicy } from "../../shared/settings.ts";
+import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
 test("public Plan import preserves sources and retries without duplicate packages or implicit copy consent", async () => {
     await withPlanCommandFixture("public-plan-import-", async ({ projectRoot }) => {

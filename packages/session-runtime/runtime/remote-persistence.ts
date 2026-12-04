@@ -1,3 +1,5 @@
+import { projects } from "@runwield/projects";
+import { lstat } from "node:fs/promises";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { currentRemoteDeliveryOwnsExecution, reconcileRemoteWorkflow } from "../workflow-context-recovery.ts";
 import { isRuntimeRootSessionManager } from "./support.ts";
@@ -19,6 +21,7 @@ import type { HostedSession, ManagedSessionMetadata } from "../host.ts";
 import { createRemoteRootSessionManager, getRemoteSessionSaveBridge, RemoteSessionSaveBridge } from "../remote/save.ts";
 import { summarizeProjectedEntries } from "../session-transcript-projection.ts";
 import { RuntimeEventTypes } from "../events.ts";
+import { SessionTurnInProgressError } from "../turn-in-progress.ts";
 import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { RemoteSessionControl } from "../remote/control-client.ts";
@@ -34,10 +37,23 @@ interface RemoteHydration {
     manager: Awaited<ReturnType<typeof createRemoteRootSessionManager>>;
 }
 
+function observeCommittedExecution(entries: FileEntry[]) {
+    const header = entries[0];
+    const identityIndex = entries.findLastIndex(
+        (entry) => entry.type === "custom" && entry.customType === REMOTE_SESSION_IDENTITY_ENTRY,
+    );
+    // The history includes sealed predecessors. They do not own the current segment's execution.
+    return observeExecutionWorkflow(
+        header?.type === "session" && identityIndex > 0
+            ? SessionManager.inMemory(header.cwd, undefined, [header, ...entries.slice(identityIndex)])
+            : null,
+    );
+}
+
 /** File-free remote persistence, selected once when the runtime is built. */
 export class RemoteSessionPersistence {
     #pending = new Map<string, RemoteHydration>();
-    #admittedProjectRoots = new WeakMap<HostedSession, string>();
+    #admittedProjects = new WeakMap<HostedSession, { cwd: string; contains?: (path: string) => boolean }>();
     constructor(readonly control: RemoteSessionControl) {}
 
     metadata(
@@ -97,7 +113,7 @@ export class RemoteSessionPersistence {
     }
 
     async create(session: HostedSession, name = ""): Promise<ManagedSessionMetadata> {
-        this.#admittedProjectRoots.set(session, session.cwd);
+        this.#admittedProjects.set(session, { cwd: session.cwd, contains: projects.checkout.bindPath(session.cwd) });
         const sessionId = crypto.randomUUID();
         const hydrated = await this.#hydrate(session, await this.control.create(sessionId, name));
         try {
@@ -118,7 +134,7 @@ export class RemoteSessionPersistence {
         }
     }
 
-    async open(session: HostedSession): Promise<RemoteHydration> {
+    async open(session: HostedSession, expectedGeneration?: number | null): Promise<RemoteHydration> {
         const pending = this.#pending.get(session.id);
         if (pending) {
             this.#pending.delete(session.id);
@@ -126,7 +142,7 @@ export class RemoteSessionPersistence {
         }
         const managed = session.getManagedMetadata();
         if (!managed) throw new Error("Session identity is unavailable");
-        return await this.#hydrate(session, await this.control.begin(managed.runwieldSessionId));
+        return await this.#hydrate(session, await this.control.begin(managed.runwieldSessionId, expectedGeneration));
     }
 
     /** Reads under the current held laptop owner, never from an optimistic write cache. */
@@ -180,7 +196,7 @@ export class RemoteSessionPersistence {
     }
 
     async resume(session: HostedSession, sessionId: string) {
-        this.#admittedProjectRoots.set(session, session.cwd);
+        this.#admittedProjects.set(session, { cwd: session.cwd, contains: projects.checkout.bindPath(session.cwd) });
         const hydrated = await this.#hydrate(session, await this.control.begin(sessionId));
         try {
             const entries = [hydrated.manager.getHeader()!, ...hydrated.manager.getEntries()];
@@ -239,6 +255,47 @@ export class RemoteSessionPersistence {
         };
     }
 
+    async commandDirectory(session: HostedSession, requireCurrentGeneration: boolean): Promise<string> {
+        const managed = session.getManagedMetadata();
+        if (!managed) return session.cwd;
+        const admitted = this.#admittedProjects.get(session);
+        if (!admitted?.contains?.(admitted.cwd)) {
+            throw new Error("The Session checkout no longer belongs to this Project.");
+        }
+        const checked = (cwd: string) => {
+            if (!admitted.contains?.(cwd)) throw new Error("The Session checkout no longer belongs to this Project.");
+            return cwd;
+        };
+        if (session.getRootSessionManager()) return checked(session.getActiveExecutionCwd());
+        const pending = this.#pending.get(session.id);
+        if (pending)
+            return checked(observeExecutionWorkflow(pending.manager).snapshot?.workflow?.executionCwd || admitted.cwd);
+        const saved = await this.read(managed.runwieldSessionId);
+        // The laptop's committed transcript cannot describe an uncheckpointed foreign writer.
+        if (saved.summary.active) throw new SessionTurnInProgressError(managed.runwieldSessionId);
+        const generation = saved.summary.generation ?? null;
+        if (requireCurrentGeneration && generation !== (managed.acknowledgedGeneration ?? managed.generation ?? null)) {
+            throw new Error("The Session changed on another surface. Refresh it before submitting a command.");
+        }
+        const workflow = observeCommittedExecution(saved.entries).snapshot?.workflow;
+        if (!workflow?.executionCwd) return checked(admitted.cwd);
+        if (!admitted.contains(workflow.executionCwd)) {
+            const missing = await lstat(workflow.executionCwd).then(
+                () => false,
+                (error: Error & { code?: string }) => error.code === "ENOENT",
+            );
+            if (!missing) throw new Error("The Session checkout no longer belongs to this Project.");
+        }
+        const metadata = this.metadata(
+            managed.runwieldSessionId,
+            saved.entries,
+            generation,
+            managed.remoteRecords?.projectId,
+        );
+        const projected = await this.#projectWorkflow(admitted.cwd, metadata, workflow);
+        return checked(projected.workflow?.executionCwd || admitted.cwd);
+    }
+
     async #projectWorkflow(
         projectRoot: string,
         metadata: ManagedSessionMetadata,
@@ -252,7 +309,7 @@ export class RemoteSessionPersistence {
     }
 
     #rebindToAdmittedProject(session: HostedSession) {
-        const cwd = this.#admittedProjectRoots.get(session);
+        const cwd = this.#admittedProjects.get(session)?.cwd;
         if (!cwd) throw new Error("The remote Session's admitted Project path is unavailable.");
         if (session.cwd !== cwd) session.rebindProjectRoot(cwd);
         return cwd;
@@ -289,34 +346,39 @@ export class RemoteSessionPersistence {
             saved.summary.generation ?? managed.generation,
             remoteRecords.projectId,
         );
-        const currentGeneration = () => {
-            const current = session.getManagedMetadata();
-            return current?.acknowledgedGeneration ?? current?.generation ?? -1;
-        };
+        const generationOf = (current: ManagedSessionMetadata | null) =>
+            current?.acknowledgedGeneration ?? current?.generation ?? -1;
         const savedGeneration = metadata.generation ?? -1;
-        const header = saved.entries[0];
-        const { snapshot, clearsExecution } = observeExecutionWorkflow(
-            header?.type === "session" ? SessionManager.inMemory(header.cwd, undefined, saved.entries) : null,
-        );
+        const { snapshot, clearsExecution } = observeCommittedExecution(saved.entries);
         while (!session.disposed && !session.getRootSessionManager()) {
-            const generation = currentGeneration();
+            const current = session.getManagedMetadata();
+            if (!current) break;
+            const generation = generationOf(current);
             if (savedGeneration < generation) break;
+            const nextSegment = savedGeneration > generation && current.currentSegmentId !== metadata.currentSegmentId;
             const previous = session.getActiveExecutionWorkflow();
             const active =
                 snapshot && (savedGeneration > generation || !previous)
                     ? await normalizeExecutionWorkflowSnapshot(snapshot, session.cwd)
-                    : previous;
-            const projected = await this.#projectWorkflow(active?.projectRoot || session.cwd, metadata, active);
+                    : nextSegment
+                      ? null
+                      : previous;
+            const releasedToProject = nextSegment && !active;
+            const projectRoot =
+                active?.projectRoot || (releasedToProject && this.#admittedProjects.get(session)?.cwd) || session.cwd;
+            const projected = await this.#projectWorkflow(projectRoot, metadata, active);
 
             // Normalization and delivery checks may finish after a newer clear or hydration.
             if (session.disposed || session.getRootSessionManager()) break;
-            const latestGeneration = currentGeneration();
-            if (latestGeneration !== generation) {
+            const latest = session.getManagedMetadata();
+            const latestGeneration = generationOf(latest);
+            if (latestGeneration !== generation || latest?.currentSegmentId !== current.currentSegmentId) {
                 if (savedGeneration <= latestGeneration) break;
                 continue;
             }
             if (session.getActiveExecutionWorkflow() !== previous) break;
-            if (!projected.workflow && (active || clearsExecution)) this.#rebindToAdmittedProject(session);
+            if (!projected.workflow && (releasedToProject || active || clearsExecution))
+                this.#rebindToAdmittedProject(session);
             if (projected.workflow !== previous || (snapshot && !snapshot.workflow && savedGeneration > generation))
                 session.restoreActiveExecutionWorkflow(projected.workflow, null);
             session.setManagedMetadata({ ...metadata, workflowContext: projected.workflowContext, remoteRecords });

@@ -6,7 +6,7 @@ import { assertEquals, assertExists, assertStringIncludes } from "../../testing/
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { join } from "node:path";
 
-import { getExactProjectCustomSetting } from "../settings.ts";
+import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { candidateIdentity } from "@runwield/workflow/decisions";

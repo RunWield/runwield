@@ -148,6 +148,7 @@ interface WorkspaceTimeline {
     generation?: number | null;
     state?: string;
     activeSurface?: string | null;
+    commandCatalogKey?: string;
     bootstrapRequired?: boolean;
     complete?: boolean;
     truncated?: boolean;
@@ -217,6 +218,7 @@ interface NotificationLifecycle {
 }
 
 interface LiveSessionResponse {
+    commandCatalogKey?: string;
     operation?: OperationSnapshot | null;
     generation?: number | null;
     state?: string;
@@ -302,7 +304,7 @@ export interface SessionComposerProps {
     thinkingFallback?: ReactNode;
     queuedMessages?: WorkspaceQueuedMessage[];
     commands?: SessionCommand[];
-    onCommand?: (text: string) => boolean;
+    onCommand?: (text: string) => boolean | Promise<boolean>;
     onCommandPickerOpen?: (name: string, alias?: string) => void;
     onCommandPickerCancel?: () => void;
 }
@@ -775,8 +777,8 @@ export function SessionComposer({
         }
         textareaRef.current?.focus();
     }
-    function submitComposer() {
-        if (draft.startsWith("/") && onCommand?.(draft) === true) return;
+    async function submitComposer() {
+        if (draft.startsWith("/") && (await onCommand?.(draft)) === true) return;
         onSubmit();
     }
     useEffect(() => resizeComposerTextArea(textareaRef.current), [draft]);
@@ -804,7 +806,7 @@ export function SessionComposer({
             }}
             onSubmit={(event) => {
                 event.preventDefault();
-                submitComposer();
+                void submitComposer();
             }}
         >
             {commandSuggestions.length > 0 && (
@@ -907,7 +909,7 @@ export function SessionComposer({
                     }
                     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                         event.preventDefault();
-                        if ((canSend || canReopenReview) && !submitting) submitComposer();
+                        if ((canSend || canReopenReview) && !submitting) void submitComposer();
                     }
                 }}
                 placeholder="Ask RunWield..."
@@ -1267,19 +1269,22 @@ export function SessionSurface({
         }
     }
 
-    async function loadSessionOptions() {
+    async function loadSessionOptions(retainPrevious = false) {
         const generation = ++optionsGeneration.current;
-        setSessionOptions(null);
+        if (!retainPrevious) setSessionOptions(null);
         setOptionsError("");
         try {
+            const query =
+                mode === "detail" && runwieldSessionId ? `?${new URLSearchParams({ session: runwieldSessionId })}` : "";
             const payload = await ownerFetch<WorkspaceSessionOptions>(
-                `/api/owner/projects/${encodeURIComponent(projectId)}/session-options`,
+                `/api/owner/projects/${encodeURIComponent(projectId)}/session-options${query}`,
                 {
                     method: "GET",
                 },
             );
             if (!surfaceCurrent.current || generation !== optionsGeneration.current) return;
             setSessionOptions(payload);
+            if (retainPrevious) return payload;
             const defaults = asRecord<WorkspaceSessionChange>(payload.defaults);
             const defaultProvider = typeof defaults.provider === "string" ? defaults.provider : "";
             const defaultModel = typeof defaults.model === "string" ? defaults.model : "";
@@ -1294,18 +1299,19 @@ export function SessionSurface({
             );
             setModelExplicitlySelected(false);
             setThinkingExplicitlySelected(false);
+            return payload;
         } catch (error) {
             if (surfaceCurrent.current && generation === optionsGeneration.current) {
+                setSessionOptions(null);
                 setOptionsError(errorMessage(error));
             }
         }
     }
 
-    function selectNewAgent(agentName: string) {
-        const agent = sessionOptions?.agents?.find((item) => item.name === agentName);
+    function selectNewAgent(agent: SessionAgentOption | undefined) {
         if (!agent) return false;
         const defaults = sessionAgentSelection(agent);
-        setSelectedAgent(agentName);
+        setSelectedAgent(agent.name);
         setSelectedModelKey(defaults.model ? `${defaults.provider}\u001f${defaults.model}` : "");
         setSelectedThinking(defaults.thinkingLevel);
         setModelExplicitlySelected(false);
@@ -1386,10 +1392,12 @@ export function SessionSurface({
         return finish;
     }
 
-    function handleComposerCommand(text: string) {
+    async function handleComposerCommand(text: string) {
         const [rawName, ...args] = text.trim().slice(1).split(/\s+/);
         const name = rawName === "models" ? "model" : rawName === "agents" ? "agent" : rawName;
-        const command = sessionOptions?.commands?.find((item) => item.name === name);
+        const available = await loadSessionOptions(true);
+        if (!available) return true;
+        const command = available.commands?.find((item) => item.name === name);
         if (command?.kind === "prompt") return false;
         if (!command) {
             beginClientCommandMetric(name)("rejected");
@@ -1415,10 +1423,8 @@ export function SessionSurface({
                 setDraft(`/${name} `);
                 return true;
             }
-            const agent = sessionOptions!.agents.find(
-                (item) => item.name === argument || item.displayName === argument,
-            );
-            const model = sessionOptions!.models.find((item) => sessionModelLabel(item) === argument);
+            const agent = available.agents.find((item) => item.name === argument || item.displayName === argument);
+            const model = available.models.find((item) => sessionModelLabel(item) === argument);
             if ((name === "agent" && !agent) || (name === "model" && !model)) {
                 finishCommandPicker(name, false, false);
                 setMessage(`No matching ${name}. Choose an available option from the command picker.`);
@@ -1431,7 +1437,10 @@ export function SessionSurface({
             pendingPicker.current = null;
             finish.dispatch();
             if (mode === "new") {
-                if (name === "agent") selectNewAgent(agent!.name);
+                if (name === "agent" && !selectNewAgent(agent)) {
+                    finish("rejected");
+                    return true;
+                }
                 if (name === "model") selectNewModel(`${model!.provider}\u001f${model!.id}`);
                 setDraft("");
                 finish();
@@ -1536,8 +1545,16 @@ export function SessionSurface({
             ? [...new Map(nextTimeline.events.map((event) => [event.eventId, event])).values()]
             : [];
         const merged = { ...nextTimeline, events };
+        const prior = timelineRef.current;
         timelineRef.current = merged;
         setTimeline(merged);
+        if (
+            prior &&
+            (prior.generation !== merged.generation ||
+                prior.state !== merged.state ||
+                prior.commandCatalogKey !== merged.commandCatalogKey)
+        )
+            void loadSessionOptions(true);
         if (typeof merged.snapshot?.name === "string") {
             document.dispatchEvent(
                 new CustomEvent("runwield:session-named", {
@@ -2276,7 +2293,11 @@ export function SessionSurface({
                     )}/live`,
                 );
                 if (cancelled) return;
-                if (live.generation !== timelineRef.current?.generation || live.state !== timelineRef.current?.state) {
+                if (
+                    live.generation !== timelineRef.current?.generation ||
+                    live.state !== timelineRef.current?.state ||
+                    live.commandCatalogKey !== timelineRef.current?.commandCatalogKey
+                ) {
                     await loadTimeline();
                 }
                 if (live.operation && !operationRef.current && !cancelled) {
@@ -2596,7 +2617,7 @@ export function SessionSurface({
                 {optionsError && (
                     <p className="rw-plan-review-dev-notice session-dev-shell-bar" role="status">
                         Session settings could not load: {optionsError}{" "}
-                        <button type="button" onClick={loadSessionOptions}>
+                        <button type="button" onClick={() => void loadSessionOptions()}>
                             Retry
                         </button>
                     </p>
@@ -2679,7 +2700,7 @@ export function SessionSurface({
                             modelValue={selectedModelKey}
                             thinkingValue={selectedThinking}
                             onAgentChange={(agentName) => {
-                                const applied = selectNewAgent(agentName);
+                                const applied = selectNewAgent(agents.find((item) => item.name === agentName));
                                 finishCommandPicker("agent", applied);
                                 return applied;
                             }}

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parse as parseJsonc, type JsonValue } from "@runwield/parsing/jsonc";
 import { join } from "node:path";
-import { personalGlobalRoot } from "./personal-resources.ts";
+import { assertPersonalResourcePathSync, personalGlobalRoot } from "@runwield/resources/personal";
 
 export interface RemoteSettingsConnection {
     port: number;
@@ -22,18 +22,31 @@ let remoteConnection: RemoteSettingsConnection | undefined;
 let receiptSnapshot: { mountedBefore: string | undefined; snapshot: string } | undefined;
 
 /** A receipt is authoritative until the mounted view changes. A fresh connection never inherits one. */
-export function remoteSettingsSnapshot(mounted: string | undefined): string | undefined {
+export function readRemoteSettingsSnapshot(): string | undefined {
+    const mounted = mountedSettings();
     if (receiptSnapshot && mounted === receiptSnapshot.mountedBefore) return receiptSnapshot.snapshot;
     receiptSnapshot = undefined;
     return mounted;
 }
 
 function mountedSettings(): string | undefined {
+    const path = join(personalGlobalRoot(), "settings.json");
+    assertPersonalResourcePathSync(path, "global settings");
+    let raw: string;
     try {
-        return JSON.stringify(parseJsonc(readFileSync(join(personalGlobalRoot(), "settings.json"), "utf8")));
+        raw = readFileSync(path, "utf8");
     } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+            assertPersonalResourcePathSync(path, "global settings");
+            return undefined;
+        }
         throw error;
+    }
+    assertPersonalResourcePathSync(path, "global settings");
+    try {
+        return JSON.stringify(parseJsonc(raw));
+    } catch {
+        return raw;
     }
 }
 
@@ -80,6 +93,7 @@ export async function updateRemoteGlobalSetting(update: SettingsUpdate): Promise
     ).join("");
     const body = JSON.stringify({ id, update });
     const mountedBefore = mountedSettings();
+    if (mountedBefore !== undefined) parseJsonc(mountedBefore);
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             const response = await send(connection, "/settings/update", body);

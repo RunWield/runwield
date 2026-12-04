@@ -22,7 +22,8 @@ import {
     recordWorkflowMetric,
 } from "./metrics.ts";
 
-import { getCustomSetting, getMergedCustomSetting } from "../settings.ts";
+import { getMergedCustomSetting } from "../settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import {
     hasWorkflowMetricsEnablementOverride,
     isWorkflowMetricsEnabled,

@@ -1,17 +1,16 @@
-import type { SkillRecord, SkillSource } from "@runwield/session-runtime/events";
+import type { SkillRecord, SkillSource } from "../events.ts";
 import { readdir as fsReaddir, readFile as fsReadFile } from "node:fs/promises";
-import { extractYaml, test as hasFrontMatter } from "../front-matter.ts";
+import { extractYaml, test as hasFrontMatter } from "@runwield/parsing/front-matter";
 import { dirname, join, resolve } from "node:path";
-import { SKILLS_DIR } from "../../constants.ts";
 import {
     assertPersonalResourcePath,
     personalAgentsRoot,
     personalGlobalRoot,
     PersonalResourcePathError,
-} from "../remote/personal-resources.ts";
-import { directoryExists, fileExists } from "../helpers.ts";
-import { getCustomSetting } from "../settings.ts";
-import { bundledSkills } from "./skill-assets.ts";
+} from "@runwield/resources/personal";
+import { directoryExists, fileExists } from "@runwield/resources/fs";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
+import { bundledSkills, SKILLS_DIR } from "./skill-assets.ts";
 
 type SkillLayer = {
     dir: string;
@@ -171,4 +170,17 @@ export async function expandSkill(
     const skill = await findSkill(name, options);
     if (!skill) throw new Error(`Unknown skill: ${name}`);
     return await expandSkillRecord(skill, additionalInstructions);
+}
+
+/**
+ * Expand a /skill:{name} command into an XML <skill> block.
+ * Modeled after Pi's _expandSkillCommand() in agent-session.ts.
+ * Formatted skill block string
+ */
+export async function expandSkillCommand(
+    skillName: string,
+    additionalInstructions?: string,
+    cwd?: string,
+): Promise<string> {
+    return await expandSkill(skillName, additionalInstructions, { cwd });
 }

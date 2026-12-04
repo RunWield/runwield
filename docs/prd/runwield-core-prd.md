@@ -1720,8 +1720,9 @@ publication attempt. When the repair Agent's completion is accepted, Git verific
 automatically, whether the Agent staged or committed the resolutions.
 
 **Requirement: Continue in the right place after publication.** After a Plan publishes, follow-up messages go to
-Engineer in the primary checkout, including after a Session restart. When a published child has an active parent Epic
-continuation, the Epic continuation selects the next Agent.
+Engineer in the primary checkout, including after a Session restart. Commands also run in the current primary
+checkout when committed Session history binds the removed execution checkout to the confirmed delivery. When a
+published child has an active parent Epic continuation, the Epic continuation selects the next Agent.
 
 **Requirement: Clean up after confirmed publication.** Cleanup finishes when the target branch still contains the
 published commits, even after later commits and after temporary checkouts are gone. Leftover checkout files are saved
@@ -1758,6 +1759,11 @@ after publication is an explicit user choice.
 - Given publication succeeded and leftover files have lost their Git registration, cleanup saves the whole directory to
   a named folder and reports it.
 - Given a delivered Plan whose worktree is gone, restarting its Session continues follow-ups in the primary checkout.
+- Given a renamed primary checkout and a closed repair Session whose committed handoff or sealed predecessor identifies
+  its delivered execution, restarting the Session runs shell commands in the renamed checkout while preserving the
+  transcript's historical location. The Session keeps that evidence across compaction. If the target no longer
+  contains the delivery or the saved Session cannot identify its execution, it reports that the checkout is
+  unavailable before starting a shell. Restoring the delivery lets the same Session run commands again.
 
 Remote setup repair and connected-only process cleanup follow [Remote connection](#remote-connection).
 Interrupted workflow recovery follows [Workflow completion and automatic recovery](#workflow-completion-and-automatic-recovery),
@@ -2947,6 +2953,13 @@ RunWield includes the bundled package without a separate public Skills installat
 instructions when invoked and reach the active model with the current Agent's instructions and tools. The saved
 expansion stays available through follow-ups, compaction, and resume. Prompt Templates display rendered content; Skills
 display their compact invocation. Built-in command names take precedence on every surface.
+TUI, ACP, desktop, and Workspace use the same discovery and selection. For a saved Session, Core checks the
+current execution checkout against its Project and uses the same checkout for listing and invocation. A named
+turn uses the generation admitted by the Session writer. Managed SSH also verifies the personal resource roots.
+A second surface uses the active writer's catalog when available. If it cannot reach the writer, it asks the user to
+retry and preserves their draft until the writer settles. Workspace checks current options on each slash submission.
+After verified publication releases the execution checkout, named invocations use the admitted primary checkout
+while the original attempt's delivery remains verified on its target.
 
 **Requirement: Prompt Templates behave as typed messages with optional Session settings.** Core submits a rendered
 Prompt Template through the ordinary user-message path. Its optional Agent, model, and thinking settings persist for
@@ -3046,6 +3059,25 @@ server-supported absolute arguments for deliberate laptop-checkout access.
 - Given a project `.agents` Skill, the catalog selects it before home skills; a project `.wld` Skill can replace a
   bundled one.
 - Given a Skill or Prompt Template invocation, its full expansion reaches the model and survives follow-up and resume.
+- Given different definitions of the same command in the primary and execution checkouts, a saved Session lists and
+  runs the execution checkout's definition. While a writer is active, its selected checkout governs the catalog.
+  A second Workspace surface asks the active writer for command names and descriptions. If the writer cannot
+  respond, the surface reports the Session is busy and refreshes after settlement. If the selected path now belongs
+  to another Project, Core refuses its commands on native and SSH surfaces. If another Git worktree takes the
+  original path and branch, the local writer and dormant Session refuse the replacement's commands.
+- Given another surface changes or clears the committed execution workflow without replacing the Session segment,
+  a dormant surface lists and runs commands from the newly selected checkout. An open terminal refreshes its
+  command suggestions and checks a submitted command against the current checkout.
+- Given another writer changes the saved Session after command expansion and before the laptop admits the turn,
+  Core preserves the submitted draft and saves no turn. Retrying uses the newly committed checkout and command.
+- Given a new committed Session segment without saved execution ownership, the previous segment's execution
+  checkout does not supply commands for the new segment.
+- Given verified publication removed the execution checkout, the same Session lists and runs commands from the
+  admitted primary checkout. This applies when the execution has its own transcript segment and when the planning
+  segment recorded the execution checkout. An older Session that only recorded the worktree attempt can still use
+  the primary checkout when its committed Plan association and current publication receipt identify that attempt.
+  If the target was rewound, the checkout belongs to another Project, or the saved association is ambiguous, Core
+  refuses its commands.
 - After installation, `/skill:review` reviews a user-selected change.
 - Given `/test-seams`, Engineer reports findings with evidence and alternatives and asks before recording them.
 - Given `wld /commit` without settings, it runs with Operator's configured model and thinking level.

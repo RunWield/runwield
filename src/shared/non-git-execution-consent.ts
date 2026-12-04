@@ -1,6 +1,7 @@
 import { getCwd } from "../constants.ts";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
-import { getCustomSetting, setCustomSetting } from "./settings.ts";
+import { setCustomSetting } from "./settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 
 // Consent uses settings; ordinary Git operations must not load the agent runtime
 // that SettingsManager depends on just to inspect or publish a repository.

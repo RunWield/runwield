@@ -1,4 +1,3 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { AgentTurnTarget } from "../agent-turn-control.ts";
 import { isRemovedAgyProvider } from "@runwield/pi-ai/models";
 import { agentRegistry } from "@runwield/agents";
@@ -6,41 +5,44 @@ import { readPersistedModelState } from "../session-agent-selection.ts";
 import { getModelRegistry } from "@runwield/pi-ai";
 import type { RunWieldModelRegistry } from "@runwield/pi-ai/models";
 import { parseProviderModel } from "@runwield/pi-ai";
-import { getSettingsManager } from "../../../src/shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { preparePlanController } from "../../../src/plan-store/index.ts";
+import { executionWorktreePathExists } from "@runwield/project-runtime/retained-worktrees";
 import { readPersistedWorkflowContext } from "../workflow-context-session.ts";
 
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
-import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import type { LocalFileSessionStore } from "../persistence.ts";
+import type { CommittedTranscriptEvidence } from "../persistence/transcript-evidence.ts";
+import { releasedSessionProjectRoot } from "./cataloged-checkout.ts";
+import type { HostedSession } from "../host.ts";
 
-/** A delivered execution keeps its transcript origin, but resumes in the registered project. */
-export async function restorePublishedSessionProjectRoot(
-    session: import("../host.ts").HostedSession,
-    store: import("@runwield/session-runtime/persistence").LocalFileSessionStore,
-): Promise<void> {
+/** Read publication release before opening a Session manager that can migrate the transcript. */
+export async function readPublishedSessionProjectRoot(
+    session: HostedSession,
+    store: LocalFileSessionStore,
+    captured?: CommittedTranscriptEvidence,
+) {
     const managed = session.getManagedMetadata();
     if (!managed) return;
     const segment = store.getCurrentSessionSegment(managed.runwieldSessionId);
-    if (segment?.kind !== "execution" && segment?.kind !== "semantic_repair") return;
-    const projectRoot = store.requireSessionProjectRoot(managed.projectId);
-    if (session.cwd === projectRoot) return;
-    const association = store.listSessionPlanAssociations(managed.runwieldSessionId, managed.projectId).at(-1);
-    if (!association || !["execution", "recovery"].includes(association.purpose)) return;
-    await prepareWorktreeRegistry(projectRoot);
-    // A retained or newer attempt still owns its execution checkout.
-    if ((await readCheckoutWorktrees(projectRoot)).some((entry) => entry.planId === association.planId)) {
-        return;
-    }
-    await preparePlanController(projectRoot, association.planName);
-    const plan = await checkoutPlanDocuments.open(projectRoot).load(association.planName);
+    if (!segment) return;
+    const manifest = store.readSessionManifest(managed.runwieldSessionId, managed.projectId);
+    if (!manifest || segment.segmentId !== manifest.generation?.currentSegmentId) return;
+    // Dormant synchronization only needs a release check if its checkout went away.
+    // A foreign writer can migrate the committed prefix while its activation is held.
     if (
-        plan?.attrs.planId !== association.planId ||
-        plan.attrs.status !== "verified" ||
-        !plan.attrs.publicationReceipt?.publishedCommit
+        !captured &&
+        (manifest.activation.state !== "idle" || (await executionWorktreePathExists(session.getActiveExecutionCwd())))
     )
         return;
-    session.rebindProjectRoot(projectRoot);
+    return await releasedSessionProjectRoot(store.sessionStorageDirectory ?? store.path, manifest, segment, captured);
+}
+
+/** A delivered execution keeps its transcript origin, but runs in the registered project. */
+export function rebindPublishedSessionProjectRoot(session: HostedSession, projectRoot: string | undefined) {
+    if (!projectRoot) return;
+    if (session.cwd !== projectRoot) session.rebindProjectRoot(projectRoot);
+    if (session.getActiveExecutionWorkflow()) session.restoreActiveExecutionWorkflow(null, null);
 }
 
 export type RuntimeRootSessionManager = import("@earendil-works/pi-coding-agent").SessionManager & {

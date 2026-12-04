@@ -6,13 +6,17 @@ import { normalizeTutorialContext } from "../tutorial-context-session.ts";
 import { normalizeWorkflowContext } from "../workflow-context-session.ts";
 import { reconcileLegacyCompletion } from "../workflow-context-recovery.ts";
 
-import { isSameManagedSyncState, restorePublishedSessionProjectRoot } from "./support.ts";
+import {
+    isSameManagedSyncState,
+    readPublishedSessionProjectRoot,
+    rebindPublishedSessionProjectRoot,
+} from "./support.ts";
 import type { ManagedSyncOptions } from "./types.ts";
 
 import type { RuntimeServices } from "./base.ts";
 import type { RuntimeEvents } from "./events.ts";
 
-type RuntimeEventsDependency = Pick<RuntimeEvents, "emitSessionEvent">;
+type RuntimeEventsDependency = Pick<RuntimeEvents, "emitSessionEvent" | "emitCommandCatalogChanged">;
 
 export class RuntimeManagedSync {
     private events!: RuntimeEventsDependency;
@@ -29,14 +33,24 @@ export class RuntimeManagedSync {
         if (!initialManaged) return { ok: true, managed: false, events: [] };
         if (this.services.remotePersistence) {
             if (!hostedSession.getRootSessionManager()) {
+                const beforeCwd = hostedSession.getActiveExecutionCwd();
                 await this.services.remotePersistence.synchronize(hostedSession);
+                if (
+                    options.emitEvents !== false &&
+                    (beforeCwd !== hostedSession.getActiveExecutionCwd() ||
+                        initialManaged.currentSegmentId !== hostedSession.getManagedMetadata()?.currentSegmentId)
+                )
+                    await this.events.emitCommandCatalogChanged(sessionId, hostedSession);
             }
             return { ok: true, managed: true, events: [], state: hostedSession.getManagedMetadata()?.syncState };
         }
         let managed = initialManaged;
         if (hostedSession.getRootSessionManager()) return { ok: true, managed: true, dormant: false, events: [] };
         if (!this.services.sessionStore) throw new Error("Session coordination is unavailable");
-        await restorePublishedSessionProjectRoot(hostedSession, this.services.sessionStore);
+        const active = hostedSession.getActiveExecutionWorkflow();
+        const publishedProjectRoot = await readPublishedSessionProjectRoot(hostedSession, this.services.sessionStore);
+        if (!hostedSession.getRootSessionManager() && hostedSession.getActiveExecutionWorkflow() === active)
+            rebindPublishedSessionProjectRoot(hostedSession, publishedProjectRoot);
         const emitEvents = options.emitEvents !== false;
         const emitSyncState = (state: NonNullable<import("../host.ts").ManagedSessionMetadata["syncState"]>) => {
             const previousState = managed.syncState;
@@ -125,6 +139,9 @@ export class RuntimeManagedSync {
                 ...(owningSurfaceKind ? { owningSurfaceKind } : {}),
             };
             emitSyncState(state);
+            if (emitEvents && !activeElsewhere && initialManaged.syncState?.status === "active_elsewhere") {
+                await this.events.emitCommandCatalogChanged(sessionId, hostedSession);
+            }
             return { ok: true, events: [], state };
         }
         if (!managedAlreadyCurrent) {
@@ -138,6 +155,11 @@ export class RuntimeManagedSync {
         }
         try {
             const events = [];
+            const segments = this.services.sessionStore.listSessionTranscriptSegments(managed.runwieldSessionId);
+            const segment = segments.find(
+                (segment) => segment.segmentId === activationState.generation?.currentSegmentId,
+            );
+            if (!segment) throw new Error("Committed generation current segment is absent from manifest");
             let projected;
             let cursorEventId = options.replayFromStart ? null : managed.acknowledgedEventId || null;
             let cursorEventOrdinal = options.replayFromStart
@@ -152,7 +174,7 @@ export class RuntimeManagedSync {
                     runwieldSessionId: managed.runwieldSessionId,
                     runtimeSessionId: sessionId,
                     generation: activationState.generation,
-                    segments: this.services.sessionStore.listSessionTranscriptSegments(managed.runwieldSessionId),
+                    segments,
                     cursorEventId,
                     cursorEventOrdinal,
                     limit: options.limit,
@@ -174,6 +196,9 @@ export class RuntimeManagedSync {
             const nextMetadata: import("../host.ts").ManagedSessionMetadata = {
                 ...managed,
                 generation: projected.generation,
+                currentSegmentId: segment.segmentId,
+                transcriptPath: segment.transcriptPath,
+                piSessionId: segment.piSessionId,
                 acknowledgedGeneration: projected.generation,
                 acknowledgedEventId: projected.nextCursor,
                 acknowledgedEventOrdinal: projected.nextCursorOrdinal,
@@ -208,6 +233,13 @@ export class RuntimeManagedSync {
             }
             if (managed.syncState && !isSameManagedSyncState(previousSyncState, managed.syncState)) {
                 this.events.emitSessionEvent(sessionId, managed.syncState);
+            }
+            if (
+                emitEvents &&
+                (projected.generation !== currentLocalGeneration ||
+                    (!activeElsewhere && initialManaged.syncState?.status === "active_elsewhere"))
+            ) {
+                await this.events.emitCommandCatalogChanged(sessionId, hostedSession);
             }
             return { ok: true, events, state: managed.syncState || null, snapshot: summary };
         } catch (error) {

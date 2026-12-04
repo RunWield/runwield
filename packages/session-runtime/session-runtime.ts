@@ -363,6 +363,10 @@ export class SessionRuntime implements SessionRuntimeContract {
     listSessionSkills(...args: Parameters<RuntimeReads["listSessionSkills"]>) {
         return this.#reads.listSessionSkills(...args);
     }
+    /** List commands for an admitted saved Session without opening a writer. */
+    listCatalogedSessionCommands(...args: Parameters<RuntimeReads["listCatalogedSessionCommands"]>) {
+        return this.#reads.listCatalogedSessionCommands(...args);
+    }
     /** List files supplying the Session's agent context. */
     listSessionContextFiles(...args: Parameters<RuntimeReads["listSessionContextFiles"]>) {
         return this.#reads.listSessionContextFiles(...args);

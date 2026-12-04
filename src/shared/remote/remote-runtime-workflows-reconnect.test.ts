@@ -10,7 +10,7 @@ import { ok as assert } from "node:assert/strict";
 import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { kill } from "node:process";
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { getRemoteSessionOwner } from "../session/file-session-store.ts";
 import { recordPlanEvent, seedPlanController } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -318,6 +318,27 @@ test("SSH reconnect releases a saved Git execution only for its current settled 
             assertEquals(continued.activeWorkflow, null);
             assertEquals(continued.activeAgent, "remote-runtime");
             assertEquals(await readFile(join(f.remoteProject, "after-delivery.txt"), "utf8"), "project root\n");
+
+            const prompts = join(f.remoteProject, ".wld", "prompts");
+            await mkdir(prompts, { recursive: true });
+            await writeFile(
+                join(prompts, "after-publication.md"),
+                "---\nagent: remote-runtime\n---\nRead the delivered change from the admitted primary checkout.\n",
+            );
+            let namedInput = "";
+            f.setModelResponseFactory((context) => {
+                namedInput = JSON.stringify(context.messages.findLast(({ role }) => role === "user"));
+                return fauxAssistantMessage(fauxText("Confirmed the delivery."));
+            });
+            await resumed.send({ kind: "continue-turn", text: "/after-publication keep the delivery context" });
+            const named = await resumed.read();
+            assertEquals(named.sessionId, executionSessionId);
+            assertEquals(named.savedId, id);
+            assertEquals(named.ok, true, named.error);
+            assertEquals(named.activeWorkflow, null);
+            assertEquals(named.activeAgent, "remote-runtime");
+            assertStringIncludes(namedInput, "Read the delivered change from the admitted primary checkout.");
+            assertStringIncludes(namedInput, "keep the delivery context");
         } finally {
             await git(upstream, ["update-ref", targetRef, originalTarget, target]);
         }
@@ -411,7 +432,7 @@ test("SSH reconnect releases a saved Git execution only for its current settled 
         assertEquals(await readOnlyEvidenceSnapshot(f.remoteProject, f.remoteHome), executingEvidence);
         assertEquals(await git(upstream, ["show-ref"]), refs);
         assertEquals(await ciRuns(f), ci);
-        assertEquals(f.modelRequests.length, models + 10);
+        assertEquals(f.modelRequests.length, models + 11);
         await resumed.close();
         await assertRemoteStorageAbsent(f);
     });

@@ -286,6 +286,14 @@ test("managed read sweep drives read paths without writable Pi calls or transcri
             await run("listSessionSkills", async () => {
                 await runtime.listSessionSkills(adopted.sessionId);
             });
+            await run("listCatalogedSessionCommands", async () => {
+                const snapshot = runtime.getSessionSnapshot(adopted.sessionId);
+                if (!snapshot?.managed) throw new Error("Expected an admitted saved Session.");
+                await runtime.listCatalogedSessionCommands(
+                    snapshot.managed.projectId,
+                    snapshot.managed.runwieldSessionId,
+                );
+            });
             await run("listSessions", () => {
                 runtime.listSessions();
             });

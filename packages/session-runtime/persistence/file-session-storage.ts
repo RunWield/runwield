@@ -389,6 +389,15 @@ export function rootEvidence(project: FileSessionProject) {
     ];
 }
 
+/** Open the current registered Session Project directory without creating or repairing storage. */
+export function requireStoredSessionProjectRoot(baseDir: string, projectId: string): string {
+    const project = relatedSessionProjects(baseDir, projectId).find((item) => !item.remote);
+    if (!project) throw new Error("Session project is unavailable");
+    const root = rootEvidence(sessionProjectView(project)).find((item) => item.rootState === "current")?.enteredRoot;
+    if (!root || !statSync(root).isDirectory()) throw new Error("Session project root is unavailable");
+    return root;
+}
+
 export function catalogedSession(manifest: FileSessionManifest) {
     const first = manifest.segments[0];
     const current =

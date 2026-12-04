@@ -8,12 +8,8 @@ import { parsePlanFrontMatter, mergeFrontMatterText, planDocumentMarkdown } from
 import { stripRuntimeFields } from "@runwield/plans/controller-state";
 import { platform } from "node:process";
 import { captureForegroundProcess, spawnForegroundShell } from "@runwield/resources/process";
-import {
-    getCustomSetting,
-    getExactProjectCustomSetting,
-    setCustomSetting,
-    setExactProjectCustomSetting,
-} from "../settings.ts";
+import { setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
+import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
     captureValidationSettingsWrite,
     recordValidationSettingsWrite,

@@ -479,6 +479,8 @@ export interface RolloverCommitResult extends SessionControlSnapshot {
 
 export interface LocalFileSessionStore {
     path: string;
+    /** Session files are hosted separately when a Workspace adapter also owns a database. */
+    sessionStorageDirectory?: string;
     close(): void;
     ensureRuntimeProject(options: EnsureRuntimeProjectOptions): FileSessionProject;
     listSessionProjects(): FileSessionProject[];

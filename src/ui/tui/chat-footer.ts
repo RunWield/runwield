@@ -6,7 +6,7 @@ import { theme } from "../theme/theme.ts";
 import { agentRegistry } from "@runwield/agents";
 import { getCwd, getHomeDir } from "../../constants.ts";
 import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
-import { getSettingsManager } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createSessionSnapshotWindow } from "./session-snapshot-window.ts";
 import { readRunWieldPackageInstallSync } from "../../shared/package-install.ts";
 import type { Component } from "@earendil-works/pi-tui";

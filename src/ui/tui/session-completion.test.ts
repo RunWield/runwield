@@ -96,9 +96,6 @@ for (const columns of [60, 140]) {
                         isModelSetupRecoveryCommand: () => false,
                         shouldBlockForModelSetup: () => false,
                         isInitCommandAvailable: () => false,
-                        getPromptTemplateByName: () => new Map(),
-                        getSkills: () => [],
-                        chatPromptAgentName: "router",
                         managedSyncController: { pause: () => Promise.resolve(), resume() {} },
                         replaceRuntimeSession: (id) => {
                             adapter.dispose();

@@ -14,12 +14,8 @@ import {
     resolveApprovedMetricsExporters,
 } from "../../shared/extensions/metrics-exporter.ts";
 import { resolveInstalledWldExtensionResources } from "../../shared/extensions/wld-extension-manifest.ts";
-import {
-    __resetSettingsForTests,
-    getSettingsDir,
-    getSettingsManager,
-    setCustomSetting,
-} from "../../shared/settings.ts";
+import { __resetSettingsForTests, setCustomSetting } from "../../shared/settings.ts";
+import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import {
     grantMetricsExportDestination,
     setMetricsExportCredentials,

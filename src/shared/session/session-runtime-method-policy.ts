@@ -45,6 +45,7 @@ export const SESSION_RUNTIME_METHOD_POLICY = {
     listResumableSessions: "read_only",
     listSessionContextFiles: "read_only",
     listSessionPromptTemplates: "read_only",
+    listCatalogedSessionCommands: "read_only",
     listSessionSkills: "read_only",
     listSessions: "read_only",
     markPromptReadyAgent: "projection_adapter_local",

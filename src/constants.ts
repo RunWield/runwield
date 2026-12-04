@@ -7,25 +7,12 @@ export { CLI_BIN } from "./shared/cli-name.ts";
  */
 
 import { join } from "node:path";
-import { cwd } from "node:process";
 import { RUNWIELD_SOURCE_ROOT } from "../runtime-root.ts";
 
-export { describeUnsandboxedTestRun, getHomeDir, isTestModulePath } from "@runwield/resources/home";
+export { describeUnsandboxedTestRun, getCwd, getHomeDir, isTestModulePath } from "@runwield/resources/home";
 
 /** Fallback source-run invocation used in contributor docs and local dev. */
 export const DEV_CLI_RUN = "bun src/cli.ts";
-
-/**
- * Primary project root used for RunWield metadata, settings, and command state.
- *
- * A function for the same reason as getHomeDir: Deno.cwd() is process-global and
- * each test realm loads this module at an arbitrary moment, so a `const` snapshot
- * could capture another test file's temporary chdir and keep it forever. Nothing
- * in production chdirs, so this reads identically there.
- */
-export function getCwd() {
-    return cwd();
-}
 
 /**
  * Resolve a bundled passive resource for file APIs, not module imports.

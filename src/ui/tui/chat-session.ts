@@ -1,3 +1,4 @@
+import { SessionTurnInProgressError } from "@runwield/session-runtime";
 import type { SessionRuntime as RuntimeContract } from "@runwield/session-runtime";
 import { projects } from "@runwield/projects";
 import { admitProjectWithIdentityChoice } from "./project-identity-entry.ts";
@@ -37,13 +38,13 @@ import {
     isEmptyProjectDirectory,
 } from "../../shared/project-state.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import { setCustomSetting } from "../../shared/settings.ts";
 import {
     getCustomSetting,
     getSettingsManager,
     initSettings,
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
-    setCustomSetting,
-} from "../../shared/settings.ts";
+} from "@runwield/pi-ai/settings";
 import {
     isInitDone as isInitDoneFn,
     isInitOffered as isInitOfferedFn,
@@ -369,15 +370,6 @@ export async function startInteractiveSession(
                 ),
         });
         disposables.push(() => tuiRuntimeAdapter.dispose());
-        const managedSyncController = createManagedSessionSyncController({
-            runtime: sessionRuntime,
-            getSessionId: () => sessionId,
-            timer: SYSTEM_MANAGED_SESSION_TIMER,
-            isPaused: () => inputControllerForPause?.isProcessingSubmission() || false,
-            onError: () => {},
-        });
-        disposables.push(() => managedSyncController.dispose());
-        managedSyncController.start();
         view.requestRender();
         if (!options.skipModelWelcome) {
             await agentRegistry.list(runtimeSnapshot().cwd);
@@ -385,14 +377,34 @@ export async function startInteractiveSession(
             await ensureCymbalBinary();
             await ensureKetchBinary();
         }
-        let promptTemplates = options.skipModelWelcome
-            ? []
-            : await sessionRuntime.listSessionPromptTemplates(sessionId);
-        let skills = options.skipModelWelcome ? [] : await sessionRuntime.listSessionSkills(sessionId);
+        let externalCatalog: Awaited<ReturnType<SessionRuntime["listCatalogedSessionCommands"]>> | undefined;
+        let [promptTemplates, skills] = options.skipModelWelcome
+            ? [[], []]
+            : await Promise.all([
+                  sessionRuntime.listSessionPromptTemplates(sessionId),
+                  sessionRuntime.listSessionSkills(sessionId),
+              ]).catch(
+                  async (
+                      error: Error,
+                  ): Promise<
+                      [
+                          Awaited<ReturnType<SessionRuntime["listSessionPromptTemplates"]>>,
+                          Awaited<ReturnType<SessionRuntime["listSessionSkills"]>>,
+                      ]
+                  > => {
+                      if (!(error instanceof SessionTurnInProgressError)) throw error;
+                      const managed = runtimeSnapshot().managed;
+                      if (managed?.projectId && managed.runwieldSessionId) {
+                          externalCatalog = await sessionRuntime
+                              .listCatalogedSessionCommands(managed.projectId, managed.runwieldSessionId)
+                              .catch(() => undefined);
+                      }
+                      return [[], []];
+                  },
+              );
         let builtinSlashInvocationNames = new Set<string>();
         let invokablePromptTemplates = promptTemplates;
         let blockedPromptTemplates = promptTemplates.slice(0, 0);
-        let promptTemplateByName = new Map<string, (typeof promptTemplates)[number]>();
         const refreshPromptTemplateCommandGroups = (): void => {
             builtinSlashInvocationNames = new Set(
                 Array.from(chatBuiltinSlashNames).flatMap((name) => getCommandInvocationNames(commandRegistry[name])),
@@ -403,13 +415,41 @@ export async function startInteractiveSession(
             blockedPromptTemplates = promptTemplates.filter((template) =>
                 builtinSlashInvocationNames.has(template.name),
             );
-            promptTemplateByName = new Map(invokablePromptTemplates.map((template) => [template.name, template]));
         };
+        let catalogRevision = 0;
+        const refreshActiveWriterCatalog = async (observedSessionId: string): Promise<void> => {
+            if (sessionId !== observedSessionId) return;
+            const managed = runtimeSnapshot().managed;
+            if (!managed?.projectId || !managed.runwieldSessionId) return;
+            const revision = catalogRevision;
+            const catalog = await sessionRuntime
+                .listCatalogedSessionCommands(managed.projectId, managed.runwieldSessionId)
+                .catch(() => ({ templates: [], skills: [] }));
+            if (sessionId !== observedSessionId || revision !== catalogRevision) return;
+            if (externalCatalog && JSON.stringify(externalCatalog) === JSON.stringify(catalog)) return;
+            externalCatalog = catalog;
+            promptTemplates = [];
+            skills = [];
+            refreshPromptTemplateCommandGroups();
+            installAutocompleteProvider();
+            view.requestRender();
+        };
+        const managedSyncController = createManagedSessionSyncController({
+            runtime: sessionRuntime,
+            getSessionId: () => sessionId,
+            timer: SYSTEM_MANAGED_SESSION_TIMER,
+            isPaused: () => inputControllerForPause?.isProcessingSubmission() || false,
+            onError: () => {},
+            onActiveWriter: refreshActiveWriterCatalog,
+        });
+        disposables.push(() => managedSyncController.dispose());
         let unsubscribeCommandCatalog: (() => void) | null = null;
         const subscribeCommandCatalog = (): void => {
             unsubscribeCommandCatalog?.();
             unsubscribeCommandCatalog = sessionRuntime.subscribeSessionEvents(sessionId, (event) => {
                 if (event.type !== RuntimeEventTypes.COMMAND_CATALOG_CHANGED) return;
+                catalogRevision++;
+                externalCatalog = undefined;
                 promptTemplates = event.promptTemplates;
                 skills = event.skills;
                 refreshPromptTemplateCommandGroups();
@@ -424,6 +464,8 @@ export async function startInteractiveSession(
                 sessionRuntime.closeSession(previousSessionId);
             }
             sessionId = nextSessionId;
+            catalogRevision++;
+            externalCatalog = undefined;
             documentLinks.rebind(runtimeSnapshot().cwd);
             options.onSessionReplaced?.(sessionId, sessionRuntime);
             footer.rebindSession(sessionId);
@@ -563,6 +605,11 @@ export async function startInteractiveSession(
                         name: template.name,
                         argumentHint: template.argumentHint,
                         description: template.description,
+                    })),
+                    ...(externalCatalog?.templates || []).filter(({ name }) => !builtinSlashInvocationNames.has(name)),
+                    ...(externalCatalog?.skills || []).map(({ name, description }) => ({
+                        name: `skill:${name}`,
+                        description,
                     })),
                     ...skills
                         .filter((skill) => skill.description && skill.description !== "No description provided")
@@ -734,9 +781,6 @@ export async function startInteractiveSession(
             isModelSetupRecoveryCommand,
             shouldBlockForModelSetup,
             isInitCommandAvailable: () => initCommandAvailable,
-            getPromptTemplateByName: () => promptTemplateByName,
-            getSkills: () => skills,
-            chatPromptAgentName: CHAT_PROMPT_AGENT_NAME,
             managedSyncController,
             replaceRuntimeSession,
             markCtrlCPendingExit: footer.markCtrlCPendingExit,
@@ -745,6 +789,7 @@ export async function startInteractiveSession(
         });
         disposables.push(() => inputController.dispose());
         subscribeCommandCatalog();
+        managedSyncController.start();
         disposables.push(() => unsubscribeCommandCatalog?.());
         inputControllerForPause = inputController;
         const settingsManager = getSettingsManager(runtimeSnapshot().cwd);

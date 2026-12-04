@@ -471,7 +471,7 @@ export function assertSmallControlBodies(f: RuntimeFixture) {
             exchange.request.kind === "create"
                 ? ["kind", "name", "sessionId", "admissionId"]
                 : exchange.request.kind === "begin"
-                  ? ["kind", "sessionId", "admissionId"]
+                  ? ["kind", "sessionId", "admissionId", "expectedGeneration"]
                   : exchange.request.kind === "list"
                     ? ["kind", "sessionId"]
                     : exchange.request.kind === "markUncertain"
@@ -483,19 +483,30 @@ export function assertSmallControlBodies(f: RuntimeFixture) {
         );
         const receipt: RemoteSessionControlResponse = JSON.parse(exchange.response);
         assert(
-            Object.keys(receipt).every((key) => ["operation", "sessions"].includes(key)),
+            Object.keys(receipt).every((key) => ["operation", "sessions", "refreshRequired"].includes(key)),
             exchange.response,
         );
         if (Array.isArray(receipt.sessions)) {
             for (const summary of receipt.sessions) {
                 assert(
                     Object.keys(summary).every((key) =>
-                        ["id", "name", "firstMessage", "messageCount", "modified", "generation", "contents"].includes(
-                            key,
-                        ),
+                        [
+                            "id",
+                            "name",
+                            "firstMessage",
+                            "messageCount",
+                            "modified",
+                            "generation",
+                            "contents",
+                            "active",
+                        ].includes(key),
                     ),
                     exchange.response,
                 );
+                if ("active" in summary) {
+                    assert(exchange.request.kind === "list" && exchange.request.sessionId === summary.id);
+                    assertEquals(summary.active, true);
+                }
             }
         }
         assertEquals(

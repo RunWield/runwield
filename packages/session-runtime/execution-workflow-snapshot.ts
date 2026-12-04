@@ -42,16 +42,19 @@ export function readExecutionWorkflowSnapshot(
 export function observeExecutionWorkflow(manager: SessionTranscriptReader | null) {
     const snapshots = executionWorkflowSnapshots(manager);
     const latest = snapshots.next().value;
-    let clearsExecution = false;
+    let retiredWorkflow: ActiveExecutionWorkflow | undefined;
+    let initiallyUnassigned = !latest;
     if (latest?.explicitClear) {
+        // Compaction can append another clear without ever assigning execution in this segment.
+        initiallyUnassigned = true;
         for (const prior of snapshots) {
-            if (prior.snapshot.workflow) {
-                clearsExecution = true;
-                break;
-            }
+            if (prior.explicitClear) continue;
+            initiallyUnassigned = false;
+            retiredWorkflow = prior.snapshot.workflow ?? undefined;
+            break;
         }
     }
-    return { snapshot: latest?.snapshot, clearsExecution };
+    return { snapshot: latest?.snapshot, clearsExecution: !!retiredWorkflow, retiredWorkflow, initiallyUnassigned };
 }
 
 /** Append to a transcript while its caller owns the Session writer lock. */

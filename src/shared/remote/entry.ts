@@ -113,7 +113,7 @@ export async function runRemoteView(): Promise<void> {
     const config = await parseRemoteInteractiveConfig(await readPrivateHeader());
     const { activateRemoteProjectOwner } = await import("./managed-project-owner.ts");
     const clearPlanStore = await activateRemoteProjectOwner(config);
-    const { configureRemoteSettingsConnection } = await import("./settings-bridge.ts");
+    const { configureRemoteSettingsConnection } = await import("@runwield/pi-ai/settings/remote");
     configureRemoteSettingsConnection(config.connection);
     const { configureRemoteMcpConnection } = await import("@runwield/session-runtime/mcp/host");
     const clearMcp = configureRemoteMcpConnection(config.connection);

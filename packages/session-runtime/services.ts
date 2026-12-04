@@ -1,4 +1,3 @@
-export { listPromptTemplates, listSkills } from "../../src/shared/session/session.ts";
 export { resolveSessionContinuation } from "./persistence/session-continuation.ts";
 export {
     createSessionRuntime as createInteractiveSessionRuntime,
