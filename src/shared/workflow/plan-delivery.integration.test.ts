@@ -23,7 +23,7 @@ import { loadPublishedWorkRecordSource } from "../../plan-store/index.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { executePlan } from "./plan-executor.ts";
 import { runWorkflowValidationToStableBoundary } from "./validation.ts";
-import { verifyRecordedPublication } from "./validation-merge-verification.ts";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { inspectPlanFixtureView } from "../testing/plan-state-fixture.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
@@ -180,7 +180,7 @@ for (const autoMerge of [false, true]) {
                     );
                     assertEquals(
                         (
-                            await verifyRecordedPublication(root, delivered.attrs, {
+                            await planPublicationRecovery.inspectRecorded(root, delivered.attrs, {
                                 planName: "Full Delivery Name",
                                 markdown: delivered.markdown,
                             })

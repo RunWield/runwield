@@ -7,7 +7,6 @@ import {
     withLocalPlanWorkflow,
 } from "../../src/plan-store/index.ts";
 import { createGitPort } from "../../src/shared/git-port.ts";
-import { isCommitPublishedToTarget } from "../../src/shared/isolated-publication.ts";
 import { completeInPlaceWorkRecord } from "../../src/shared/work-records/in-place-completion.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../src/shared/work-records/mnemoteca-port.ts";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
@@ -25,9 +24,11 @@ import {
 } from "./host-contract.ts";
 import { assertHostReviewerCandidate, hostReviewPlanHash } from "../../src/shared/workflow/validation-host-state.ts";
 import { buildVerifiedResult } from "../../src/shared/workflow/validation-publication.ts";
+import { retryValidationLater } from "../../src/shared/workflow/validation-recovery.ts";
 import { runValidationAttempt } from "../../src/shared/workflow/validation-supervisor.ts";
 import type { ValidationLoopArgs } from "../../src/shared/workflow/validation-types.ts";
-import { cleanupStoredPublication } from "./publication-machine.ts";
+import { tryCleanupConfirmedPublication } from "./publication-machine.ts";
+import { isPublicationCleanupPending } from "./publication-attempt.ts";
 import type { WorkflowLocation } from "./workflow-source.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import { hostDecisionResponseDigest } from "./interactions.ts";
@@ -73,23 +74,20 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
     if (args.expectedPlanId && publication && publication.planId !== args.expectedPlanId)
         throw new ValidationHostRejected("Publication does not match the requested Plan.");
 
-    if (
-        publication &&
-        (publication.phase === "publication_verified" || publication.phase === "cleanup_complete") &&
-        publication.publishedCommit &&
-        (await isCommitPublishedToTarget({
-            projectRoot: args.projectRoot,
-            targetBranch: publication.targetBranch,
-            commit: publication.publishedCommit,
-        }))
-    ) {
-        // Cleanup can remove the execution document before saving its final receipt.
-        // Resume through the shared machine, using its sealed delivery artifacts.
-        const cleanup = await cleanupStoredPublication(
-            args.projectRoot,
-            publication,
-            SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+    // Cleanup can remove the execution document before saving its final receipt.
+    // Resume with the recorded authority and the sealed delivery artifacts.
+    const publicationRecovery =
+        publication && isPublicationCleanupPending(publication)
+            ? await tryCleanupConfirmedPublication(args.projectRoot, publication, SYSTEM_WORK_RECORD_MNEMOTECA_PORT)
+            : undefined;
+    if (publicationRecovery?.kind === "unavailable")
+        return hostValidationPause(
+            "paused",
+            publicationRecovery.reason,
+            retryValidationLater("remote_unavailable", publicationRecovery.reason, "delivery"),
         );
+    if (publicationRecovery?.kind === "cleanup") {
+        const cleanup = publicationRecovery.result;
         const sealed = await readPublishedDeliverySources(args.projectRoot, cleanup.attempt);
         const engineArgs: ValidationLoopArgs = {
             planName: args.planName,
@@ -104,7 +102,13 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
             },
             workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
         };
-        await buildVerifiedResult(engineArgs, args.projectRoot, undefined, publication.targetBranch, cleanup.attempt);
+        await buildVerifiedResult(
+            engineArgs,
+            args.projectRoot,
+            undefined,
+            cleanup.attempt.targetBranch,
+            cleanup.attempt,
+        );
         return {
             kind: "verified",
             planName: args.planName,

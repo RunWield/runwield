@@ -203,3 +203,9 @@ export function hasApplicablePublicationReceipt(attrs: ReceiptPlan): boolean {
 export function isPublicationCleanupPending(attempt: PublicationAttempt | undefined): boolean {
     return attempt?.phase === "publication_verified" || attempt?.phase === "cleanup_complete";
 }
+
+/** Check for completed cleanup with no repair checkout left on record. */
+export function isPublicationAttemptCleanupComplete(attempt: PublicationAttempt): boolean {
+    assertPublicationAttempt(attempt);
+    return attempt.phase === "cleanup_complete" && !attempt.failure?.repairRoot;
+}

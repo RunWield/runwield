@@ -28,7 +28,7 @@ import { compareChildPlansByOrder, parsePlanFrontMatter, isPlannedChangeClassifi
 import { saveChildFeaturePlans, planDocumentsForCheckout } from "../../plan-store/index.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import { AGENTS } from "../session/agent-registry.ts";
-import { isCommitPublishedToTarget } from "../isolated-publication.ts";
+import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { getCodeReviewMode, getCustomSetting, getExactProjectCustomSetting } from "../settings.ts";
 import {
@@ -311,12 +311,11 @@ async function reviewedEpicPublication(
             ).success);
     if (!unchanged) return "stale";
     const target = attrs.epicDeliveryTargetBranch;
-    if (
-        target &&
-        target !== branch &&
-        (await isCommitPublishedToTarget({ projectRoot: primaryRoot, targetBranch: target, commit }))
-    )
-        return "published";
+    if (target && target !== branch) {
+        const observation = await inspectTargetCommit(primaryRoot, target, commit);
+        if (observation.kind === "unavailable") throw new Error(observation.reason);
+        if (observation.kind === "contained") return "published";
+    }
     return "pending";
 }
 

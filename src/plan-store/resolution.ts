@@ -11,7 +11,7 @@ import { readPlanPackage, readPlanImportEvidence, listPlanPackages } from "@runw
 import { importLocalPlanReference } from "./access.ts";
 import { selectLocalPlanWorkflow } from "./access.ts";
 import { LegacyPackageContinuation } from "./workflows.ts";
-import { executionWorktreePathExists } from "../shared/workflow/execution-worktree-rescue.ts";
+
 import { listControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
 import { preparePlanWorkflow } from "./index.ts";
 import { realpath as fsRealpath } from "node:fs/promises";
@@ -21,7 +21,7 @@ import { findPlanEvidenceById, loadPlan, resolvePlan } from "./queries.ts";
 import { type MissingExecutionWorktreeRecovery } from "./location.ts";
 import { resolveWorkflowPlanLocation } from "./index.ts";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
-import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import { executionWorktreePathExists, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { prepareWorktreeRegistry } from "./worktree-identities.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";

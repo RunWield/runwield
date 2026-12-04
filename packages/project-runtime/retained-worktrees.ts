@@ -1,4 +1,5 @@
 /** Directory-based adapters for existing hosts and retained pre-admission registries. */
+import { lstat } from "node:fs/promises";
 import { openCheckoutWorktrees, type CheckoutWorktree } from "./worktrees.ts";
 import { isSameFilesystemPath } from "./git-worktree-driver.ts";
 import { bindWorktree } from "./worktree-binding.ts";
@@ -139,3 +140,13 @@ export async function checkoutWorktreeForPublication(
 }
 
 export { recoverDetachedCheckout, type ReattachWorktree } from "./worktree-reattach.ts";
+
+export async function executionWorktreePathExists(path: string): Promise<boolean> {
+    try {
+        await lstat(path);
+        return true;
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+        throw error;
+    }
+}

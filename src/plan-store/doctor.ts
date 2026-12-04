@@ -11,7 +11,7 @@ import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-clien
 import { listPlanPackages, recoverPlanPackages } from "@runwield/plans/package-storage";
 import { listArchivedPlans } from "./queries.ts";
 import { inspectControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
-import { hasApplicablePublicationReceipt, effectiveDeliveryBranch } from "@runwield/workflow/publication";
+import { hasApplicablePublicationReceipt } from "@runwield/workflow/publication";
 import { platform } from "node:process";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { opendir as fsOpendir } from "node:fs/promises";
@@ -61,7 +61,7 @@ import {
     prepareTargetBranchPlansByParent,
 } from "../shared/workflow/planning-worktree.ts";
 import { prepareControllerView } from "@runwield/plans/workflow-controller";
-import { verifyRecordedPublication } from "../shared/workflow/validation-merge-verification.ts";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 
 /** A registry attempt as stored, before doctor proves anything about it. */
 type RegistryEntry = Awaited<ReturnType<typeof inspectWorktreeRegistryAtPath>>["entries"][number];
@@ -761,10 +761,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
             continue;
         }
         if (!isPlannedChangeClassification(plan.attrs.classification)) continue;
-        const evidence = plan.attrs.deliveryEvidence;
-        const legacy = evidence?.mode === "worktree_merge" ? evidence : undefined;
-        const commit = plan.attrs.validatedCommit || legacy?.executionCommit;
-        const targetBranch = effectiveDeliveryBranch(plan.attrs) || legacy?.targetBranch;
+        const { commit, targetBranch } = planPublicationRecovery.recordedClaim(plan.attrs);
         // Older documents may make no Git publication claim at all. Missing
         // disposable metadata alone is not a new publication failure.
         if (!commit && !targetBranch) continue;
@@ -789,11 +786,13 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
         {
             const markdown = await fsReadFile(plan.path, "utf8").catch(() => undefined);
             const publication = repair
-                ? await verifyRecordedPublication(
-                      projectRoot,
-                      plan.attrs,
-                      markdown === undefined ? undefined : { planName: plan.name, markdown },
-                  ).catch(() => ({ published: false, unavailable: true }))
+                ? await planPublicationRecovery
+                      .inspectRecorded(
+                          projectRoot,
+                          plan.attrs,
+                          markdown === undefined ? undefined : { planName: plan.name, markdown },
+                      )
+                      .catch(() => ({ published: false, unavailable: true }))
                 : {
                       published: hasApplicablePublicationReceipt(plan.attrs),
                       unavailable: !hasApplicablePublicationReceipt(plan.attrs),

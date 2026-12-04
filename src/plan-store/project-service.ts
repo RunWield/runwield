@@ -54,12 +54,8 @@ import {
     withPackageExecutionHost,
     type PlanExecutionHost,
 } from "./workflows.ts";
-import {
-    readPublishedDeliverySources,
-    retainPublishedWorkRecordSource,
-    withConfirmedPublication,
-    verifyPackageRecordingDelivery,
-} from "./published-source.ts";
+import { readPublishedDeliverySources, retainPublishedWorkRecordSource } from "./published-source.ts";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import {
     generatePreparedPackageRecord,
     inspectPreparedPackageRecord,
@@ -1352,7 +1348,7 @@ export class PreparedProjectStore {
                     const retained = await readPlanPackagePublication(owner, command.reference);
                     if (!retained.validatedCommit && !retained.targetBranch) {
                         await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                            verifyPackageRecordingDelivery(this.cwd, command.reference),
+                            planPublicationRecovery.verifyRecordingDelivery(this.cwd, command.reference),
                         );
                         return { manifest: retained };
                     }
@@ -1363,8 +1359,8 @@ export class PreparedProjectStore {
                         this.signal,
                     );
                     await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                        withConfirmedPublication(proof, () =>
-                            verifyPackageRecordingDelivery(this.cwd, command.reference),
+                        planPublicationRecovery.withConfirmedDelivery(proof, () =>
+                            planPublicationRecovery.verifyRecordingDelivery(this.cwd, command.reference),
                         ),
                     );
                     return { manifest };
@@ -1905,7 +1901,7 @@ export class PreparedProjectStore {
                                     if (!this.homeOwner || !this.launch)
                                         throw new Error("Recording requires its trusted execution launcher.");
                                     if (delivery.metadata.workflow.delivery.mode === "non_git_in_place") {
-                                        await verifyPackageRecordingDelivery(this.cwd, reference);
+                                        await planPublicationRecovery.verifyRecordingDelivery(this.cwd, reference);
                                         return await generate();
                                     }
                                     const { proof } = await confirmManagedPublication(
@@ -1914,7 +1910,7 @@ export class PreparedProjectStore {
                                         reference,
                                         this.signal,
                                     );
-                                    return await withConfirmedPublication(proof, generate);
+                                    return await planPublicationRecovery.withConfirmedDelivery(proof, generate);
                                 }
                                 return await generate();
                             } else if (command.kind === "save-record") {
@@ -2022,7 +2018,10 @@ export class PreparedProjectStore {
                                 const retained = await readPlanPackagePublication(owner, command.reference);
                                 if (!retained.validatedCommit && !retained.targetBranch) {
                                     await withLocalPlanWorkflow(this.cwd, plan.metadata.name, async () => {
-                                        await verifyPackageRecordingDelivery(this.cwd, command.reference);
+                                        await planPublicationRecovery.verifyRecordingDelivery(
+                                            this.cwd,
+                                            command.reference,
+                                        );
                                         const warning = await settlePreparedPackageRecord(
                                             this.cwd,
                                             retained,
@@ -2045,7 +2044,7 @@ export class PreparedProjectStore {
                                     this.signal,
                                 );
                                 await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>
-                                    withConfirmedPublication(proof, async () => {
+                                    planPublicationRecovery.withConfirmedDelivery(proof, async () => {
                                         await settlePackagePublication(this.cwd, proof);
                                         await retainPublishedWorkRecordSource(this.cwd, {
                                             ...proof,

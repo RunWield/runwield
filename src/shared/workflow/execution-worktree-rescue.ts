@@ -1,11 +1,11 @@
 import { findMissingExecutionSnapshot } from "@runwield/plans/retained-checkout";
 import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
 import {
+    executionWorktreePathExists,
     openHostCheckoutWorktrees,
     recoverDetachedCheckout,
     requireWorktreePlanId,
 } from "@runwield/project-runtime/retained-worktrees";
-import { lstat as fsLstat } from "node:fs/promises";
 import { listPlanExecutionDocuments } from "@runwield/plans/checkout-execution";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { loadTargetPlan } from "./planning-worktree.ts";
@@ -29,16 +29,6 @@ export interface MissingExecutionWorktreeRecovery {
 export interface RecoveredExecutionWorktree {
     planName: string;
     branch: string;
-}
-
-export async function executionWorktreePathExists(path: string): Promise<boolean> {
-    try {
-        await fsLstat(path);
-        return true;
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
-        throw error;
-    }
 }
 
 /** Read recoverable execution evidence without recreating its checkout or changing refs. */

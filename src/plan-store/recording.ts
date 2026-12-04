@@ -22,7 +22,8 @@ import {
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "./workflows.ts";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { loadPublishedWorkRecordSource, verifyPackageRecordingDelivery } from "./published-source.ts";
+import { loadPublishedWorkRecordSource } from "./published-source.ts";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 
 export async function readPlanRecordingContext(
@@ -53,7 +54,7 @@ export async function readRecordingPublication(cwd: string, planName: string, re
     }
     const selection = currentPackageSelection();
     if (!selection) throw new Error("Recording requires admitted Plan authority.");
-    await verifyPackageRecordingDelivery(cwd, reference);
+    await planPublicationRecovery.verifyRecordingDelivery(cwd, reference);
     await loadPublishedWorkRecordSource(cwd, planName);
     return await readPlanPackagePublication(selection.identity, reference);
 }

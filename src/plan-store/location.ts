@@ -18,7 +18,11 @@ import { readLegacyEpicBranch } from "../shared/workflow/epic-branch.ts";
 /** Locate the editable document independently from the shared controller files. */
 import { canonicalizeStoredPlanName, isCompletedPlanStatus, isSequencePlan } from "@runwield/plans/format";
 import { loadPlan } from "./queries.ts";
-import { readLegacyActiveCheckoutWorktree, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import {
+    executionWorktreePathExists,
+    readLegacyActiveCheckoutWorktree,
+    readCheckoutWorktrees,
+} from "@runwield/project-runtime/retained-worktrees";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { inspectProjectRuntimeReadAccess, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import {
@@ -28,7 +32,6 @@ import {
 } from "@runwield/plans/workflow-controller";
 import { findTargetBranchPlan } from "../shared/workflow/planning-worktree.ts";
 import {
-    executionWorktreePathExists,
     readMissingExecutionPlan,
     type MissingExecutionWorktreeRecovery,
 } from "../shared/workflow/execution-worktree-rescue.ts";

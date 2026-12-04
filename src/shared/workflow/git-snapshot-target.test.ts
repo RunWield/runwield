@@ -1,7 +1,10 @@
 import { test } from "node:test";
-import { writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
+import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
 import { prepareTargetBranchRef } from "@runwield/project-runtime/test-fixtures";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import {
@@ -309,3 +312,92 @@ for (const remoteName of ["origin", "delivery"]) {
         }
     });
 }
+
+test("publication inspection distinguishes absent and unavailable targets without changing checkout evidence", async () => {
+    const cwd = await retainedFixture.checkout();
+    try {
+        const delivered = await git(cwd, ["rev-parse", "main"]);
+        const old = await git(cwd, ["rev-parse", "target"]);
+        const remote = ".git/publication-authority.git";
+        await git(cwd, ["clone", "--bare", ".", remote]);
+        await git(cwd, ["--git-dir", remote, "update-ref", "refs/heads/target", delivered]);
+        await git(cwd, ["remote", "add", "delivery", remote]);
+        await git(cwd, ["config", "branch.target.remote", "delivery"]);
+        await git(cwd, ["remote", "add", "origin", ".git/missing-origin.git"]);
+        await git(cwd, ["update-ref", "refs/remotes/delivery/target", old]);
+        await git(cwd, ["tag", "-a", "delivery-tag", "-m", "tag annotation", delivered]);
+        const tag = await git(cwd, ["rev-parse", "delivery-tag"]);
+        await writeFile(join(cwd, "shared.md"), "edit for stage");
+        await git(cwd, ["add", "shared.md"]);
+        await writeFile(join(cwd, "shared.md"), "edit after stage");
+        await writeFile(join(cwd, ".git", "FETCH_HEAD"), `${old}\t\tbranch 'prior-fetch'\n`);
+        const checkoutState = async () =>
+            await Promise.all([
+                git(cwd, ["rev-parse", "HEAD"]),
+                git(cwd, ["show-ref"]),
+                git(cwd, ["status", "--porcelain"]),
+                git(cwd, ["diff", "--cached"]),
+                readFile(join(cwd, "shared.md"), "utf8"),
+                readFile(join(cwd, ".git", "FETCH_HEAD"), "utf8"),
+            ]);
+        const before = await checkoutState();
+        assertEquals(await inspectTargetCommit(cwd, "target", delivered), { kind: "contained" });
+        assertEquals(await inspectTargetCommit(cwd, "target", "a".repeat(40)), { kind: "not_contained" });
+        assertEquals(await inspectTargetCommit(cwd, "target", tag), { kind: "not_contained" });
+        await git(cwd, ["--git-dir", remote, "update-ref", "refs/heads/target", old]);
+        assertEquals(await inspectTargetCommit(cwd, "target", delivered), { kind: "not_contained" });
+        await git(cwd, ["--git-dir", remote, "update-ref", "-d", "refs/heads/target"]);
+        const nested = "refs/heads/nested/refs/heads/target";
+        await git(cwd, ["--git-dir", remote, "update-ref", nested, old]);
+        assertEquals(await git(cwd, ["ls-remote", "--heads", "delivery", "refs/heads/target"]), `${old}\t${nested}`);
+        assertEquals(await inspectTargetCommit(cwd, "target", old), { kind: "not_contained" });
+        await git(cwd, ["config", "branch.target.remote", "missing"]);
+        assertEquals((await inspectTargetCommit(cwd, "target", old)).kind, "unavailable");
+        await git(cwd, ["config", "branch.target.remote", "."]);
+        assertEquals(await inspectTargetCommit(cwd, "target", old), { kind: "contained" });
+        assertEquals(await inspectTargetCommit(cwd, "target", delivered), { kind: "not_contained" });
+        assertEquals(await checkoutState(), before);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("local target inspection distinguishes missing, damaged, and packed refs", async () => {
+    const cwd = await retainedFixture.checkout();
+    try {
+        const tip = await git(cwd, ["rev-parse", "target"]);
+        await git(cwd, ["update-ref", "refs/heads/refs/heads/missing", tip]);
+        assertEquals(await inspectTargetCommit(cwd, "missing", tip), { kind: "not_contained" });
+        await git(cwd, ["pack-refs", "--all", "--prune"]);
+        assertEquals(await inspectTargetCommit(cwd, "target", tip), { kind: "contained" });
+        await mkdir(join(cwd, ".git", "refs", "heads"), { recursive: true });
+        const damaged = join(cwd, ".git", "refs", "heads", "damaged");
+        await writeFile(damaged, "malformed reference\n");
+        assertEquals((await inspectTargetCommit(cwd, "damaged", tip)).kind, "unavailable");
+        await writeFile(damaged, `${"a".repeat(40)}\n`);
+        assertEquals((await inspectTargetCommit(cwd, "damaged", tip)).kind, "unavailable");
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("local target inspection proves a shallow tip and leaves its missing ancestry unavailable", async () => {
+    const source = await retainedFixture.checkout();
+    const checkout = await mkdtemp(join(tmpdir(), "shallow-target-inspection-"));
+    try {
+        const tip = await git(source, ["rev-parse", "HEAD"]);
+        const parent = await git(source, ["rev-parse", "HEAD^"]);
+        await git(source, ["clone", "--depth=1", "--branch", "main", pathToFileURL(source).href, checkout]);
+        await git(checkout, ["branch", "target", "main"]);
+        await git(checkout, ["config", "branch.target.remote", "."]);
+        const sourceRefs = await git(source, ["show-ref"]);
+        const checkoutRefs = await git(checkout, ["show-ref"]);
+        assertEquals(await inspectTargetCommit(checkout, "target", tip), { kind: "contained" });
+        assertEquals((await inspectTargetCommit(checkout, "target", parent)).kind, "unavailable");
+        assertEquals(await git(source, ["show-ref"]), sourceRefs);
+        assertEquals(await git(checkout, ["show-ref"]), checkoutRefs);
+    } finally {
+        await rm(checkout, { recursive: true, force: true });
+        await rm(source, { recursive: true, force: true });
+    }
+});

@@ -371,6 +371,8 @@ action and the original readiness or execution attempt. Workspace acknowledges a
 Attached individual review uses the same owner and keeps the external host responsible for dispatching its worker.
 Approve for Later permits readiness only. Older decisions without verifiable authorization require an explicit Run.
 
+[Plan publication recovery](runwield-package-architecture/publication-recovery.md) describes how Plans settles imported delivery using Project Runtime observations.
+
 ## Project-bound Plan Store
 
 The application's Plan operations, including `openProjectPlanStore(projectId, options?)`, are exposed through `src/plan-store/index.ts`. Each handle addresses one canonical `ProjectId` from Projects.

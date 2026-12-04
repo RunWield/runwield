@@ -2,7 +2,7 @@ import { projects } from "@runwield/projects";
 import process from "node:process";
 import { seedPlan, seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanReadFixture } from "../../shared/testing/retained-plan-fixture.ts";
-import { verifyRecordedPublication } from "../../shared/workflow/validation-merge-verification.ts";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { openNativeFileLock } from "../../shared/native-file-lock.ts";
 import { realpathSync as fsRealpathSync } from "node:fs";
 import { test } from "node:test";
@@ -1351,7 +1351,7 @@ test("doctor leaves publication unconfirmed while the publication owner proves r
             assertEquals(uncertain.map((issue) => issue.planName).sort(), ["published", "unpublished"]);
             assertEquals(
                 (
-                    await verifyRecordedPublication(cwd, {
+                    await planPublicationRecovery.inspectRecorded(cwd, {
                         ...(await loadPlan(cwd, "published"))!.attrs,
                         deliveryEvidence: evidenceFor(publishedCommit),
                     })
@@ -1360,7 +1360,7 @@ test("doctor leaves publication unconfirmed while the publication owner proves r
             );
             assertEquals(
                 (
-                    await verifyRecordedPublication(cwd, {
+                    await planPublicationRecovery.inspectRecorded(cwd, {
                         ...(await loadPlan(cwd, "unpublished"))!.attrs,
                         deliveryEvidence: evidenceFor(unpublishedCommit),
                     })
@@ -1556,7 +1556,7 @@ test("doctor does not prove remote publication while the publication owner can",
             );
             assertEquals(
                 (
-                    await verifyRecordedPublication(cwd, {
+                    await planPublicationRecovery.inspectRecorded(cwd, {
                         ...(await loadPlan(cwd, "remote-published"))!.attrs,
                         validatedCommit: publishedCommit,
                         targetBranch: "main",
