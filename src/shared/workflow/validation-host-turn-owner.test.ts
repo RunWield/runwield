@@ -2,15 +2,41 @@ import { seedPlanState } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { getCwd } from "../../constants.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { writeFile as fsWriteFile, stat as fsStat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile as fsWriteFile, stat as fsStat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { agentRegistry } from "@runwield/agents";
 import { assertEquals, assertExists, assertRejects } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { getLockHostname } from "@runwield/resources/locks";
 
+import { createHostTurnPort } from "./validation-host-composition.ts";
 import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
 import { complete, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 
 import process from "node:process";
+
+test("host turns keep their presentation cache separate from the Session registry", async () => {
+    const projectRoot = await mkdtemp(join(tmpdir(), "runwield-host-turn-agent-"));
+    const router = agentRegistry.ids.primary.ROUTER;
+    const definitions = join(projectRoot, ".wld", "agents");
+    const definition = join(definitions, `${router}.md`);
+    try {
+        await mkdir(definitions, { recursive: true });
+        await fsWriteFile(definition, "---\nname: Session Router\n---\nRouter prompt.");
+        await agentRegistry.get(router, projectRoot);
+
+        await fsWriteFile(definition, "---\nname: Host Router\n---\nRouter prompt.");
+        assertEquals(agentRegistry.displayName(router, projectRoot), "Session Router");
+        assertEquals(createHostTurnPort(projectRoot).getAgentDisplayName(router, projectRoot), "Host Router");
+
+        await fsWriteFile(definition, "---\nname: Updated Router\n---\nRouter prompt.");
+        await agentRegistry.get(router, projectRoot);
+        assertEquals(agentRegistry.displayName(router, projectRoot), "Updated Router");
+        assertEquals(createHostTurnPort(projectRoot).getAgentDisplayName(router, projectRoot), "Host Router");
+    } finally {
+        await rm(projectRoot, { recursive: true, force: true });
+    }
+});
 
 for (const state of ["awaiting_repair", "ready", "paused"] as const) {
     test(`a live validation owner retains a saved ${state} checkpoint`, async () => {

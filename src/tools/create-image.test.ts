@@ -30,7 +30,7 @@ import { PhotonImage } from "@silvia-odwyer/photon-node";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp";
-import { SUBAGENTS, agentRegistry } from "../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd, getHomeDir } from "../constants.ts";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 import { __resetSettingsForTests } from "../shared/settings.ts";
@@ -525,7 +525,10 @@ test("Guide and write delegates get configured image tools in Pi and MCP; read d
             },
             ...(await Promise.all(
                 (["write", "read"] as const).map(async (mode) => {
-                    const id = mode === "write" ? SUBAGENTS.DELEGATED : SUBAGENTS.DELEGATED_READ;
+                    const id =
+                        mode === "write"
+                            ? agentRegistry.ids.isolated.DELEGATED
+                            : agentRegistry.ids.isolated.DELEGATED_READ;
                     const definition = await agentRegistry.isolated.load(id);
                     assertEquals(definition.tools.includes("create_image"), mode === "write");
                     return {

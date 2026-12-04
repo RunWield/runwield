@@ -10,7 +10,7 @@ import {
     getPromptTemplatePaths,
     resolveModel,
 } from "../session/session.ts";
-import { agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { modelSupportsImageInput, resolveVisionFallbackModel } from "../session/image-attachments.ts";

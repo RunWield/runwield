@@ -1,6 +1,6 @@
 import { resolvePersistedExecutionRootConfiguration } from "../../../src/shared/session/execution-workflow-recovery.ts";
 import { mkdirSync } from "node:fs";
-import { AGENTS, agentRegistry } from "../../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { recordManualModelSelection } from "../../../src/shared/session/active-agent-session.ts";
 import { resolveActiveWorkflowRuntimeAgent } from "../../../src/shared/workflow/execution-agent.ts";
 import { switchActiveAgent } from "../../../src/shared/session/agent-switching.ts";
@@ -37,6 +37,8 @@ import type { RuntimeServices } from "./base.ts";
 import type { RuntimeEvents } from "./events.ts";
 import type { RuntimeLifecycle } from "./lifecycle.ts";
 import type { RuntimeManagedOperations } from "./managed-operations.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 interface RuntimeMutationResult {
     ok: boolean;
@@ -109,7 +111,7 @@ export class RuntimeAgentSettings {
         if (!this.lifecycle.hasPendingProject(sessionId) || hostedSession.getManagedMetadata?.()) {
             return { ok: false, error: "not_unpersisted_new_session" };
         }
-        const agentName = options.agentName || AGENTS.ROUTER;
+        const agentName = options.agentName || primaryAgentIds.ROUTER;
         const displayName = agentRegistry.displayName(agentName, hostedSession.cwd);
         const currentModel = hostedSession.getActiveModelState?.() || { model: "", provider: "" };
         const configuredModelRef = options.model ?? getConfiguredAgentModel(agentName, hostedSession.cwd) ?? "";
@@ -303,7 +305,9 @@ export class RuntimeAgentSettings {
         if (!session) throw new Error("SessionRuntime.runIsolatedAgent: session not found");
         if (this.managedOperations.hasPendingCreationProof(sessionId) || this.lifecycle.hasPendingProject(sessionId)) {
             const pendingAgent =
-                session.getPendingManagedTurnIntent?.()?.agentName || session.getRootAgentName?.() || AGENTS.ROUTER;
+                session.getPendingManagedTurnIntent?.()?.agentName ||
+                session.getRootAgentName?.() ||
+                primaryAgentIds.ROUTER;
             const activated = await this.activateSessionAgent(session, { agentName: pendingAgent });
             if (!activated?.ok) return activated;
             return await this.runIsolatedAgent(sessionId, options);
@@ -471,7 +475,7 @@ export class RuntimeAgentSettings {
             promptReadySession.clearUserModelOverride?.();
             promptReadySession.mergePendingManagedTurnIntent?.({ model: "", provider: "" });
             const activeAgentInfo = promptReadySession.getActiveAgentInfo?.() || null;
-            const agentName = activeAgentInfo?.agentName || AGENTS.ROUTER;
+            const agentName = activeAgentInfo?.agentName || primaryAgentIds.ROUTER;
             promptReadySession.resetAgentInfoStack(
                 agentRegistry.displayName(agentName, promptReadySession.cwd),
                 "",
@@ -634,7 +638,7 @@ export class RuntimeAgentSettings {
 
     async alignActiveExecutionWorkflowOwner(hostedSession: import("../host.ts").HostedSession) {
         // A focused semantic repair retains its Agent while the execution owner stays durable.
-        if (hostedSession.getRootAgentName?.() === AGENTS.REVIEWER_FEEDBACK_ENGINEER) return;
+        if (hostedSession.getRootAgentName?.() === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER) return;
         const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
         const executionAgent = resolveActiveWorkflowRuntimeAgent(workflow) || "";
         if (!executionAgent) return;

@@ -1,4 +1,4 @@
-import { AGENTS } from "../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { SessionHost } from "./host.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { RuntimeServices } from "./runtime/base.ts";
@@ -540,7 +540,9 @@ export function deriveManagedSessionContinuationDecision(facts: ManagedContinuat
         ok: true,
         code: "continue",
         agentName:
-            typeof snapshot.activeAgent === "string" && snapshot.activeAgent ? snapshot.activeAgent : AGENTS.ROUTER,
+            typeof snapshot.activeAgent === "string" && snapshot.activeAgent
+                ? snapshot.activeAgent
+                : agentRegistry.ids.primary.ROUTER,
         message: "Ready for your next message.",
     };
 }

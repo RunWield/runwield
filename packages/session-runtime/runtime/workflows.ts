@@ -1,6 +1,6 @@
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
 import { buildPlanConversationRequest } from "../../../src/shared/workflow/plan-review-conversation.ts";
-import { AGENTS, SUBAGENTS } from "../../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { resolvePlanExecutionRuntimeAgent } from "../../../src/shared/workflow/execution-agent.ts";
 import { runActiveAgentTurn } from "../../../src/shared/session/agent-switching.ts";
 import { emitSystemStatus } from "../event-publication.ts";
@@ -36,6 +36,8 @@ import type {
     RuntimeValidationOptions,
     RuntimeWorkflowOptions,
 } from "./workflow-options.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 type RuntimeEventsDependency = Pick<RuntimeEvents, "emitSessionEvent" | "runBusyOperation">;
 type RuntimeLifecycleDependency = Pick<
@@ -635,7 +637,7 @@ export class RuntimeWorkflows {
         const { createPlanWrittenTool } = await import("../../../src/tools/plan-written.ts");
         const { workflowEvents } = await import("@runwield/workflow/events");
         const plan = await planDocumentsForCheckout(session.cwd).evidenceById(planId);
-        const agentName = plan.attrs.classification === "PROJECT" ? AGENTS.ARCHITECT : AGENTS.PLANNER;
+        const agentName = plan.attrs.classification === "PROJECT" ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
         const reviewed = await this.managedOperations.runManagedStandaloneMutation(
             sessionId,
             "workflow_operation",
@@ -1150,7 +1152,7 @@ ${outcome.feedback || ""}`,
             session.getManagedOperationCapability?.()?.assertLive();
             await runActiveAgentTurn({
                 hostedSession: session,
-                agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+                agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
                 userRequest: buildValidationRepairPrompt({
                     executionCwd,
                     repairCwd: executionCwd,
@@ -1173,7 +1175,7 @@ ${outcome.feedback || ""}`,
                 dispatchKind: "validation_repair",
                 resumePreviousRequest: alreadyManaged,
                 taskId: continuation.activeWorkflow.planName,
-                subAgentDefinition: { id: SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER },
+                subAgentDefinition: { id: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER },
                 customTools: [createReviewDiffTool({ full: diffText }, { hostedSession: session })],
             });
             const acceptedCompletion = claimPendingTaskCompletion(session, null);
@@ -1315,7 +1317,7 @@ ${outcome.feedback || ""}`,
                 newSession.localInputSurface = currentOldSession.localInputSurface;
                 newSession.setInteractionAdapter(adapter);
                 await this.settings.activateSessionAgent(newSession, {
-                    agentName: action === "plan" ? AGENTS.PLANNER : AGENTS.ENGINEER,
+                    agentName: action === "plan" ? primaryAgentIds.PLANNER : primaryAgentIds.ENGINEER,
                     mcpRootTools: currentOldSession.getMcpRootTools?.() || [],
                 });
                 await this.settings.renameSession(newSessionId, `Epic child: ${resolution.childPlanName}`);

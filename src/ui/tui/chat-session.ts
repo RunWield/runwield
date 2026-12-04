@@ -28,7 +28,7 @@ import {
     getCommandInvocationNames,
     getSlashCommandDefinitions,
 } from "../../cmd/registry.ts";
-import { AGENTS, agentRegistry } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd } from "../../constants.ts";
 import {
     EMPTY_PROJECT_DIRECTORY_HEADER,
@@ -70,7 +70,9 @@ import type { BrowserPort } from "../../shared/browser-port.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { UiAPI } from "./api.ts";
 
-const CHAT_PROMPT_AGENT_NAME = AGENTS.OPERATOR;
+const { primary: primaryAgentIds } = agentRegistry.ids;
+
+const CHAT_PROMPT_AGENT_NAME = primaryAgentIds.OPERATOR;
 export type SessionRuntime = ReturnType<typeof createSessionRuntime>;
 
 export interface InteractiveLifecycleHandle {
@@ -275,7 +277,7 @@ export async function startInteractiveSession(
             sessionId,
             sessionStartedEmptyProjectDirectory ? EMPTY_PROJECT_DIRECTORY_PROMPT_NOTE : "",
         );
-        const initialAgentInternalName = options.initialAgentName || AGENTS.ROUTER;
+        const initialAgentInternalName = options.initialAgentName || primaryAgentIds.ROUTER;
         const tui = initTUI(options.browser);
         setTerminalTitleForName(runtimeSnapshot().name);
         const suppressStartupHeader = options.sessionStartMode === "continue";
@@ -675,7 +677,7 @@ export async function startInteractiveSession(
                     tui,
                     sessionId,
                     sessionRuntime,
-                    initialAgentInternalName: AGENTS.PLANNER,
+                    initialAgentInternalName: primaryAgentIds.PLANNER,
                     initialAgentModel: options.initialAgentModel,
                     projectRoot,
                     deferRootActivation: shouldDeferManagedActivation,
@@ -685,7 +687,7 @@ export async function startInteractiveSession(
                 if (setup.noModel) return;
             } else if (explicitOnboardingStartup && shouldDeferManagedActivation) {
                 sessionRuntime.markPromptReadyAgent(sessionId, {
-                    agentName: AGENTS.PLANNER,
+                    agentName: primaryAgentIds.PLANNER,
                     model: options.initialAgentModel,
                 });
             }

@@ -3,7 +3,7 @@ import process from "node:process";
 
 import type { Component } from "@earendil-works/pi-tui";
 import { formatCommandHelp, printCommandHelp } from "../help/index.ts";
-import { agentRegistry, AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import {
     applyUserAgentSelection,
     buildWorkflowOnlyAgentMessage,
@@ -87,7 +87,10 @@ async function runAgentsCommandTUI(
             .map((agent) => ({
                 value: agent.name,
                 label: agent.name,
-                description: agent.name === AGENTS.ROUTER ? "Reset to default router (triage flow)" : agent.description,
+                description:
+                    agent.name === agentRegistry.ids.primary.ROUTER
+                        ? "Reset to default router (triage flow)"
+                        : agent.description,
             }));
 
         const selected = await uiAPI.promptSelect("Switch agent:", agentOptions, { persistResult: false });

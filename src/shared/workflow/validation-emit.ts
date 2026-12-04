@@ -13,7 +13,7 @@ import type { ValidationCheckResult, ValidationCheckResults, ValidationProgressR
 import type { ValidationLoopArgs } from "./validation-types.ts";
 import { SEMANTIC_REVIEW_CYCLES } from "./validation-types.ts";
 import { readCiAttempts, readSemanticRound } from "./validation-context.ts";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
 /**
@@ -24,7 +24,7 @@ import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 export function repairBlockedReason(args: ValidationLoopArgs, projectRoot: string, blockerText?: string): string {
     return buildValidationUserMessage({
         kind: "repair_blocked",
-        agent: args.session.getAgentDisplayName(AGENTS.REVIEWER_FEEDBACK_ENGINEER, projectRoot),
+        agent: args.session.getAgentDisplayName(agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER, projectRoot),
         blockerText,
     });
 }

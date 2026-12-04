@@ -1,5 +1,5 @@
 import { recordWorkflowOutcome } from "../../shared/workflow/outcome-observations.ts";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
@@ -573,7 +573,7 @@ export async function reviewRecoveryPlan(context: RecoveryActionContext): Promis
         worktreeContext: context.worktreeContext,
         session: context.session,
     });
-    await context.session.switchAgent(AGENTS.PLANNER, {});
+    await context.session.switchAgent(agentRegistry.ids.primary.PLANNER, {});
     await context.recordRecoveryResult("review", "review");
     return { kind: "review" };
 }

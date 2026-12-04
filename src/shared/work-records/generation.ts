@@ -30,7 +30,7 @@ import {
     readPlanDeviations,
     renderPlanDeviationsForWorkRecord,
 } from "@runwield/plans/format";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -506,7 +506,7 @@ export async function generateRecorderSections(
                     hostedSession,
                     signal: options.signal,
                     cwd,
-                    agentName: AGENTS.RECORDER,
+                    agentName: agentRegistry.ids.primary.RECORDER,
                     userRequest:
                         attempt === 1
                             ? prompt

@@ -10,10 +10,14 @@ import { toolRegistry, type DelegationMode } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { AGENTS, agentRegistry } from "../shared/session/agent-registry.ts";
 import { formatProviderModelReference } from "@runwield/pi-ai";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import type { DelegatedAuthority, DelegatedRoleId, DelegatedSubAgentDefinitionId } from "@runwield/agents";
+import {
+    agentRegistry,
+    type DelegatedAuthority,
+    type DelegatedRoleId,
+    type DelegatedSubAgentDefinitionId,
+} from "@runwield/agents";
 import type { BashAllowedCommands } from "../shared/bash-command-policy.ts";
 import { extractAssistantOutput } from "../shared/workflow/workflow-results.ts";
 
@@ -330,7 +334,7 @@ export function createDelegateAgentTool(opts: DelegateAgentToolOptions) {
                     signal?.throwIfAborted();
                     const status = opts.hostedSession.backgroundTasks.startDelegate({
                         hostedSession: opts.hostedSession,
-                        agentName: AGENTS.DELEGATED,
+                        agentName: agentRegistry.ids.primary.DELEGATED,
                         userRequest,
                         cwd: opts.cwd,
                         subAgentDefinition: { id: definitionId, options: { delegatedRole: role.id } },
@@ -364,7 +368,7 @@ export function createDelegateAgentTool(opts: DelegateAgentToolOptions) {
                 signal?.throwIfAborted?.();
                 const messages = await opts.runIsolatedAgentSession({
                     hostedSession: opts.hostedSession,
-                    agentName: AGENTS.DELEGATED,
+                    agentName: agentRegistry.ids.primary.DELEGATED,
                     userRequest,
                     cwd: opts.cwd,
                     subAgentDefinition: {

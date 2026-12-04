@@ -9,7 +9,7 @@ import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts
  */
 
 import { isPlannedChangeClassification, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 import { applyObservedPlanEvent, applyObservedPlanEventCommit, observeCheckoutPlan } from "../../plan-store/index.ts";
@@ -440,7 +440,7 @@ export async function executePostPlanningDecision({
     const executionDecision = decidePostExecution(execRes, {
         planName,
         triageMeta,
-        executionAgentName: policy.ok ? policy.policy.executionAgent : AGENTS.ENGINEER,
+        executionAgentName: policy.ok ? policy.policy.executionAgent : agentRegistry.ids.primary.ENGINEER,
     });
     const validationResult = await validatePostExecutionDecision({
         executionDecision,

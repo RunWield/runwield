@@ -27,7 +27,7 @@ import {
  */
 
 import { parseArgs } from "../../shared/cli-args.ts";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN, getCwd } from "../../constants.ts";
 import {
     archiveObservedPlan,
@@ -98,6 +98,8 @@ import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence
 import { findPlanAssociatedSessions, verifyPlanAssociatedSession } from "../../shared/session/plan-session-lookup.ts";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 export { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
 
@@ -307,7 +309,7 @@ export async function runLoadPlanCommand(
     };
 
     let skipRouterRestore = false;
-    const initialAgentName = session.getEffectiveAgentName() || AGENTS.ROUTER;
+    const initialAgentName = session.getEffectiveAgentName() || primaryAgentIds.ROUTER;
     let restoreAgentName = initialAgentName;
 
     let loadedPlanName = null;
@@ -436,7 +438,7 @@ export async function runLoadPlanCommand(
             );
             return;
         }
-        const recoveryAgentName = isEpicPlan(plan.attrs) ? AGENTS.ARCHITECT : AGENTS.PLANNER;
+        const recoveryAgentName = isEpicPlan(plan.attrs) ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
         if (
             await resumeManagedRecreationFromLoadPlan({
                 projectRoot,
@@ -623,7 +625,7 @@ export async function runLoadPlanCommand(
 
         const triageMeta = plan.attrs;
         projectPlanType(triageMeta);
-        const agentName = isEpicPlan(triageMeta) ? AGENTS.ARCHITECT : AGENTS.PLANNER;
+        const agentName = isEpicPlan(triageMeta) ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
         const planFlowRestoreAgent = selectPlanFlowRestoreAgent(initialAgentName, agentName);
         /** @param {string} targetPlanName */
         const loadAnotherPlan = async (targetPlanName: string) => {

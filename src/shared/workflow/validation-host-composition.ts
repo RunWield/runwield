@@ -12,7 +12,8 @@ interface HostTurnCompositionOptions {
     signal?: AbortSignal;
 }
 
-const agentRegistry = createAgentRegistry();
+// Host turns cache presentation metadata independently of Session lookups.
+const hostTurnAgentRegistry = createAgentRegistry();
 
 /** Compose the engine without starting or loading a Session. */
 export function createHostTurnPort(cwd: string, signal?: AbortSignal): ValidationSessionPort {
@@ -45,7 +46,7 @@ export function createHostTurnPort(cwd: string, signal?: AbortSignal): Validatio
         runIndependentRepairTurn: unexpected,
         continueLastRepairTurn: unexpected,
         runIsolatedAgentSession: unexpected,
-        getAgentDisplayName: (agentName, projectRoot) => agentRegistry.displayName(agentName, projectRoot),
+        getAgentDisplayName: (agentName, projectRoot) => hostTurnAgentRegistry.displayName(agentName, projectRoot),
         async handoffVerifiedPublication() {},
         runPostVerificationHandoffs: unexpected,
     };

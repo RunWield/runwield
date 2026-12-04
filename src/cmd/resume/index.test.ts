@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
@@ -138,7 +138,7 @@ test("runResumeCommand loads, replaces, and replays a real persisted session", a
             });
 
             assertEquals(runtime.getSessionSnapshot(replacementId)?.sessionManagerId, seeded.id);
-            assertEquals(runtime.getSessionSnapshot(replacementId)?.activeAgent, AGENTS.ROUTER);
+            assertEquals(runtime.getSessionSnapshot(replacementId)?.activeAgent, agentRegistry.ids.primary.ROUTER);
             assertEquals(ui.clears, 1);
             assertEquals(ui.messages, ["Conversation restored."]);
         } finally {

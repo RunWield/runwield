@@ -42,7 +42,7 @@ import {
  */
 
 import { isPlannedChangeClassification } from "@runwield/plans/format";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { logValidationFailure } from "./validation-state-errors.ts";
 import { withPlanPublication } from "../../plan-store/index.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
@@ -211,7 +211,7 @@ async function prepareEpicChildManualQaArtifact(
         try {
             outcome = await args.session.runIsolatedAgentSession({
                 kind: "manual_qa",
-                agentName: AGENTS.OPERATOR,
+                agentName: agentRegistry.ids.primary.OPERATOR,
                 userRequest,
                 cwd,
                 manualQa,

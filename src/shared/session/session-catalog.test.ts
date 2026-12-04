@@ -13,7 +13,7 @@ import {
     readGlobalAgentMd,
 } from "./session.ts";
 
-import { agentRegistry } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCustomSetting } from "../settings.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 

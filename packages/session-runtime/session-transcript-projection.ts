@@ -25,7 +25,7 @@ import {
     namedInvocationDisplayText,
     namedInvocationImageReferences,
 } from "./named-invocation-record.ts";
-import { agentRegistry } from "../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { RuntimeUsageTotals } from "./runtime-usage-totals.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 

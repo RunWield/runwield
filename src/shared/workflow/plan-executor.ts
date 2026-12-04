@@ -6,7 +6,7 @@ import { readFrozenPlanExecutionDocuments } from "../../plan-store/index.ts";
 import { type PlanAccess } from "../../plan-store/index.ts";
 import { capturePlanAccess, selectPlanAccess, withPlanAccess } from "../../plan-store/index.ts";
 import { isEpicPlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
-import { AGENTS, agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN } from "../../constants.ts";
 
 import { emitSystemStatus, requestHostedSessionInteraction, type HostedSession } from "@runwield/session-runtime/host";
@@ -43,6 +43,8 @@ import { resolveWorkflowPlanLocation, retainedApprovedExecutionStillCurrent } fr
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 function isPlanReviewRetryAccepted(response) {
     if (!response || typeof response !== "object") return false;
@@ -204,7 +206,9 @@ async function executePlanInScope({
                                 planId: reviewedPlanId,
                                 planPath: reviewPlan.path,
                                 triageMeta: _triageMeta || {},
-                                planningAgentName: isEpicPlan(_triageMeta) ? AGENTS.ARCHITECT : AGENTS.PLANNER,
+                                planningAgentName: isEpicPlan(_triageMeta)
+                                    ? primaryAgentIds.ARCHITECT
+                                    : primaryAgentIds.PLANNER,
                             },
                         },
                         undefined,
@@ -247,7 +251,7 @@ async function executePlanInScope({
                 };
             }
             if (!reviewMeta.approved) {
-                const planningAgentName = isEpicPlan(_triageMeta) ? AGENTS.ARCHITECT : AGENTS.PLANNER;
+                const planningAgentName = isEpicPlan(_triageMeta) ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
                 const revisionOutcome = await runPlanningAgent({
                     agentName: planningAgentName,
                     initialRequest: [
@@ -472,7 +476,7 @@ async function executePlanInScope({
               pairCapable: false,
               resolutionReason: "legacy_autonomous",
           };
-    if (policy.ok && policy.policy.executionAgent === AGENTS.FRONTEND_ENGINEER) {
+    if (policy.ok && policy.policy.executionAgent === primaryAgentIds.FRONTEND_ENGINEER) {
         await recordWorkflowMetric(
             {
                 category: "execution",

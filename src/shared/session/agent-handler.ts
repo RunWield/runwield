@@ -26,7 +26,7 @@ import {
 } from "../workflow/validation.ts";
 import { runWorkflowValidationToStableBoundary } from "../workflow/validation.ts";
 import { switchActiveAgent } from "./agent-switching.ts";
-import { agentRegistry, AGENTS } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import {
     emitHostedSessionRuntimeEvent,
     emitSystemStatus,
@@ -54,6 +54,8 @@ import { hasPausedReviewer } from "../workflow/validation-session-adapter.ts";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { TriageOutcome } from "@runwield/tools";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 type ActiveExecutionWorkflow = import("@runwield/workflow/state").ActiveExecutionWorkflow;
 type HostedSession = import("@runwield/session-runtime/host").HostedSession;
@@ -138,7 +140,7 @@ export type AgentHandler = (
  * @returns {boolean}
  */
 function canCompleteActiveExecutionWorkflow(agentName: string, workflow: ActiveExecutionWorkflow): boolean {
-    if (workflow.triageMeta?.classification === "QUICK_FIX") return agentName === AGENTS.ENGINEER;
+    if (workflow.triageMeta?.classification === "QUICK_FIX") return agentName === primaryAgentIds.ENGINEER;
     return agentName === resolvePlanExecutionRuntimeAgent(workflow.executionAgent);
 }
 
@@ -403,7 +405,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             await recordWorkflowMetricImpl({
                 category: "planning",
                 event: "active_agent_transition",
-                agentName: slicerResult.ok ? AGENTS.SLICER : agentName,
+                agentName: slicerResult.ok ? primaryAgentIds.SLICER : agentName,
                 planName,
                 details: {
                     transition: slicerResult.ok ? "start_slicer" : "slicer_start_failed",
@@ -577,7 +579,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 const nextAgentName =
                     typeof executionDecision.payload.agentName === "string"
                         ? executionDecision.payload.agentName
-                        : AGENTS.ENGINEER;
+                        : primaryAgentIds.ENGINEER;
                 await recordWorkflowMetricImpl({
                     category: "execution",
                     event: "active_agent_transition",

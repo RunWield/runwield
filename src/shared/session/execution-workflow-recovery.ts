@@ -20,7 +20,7 @@ import {
     readCurrentPairCheckpoint,
     restorePairExecutionState,
 } from "./pair-checkpoint-session.ts";
-import { AGENTS } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
 
 interface LifecycleEntry {
@@ -162,7 +162,7 @@ export function resolvePersistedExecutionRootConfiguration(hostedSession: Hosted
     const persistedAgent = readPersistedActiveAgentName(hostedSession.getRootSessionManager());
     // Semantic repair owns this root until its focused repair turn is complete.
     const agentName =
-        persistedAgent === AGENTS.REVIEWER_FEEDBACK_ENGINEER
+        persistedAgent === agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER
             ? persistedAgent
             : resolveActiveWorkflowRuntimeAgent(workflow) || "";
     if (!workflow || !agentName) return null;

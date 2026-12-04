@@ -153,7 +153,7 @@ import {
 import { readReviewDiff, type ReviewDiffTexts } from "@runwield/workflow/review";
 import { resolveAttachedRoleInstructions } from "./role-instructions.ts";
 import { attachedHost, type AttachedHostId } from "./hosts.ts";
-import { SUBAGENTS, agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { assessCompatibility, isBlockingCompatibility } from "./compatibility.ts";
 import { parseHostEvidence } from "./operations.ts";
 
@@ -2490,7 +2490,7 @@ async function withRoleInstructions(
         const roleInstructions = await resolveAttachedRoleInstructions(cwd, role, hostId);
         let text = roleInstructions;
         if (action.request.kind === "reviewer") {
-            const policy = await agentRegistry.isolated.load(SUBAGENTS.REVIEWER, {
+            const policy = await agentRegistry.isolated.load(agentRegistry.ids.isolated.REVIEWER, {
                 reviewerMode: action.request.reviewMode,
                 projectRoot: cwd,
             });

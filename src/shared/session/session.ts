@@ -28,7 +28,12 @@ import {
     type HostedSession,
 } from "@runwield/session-runtime/host";
 import type { EarlySteeringSession } from "./early-steering.ts";
-import type { AgentDefinition, LoadSubAgentDefinitionOptions, SubAgentDefinitionId } from "@runwield/agents";
+import {
+    agentRegistry,
+    type AgentDefinition,
+    type LoadSubAgentDefinitionOptions,
+    type SubAgentDefinitionId,
+} from "@runwield/agents";
 import type { ResolvedResource } from "../package-resources.ts";
 import type {
     ToolDefinition,
@@ -90,7 +95,6 @@ import { createRunWieldBashToolDefinition } from "../../tools/bash.ts";
 import { intersectBashAllowedCommands } from "../bash-command-policy.ts";
 import { extractYaml, test as hasFrontMatter } from "../front-matter.ts";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
-import { AGENTS, agentRegistry } from "./agent-registry.ts";
 import { getCwd, getHomeDir, PROMPT_TEMPLATES_DIR } from "../../constants.ts";
 import { normalizeRuntimeUsage } from "@runwield/session-runtime/host";
 import { describeRuntimeTool, RuntimeEventTypes } from "@runwield/session-runtime/events";
@@ -152,6 +156,8 @@ import { toolRegistry } from "@runwield/tools";
 import { attachRunawayLoopGuard, RunawayLoopGuardStoppedError } from "./runaway-loop-guard.ts";
 
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 const triageReport = toolRegistry.get("triage_report");
 const setSessionName = toolRegistry.get("set_session_name");
@@ -581,8 +587,8 @@ export function resolveExecutionThinkingLevel(options: ResolveExecutionThinkingL
             thinkingLevelSource = "settings agent thinking level";
         }
     }
-    if (!resolvedThinkingLevel && options.agentName === AGENTS.REVIEWER_FEEDBACK_ENGINEER) {
-        resolvedThinkingLevel = getConfiguredAgentThinkingLevel(AGENTS.ENGINEER, options.cwd);
+    if (!resolvedThinkingLevel && options.agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER) {
+        resolvedThinkingLevel = getConfiguredAgentThinkingLevel(primaryAgentIds.ENGINEER, options.cwd);
         if (resolvedThinkingLevel) {
             thinkingLevelSource = "Engineer fallback thinking level";
         }
@@ -1044,7 +1050,7 @@ function emitAgentModelFallback(
         if (emitted.has(key)) return;
         emitted.add(key);
     }
-    const subject = agentName === AGENTS.REVIEWER_FEEDBACK_ENGINEER ? "The repair Engineer" : displayName;
+    const subject = agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER ? "The repair Engineer" : displayName;
     emitSystemStatus(hostedSession, `${subject} is using the Engineer model: ${engineerModel}.`, {
         level: "info",
         header: "RunWield",
@@ -1965,7 +1971,8 @@ export async function buildAgentSession({
         );
     }
 
-    const workRecordAccessMode = agentName === AGENTS.GUIDE || agentName === AGENTS.RECORDER ? "all" : "current";
+    const workRecordAccessMode =
+        agentName === primaryAgentIds.GUIDE || agentName === primaryAgentIds.RECORDER ? "all" : "current";
     if (tools.includes("work_record_search") && !finalCustomTools.find((t) => t.name === "work_record_search")) {
         const { createWorkRecordSearchTool } = await import("../../tools/work-record-search.ts");
         const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
@@ -2384,7 +2391,8 @@ export async function composeClaudeCliBridgedTools({
         finalCustomTools.push(createUserInterviewTool({ hostedSession }) as ToolDefinition);
     }
 
-    const workRecordAccessMode = agentName === AGENTS.GUIDE || agentName === AGENTS.RECORDER ? "all" : "current";
+    const workRecordAccessMode =
+        agentName === primaryAgentIds.GUIDE || agentName === primaryAgentIds.RECORDER ? "all" : "current";
     if (declared.has("work_record_search") && !hasTool("work_record_search")) {
         const { createWorkRecordSearchTool } = await import("../../tools/work-record-search.ts");
         const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
@@ -2627,10 +2635,10 @@ const ENGINEER_COMPACTION_MAX_TOKENS = 120_000;
 const ENGINEER_COMPACTION_REARM_GROWTH_RATIO = 0.05;
 const ENGINEER_COMPACTION_REARM_MAX_GROWTH_TOKENS = 8_000;
 const ENGINEER_AGENT_NAMES: ReadonlySet<string> = new Set([
-    AGENTS.ENGINEER,
-    AGENTS.PLAN_ENGINEER,
-    AGENTS.FRONTEND_ENGINEER,
-    AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+    primaryAgentIds.ENGINEER,
+    primaryAgentIds.PLAN_ENGINEER,
+    primaryAgentIds.FRONTEND_ENGINEER,
+    primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
 ]);
 
 export type PiAgentSession = AgentSession;
@@ -3631,7 +3639,7 @@ export async function runPrompt({
     const debugEnabled = shouldWriteDebugLog(debugLogPath);
     if (debugEnabled) {
         const startTitle =
-            agentName === AGENTS.ROUTER
+            agentName === primaryAgentIds.ROUTER
                 ? "ROUTER INVOCATION START"
                 : `AGENT INVOCATION START: ${agentDef.name} (${agentName})`;
         const logEntry = [
@@ -3758,7 +3766,7 @@ export async function runPrompt({
             const summary = extractAssistantSummary(messages);
             const invokedToolNames = subscriberState.drainInvokedToolNames();
             const logEntry =
-                agentName === AGENTS.ROUTER
+                agentName === primaryAgentIds.ROUTER
                     ? [
                           `Event: ROUTER INVOCATION END`,
                           `Timestamp: ${new Date().toISOString()}`,

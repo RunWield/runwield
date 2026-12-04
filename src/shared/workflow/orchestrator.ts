@@ -24,7 +24,7 @@
  */
 
 import { routeInteractiveTriage } from "@runwield/workflow/routing";
-import { AGENTS, agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
@@ -507,7 +507,7 @@ export async function dispatchPostTriage({
             await recordMetric({
                 category: "planning",
                 event: "active_agent_transition",
-                agentName: slicerResult.ok ? AGENTS.SLICER : agentName,
+                agentName: slicerResult.ok ? agentRegistry.ids.primary.SLICER : agentName,
                 planName,
                 details: {
                     transition: slicerResult.ok ? "start_slicer" : "slicer_start_failed",
@@ -711,7 +711,7 @@ export async function dispatchPostTriage({
             const nextAgentName =
                 typeof executionDecision.payload.agentName === "string"
                     ? executionDecision.payload.agentName
-                    : AGENTS.ENGINEER;
+                    : agentRegistry.ids.primary.ENGINEER;
             await recordMetric({
                 category: "execution",
                 event: "feature_project_outcome",

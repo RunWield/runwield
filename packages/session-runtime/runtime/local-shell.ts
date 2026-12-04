@@ -1,5 +1,5 @@
 import { normalizeToolResult } from "@runwield/pi-ai/turn";
-import { AGENTS } from "../../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { RuntimeEventTypes } from "../events.ts";
 import { describeRuntimeTool } from "../tool-event-title.ts";
 import { spawnForegroundShell } from "@runwield/resources/process";
@@ -68,7 +68,7 @@ export class RuntimeLocalShell {
         const command = String(options?.command || "").trim();
         if (!command) return { ok: false, exitCode: 1, output: "", error: "empty_command" };
         if (this.managedOperations.hasPendingCreationProof(sessionId) || this.lifecycle.hasPendingProject(sessionId)) {
-            await this.settings.activateSessionAgent(session, { agentName: AGENTS.ROUTER });
+            await this.settings.activateSessionAgent(session, { agentName: agentRegistry.ids.primary.ROUTER });
             return await this.runLocalShellCommand(sessionId, options);
         }
         const managed = session.getManagedMetadata?.();

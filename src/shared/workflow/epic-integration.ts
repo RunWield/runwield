@@ -27,7 +27,7 @@ import { savePlanProse, preparePlanRepairDraft } from "../../plan-store/index.ts
 import { compareChildPlansByOrder, parsePlanFrontMatter, isPlannedChangeClassification } from "@runwield/plans/format";
 import { saveChildFeaturePlans, planDocumentsForCheckout } from "../../plan-store/index.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { getCodeReviewMode, getCustomSetting, getExactProjectCustomSetting } from "../settings.ts";
@@ -553,7 +553,7 @@ async function runIntegrationReview(
     for (let attempt = 1; attempt <= MAX_REVIEWER_ATTEMPTS; attempt++) {
         const session = await port.runIsolatedAgentSession({
             kind: "reviewer",
-            agentName: AGENTS.REVIEWER,
+            agentName: agentRegistry.ids.primary.REVIEWER,
             userRequest: prompt,
             cwd: checkoutPath,
             reviewerMode: mode,

@@ -35,7 +35,7 @@ import {
 } from "../session/session.ts";
 import { resolveInstalledPackagePromptResources } from "../package-resources.ts";
 import { expandSkillRecord, listSkills } from "../session/skill-catalog.ts";
-import { agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { createRootSessionManager, getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 

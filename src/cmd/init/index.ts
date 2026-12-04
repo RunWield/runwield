@@ -12,7 +12,7 @@ import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-en
 import { parseArgs } from "../../shared/cli-args.ts";
 import { dirname } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
-import { AGENTS, SUBAGENTS, agentRegistry } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd } from "../../constants.ts";
 import { COMMAND_NAMES } from "../registry.ts";
 import { EMPTY_PROJECT_DIRECTORY_INIT_NOOP_BODY, isEmptyProjectDirectory } from "../../shared/project-state.ts";
@@ -125,7 +125,7 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
 
     if (!options.uiAPI && shouldLaunchTuiForModelSetup(getModelRegistry(), getSettingsManager(projectRoot))) {
         await options.sessionPort.startInteractiveSession(`/${COMMAND_NAMES.INIT}`, {
-            initialAgentName: AGENTS.ROUTER,
+            initialAgentName: agentRegistry.ids.primary.ROUTER,
         });
         return;
     }
@@ -154,9 +154,9 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
     // Run the canonical hidden init agent, distinct from user-selectable Agents.
     try {
         const result = await sessionRuntime.runIsolatedAgent(createdSessionId, {
-            agentName: AGENTS.INIT,
+            agentName: agentRegistry.ids.primary.INIT,
             userRequest: "Initialize this project for RunWield. Follow the instructions in your system prompt.",
-            subAgentDefinition: { id: SUBAGENTS.INIT },
+            subAgentDefinition: { id: agentRegistry.ids.isolated.INIT },
             customTools: [verificationCommandOperation.tool],
         });
         if (!Array.isArray(result) && result?.ok === false) {

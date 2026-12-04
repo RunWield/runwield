@@ -125,27 +125,32 @@ The package boundary check starts with Tools. It follows imports, re-exports and
 
 ## Agents registry
 
-`createAgentRegistry()` takes no arguments in local, packaged, and managed sessions. Agents locates its bundled
-definitions and prompt template, resolves the personal override directory against the active RunWield profile,
-and derives project overrides from the checkout selected for the lookup. The registry also owns the Markdown,
-override rules, role identifiers and declared tool policy. [Registry contract](../../packages/agents/registry.ts)
+`@runwield/agents` exports `agentRegistry`, the shared `AgentRegistry` for local, packaged, and managed sessions.
+Prompt loading and synchronous presentation lookups share cached display names and busy labels for the same
+personal directory and project checkout. Loading a role refreshes its presentation metadata for that scope.
+`createAgentRegistry()` creates a registry with its own in-memory caches. The Session-free Validation host keeps its own presentation cache,
+so a prior Session lookup does not determine the label it reads on its first lookup. Each instance resolves
+the active personal directory at lookup time and uses the same bundled assets.
+[Package entry point](../../packages/agents/index.ts) · [Registry contract](../../packages/agents/registry.ts)
 
-| Consumer operation                                                                               | Result                                                                                                                                                                                                    |
-| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list(projectRoot?)` and `list(projectRoot, "all")`                                              | Effective, sorted roles for manual selection or for workflow discovery, respectively. `listNames` discovers filenames without assembling prompts.                                                         |
-| `get(name, projectRoot?)`                                                                        | A loaded definition with role instructions, composed system prompt, display metadata, model preferences, tool names, delegation modes and Bash selectors. Connect can return the role instructions alone. |
-| `normalizeName`, `displayName`, `busyLines`, `isWorkflowOnly`                                    | Validate an external role ID, render existing session state, or explain why a role is unavailable for manual selection.                                                                                   |
-| `selectTools(...)`                                                                               | Apply the role's existing tool-selection policy. The session binds the resulting names to implementations.                                                                                                |
-| `getBundledDefinitionsPath()`                                                                    | Give Session, Connect and project initialization a filesystem path for bundled reference documents. The registry owns cache materialization and recovery.                                                 |
-| `ids.primary` and `ids.isolated`                                                                 | Stable runtime and isolated definition identifiers. Some isolated definitions share a runtime name.                                                                                                       |
-| `delegation.listRoles()` and `delegation.resolve(authority, role?)`                              | Discover supported roles or resolve a requested delegation into an effective authority and matching isolated definition ID.                                                                               |
-| `isolated.load(id, options?)`, `isolated.toolCeiling(id)` and `isolated.displayNameFallback(id)` | Load the chosen worker's instructions and obtain the applicable tool ceiling or display fallback. The caller owns execution, parent permissions and background-work policy.                               |
+| `AgentRegistry` member | Result |
+| ---------------------- | ------ |
+| `ids.primary`, `ids.isolated` | Stable primary and isolated definition IDs. Some isolated definitions share a runtime name. |
+| `get(name, projectRoot?)` | The effective role with its role instructions, composed system prompt, display metadata, model preferences, tool names, delegation modes, and Bash selectors. Connect can return the role instructions alone. |
+| `list(projectRoot?, visibility?)` | Effective, sorted roles. The default visibility is `selectable`. Pass `"all"` to include workflow-only roles. |
+| `listNames(projectRoot?)` | Top-level definition names, including workflow-only roles, without loading prompts. |
+| `normalizeName(name)` | The canonical filename-derived name, or an error for an invalid name. |
+| `displayName(name, projectRoot?)`, `busyLines(name, projectRoot?)` | Presentation metadata from the cache or definition files. |
+| `isWorkflowOnly(name, projectRoot?)` | Whether the effective role is unavailable for manual selection. |
+| `selectTools(agentTools, toolNames?, customToolNames?)` | Tool names after applying the requested narrowing, retaining universal tools, and adding custom tools. The session binds those names to implementations. |
+| `getBundledDefinitionsPath()` | A readable path to bundled reference documents. The registry materializes and repairs the local copy. |
+| `delegation.listRoles()`, `delegation.resolve(authority, role?)` | Supported roles, or the effective authority and isolated definition ID for the requested delegation. |
+| `isolated.load(id, options?)`, `isolated.toolCeiling(id)`, `isolated.displayNameFallback(id)` | The selected worker's definition, declared tool ceiling for a bare prompt, or display fallback. The caller owns execution, parent permissions, and background-work policy. |
 
 ```ts
-import { createAgentRegistry } from "@runwield/agents";
+import { agentRegistry } from "@runwield/agents";
 
-const agents = createAgentRegistry();
-const router = await agents.get(agents.ids.primary.ROUTER, projectRoot);
+const router = await agentRegistry.get(agentRegistry.ids.primary.ROUTER, projectRoot);
 // An interactive session uses router.systemPrompt. Connect can present router.rolePrompt.
 ```
 
@@ -169,7 +174,7 @@ shared home lookup and the active personal mount's access checks.
 
 ### Agents independence
 
-The registry loads bundled definitions, personal and project overrides, prompt templates, and isolated roles through its package entry point. The Session host shares one registry instance so prompt lookups and display metadata use the same cache. CI follows the Agents package's imports and type references and checks its dependencies for cycles. The packaged CLI qualification reads the bundled Router and applies both personal and project overrides after the executable has been moved. [Public entry point](../../packages/agents/index.ts) · [Package qualification](../../scripts/check-bun-package.ts)
+Session Runtime, Workflow routing, and interactive application callers import the shared registry from the Agents package. CI follows the Agents package's imports and type references and checks its dependencies for cycles. The packaged CLI qualification reads the bundled Router and applies both personal and project overrides after the executable has been moved. [Public entry point](../../packages/agents/index.ts) · [Package qualification](../../scripts/check-bun-package.ts)
 
 ## Projects registry
 
@@ -609,7 +614,7 @@ Workflow decides when to create the copies commit, advance the target, or retry 
 | Hosted and attached `plan_written`                           | Bind the Session or attached request to its Project, then create or revise by Plan ID. Sequence child decisions use the captured child IDs. Retained execution continues through its admitted source.                |
 | Core CLI, Session, and workflow operations                   | Use the project-bound store for Plan reads and edits and the lifecycle for Plan transitions as each caller migrates. Commands retain archive-by-name compatibility. Workflow owns attempt recovery and publication evidence.     |
 
-The Tools registry owns schemas and pure results. The Agent registry owns role IDs and definitions. The host constructs the registry using the bundled assets. Projects owns checkout identity and registration. Plan types, document formats, and lifecycle rules come directly from Plans. The package import check also rejects application re-exports of those domains.
+The Tools registry owns schemas and pure results. The Agents package owns the shared registry, role IDs, and definitions. Projects owns checkout identity and registration. Plan types, document formats, and lifecycle rules come directly from Plans. The package import check also rejects application re-exports of those domains.
 
 The factory router prototype lives outside this branch. Its old Agent loader and triage normalizer imports must move to the Agent registry and the registered `triage_report` tool when it is integrated. Factory admission must bind the canonical Project ID before handing work to the worker. The worker's scratch directory is an execution location.
 

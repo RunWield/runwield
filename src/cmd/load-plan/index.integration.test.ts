@@ -68,7 +68,7 @@ import {
 import { reopenSavedPlanReview } from "./reopen-plan-review.ts";
 import { runLoadPlanCommand } from "./index.ts";
 import { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import type { EditorAPI, SelectOption, UiAPI } from "../../ui/tui/api.ts";
 
@@ -816,7 +816,7 @@ test("load-plan resumes publication, removes the worktree, and leaves Engineer i
                         `Publication kept its execution checkout.\n${ui.messages.join("\n")}`,
                     );
                     assertEquals(await findById(projectRoot, fixture.worktreeId), null);
-                    assertEquals(snapshot?.activeAgent, AGENTS.ENGINEER);
+                    assertEquals(snapshot?.activeAgent, agentRegistry.ids.primary.ENGINEER);
                     assertEquals(snapshot?.cwd, canonicalProjectRoot);
                     assertEquals(snapshot?.activeExecutionWorkflow, null);
 

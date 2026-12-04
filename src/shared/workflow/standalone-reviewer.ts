@@ -1,4 +1,4 @@
-import { AGENTS, SUBAGENTS, agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd } from "../../constants.ts";
 import { createGitPort } from "../git-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -17,6 +17,8 @@ import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import type { ValidationReviewOutcome } from "./validation-ports.ts";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 /** Model selection is resolved against the caller's project, not the review project. */
 export interface ReviewerConfigurationOptions {
@@ -44,21 +46,23 @@ export async function getReviewerConfiguration(options: ReviewerConfigurationOpt
     const configurationRoot = options.configurationRoot ?? getCwd();
     // Production selection performs model and authentication checks without dispatching a model turn.
     // Resolve against the source project, not the intentionally neutral fixture project.
-    const definition = await agentRegistry.isolated.load(SUBAGENTS.REVIEWER, { reviewerMode: "discovery" });
+    const definition = await agentRegistry.isolated.load(agentRegistry.ids.isolated.REVIEWER, {
+        reviewerMode: "discovery",
+    });
     const selected = await resolveModel(
         options.model,
         definition,
-        AGENTS.REVIEWER,
+        primaryAgentIds.REVIEWER,
         undefined,
         undefined,
         configurationRoot,
     );
     const { resolvedThinkingLevel: thinkingLevel } = resolveExecutionThinkingLevel({
-        agentName: AGENTS.REVIEWER,
+        agentName: primaryAgentIds.REVIEWER,
         cwd: configurationRoot,
         agentDef: definition,
     });
-    const temperature = getConfiguredAgentTemperature(AGENTS.REVIEWER, configurationRoot);
+    const temperature = getConfiguredAgentTemperature(primaryAgentIds.REVIEWER, configurationRoot);
     return { model: selected.id, provider: selected.provider, thinkingLevel, temperature };
 }
 

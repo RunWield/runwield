@@ -1,7 +1,7 @@
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { AGENTS } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd } from "../../constants.ts";
 import {
     ACTIVE_AGENT_CUSTOM_TYPE,
@@ -15,6 +15,8 @@ import {
     type PersistedActiveAgentState,
     type PersistedModelState,
 } from "./active-agent-session.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 type FixtureEntryData = Partial<PersistedActiveAgentState & PersistedModelState>;
 
@@ -35,10 +37,10 @@ function makeSessionManager(entries: FixtureSessionEntry[] = []) {
 test("recordActiveAgent stores and reads the latest active root agent", () => {
     const sessionManager = makeSessionManager();
 
-    recordActiveAgent(sessionManager, AGENTS.ROUTER, "Router");
-    recordActiveAgent(sessionManager, AGENTS.PLANNER, "Planner");
+    recordActiveAgent(sessionManager, primaryAgentIds.ROUTER, "Router");
+    recordActiveAgent(sessionManager, primaryAgentIds.PLANNER, "Planner");
 
-    assertEquals(readPersistedActiveAgentName(sessionManager), AGENTS.PLANNER);
+    assertEquals(readPersistedActiveAgentName(sessionManager), primaryAgentIds.PLANNER);
 });
 
 test("recordActiveAgent persists display name with canonical root agent", () => {
@@ -67,8 +69,8 @@ test("recordActiveAgent skips duplicate adjacent markers", () => {
     const entries: FixtureSessionEntry[] = [];
     const sessionManager = makeSessionManager(entries);
 
-    recordActiveAgent(sessionManager, AGENTS.PLANNER);
-    recordActiveAgent(sessionManager, AGENTS.PLANNER);
+    recordActiveAgent(sessionManager, primaryAgentIds.PLANNER);
+    recordActiveAgent(sessionManager, primaryAgentIds.PLANNER);
 
     const markers = sessionManager.getBranch().filter((entry) => entry.type === "custom");
     assertEquals(markers.length, 1);
@@ -153,19 +155,19 @@ test("manual model selected before the first Agent marker survives initial activ
 
 test("resolveResumeAgentName returns persisted valid agent", async () => {
     const sessionManager = makeSessionManager([
-        { type: "custom", customType: ACTIVE_AGENT_CUSTOM_TYPE, data: { agentName: AGENTS.PLANNER } },
+        { type: "custom", customType: ACTIVE_AGENT_CUSTOM_TYPE, data: { agentName: primaryAgentIds.PLANNER } },
     ]);
 
-    assertEquals(await resolveResumeAgentName(sessionManager), AGENTS.PLANNER);
+    assertEquals(await resolveResumeAgentName(sessionManager), primaryAgentIds.PLANNER);
 });
 
 test("resolveResumeAgentName preserves the persistent workflow-only Slicer", async () => {
     const sessionManager = makeSessionManager([
-        { type: "custom", customType: ACTIVE_AGENT_CUSTOM_TYPE, data: { agentName: AGENTS.ARCHITECT } },
-        { type: "custom", customType: ACTIVE_AGENT_CUSTOM_TYPE, data: { agentName: AGENTS.SLICER } },
+        { type: "custom", customType: ACTIVE_AGENT_CUSTOM_TYPE, data: { agentName: primaryAgentIds.ARCHITECT } },
+        { type: "custom", customType: ACTIVE_AGENT_CUSTOM_TYPE, data: { agentName: primaryAgentIds.SLICER } },
     ]);
 
-    assertEquals(await resolveResumeAgentName(sessionManager), AGENTS.SLICER);
+    assertEquals(await resolveResumeAgentName(sessionManager), primaryAgentIds.SLICER);
 });
 
 test("resolveResumeAgentName returns canonical filename identity instead of display casing", async () => {
@@ -173,26 +175,26 @@ test("resolveResumeAgentName returns canonical filename identity instead of disp
         { type: "custom", customType: ACTIVE_AGENT_CUSTOM_TYPE, data: { agentName: "Router" } },
     ]);
 
-    assertEquals(await resolveResumeAgentName(sessionManager), AGENTS.ROUTER);
+    assertEquals(await resolveResumeAgentName(sessionManager), primaryAgentIds.ROUTER);
 });
 
 test("resolveResumeAgentName skips stale invalid markers and uses the latest valid agent", async () => {
     const sessionManager = makeSessionManager([
-        { type: "custom", customType: ACTIVE_AGENT_CUSTOM_TYPE, data: { agentName: AGENTS.PLANNER } },
+        { type: "custom", customType: ACTIVE_AGENT_CUSTOM_TYPE, data: { agentName: primaryAgentIds.PLANNER } },
         { type: "custom", customType: ACTIVE_AGENT_CUSTOM_TYPE, data: { agentName: "not-real" } },
     ]);
 
-    assertEquals(await resolveResumeAgentName(sessionManager), AGENTS.PLANNER);
+    assertEquals(await resolveResumeAgentName(sessionManager), primaryAgentIds.PLANNER);
 });
 
 test("resolveResumeAgentName falls back to router for missing or invalid markers", async () => {
-    assertEquals(await resolveResumeAgentName(makeSessionManager()), AGENTS.ROUTER);
+    assertEquals(await resolveResumeAgentName(makeSessionManager()), primaryAgentIds.ROUTER);
     assertEquals(
         await resolveResumeAgentName(
             makeSessionManager([
                 { type: "custom", customType: ACTIVE_AGENT_CUSTOM_TYPE, data: { agentName: "not-real" } },
             ]),
         ),
-        AGENTS.ROUTER,
+        primaryAgentIds.ROUTER,
     );
 });
