@@ -23,7 +23,7 @@ import type { SessionManager, ToolDefinition } from "@earendil-works/pi-coding-a
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
-import type { McpServerDefinition } from "../mcp/config.ts";
+import type { McpRequestServer } from "@runwield/session-runtime/mcp/host";
 import type { ManagedOperationCapability } from "@runwield/session-runtime/host";
 import type { RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 
@@ -47,7 +47,7 @@ export interface AgentSwitchOptions {
     debugLogPath?: string;
     releaseActiveWorkflow?: boolean;
     managedOperationCapability?: ManagedOperationCapability;
-    mcpServers?: McpServerDefinition[];
+    mcpServers?: McpRequestServer[];
 }
 
 export interface AgentSwitchResult {

@@ -5,15 +5,16 @@ import {
     chmod as fsChmod,
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
+    readFile as fsReadFile,
     rm as fsRm,
     symlink as fsSymlink,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { deepStrictEqual as assertEquals, match } from "node:assert/strict";
 import { dirname, join } from "node:path";
-import { resolveMcpConfig } from "./config.ts";
-import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
+import { resolveMcpConfig } from "@runwield/session-runtime/mcp/host";
+import { withProcessGlobalTestLock } from "../../../test-support/process-global-lock.ts";
 
 async function git(cwd: string, args: string[]): Promise<void> {
     const output = await captureForegroundProcess("git", { cwd, args });
@@ -48,7 +49,11 @@ test("MCP config resolves global, project replacement, disable entries, and requ
                 join(home, ".wld", "mcp.json"),
                 JSON.stringify({
                     mcpServers: {
-                        shared: { command: "global-shared", args: ["a"], env: { TOKEN: "global" } },
+                        shared: {
+                            command: "global-shared",
+                            args: ["--personal", "personal-arg"],
+                            env: { TOKEN: "global", PERSONAL_ONLY_SECRET: "personal-secret" },
+                        },
                         disabled: { command: "global-disabled", args: [], env: {} },
                         globalOnly: { command: "global-only", args: [], env: {} },
                     },
@@ -59,7 +64,11 @@ test("MCP config resolves global, project replacement, disable entries, and requ
                 join(project, ".wld", "mcp.json"),
                 JSON.stringify({
                     mcpServers: {
-                        shared: { command: "project-shared", args: ["b"], env: { TOKEN: "project" } },
+                        shared: {
+                            command: "project-shared",
+                            args: ["--project", "project-arg"],
+                            env: { TOKEN: "project", PROJECT_ONLY: "project" },
+                        },
                         disabled: { enabled: false },
                     },
                 }),
@@ -67,18 +76,27 @@ test("MCP config resolves global, project replacement, disable entries, and requ
 
             const result = await resolveMcpConfig({
                 cwd: project,
-                requestServers: [{ name: "requestOnly", command: "/bin/echo", args: [], env: {}, source: "request" }],
+                requestServers: [
+                    { name: "shared", command: "request-shared", args: ["ignored"], env: {} },
+                    { name: "requestOnly", command: "/bin/echo", args: [], env: {} },
+                ],
             });
 
-            assertEquals(result.warnings, []);
             assertEquals(
-                result.servers.map((server) => [server.name, server.command, server.source]),
-                [
-                    ["shared", "project-shared", "project"],
-                    ["globalOnly", "global-only", "global"],
-                    ["requestOnly", "/bin/echo", "request"],
-                ],
+                result.warnings.map(({ stage, serverName }) => [stage, serverName]),
+                [["merge", "shared"]],
             );
+            assertEquals(result.servers, [
+                {
+                    name: "shared",
+                    command: "project-shared",
+                    args: ["--project", "project-arg"],
+                    env: { TOKEN: "project", PROJECT_ONLY: "project" },
+                    source: "project",
+                },
+                { name: "globalOnly", command: "global-only", args: [], env: {}, source: "global" },
+                { name: "requestOnly", command: "/bin/echo", args: [], env: {}, source: "request" },
+            ]);
         } finally {
             if (oldHome) process.env["HOME"] = oldHome;
             else delete process.env["HOME"];
@@ -109,7 +127,7 @@ test("MCP config skips project file that Git can publish", async () => {
             const result = await resolveMcpConfig({ cwd: project });
             assertEquals(result.servers, []);
             assertEquals(result.warnings.length, 1);
-            assertStringIncludes(result.warnings[0].message, "ignored by Git");
+            match(result.warnings[0].message, /ignored by Git/);
         } finally {
             if (oldHome) process.env["HOME"] = oldHome;
             else delete process.env["HOME"];
@@ -193,19 +211,19 @@ test("MCP config rejects committed, staged, intent-to-add, symlink, and broad-mo
                 ]);
                 const committed = await resolveMcpConfig({ cwd: committedProject });
                 assertEquals(committed.servers, []);
-                assertStringIncludes(committed.warnings[0].message, "tracked or staged");
+                match(committed.warnings[0].message, /tracked or staged/);
 
                 await writeMode(join(stagedProject, ".wld", "mcp.json"), configText);
                 await git(stagedProject, ["add", "-f", ".wld/mcp.json"]);
                 const staged = await resolveMcpConfig({ cwd: stagedProject });
                 assertEquals(staged.servers, []);
-                assertStringIncludes(staged.warnings[0].message, "tracked or staged");
+                match(staged.warnings[0].message, /tracked or staged/);
 
                 await writeMode(join(intentProject, ".wld", "mcp.json"), configText);
                 await git(intentProject, ["add", "-N", "-f", ".wld/mcp.json"]);
                 const intent = await resolveMcpConfig({ cwd: intentProject });
                 assertEquals(intent.servers, []);
-                assertStringIncludes(intent.warnings[0].message, "tracked or staged");
+                match(intent.warnings[0].message, /tracked or staged/);
 
                 await fsMkdir(join(symlinkProject, ".wld"), { recursive: true });
                 const symlinkTarget = join(symlinkProject, "outside-mcp.json");
@@ -213,13 +231,13 @@ test("MCP config rejects committed, staged, intent-to-add, symlink, and broad-mo
                 await fsSymlink(symlinkTarget, join(symlinkProject, ".wld", "mcp.json"));
                 const symlink = await resolveMcpConfig({ cwd: symlinkProject });
                 assertEquals(symlink.servers, []);
-                assertStringIncludes(symlink.warnings[0].message, "regular file");
+                match(symlink.warnings[0].message, /regular file/);
 
                 if (process.platform !== "win32") {
                     await writeMode(join(modeProject, ".wld", "mcp.json"), configText, 0o644);
                     const broadMode = await resolveMcpConfig({ cwd: modeProject });
                     assertEquals(broadMode.servers, []);
-                    assertStringIncludes(broadMode.warnings[0].message, "mode 0600");
+                    match(broadMode.warnings[0].message, /mode 0600/);
                 }
             } finally {
                 await fsRm(committedProject, { recursive: true });
@@ -232,6 +250,42 @@ test("MCP config rejects committed, staged, intent-to-add, symlink, and broad-mo
             if (oldHome) process.env["HOME"] = oldHome;
             else delete process.env["HOME"];
             await fsRm(home, { recursive: true });
+        }
+    });
+});
+
+test("MCP config skips an ignored project file until Git can verify its index", async () => {
+    await withProcessGlobalTestLock(async () => {
+        const oldHome = process.env["HOME"];
+        const home = await fsMkdtemp(join(tmpdir(), "runwield-mcp-home-"));
+        const project = await makeGitProject();
+        try {
+            process.env["HOME"] = home;
+            const index = join(project, ".git", "index");
+            const original = await fsReadFile(index);
+            await writeMode(join(home, ".wld", "mcp.json"), '{"mcpServers":{"retained":{"command":"personal"}}}');
+            await writeMode(join(project, ".wld", "mcp.json"), '{"mcpServers":{"retained":{"command":"project"}}}');
+
+            await fsWriteFile(index, "corrupt");
+            const uncertain = await resolveMcpConfig({ cwd: project });
+            assertEquals(
+                uncertain.servers.map((server) => server.command),
+                ["personal"],
+            );
+            match(uncertain.warnings[0].message, /could not be checked by Git/);
+
+            await fsWriteFile(index, original);
+            const recovered = await resolveMcpConfig({ cwd: project });
+            assertEquals(
+                recovered.servers.map((server) => server.command),
+                ["project"],
+            );
+            assertEquals(recovered.warnings, []);
+        } finally {
+            if (oldHome) process.env["HOME"] = oldHome;
+            else delete process.env["HOME"];
+            await fsRm(home, { recursive: true });
+            await fsRm(project, { recursive: true });
         }
     });
 });

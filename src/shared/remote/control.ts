@@ -10,8 +10,7 @@ import { handleBrowserOpen } from "./browser-bridge.ts";
 import { serveHttp } from "../http-server.ts";
 /* Connection-scoped local control and authenticated laptop model bridge. */
 
-import { readPersonalMcpConfig } from "../mcp/config.ts";
-import { LaptopMcpBridge } from "./mcp-bridge.ts";
+import { LaptopMcpBridge } from "@runwield/session-runtime/mcp/host";
 import { USE_PROJECT_MEMORY } from "../memory-collection.ts";
 import { LaptopMemoryService } from "./memory-service.ts";
 import { createRunWieldModelRuntime } from "@runwield/pi-ai/models";
@@ -425,32 +424,7 @@ export function startRemoteControlService(
                 void mcp.close();
                 return Response.json({ shutdown: true });
             }
-            if (path === "/mcp/config") {
-                if (shutdown || !ready) return new Response(null, { status: 403 });
-                if (request.method !== "GET") return new Response(null, { status: 405 });
-                try {
-                    const config = await readPersonalMcpConfig();
-                    if (shutdown || closed || !ready) return new Response(null, { status: 403 });
-                    return Response.json({
-                        servers: config.servers.map((server) => ({
-                            name: server.name,
-                            source: "global",
-                            location: "laptop",
-                            command: "",
-                            args: [],
-                            env: {},
-                        })),
-                        warnings: config.warnings.map((warning) => ({
-                            source: warning.source,
-                            stage: warning.stage,
-                            message: "Personal MCP configuration could not be loaded.",
-                        })),
-                    });
-                } catch {
-                    return new Response(null, { status: 503 });
-                }
-            }
-            if (path.startsWith("/mcp/transport/")) {
+            if (path === "/mcp/config" || path.startsWith("/mcp/transport/")) {
                 return await mcp.handle(request, () => ready && !shutdown && !closed);
             }
             if (path === "/memory") {

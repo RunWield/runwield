@@ -26,6 +26,7 @@ import type { ImageAttachment, SessionRuntimeEvent } from "@runwield/session-run
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { RuntimeInteractionOutcomes } from "@runwield/session-runtime/interactions";
+import type { McpRequestServer } from "@runwield/session-runtime/mcp/host";
 import type { AcpInteractionContext, AcpReviewServices } from "./interaction-mapper.ts";
 import { createAcpInteractionAdapter } from "./interaction-mapper.ts";
 import type { AcpPromptRecord } from "./session-map.ts";
@@ -252,8 +253,6 @@ function registerUnimplementedRequest(app: AgentApp, method: AgentRequestMethod)
     app.onRequest(method, () => throwUnimplemented(method));
 }
 
-type McpServerDefinition = NonNullable<Parameters<AcpServerRuntime["createSession"]>[0]["mcpServers"]>[number];
-
 function isJsonArray(value: JsonValue | undefined): value is JsonValue[] {
     return Array.isArray(value);
 }
@@ -274,9 +273,9 @@ function validateAcpMcpEnv(value: JsonValue | undefined): Record<string, string>
     return env;
 }
 
-function validateAcpMcpServers(value: JsonValue | undefined): McpServerDefinition[] {
+function validateAcpMcpServers(value: JsonValue | undefined): McpRequestServer[] {
     if (!isJsonArray(value)) throwInvalidParams("ACP mcpServers must be an array", { field: "mcpServers" });
-    const servers: McpServerDefinition[] = [];
+    const servers: McpRequestServer[] = [];
     for (const server of value) {
         if (!isRecord(server)) throwInvalidParams("ACP MCP server must be an object", { field: "mcpServers" });
         if (server.type === "http" || server.type === "sse" || server.type === "acp") {
@@ -304,7 +303,6 @@ function validateAcpMcpServers(value: JsonValue | undefined): McpServerDefinitio
             command: server.command,
             args: server.args,
             env: validateAcpMcpEnv(server.env),
-            source: "request",
         });
     }
     return servers;

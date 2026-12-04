@@ -102,7 +102,6 @@ test("root Pi turns can call a real MCP fixture tool", async () => {
                         command: process.execPath,
                         args: runtimeSourceArgs(["run", "-A", fixtureServer]),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
-                        source: "request",
                     },
                 ],
             });
@@ -240,7 +239,6 @@ test("root Agent handoff keeps the MCP fixture tool available", async () => {
                         command: process.execPath,
                         args: runtimeSourceArgs(["run", "-A", fixtureServer]),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
-                        source: "request",
                     },
                 ],
             });
@@ -372,7 +370,6 @@ test("Runtime replacement carries MCP ownership to the new Session", async () =>
                         command: process.execPath,
                         args: runtimeSourceArgs(["run", "-A", fixtureServer]),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
-                        source: "request",
                     },
                 ],
             });

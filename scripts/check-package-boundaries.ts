@@ -591,6 +591,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 join(session.directory, "remote", file),
             ),
     );
+    const mcpHostFile = session && join(session.directory, "mcp", "host.ts");
     const fileDependencies = new Map<string, ModuleDependency[]>();
     const configPaths = new Set(
         files.filter((file) => /(?:^|\/)tsconfig\.json$/.test(file)).map((file) => resolve(root, file)),
@@ -796,6 +797,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Managed SSH Session saves are available only to native hosts.",
                     });
                 }
+                if (
+                    path === "@runwield/session-runtime/mcp/host" ||
+                    destinations.some((destination) => destination === mcpHostFile)
+                ) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Session MCP admission is available only to native hosts.",
+                    });
+                }
             }
             for (const destination of destinations) {
                 const existing = edges.get(destination);
@@ -820,6 +831,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !edge.typeOnly &&
                     !liveHostFiles.has(target) &&
                     !remoteSaveFiles.has(target) &&
+                    target !== mcpHostFile &&
                     fileDependencies.has(target)
                 ) {
                     visited.add(target);
@@ -911,6 +923,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                                 contains(join(boundary.directory, "remote"), file),
                         ),
                         runtimeDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => contains(join(boundary.directory, "mcp"), file)),
+                        fileDependencies,
                     ),
                     ...checkRootSourceDependencies(
                         root,

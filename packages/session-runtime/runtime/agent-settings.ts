@@ -20,13 +20,9 @@ import {
     setGlobalCompactionSetting,
 } from "../../../src/shared/settings.ts";
 import { getSessionKeyboardHelp } from "../../../src/shared/session/session-help.ts";
-import { resolveMcpConfig } from "../../../src/shared/mcp/config.ts";
+import { type McpRequestServer, resolveMcpConfig } from "../mcp/host.ts";
 import { type McpIntegration, startMcpIntegration } from "@runwield/pi-ai/mcp";
-import { remoteMcpTransportFor } from "../../../src/shared/remote/mcp-bridge.ts";
-import {
-    readCurrentPairCheckpoint,
-    recordPairCheckpointSnapshot,
-} from "../pair-checkpoints.ts";
+import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "../pair-checkpoints.ts";
 import { recordExecutionWorkflowSnapshot } from "../execution-workflow-session.ts";
 
 import { getRuntimeRootAgentSession, isRuntimeRootSessionManager } from "./support.ts";
@@ -538,7 +534,7 @@ export class RuntimeAgentSettings {
 
     async refreshMcpTools(
         hostedSession: import("../host.ts").HostedSession,
-        requestServers?: import("../../../src/shared/mcp/config.ts").McpServerDefinition[],
+        requestServers?: McpRequestServer[],
         forceReload = false,
     ) {
         if (requestServers) hostedSession.setMcpRequestServers(requestServers);
@@ -561,7 +557,7 @@ export class RuntimeAgentSettings {
             agentDir: getSettingsDir("global"),
             servers: resolved.servers,
             settingsManager: resolved.servers.length ? getSettingsManager(hostedSession.cwd) : undefined,
-            createTransport: remoteMcpTransportFor(resolved.servers),
+            createTransport: resolved.createTransport,
         });
         for (const item of started.warnings) {
             emitSystemStatus(
@@ -672,7 +668,7 @@ export class RuntimeAgentSettings {
             mcpIntegration?: McpIntegration;
             toolNames?: string[];
             reloadMcpTools?: boolean;
-            mcpServers?: import("../../../src/shared/mcp/config.ts").McpServerDefinition[];
+            mcpServers?: McpRequestServer[];
         },
     ): Promise<RuntimeMutationResult> {
         const session = this.services.sessionHost.getSession(sessionId);

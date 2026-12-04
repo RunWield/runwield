@@ -28,7 +28,7 @@ import type { RemoteSessionRecords } from "./remote/protocol.ts";
 import type { WorkflowContextInput, WorkflowTriageContextDetails } from "./workflow-context-session.ts";
 import type { TutorialContext, TutorialContextUpdate } from "./tutorial-context-session.ts";
 import type { ManagedOperationCapability } from "./managed-operation.ts";
-import type { McpServerDefinition } from "../../src/shared/mcp/config.ts";
+import type { McpRequestServer } from "./mcp/host.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { ManifestPlanAssociation, PlanAssociation } from "./plan-association.ts";
 import type { AgentHandler } from "../../src/shared/session/agent-handler.ts";
@@ -317,7 +317,7 @@ export class HostedSession {
     declare managedOperationCapability: ManagedOperationCapability | null;
     declare pendingManagedTurnIntent: PendingManagedTurnIntent;
     declare mcpIntegration: McpIntegration | null;
-    declare mcpRequestServers: McpServerDefinition[];
+    declare mcpRequestServers: McpRequestServer[];
 
     /** Initialize a session and restore context from its transcript. */
     constructor(options: HostedSessionOptions) {
@@ -702,7 +702,7 @@ export class HostedSession {
     }
 
     /** Set the MCP server definitions for the session's current request. */
-    setMcpRequestServers(servers: McpServerDefinition[]) {
+    setMcpRequestServers(servers: McpRequestServer[]) {
         this.assertActive();
         this.mcpRequestServers = servers.map((server) => ({ ...server }));
     }

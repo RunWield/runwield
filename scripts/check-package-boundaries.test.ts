@@ -848,3 +848,72 @@ test("the Workspace browser graph follows a named Astro component's runtime impo
         { file: helper, line: 1, message: "Managed SSH Session saves are available only to native hosts." },
     ]);
 });
+
+test("Session MCP admission stays outside the executable Workspace browser graph and root src/", async (context) => {
+    const workspace = "src/ui/workspace";
+    const mcp = "packages/session-runtime/mcp";
+    const host = `${mcp}/host.ts`;
+    const helper = "packages/session-runtime/mcp-relay-helper.ts";
+    const native = "src/shared/remote/entry.ts";
+    const browser = `${workspace}/browser/session-commands.ts`;
+    const browserHelper = "src/shared/session-mcp-browser-helper.ts";
+    const route = `${workspace}/pages/session.astro`;
+    const widget = `${workspace}/components/SessionWidget.tsx`;
+    const typeOnly = `${workspace}/react/Session.tsx`;
+    const serverOnly = `${workspace}/components/ServerOnlyWidget.tsx`;
+    const entry = "@runwield/session-runtime/mcp/host";
+    const useHost = `import { resolveMcpConfig } from "${entry}";`;
+    const { lintRepository } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./mcp/host": "./mcp/host.ts" },
+        }),
+        [host]: 'export type { Connection } from "../mcp-relay-helper.ts"; export function resolveMcpConfig() {}',
+        [helper]: 'export type { Connection } from "../../src/connection.ts";',
+        "src/connection.ts": "export type Connection = string;",
+        [native]: [useHost, 'import "@runwield/session-runtime/mcp-relay-helper.ts";'].join("\n"),
+        [browser]: [useHost, 'import "../../../shared/session-mcp-browser-helper.ts";'].join("\n"),
+        [browserHelper]: 'void import("../../packages/session-runtime/mcp/host.ts");',
+        [route]: [
+            "---",
+            useHost,
+            'import SessionWidget from "../components/SessionWidget.tsx";',
+            'import ServerOnlyWidget from "../components/ServerOnlyWidget.tsx";',
+            "---",
+            "<SessionWidget client:load />",
+            "<ServerOnlyWidget />",
+        ].join("\n"),
+        [widget]: `${useHost} export default () => null;`,
+        [serverOnly]: `${useHost} export default () => null;`,
+        [typeOnly]: [
+            `import { type Connection } from "${entry}";`,
+            `export type { Connection } from "${entry}";`,
+            `type Catalog = typeof import("${entry}");`,
+            'export type { Options } from "../components/type-only-host.ts";',
+        ].join("\n"),
+        [`${workspace}/components/type-only-host.ts`]: `${useHost} export type Options = string;`,
+    });
+    const nativeOnly = "Session MCP admission is available only to native hosts.";
+    assert.deepEqual(lintRepository(), [
+        {
+            file: native,
+            line: 2,
+            message:
+                'Private import "@runwield/session-runtime/mcp-relay-helper.ts" from @runwield/session-runtime. ' +
+                "Use an entry point declared in packages/session-runtime/package.json.",
+        },
+        {
+            file: typeOnly,
+            line: 2,
+            message: `Application code re-exports "${entry}". Consumers must import @runwield/session-runtime directly.`,
+        },
+        {
+            file: helper,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${host} -> ${helper} -> src/connection.ts.`,
+        },
+        { file: browser, line: 1, message: nativeOnly },
+        { file: browserHelper, line: 1, message: nativeOnly },
+        { file: widget, line: 1, message: nativeOnly },
+    ]);
+});

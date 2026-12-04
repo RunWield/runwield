@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -9,16 +9,11 @@ import { McpClient } from "@earendil-works/pi-mcp";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import type { McpServerDefinition } from "../mcp/config.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../mcp/integration-fixture.ts";
+import { git } from "../git-test-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
-import {
-    configureRemoteMcpConnection,
-    LaptopMcpBridge,
-    remoteMcpTransportFor,
-    RemoteMcpTransport,
-} from "./mcp-bridge.ts";
+import { configureRemoteMcpConnection, LaptopMcpBridge, resolveMcpConfig } from "@runwield/session-runtime/mcp/host";
 
 const fixtureServer = fileURLToPath(new URL("../mcp/fixture-server.ts", import.meta.url));
 const identity = { buildId: "a".repeat(64), protocol: 1 };
@@ -75,14 +70,13 @@ interface BridgeFixture extends LocalFixture {
     request(path: string, body?: string, authorized?: boolean): Promise<Response>;
     ready(): Promise<void>;
 }
-const personal: McpServerDefinition = {
-    name: "personal",
-    command: "",
-    args: [],
-    env: {},
-    source: "global",
-    location: "laptop",
-};
+async function selectedTransport(cwd: string, name = "personal") {
+    const config = await resolveMcpConfig({ cwd });
+    const transport = config.createTransport?.(name);
+    assert(transport);
+    return transport;
+}
+
 function call(
     tool: ToolDefinition,
     marker: string,
@@ -110,15 +104,11 @@ test("one Pi extension preserves native personal results, shared resources, root
     await withBridge(
         async (f) => {
             await f.ready();
-            const servers: McpServerDefinition[] = [
-                personal,
-                { ...f.definition, name: "project", source: "project", location: "remote" },
-            ];
-            const { integration } = await startMcpIntegration({
-                ...mcpFixtureHost(f.projectRoot),
-                servers,
-                createTransport: remoteMcpTransportFor(servers),
+            const config = await resolveMcpConfig({
+                cwd: f.projectRoot,
+                requestServers: [{ ...f.definition, name: "project" }],
             });
+            const { integration } = await startMcpIntegration({ ...mcpFixtureHost(f.projectRoot), ...config });
             try {
                 const tools = integration.getTools();
                 const tool = tools.find((tool) => tool.name === "mcp__personal__fixture_echo");
@@ -184,11 +174,8 @@ test("one Pi extension preserves native personal results, shared resources, root
 test("pre-aborted personal calls are never dispatched to the laptop", async () => {
     await withBridge(async (f) => {
         await f.ready();
-        const { integration } = await startMcpIntegration({
-            ...mcpFixtureHost(f.projectRoot),
-            servers: [personal],
-            createTransport: remoteMcpTransportFor([personal]),
-        });
+        const config = await resolveMcpConfig({ cwd: f.projectRoot });
+        const { integration } = await startMcpIntegration({ ...mcpFixtureHost(f.projectRoot), ...config });
         try {
             const before = new AbortController();
             before.abort();
@@ -205,8 +192,8 @@ test("laptop transports keep Session lifetimes separate and close owned PIDs on 
         await f.ready();
         const a = new McpClient({ name: "a", version: "1" });
         const b = new McpClient({ name: "b", version: "1" });
-        await a.connect(new RemoteMcpTransport("personal"));
-        await b.connect(new RemoteMcpTransport("personal"));
+        await a.connect(await selectedTransport(f.projectRoot));
+        await b.connect(await selectedTransport(f.projectRoot));
         await a.close();
         await a.close();
         const log = await waitForLog(f.log, '"event":"shutdown"');
@@ -269,6 +256,36 @@ test("admission rejects unready, unauthenticated, executable-bearing, stale and 
     });
 });
 
+test("the laptop withholds a personal catalog when admission ends during its config read", async () => {
+    await withBridge(async () => {
+        const bridge = new LaptopMcpBridge();
+        try {
+            const request = new Request("http://127.0.0.1/mcp/config");
+            const initial = await bridge.handle(request, () => true);
+            assertEquals(initial.status, 200);
+            assertEquals(await initial.json(), {
+                servers: [{ name: "personal", source: "global", location: "laptop", command: "", args: [], env: {} }],
+                warnings: [],
+            });
+
+            let admitted = true;
+            let admissionChecks = 0;
+            const pending = bridge.handle(request, () => {
+                admissionChecks++;
+                return admitted;
+            });
+            assertEquals(admissionChecks, 1);
+            admitted = false;
+            const revoked = await pending;
+            assertEquals(admissionChecks, 2);
+            assertEquals(revoked.status, 403);
+            assertEquals(await revoked.text(), "");
+        } finally {
+            await bridge.close();
+        }
+    });
+});
+
 test("fresh reconnect rereads personal config, failed startup and errors expose no executable details", async () => {
     await withBridge(async (f) => {
         await f.ready();
@@ -281,22 +298,25 @@ test("fresh reconnect rereads personal config, failed startup and errors expose 
             }),
         );
         const client = new McpClient({ name: "failure", version: "1" });
-        const error = await assertRejects(() => client.connect(new RemoteMcpTransport("personal")));
+        const error = await assertRejects(async () => client.connect(await selectedTransport(f.projectRoot)));
         assertEquals(String(error).includes("secret"), false);
         await writeFile(
             join(f.homeDir, ".wld", "mcp.json"),
             JSON.stringify({ mcpServers: { personal: f.definition } }),
         );
         const recovered = new McpClient({ name: "recovered", version: "1" });
-        await recovered.connect(new RemoteMcpTransport("personal"));
+        await recovered.connect(await selectedTransport(f.projectRoot));
         assertStringIncludes(
             JSON.stringify(await recovered.callTool("fixture_echo", { marker: "recovered" })),
             "recovered",
         );
         await recovered.close();
+        const selected = await resolveMcpConfig({ cwd: f.projectRoot });
         await writeFile(join(f.homeDir, ".wld", "mcp.json"), '{"mcpServers":{"personal":{"enabled":false}}}');
         const removed = new McpClient({ name: "removed", version: "1" });
-        await assertRejects(() => removed.connect(new RemoteMcpTransport("personal")));
+        const transport = selected.createTransport?.("personal");
+        assert(transport);
+        await assertRejects(() => removed.connect(transport));
         assertEquals((await readFile(f.log, "utf8")).split('"event":"started"').length - 1, 1);
     });
 });
@@ -308,11 +328,8 @@ test("Pi reconnect recovers a failed personal inventory without a model request"
             join(f.homeDir, ".wld", "mcp.json"),
             JSON.stringify({ mcpServers: { personal: { command: "missing-secret" } } }),
         );
-        const { integration } = await startMcpIntegration({
-            ...mcpFixtureHost(f.projectRoot),
-            servers: [personal],
-            createTransport: remoteMcpTransportFor([personal]),
-        });
+        const config = await resolveMcpConfig({ cwd: f.projectRoot });
+        const { integration } = await startMcpIntegration({ ...mcpFixtureHost(f.projectRoot), ...config });
         try {
             assertEquals(integration.getTools(), []);
             assert(integration.bindRoot(), "Failed inventory must retain authorized root binding");
@@ -351,7 +368,7 @@ test("relay accepts large native messages below 16 MiB and rejects oversized req
     await withBridge(async (f) => {
         await f.ready();
         const client = new McpClient({ name: "large", version: "1" });
-        await client.connect(new RemoteMcpTransport("personal"));
+        await client.connect(await selectedTransport(f.projectRoot));
         try {
             const marker = "x".repeat(15 * 1024 * 1024);
             const output = await client.callTool("fixture_echo", { marker });
@@ -467,7 +484,7 @@ test("closing a connecting protocol lifetime awaits the already-started process 
     await withBridge(
         async (f) => {
             await f.ready();
-            const transport = new RemoteMcpTransport("personal");
+            const transport = await selectedTransport(f.projectRoot);
             const client = new McpClient({ name: "startup-abort", version: "1" });
             const connecting = client.connect(transport);
             const rejected = assertRejects(() => connecting);
@@ -493,28 +510,64 @@ test("closing a connecting protocol lifetime awaits the already-started process 
 test("Pi owns normalized-name collisions across personal and project origins", async () => {
     await withBridge(async (f) => {
         await f.ready();
+        await git(f.projectRoot, ["init"]);
+        await writeFile(join(f.projectRoot, ".gitignore"), "/.wld/mcp.json\n");
+        await git(f.projectRoot, ["add", ".gitignore"]);
+        await git(f.projectRoot, [
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-m",
+            "Ignore local MCP config",
+        ]);
+        await mkdir(join(f.projectRoot, ".wld"), { recursive: true });
+        const projectLog = join(f.homeDir, "project-mcp.log");
+        const projectDefinition = {
+            ...f.definition,
+            env: { ...f.definition.env, RUNWIELD_MCP_FIXTURE_LOG: projectLog },
+        };
         await writeFile(
-            join(f.homeDir, ".wld/mcp.json"),
+            join(f.homeDir, ".wld", "mcp.json"),
             JSON.stringify({ mcpServers: { "same-name": f.definition } }),
+            { mode: 0o600 },
         );
-        const relocated = { ...personal, name: "same-name" };
-        const servers: McpServerDefinition[] = [
-            relocated,
-            { ...f.definition, name: "same_name", source: "project", location: "remote" },
+        await writeFile(
+            join(f.projectRoot, ".wld", "mcp.json"),
+            JSON.stringify({ mcpServers: { same_name: projectDefinition } }),
+            { mode: 0o600 },
+        );
+        const config = await resolveMcpConfig({ cwd: f.projectRoot });
+        assertEquals(config.warnings, []);
+        assertEquals(
+            config.servers.map(({ name, source }) => [name, source]),
+            [
+                ["same-name", "global"],
+                ["same_name", "project"],
+            ],
+        );
+        const { integration } = await startMcpIntegration({ ...mcpFixtureHost(f.projectRoot), ...config });
+        const origins = [
+            { server: "same-name", marker: "laptop-collision", log: f.log },
+            { server: "same_name", marker: "project-collision", log: projectLog },
         ];
-        const { integration } = await startMcpIntegration({
-            ...mcpFixtureHost(f.projectRoot),
-            servers,
-            createTransport: remoteMcpTransportFor(servers),
-        });
         try {
             const tools = integration.getTools();
             assertEquals(tools.length, 2);
             assertEquals(new Set(tools.map((tool) => tool.name)).size, 2);
-            for (const tool of tools)
-                assertStringIncludes(JSON.stringify(await call(tool, "collision")), "fixture-result:collision");
+            for (const { server, marker } of origins) {
+                const tool = tools.find((tool) => tool.namespace?.aliases?.includes(server));
+                assert(tool, `Missing Pi tool for ${server}`);
+                assertStringIncludes(JSON.stringify(await call(tool, marker)), `fixture-result:${marker}`);
+            }
         } finally {
             await integration.close();
+        }
+        for (const { server, marker, log } of origins) {
+            const calls = (await readFile(log, "utf8")).split("\n").filter((line) => line.includes('"event":"call"'));
+            assertEquals(calls.length, 1, `Expected one call to ${server}`);
+            assertStringIncludes(calls[0], `"marker":"${marker}"`);
         }
     });
 });
@@ -524,7 +577,7 @@ test("health expiry revokes active calls and final close awaits every laptop PID
         async (f) => {
             await f.ready();
             const client = new McpClient({ name: "health", version: "1" });
-            await client.connect(new RemoteMcpTransport("personal"));
+            await client.connect(await selectedTransport(f.projectRoot));
             const pending = client.callTool("fixture_echo", { marker: "cooperative-slow" });
             const rejected = assertRejects(() => pending);
             await waitForLog(f.log, '"event":"call"');
