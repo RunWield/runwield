@@ -19,7 +19,11 @@ import {
     type HostTurnValidationResult,
     type ValidationHostResume,
 } from "./host-contract.ts";
-import { assertHostReviewerCandidate, hostReviewPlanHash } from "../../src/shared/workflow/validation-host-state.ts";
+import {
+    assertHostReviewerCandidate,
+    hostReviewerReportWasConsumed,
+    requireDisplayedPlan,
+} from "./host-checkpoint-evidence.ts";
 import { buildVerifiedResult } from "../../src/shared/workflow/validation-publication.ts";
 import { retryValidationLater } from "../../src/shared/workflow/validation-recovery.ts";
 import { runValidationAttempt } from "../../src/shared/workflow/validation-supervisor.ts";
@@ -199,17 +203,7 @@ async function resolveHostResponse(
         checkpoint.generation !== resume.identity.generation
     )
         return { resume };
-    if (resume.kind === "reviewer" && attrs?.status === "reviewed") return {};
-    if (resume.kind === "reviewer") {
-        const round = checkpoint.reviewState?.semanticRound || 0;
-        if (
-            round >= resume.identity.semanticRound ||
-            checkpoint.state === "awaiting_repair" ||
-            (checkpoint.hostReview?.semanticRound === resume.identity.semanticRound &&
-                checkpoint.hostReview.correctionCount > resume.identity.correctionCount)
-        )
-            return {};
-    }
+    if (resume.kind === "reviewer" && hostReviewerReportWasConsumed(checkpoint, attrs?.status, resume)) return {};
     if (
         resume.kind === "task_completed" &&
         checkpoint.lastSettledOperationId === resume.identity.repairGeneration &&
@@ -223,34 +217,6 @@ async function resolveHostResponse(
     )
         return {};
     return { resume };
-}
-
-/** Reject stale review text before preparation can update the saved execution input. */
-async function requireDisplayedPlan(
-    attrs: PlanFrontMatter | undefined,
-    markdown: string | undefined,
-    response: ValidationHostResume | undefined,
-): Promise<void> {
-    const checkpoint = attrs?.validationCheckpoint;
-    if (!checkpoint || !response) return;
-    if (
-        response.kind === "reviewer" &&
-        checkpoint.hostReview?.planTextHash &&
-        markdown !== undefined &&
-        checkpoint.hostReview.planTextHash !== (await hostReviewPlanHash(markdown))
-    ) {
-        throw new ValidationHostRejected("The Plan changed since the candidate was displayed.");
-    }
-    const decision = checkpoint.pendingHostDecision;
-    if (
-        response.kind === "decision" &&
-        decision?.interaction.type === "code_review" &&
-        sameHostIdentity(response.identity, decision.identity) &&
-        typeof decision.interaction._meta?.planContent === "string" &&
-        decision.interaction._meta.planContent !== markdown
-    ) {
-        throw new ValidationHostRejected("The Plan changed since the Code Review was displayed.");
-    }
 }
 
 export function createHostValidationAttempt(
@@ -284,7 +250,7 @@ export function createHostValidationAttempt(
             const { source, attrs } = await validateBinding(response);
             const { resume, outcome } = await resolveHostResponse(attrs, response, options?.recover);
             if (outcome) return outcome;
-            await requireDisplayedPlan(attrs, source.plan?.markdown, resume);
+            await requireDisplayedPlan(attrs?.validationCheckpoint, source.plan?.markdown, resume);
             return await continueHostTurnValidation({
                 projectRoot,
                 planName,
@@ -306,7 +272,7 @@ export function createHostValidationAttempt(
         async preflightHostValidation(response, options) {
             const { source, attrs, entry } = await validateBinding(response);
             const { resume } = await resolveHostResponse(attrs, response, options?.recover);
-            await requireDisplayedPlan(attrs, source.plan?.markdown, resume);
+            await requireDisplayedPlan(attrs?.validationCheckpoint, source.plan?.markdown, resume);
             if (resume?.kind !== "reviewer") return;
             if (!source.plan || !attrs?.validationCheckpoint)
                 throw new ValidationHostRejected("The validation checkpoint is missing.");

@@ -23,7 +23,7 @@ import type { UserActionOption } from "@runwield/workflow/decisions";
 import { clampCycle, emitProgress, emitStatus, repairBlockedReason } from "./validation-emit.ts";
 import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
 import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
-import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 import { buildValidationUserMessage, candidateIdentity } from "@runwield/workflow/decisions";
 import {
     decideValidationRecovery,
@@ -36,7 +36,7 @@ import type { CiRunEvidence } from "@runwield/plans/controller-state";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { runValidationCommand, saveValidationCommand } from "./validation-local-ci.ts";
 import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
-import { requestHostRepair, saveHostCheckpoint } from "./validation-host-state.ts";
+import { requestHostRepair } from "./validation-host-repair.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -78,7 +78,7 @@ async function handleMechanicalOperationalFailure(
     await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
     emitStatus(args, decision.result.message, decision.action === "halt" ? "error" : "warning");
     if (decision.action === "retry" && args.hostTurn) {
-        await saveHostCheckpoint(args, { operationalAttempts: operationalAttempt });
+        await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: operationalAttempt });
         return {
             kind: "done",
             result: {
@@ -133,7 +133,7 @@ async function continueLastRepairSession(
 ) {
     const feedback = await requestEngineerFollowUpFeedback(args, prompt, defaultValue);
     if (feedback === null) return null;
-    const repairPrompt = buildValidationRepairPrompt({
+    const repairPrompt = validationHostEvidence.repair.prompt({
         executionCwd: context.executionCwd,
         repairCwd: context.executionCwd,
         worktreeId: context.worktreeId,
@@ -227,7 +227,7 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
             ciResult = { kind: "completed", exitCode: 1, output: pending.failureReason };
         } else if (args.hostTurn) {
             if (pending) {
-                await saveHostCheckpoint(args, {
+                await validationHostEvidence.saveCheckpoint(args, {
                     pendingCiDecision: undefined,
                     pendingHostDecision: undefined,
                     hostDecisionChoices: undefined,
@@ -301,7 +301,7 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
             }
             operationalAttempts = 0;
             if (args.hostTurn && args.validationCheckpoint?.operationalAttempts) {
-                await saveHostCheckpoint(args, { operationalAttempts: 0 });
+                await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: 0 });
             }
         }
         if (ciResult.kind === "canceled") {
@@ -349,13 +349,13 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
                 options: ENGINEER_FOLLOW_UP_OPTIONS,
             };
             if (args.hostTurn && !resumePending) {
-                await saveHostCheckpoint(args, {
+                await validationHostEvidence.saveCheckpoint(args, {
                     pendingCiDecision: { ciAttempts, failureReason, evidence: ciEvidence },
                 });
             }
             const action = await pauseForUserAction(args, pause);
             if (args.hostTurn && action !== "engineer_follow_up") {
-                await saveHostCheckpoint(args, {
+                await validationHostEvidence.saveCheckpoint(args, {
                     pendingCiDecision: undefined,
                     pendingHostDecision: undefined,
                     hostDecisionChoices: undefined,
@@ -469,7 +469,7 @@ export async function dispatchCiRepair(
     const request = {
         kind: "validation" as const,
         agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
-        userRequest: buildValidationRepairPrompt({
+        userRequest: validationHostEvidence.repair.prompt({
             executionCwd: context.executionCwd,
             repairCwd: context.executionCwd,
             worktreeId: context.worktreeId,

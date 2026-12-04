@@ -39,7 +39,7 @@ import {
 } from "@runwield/workflow/publication-runtime";
 
 import { preparePlanController } from "../../plan-store/index.ts";
-import { validateHostReviewerResume } from "./validation-host-state.ts";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 
 type PlanStatus = "implemented" | "validated_ci" | "reviewed" | "validated";
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
@@ -86,7 +86,7 @@ export async function runValidationPhase(args: ValidationLoopArgs): Promise<Vali
             message: error.message,
         });
     }
-    await validateHostReviewerResume(args);
+    await validationHostEvidence.reviewer.validateResume(args);
     // Let an answer reach the existing diff-bound check before resetting its wait.
     const answeringDecision = args.hostTurn?.resume?.kind === "decision" && !args.hostTurn.consumed;
     const publication = openPublication(getProjectRoot(args));

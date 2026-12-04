@@ -3,7 +3,7 @@ import { writeDeliveryEvidenceArtifacts } from "@runwield/workflow/delivery-evid
 import { autoGenerateWorkRecordForCompletedPlan } from "../work-records/auto-generation.ts";
 import { parseRecorderSections, validateRecorderProposals } from "../work-records/generation.ts";
 import { sameHostIdentity, ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
-import { saveHostCheckpoint } from "./validation-host-state.ts";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 import { emitStatus } from "./validation-emit.ts";
 import type { ValidationLoopArgs } from "./validation-types.ts";
 
@@ -93,7 +93,7 @@ export async function runHostRecorder(
                             "Never copy the Claude conversation. Return the work_record_completed sections to the coordinator.",
                     },
                 };
-                await saveHostCheckpoint(args, { hostRecorder: saved });
+                await validationHostEvidence.saveCheckpoint(args, { hostRecorder: saved });
             }
             if (saved.sections) return saved.sections;
             if (saved.failure) throw new Error(saved.failure);
@@ -104,7 +104,7 @@ export async function runHostRecorder(
             try {
                 const sections = parseRecorderSections(resume.sections);
                 await validateRecorderProposals(cwd, saved.recordId, sections.supersessionProposals || []);
-                await saveHostCheckpoint(args, { hostRecorder: { ...saved, sections } });
+                await validationHostEvidence.saveCheckpoint(args, { hostRecorder: { ...saved, sections } });
                 return sections;
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
@@ -119,7 +119,7 @@ export async function runHostRecorder(
                         }:recorder:${saved.recordId}:${invalidSubmissions}`,
                     },
                 };
-                await saveHostCheckpoint(args, {
+                await validationHostEvidence.saveCheckpoint(args, {
                     hostRecorder: {
                         ...saved,
                         request,

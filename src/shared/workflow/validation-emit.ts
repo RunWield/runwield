@@ -16,7 +16,8 @@ import {
 } from "@runwield/workflow/state";
 import type { ValidationLoopArgs } from "./validation-types.ts";
 import { SEMANTIC_REVIEW_CYCLES } from "@runwield/workflow/decisions";
-import { readCiAttempts, readSemanticRound } from "./validation-context.ts";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { readCiAttempts } from "./validation-context.ts";
 import { agentRegistry } from "@runwield/agents";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
@@ -58,7 +59,7 @@ export function seedProgressForStatus(args: ValidationLoopArgs): ValidationProgr
         semanticDone ||
         status === "validated_ci" ||
         (status === "implemented" && args.triageMeta.validationPhase === "semantic");
-    const rounds = readSemanticRound(args.triageMeta);
+    const rounds = validationHostEvidence.reviewer.readLegacyRound(args.triageMeta);
     return createValidationProgress({
         kind: "workflow",
         outcome: "running",
