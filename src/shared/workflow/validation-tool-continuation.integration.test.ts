@@ -27,7 +27,7 @@ import { runWorkflowValidationToStableBoundary } from "./validation.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
+import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { createTestWorktreeAttempt, git as runGit, makeRepo } from "../worktree-test-helpers.ts";
 import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
 import { __getRootSessionMetadataForTests } from "../session/session.ts";
@@ -518,7 +518,7 @@ for (const foreign of [false, true]) {
         const options = { hostedSession, sessionManager, cwd, agentName: "engineer", userRequest: "Repair p" };
         const call = [{ name: "task_completed", arguments: { message: "Not this repair." } }];
         if (!foreign) await executeWorkflowTestTools(options, call);
-        const result = await runValidationAgentUntilEvent(
+        const result = await runAgentUntilWorkflowEvent(
             {
                 runIsolatedAgentSession: async () => {
                     if (foreign) {

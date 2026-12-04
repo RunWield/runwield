@@ -9,6 +9,7 @@ import { extractYaml, test as hasFrontMatter } from "@runwield/parsing/front-mat
 import { checkoutPlanAccess } from "./checkout-access.ts";
 import { withPlanCatalogLock, withPlanLock } from "./checkout-locks.ts";
 import {
+    readExactRetainedPlanMarkdown,
     writeExactCheckoutArtifact,
     writeExactRetainedPlanMarkdown,
     writeObservedCheckoutMarkdown,
@@ -98,8 +99,24 @@ export async function inspectWritableCheckoutPlan(filePath: string, options: Col
     return { ...source, controllerRevision: controller?.revision ?? 0 };
 }
 
-export async function prepareStoredPlan(cwd: string, planName: string) {
+type ReviewedPlanDocument = { path: string; markdown: string };
+
+/** Check the exact anonymous Markdown before a writer prepares identity metadata under its lock. */
+export async function assertReviewedAnonymousPlanDocument(
+    document: ReviewedPlanDocument | null,
+    currentRevision: string | undefined,
+    reviewedRevision: string,
+): Promise<void> {
+    const identityChanged = "The reviewed anonymous Plan changed. Review the current preview before recording.";
+    if (!document || currentRevision !== reviewedRevision) throw new Error(identityChanged);
+    const current = await readExactRetainedPlanMarkdown(document.path);
+    if (current.kind !== "read" || current.markdown !== document.markdown) throw new Error(identityChanged);
+}
+
+export async function prepareStoredPlan(cwd: string, planName: string, expectedAnonymousRevision?: string) {
     const plan = await loadPlan(cwd, planName);
+    if (expectedAnonymousRevision !== undefined)
+        await assertReviewedAnonymousPlanDocument(plan, plan?.revision, expectedAnonymousRevision);
     if (!plan) return null;
     return { ...plan, ...(await prepareControllerMetadata(plan.path, parsePlanFrontMatter(plan.markdown).attrs)) };
 }

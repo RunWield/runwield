@@ -449,6 +449,30 @@ test("checkout Work Record delivery exposes only its grouped entry point", () =>
     );
 });
 
+test("Work Record preview types are public and writer adapters stay with the Recorder host", () => {
+    const preview = "@runwield/plans/checkout-work-records";
+    const host = "@runwield/plans/work-record-recording-host";
+    const consumer = "apps/workspace/src/records.ts";
+    const writer = "src/shared/work-records/generation.ts";
+    equal(
+        inspectPlanStoreImports(
+            consumer,
+            `import { checkoutWorkRecords, type WorkRecordBackfillPreview } from "${preview}";`,
+        ).length,
+        0,
+    );
+    equal(inspectPlanStoreImports(consumer, `import { workRecordRecordingHost } from "${host}";`).length, 1);
+    equal(inspectPlanStoreImports(writer, `import { workRecordRecordingHost } from "${host}";`).length, 0);
+    equal(inspectPlanStoreImports(writer, `export { workRecordRecordingHost } from "${host}";`).length, 1);
+    equal(
+        inspectPlanStoreImports(
+            "packages/workflow/host-turn.ts",
+            'import { evaluateWorkRecordSource } from "../plans/work-records/eligibility.ts";',
+        ).length,
+        1,
+    );
+});
+
 test("local Plan owner operations are limited to their named adapters", () => {
     const entry = "@runwield/plans/local-plan-owner";
     const inspection = `import { inspectLocalHomeStore as inspect } from "${entry}";`;

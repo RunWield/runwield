@@ -1259,6 +1259,23 @@ try {
         equal(await checkoutPlanPublication.readReference(input.cwd, planName, plan.attrs.planId), undefined);
         equal((await documents.load(planName))?.revision, plan.revision);
         equal(await readFile(registryPath, "utf8"), registry);
+    } else if (command === "managed-retained-backfill") {
+        const { runWorkRecordBackfill } = await import("../work-records/generation.ts");
+        const { createWorkRecordMnemotecaFixture } = await import("../work-records/test-fixtures/mnemoteca-port.ts");
+        const planId = input.planId!;
+        const access = await checkoutPlanAccess.select(input.cwd, planId, planId);
+        ok(access);
+        let recorderCalls = 0;
+        const result = await checkoutPlanAccess.withAccess(input.cwd, access, () =>
+            runWorkRecordBackfill(input.cwd, {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                runRecorderStep: () => {
+                    recorderCalls++;
+                    throw new Error("The Recorder ran without confirmed proof.");
+                },
+            }),
+        );
+        console.log(JSON.stringify({ ...result, recorderCalls }));
     } else if (command === "managed-workflow-observe") {
         const { plans } = await import("@runwield/plans");
         const { projects } = await import("@runwield/projects");

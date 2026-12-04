@@ -1,3 +1,4 @@
+import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import type { ReviewerSubAgentMode } from "@runwield/agents";
@@ -33,11 +34,7 @@ import {
     runValidationPhase,
     UNEXPECTED_VALIDATION_PORTS,
 } from "./validation-test-helpers.ts";
-import {
-    createValidationSessionPort,
-    type IsolatedAgentSessionOptions,
-    type SemanticReviewPort,
-} from "./validation-session-adapter.ts";
+import { createValidationSessionPort, type SemanticReviewPort } from "./validation-session-adapter.ts";
 import { type AgentMessage } from "@earendil-works/pi-agent-core";
 import { type AssistantMessage, type TextContent, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { type SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -596,7 +593,7 @@ test("runValidationPhase nudges the same reviewer session when review_complete i
 
 test("reviewer nudges keep their context and the next round starts with a new context", async () => {
     const { projectRoot, hostedSession } = await makeValidatedCiRun();
-    /** @typedef {import('./validation-session-adapter.ts').IsolatedAgentSessionOptions} ReviewerSessionOptions */
+    /** @typedef {import('@runwield/session-runtime/agent-workflow-step').IsolatedAgentSessionOptions} ReviewerSessionOptions */
     /** @type {ReviewerSessionOptions[]} */
     const reviewOpts: IsolatedAgentSessionOptions[] = [];
     const args = createEngineValidationArgs({
@@ -1585,10 +1582,8 @@ test("Git prefix settings cannot let a list-only Reviewer approve unread changes
             planContent: "# p",
             triageMeta: { classification: "QUICK_FIX", status: "implemented", validationPhase: "semantic" },
             semanticReviewPort: {
-                /** @param {import('./validation-session-adapter.ts').IsolatedAgentSessionOptions} opts */
-                runIsolatedAgentSession: async (
-                    opts: import("./validation-session-adapter.ts").IsolatedAgentSessionOptions,
-                ) => {
+                /** @param {import('@runwield/session-runtime/agent-workflow-step').IsolatedAgentSessionOptions} opts */
+                runIsolatedAgentSession: async (opts: IsolatedAgentSessionOptions) => {
                     prompts.push(opts.userRequest);
                     if (prompts.length > 2) throw new Error("Review should finish after reading the missing bytes");
                     if (prompts.length === 1) {

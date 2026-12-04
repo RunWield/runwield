@@ -16,7 +16,11 @@ import { ClaudeCliBackendError } from "../session/backends/claude-cli/failure.ts
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { clearValidationPosition, rememberValidationPosition } from "./validation-position.ts";
 import { runFeaturePostVerificationHandoffs } from "./validation-helpers.ts";
-import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
+import {
+    runAgentUntilWorkflowEvent,
+    type IsolatedAgentSessionOptions,
+    type IsolatedAgentSessionPort,
+} from "@runwield/session-runtime/agent-workflow-step";
 import { logValidationFailure } from "./validation-state-errors.ts";
 
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
@@ -60,37 +64,7 @@ const { isolated: isolatedAgentIds } = agentRegistry.ids;
  * separately and can never count as review feedback or repair completion.
  */
 
-/**
- * The options shape the pre-existing isolated-session boundary takes.
- *
- * Kept structurally identical to the shape `runIsolatedAgentSession` in
- * `session.ts` consumes, so injected `semanticReviewPort` fixtures and the system
- * implementation both see exactly what they saw before the split.
- */
-export type IsolatedAgentSessionOptions = {
-    signal?: AbortSignal;
-    hostedSession: HostedSession;
-    agentName: string;
-    userRequest: string;
-    images?: Array<{ base64: string; mimeType: string }>;
-    cwd: string;
-    resumePreviousRequest?: boolean;
-    subAgentDefinition?: {
-        id: import("@runwield/agents").SubAgentDefinitionId;
-        options?: import("@runwield/agents").LoadSubAgentDefinitionOptions;
-    };
-    toolNames?: string[];
-    customTools?: ToolDefinition[];
-    includeEditFallback?: boolean;
-    sessionManager?: SessionManager;
-    dispatchKind?: import("@runwield/session-runtime/request-attempts").RequestDispatchKind;
-    /** Request identity owned by a controller that runs several attempts as one unfinished unit of work. */
-    controllerRequestId?: string;
-};
-
-export type SemanticReviewPort = {
-    runIsolatedAgentSession: (options: IsolatedAgentSessionOptions) => Promise<AgentMessage[]>;
-};
+export type SemanticReviewPort = IsolatedAgentSessionPort;
 
 export const SYSTEM_SEMANTIC_REVIEW_PORT: SemanticReviewPort = Object.freeze({
     runIsolatedAgentSession,
@@ -313,7 +287,7 @@ async function runIsolatedRequest(
         const prompt = resumed
             ? `Continue the pending review. Keep prior findings and diff reads. Do not restart.\n${request.review.inspection.feedback() || "Finish the review and call review_complete."}`
             : request.userRequest;
-        const result = await runValidationAgentUntilEvent(
+        const result = await runAgentUntilWorkflowEvent(
             isolatedSessions,
             {
                 hostedSession,
@@ -361,7 +335,7 @@ async function runIsolatedRequest(
     }
     if (request.kind === "manual_qa") {
         const manualQaManager = SessionManager.inMemory(request.cwd);
-        const { event: qaEvent } = await runValidationAgentUntilEvent(
+        const { event: qaEvent } = await runAgentUntilWorkflowEvent(
             isolatedSessions,
             {
                 hostedSession,
@@ -397,7 +371,7 @@ async function runIsolatedRequest(
     // An automatic repair is fresh non-generated work, not a continuation of the completed task.
     hostedSession.getManagedOperationCapability?.()?.assertLive();
     hostedSession.backgroundTasks.resumeDelivery();
-    const { event, messages } = await runValidationAgentUntilEvent(
+    const { event, messages } = await runAgentUntilWorkflowEvent(
         isolatedSessions,
         {
             hostedSession,
@@ -623,7 +597,7 @@ export function createValidationSessionPort(
             }
             hostedSession.getManagedOperationCapability?.()?.assertLive();
             hostedSession.backgroundTasks.resumeDelivery();
-            const { event } = await runValidationAgentUntilEvent(
+            const { event } = await runAgentUntilWorkflowEvent(
                 isolatedSessions,
                 {
                     hostedSession,
@@ -682,7 +656,7 @@ export function createValidationSessionPort(
             await prepareRepairInvocation(hostedSession, repair.cwd);
             hostedSession.getManagedOperationCapability?.()?.assertLive();
             hostedSession.backgroundTasks.resumeDelivery();
-            const { event } = await runValidationAgentUntilEvent(
+            const { event } = await runAgentUntilWorkflowEvent(
                 isolatedSessions,
                 {
                     hostedSession,

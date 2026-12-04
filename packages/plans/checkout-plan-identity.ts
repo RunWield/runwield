@@ -30,6 +30,7 @@ import {
 
 type EnsurePlanIdentityLockedOptions = {
     idGenerator?: () => string;
+    expectedAnonymousRevision?: string;
     reservedPlanIds?: Set<string>;
     collaborationLockBypass?: symbol;
     onboardExternal?: boolean;
@@ -50,7 +51,7 @@ export async function ensurePlanIdentityLocked(
 ): Promise<PlanResource> {
     const { name } = canonicalizeStoredPlanName(planName);
     return await withPlanLock(cwd, name, async () => {
-        const plan = await prepareStoredPlan(cwd, name);
+        const plan = await prepareStoredPlan(cwd, name, options.expectedAnonymousRevision);
         if (!plan) throw new Error(`Plan not found: ${planName}`);
         if (isHiddenPlanName(name)) {
             throw new Error(`Plan is archived or hidden and cannot be assigned a planId: ${name}`);
@@ -162,6 +163,11 @@ export async function ensurePlanIdentity(
     planName: string,
     options: EnsurePlanIdentityLockedOptions = {},
 ): Promise<PlanResource> {
+    if (
+        options.expectedAnonymousRevision !== undefined &&
+        (currentPackageProject() || checkoutPlanAccess.requiresWorkflow(cwd))
+    )
+        throw new Error("The reviewed anonymous Plan is no longer owned by its retained checkout.");
     if (checkoutPlanAccess.requiresWorkflow(cwd))
         return await checkoutPlanAccess.withWorkflow(cwd, planName, () => ensurePlanIdentity(cwd, planName, options));
     if (currentPackageProject())

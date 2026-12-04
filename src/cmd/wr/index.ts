@@ -1,3 +1,5 @@
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutWorkRecords, type WorkRecordBackfillPreview } from "@runwield/plans/checkout-work-records";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { withLocalProjectAction, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
@@ -18,12 +20,10 @@ import {
     rejectWorkRecordSupersessionProposal,
 } from "@runwield/plans/work-record-supersession";
 import {
-    formatWorkRecordBackfillOutcomes,
-    formatWorkRecordBackfillPreview,
     formatWorkRecordList,
     formatWorkRecordSearchResults,
-    previewWorkRecordBackfill,
     runWorkRecordBackfill,
+    type BackfillResult,
 } from "../../shared/work-records/index.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "../../shared/browser-port.ts";
@@ -132,6 +132,64 @@ function formatRebuildResult(result: Awaited<ReturnType<typeof workRecordIndex.r
     return lines.join("\n");
 }
 
+function formatWorkRecordBackfillPreview(result: WorkRecordBackfillPreview) {
+    const linkable = result.eligible.filter((source) => source.disposition.kind === "link_existing").length;
+    const generatable = result.eligible.length - linkable;
+    const lines = [
+        "[RunWield] Work Record backfill preview:",
+        `  eligible: ${result.eligible.length}`,
+        `  link existing: ${linkable}`,
+        `  generate new: ${generatable}`,
+        `  skipped: ${result.skipped.length}`,
+    ];
+    if (result.eligible.length) {
+        lines.push("", "Eligible sources:");
+        for (const source of result.eligible) {
+            const action =
+                source.disposition.kind === "link_existing" ? `link ${source.disposition.recordPath}` : "generate";
+            lines.push(
+                `  - ${source.planName} (${source.sourceKind}, ${source.completionMode}, ${source.scope}) -> ${action}`,
+            );
+            lines.push(`    path: ${source.planPath}`);
+        }
+    }
+    const skipCounts = result.skipped.reduce((acc, source) => {
+        const key = source.reason;
+        acc.set(key, (acc.get(key) || 0) + 1);
+        return acc;
+    }, new Map<string, number>());
+    if (skipCounts.size) {
+        lines.push("", "Skipped sources:");
+        for (const [reason, count] of skipCounts) lines.push(`  - ${reason}: ${count}`);
+    }
+    return lines.join("\n");
+}
+
+function formatWorkRecordBackfillOutcomes(outcomes: BackfillResult["outcomes"]) {
+    if (!outcomes.length) return "[RunWield] No Work Records generated or linked.";
+    const lines = ["[RunWield] Work Record backfill results:"];
+    for (const outcome of outcomes) {
+        if (outcome.status === "failed") {
+            lines.push(`  Failed ${outcome.planName}: ${outcome.error || "unknown error"}`);
+        } else {
+            lines.push(
+                `  ${outcome.status === "linked" ? "Linked" : "Generated"} ${outcome.planName}: ${outcome.path}`,
+            );
+            if (outcome.supersessionProposals?.length) {
+                lines.push("    Pending supersession proposals:");
+                for (const candidate of outcome.supersessionProposals) {
+                    lines.push(`      - ${candidate.recordId}: ${candidate.reason}`);
+                }
+                lines.push(`    Run wld wr supersede ${outcome.recordId}.`);
+            }
+            if (outcome.indexWarning) lines.push(`    WARNING: ${outcome.indexWarning}`);
+        }
+    }
+    const failed = outcomes.filter((outcome) => outcome.status === "failed").length;
+    lines.push(`[RunWield] ${outcomes.length - failed}/${outcomes.length} source(s) succeeded; ${failed} failed.`);
+    return lines.join("\n");
+}
+
 export async function runWorkRecordsCommand(argv: string[], options: WorkRecordCommandOptions): Promise<void> {
     const flags = argv[0] === "retry" && argv[1] === "--" ? argv.slice(0, 1) : argv;
     if (flags.includes("--help") || flags.includes("-h") || argv[0] === "help") {
@@ -139,7 +197,8 @@ export async function runWorkRecordsCommand(argv: string[], options: WorkRecordC
         return;
     }
     const execute = () => runWorkRecordsCommandInOwner(argv, options);
-    if (["import", "index", "rebuild", "backfill", "retry", "supersede"].includes(argv[0]))
+    if (argv[0] === "backfill") return await execute();
+    if (["import", "index", "rebuild", "retry", "supersede"].includes(argv[0]))
         return await withLocalProjectAction(getCwd(), execute);
     return await readLocalHomeStore(getCwd(), execute, () =>
         console.log("[RunWield] No Work Records found. Use wld wr import <path> to import existing records."),
@@ -218,7 +277,8 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
         if (parsed.yes && parsed["dry-run"]) throw new Error("Cannot combine --yes with --dry-run.");
         let backfillFinished = false;
         try {
-            const preview = await previewWorkRecordBackfill(getCwd());
+            const checkout = getCwd();
+            const preview = await checkoutWorkRecords.previewBackfill(checkout);
             console.log(formatWorkRecordBackfillPreview(preview));
             if (parsed["dry-run"]) {
                 console.log("[RunWield] Dry run only; no Work Records or Plan backlinks were written.");
@@ -234,18 +294,22 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
                 console.log("[RunWield] Backfill canceled; no Work Records or Plan backlinks were written.");
                 return;
             }
-            const result = await runWorkRecordBackfill(getCwd(), { mnemotecaPort });
-            backfillFinished = true;
-            console.log(formatWorkRecordBackfillOutcomes(result.outcomes));
-            for (const outcome of result.outcomes) {
-                if (
-                    (outcome.status === "generated" || outcome.status === "linked") &&
-                    outcome.recordId &&
-                    outcome.supersessionProposals?.length
-                ) {
-                    await resolveCommandProposals(outcome.recordId, outcome.supersessionProposals, options);
+            const recordConfirmedSources = async () => {
+                const result = await runWorkRecordBackfill(checkout, { mnemotecaPort }, preview.eligible);
+                backfillFinished = true;
+                console.log(formatWorkRecordBackfillOutcomes(result.outcomes));
+                for (const outcome of result.outcomes) {
+                    if (
+                        (outcome.status === "generated" || outcome.status === "linked") &&
+                        outcome.recordId &&
+                        outcome.supersessionProposals?.length
+                    ) {
+                        await resolveCommandProposals(outcome.recordId, outcome.supersessionProposals, options);
+                    }
                 }
-            }
+            };
+            if (checkoutPlanAccess.capture()) await recordConfirmedSources();
+            else await withLocalProjectAction(checkout, recordConfirmedSources);
             return;
         } catch (error) {
             if (!(error instanceof WorkRecordReadError)) throw error;

@@ -1,55 +1,125 @@
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { setImmediate } from "node:timers/promises";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { validateToolArguments } from "@earendil-works/pi-ai";
-import { getCwd } from "../../constants.ts";
+import { runNativeWorkRecordRecorder } from "@runwield/session-runtime/work-record-recorder";
+import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
+import { workflowEvents } from "@runwield/workflow/events";
 
-import { assertEquals, assertExists, assertThrows } from "../../testing/assertions.ts";
-import { createWorkRecordCompletedTool } from "../../tools/work-record-completed.ts";
-import { HostedSession } from "@runwield/session-runtime/host";
+import { assertEquals, assertExists, assertRejects, assertThrows } from "../../testing/assertions.ts";
 import { findWorkRecordById } from "@runwield/plans/work-record-store";
 import { runWorkRecordBackfill } from "./index.ts";
-import { workRecords, type WorkRecordFrontMatter } from "@runwield/plans/work-records";
+import {
+    workRecords,
+    type GeneratedWorkRecordSections,
+    type WorkRecordFrontMatter,
+} from "@runwield/plans/work-records";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 
-for (const field of ["deviationsFromPlan", "deferredWork"]) {
-    test(`Recorder tool rejects obsolete ${field} arguments`, () => {
-        const hostedSession = new HostedSession({ id: crypto.randomUUID(), cwd: getCwd() });
-        try {
-            const tool = createWorkRecordCompletedTool(hostedSession);
-            assertThrows(
-                () =>
-                    validateToolArguments(tool, {
-                        type: "toolCall",
-                        id: "record",
-                        name: tool.name,
-                        arguments: {
-                            title: "Search cache",
-                            summary: "Search uses a local cache.",
-                            [field]: "Run event.",
+const acceptedSections: GeneratedWorkRecordSections = {
+    title: "Search cache",
+    summary: "Search uses a local cache.",
+    outOfScope: "No remote cache.",
+};
+
+function recorderTool(options: IsolatedAgentSessionOptions) {
+    const tool = options.customTools?.find(({ name }) => name === "work_record_completed");
+    assertExists(tool);
+    // The Recorder completion tool does not use the extension context.
+    const execute = tool.execute as (
+        toolCallId: string,
+        args: GeneratedWorkRecordSections,
+    ) => ReturnType<ToolDefinition["execute"]>;
+    return { tool, execute };
+}
+
+function submitRecorderSections(options: IsolatedAgentSessionOptions, args: GeneratedWorkRecordSections) {
+    const { execute } = recorderTool(options);
+    const owner = { sessionManager: options.sessionManager, dispose() {} };
+    return workflowEvents(options.hostedSession).withSource(owner, () =>
+        Promise.resolve(execute(crypto.randomUUID(), args)),
+    );
+}
+
+for (const field of ["deviationsFromPlan", "deferredWork"] as const) {
+    test(`Native Recorder tool rejects obsolete ${field} arguments and accepts corrected sections`, async () => {
+        const result = await runNativeWorkRecordRecorder(
+            { cwd: tmpdir(), prompt: "Record the outcome." },
+            {
+                async runIsolatedAgentSession(options) {
+                    const { tool } = recorderTool(options);
+                    const args = { ...acceptedSections, [field]: "Legacy input." };
+                    assertThrows(
+                        () =>
+                            validateToolArguments(tool, {
+                                type: "toolCall",
+                                id: "record",
+                                name: tool.name,
+                                arguments: { ...args },
+                            }),
+                        Error,
+                        `${field}: unknown field`,
+                    );
+
+                    const rejected = await submitRecorderSections(options, args);
+                    assertEquals(rejected.details, { accepted: false });
+                    assertEquals(rejected.terminate, false);
+                    assertEquals(workflowEvents(options.hostedSession).pending(), []);
+
+                    const accepted = await submitRecorderSections(options, acceptedSections);
+                    assertEquals(accepted.terminate, true);
+                    return [];
+                },
+            },
+        );
+        assertEquals(result, acceptedSections);
+    });
+}
+
+for (const succeeds of [true, false]) {
+    test(`Native Recorder waits for MCP disposal after ${succeeds ? "success" : "failure"}`, async () => {
+        const closing = Promise.withResolvers<void>();
+        const allowClose = Promise.withResolvers<void>();
+        const recording = runNativeWorkRecordRecorder(
+            { cwd: tmpdir(), prompt: "Record the outcome." },
+            {
+                async runIsolatedAgentSession(options) {
+                    await options.hostedSession.setMcpIntegration({
+                        getTools: () => [],
+                        bindRoot: () => undefined,
+                        runCommand: () => Promise.resolve([]),
+                        async close() {
+                            closing.resolve();
+                            await allowClose.promise;
                         },
-                    }),
-                Error,
-                `${field}: unknown field`,
-            );
-            const args = {
-                title: "Search cache",
-                summary: "Search uses a local cache.",
-                outOfScope: "No remote cache.",
-            };
-            assertEquals(
-                validateToolArguments(tool, {
-                    type: "toolCall",
-                    id: "record",
-                    name: tool.name,
-                    arguments: args,
-                }),
-                args,
-            );
+                    });
+                    if (!succeeds) throw new Error("Recorder provider failed.");
+                    await submitRecorderSections(options, acceptedSections);
+                    return [];
+                },
+            },
+        );
+        let settled = false;
+        const markSettled = () => {
+            settled = true;
+        };
+        const observed = recording.then(markSettled, markSettled);
+        try {
+            await Promise.race([closing.promise, observed]);
+            await setImmediate();
+            assertEquals(settled, false);
         } finally {
-            hostedSession.dispose();
+            allowClose.resolve();
+        }
+        if (succeeds) {
+            assertEquals(await recording, acceptedSections);
+        } else {
+            await assertRejects(() => recording, Error, "Recorder provider failed.");
         }
     });
 }
@@ -58,46 +128,48 @@ for (const recorded of [false, true]) {
     test(`Work Records contain only recorded deviations (recorded: ${recorded})`, async () => {
         const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
         try {
-            await seedPlan(cwd, "cache", "# Search cache", {
-                planId: "plan-cache",
-                classification: "PLANNED_CHANGE",
-                status: "verified",
-                planDeviations: recorded
-                    ? [
-                          {
-                              id: "call-cache",
-                              supersededRequirement: "Use a remote cache.",
-                              replacementRequirement: "Use a local cache.",
-                              approvedAt: "2026-09-10T00:00:00.000Z",
-                          },
-                      ]
-                    : [],
+            await withRetainedPlanFixture(cwd, async () => {
+                await seedPlan(cwd, "cache", "# Search cache", {
+                    planId: "plan-cache",
+                    classification: "PLANNED_CHANGE",
+                    status: "verified",
+                    planDeviations: recorded
+                        ? [
+                              {
+                                  id: "call-cache",
+                                  supersededRequirement: "Use a remote cache.",
+                                  replacementRequirement: "Use a local cache.",
+                                  approvedAt: "2026-09-10T00:00:00.000Z",
+                              },
+                          ]
+                        : [],
+                });
+                const result = await runWorkRecordBackfill(cwd, {
+                    runRecorderStep: () =>
+                        Promise.resolve({
+                            title: "Search cache",
+                            summary: "Search uses a local cache.",
+                            deviationsFromPlan: "A rerun passed.",
+                            deferredWork: "Retry later.",
+                            outOfScope: "This work does not include a remote cache.",
+                        }),
+                    mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                });
+                assertEquals(result.outcomes[0].status, "generated");
+                assertExists(result.outcomes[0].recordId);
+                const record = await findWorkRecordById(cwd, result.outcomes[0].recordId);
+                assertExists(record);
+                assertEquals(
+                    record.sections["Deviations from Plan"],
+                    recorded
+                        ? "1. Superseded requirement: Use a remote cache.\n   Replacement requirement: Use a local cache."
+                        : undefined,
+                );
+                assertEquals(record.sections["Out of Scope"], "This work does not include a remote cache.");
+                assertEquals(record.body.includes("## Deferred Work"), false);
+                assertEquals(record.body.includes("Additional Recorder notes"), false);
+                assertEquals(record.body.includes("A rerun passed"), false);
             });
-            const result = await runWorkRecordBackfill(cwd, {
-                runRecorderStep: () =>
-                    Promise.resolve({
-                        title: "Search cache",
-                        summary: "Search uses a local cache.",
-                        deviationsFromPlan: "A rerun passed.",
-                        deferredWork: "Retry later.",
-                        outOfScope: "This work does not include a remote cache.",
-                    }),
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            });
-            assertEquals(result.outcomes[0].status, "generated");
-            assertExists(result.outcomes[0].recordId);
-            const record = await findWorkRecordById(cwd, result.outcomes[0].recordId);
-            assertExists(record);
-            assertEquals(
-                record.sections["Deviations from Plan"],
-                recorded
-                    ? "1. Superseded requirement: Use a remote cache.\n   Replacement requirement: Use a local cache."
-                    : undefined,
-            );
-            assertEquals(record.sections["Out of Scope"], "This work does not include a remote cache.");
-            assertEquals(record.body.includes("## Deferred Work"), false);
-            assertEquals(record.body.includes("Additional Recorder notes"), false);
-            assertEquals(record.body.includes("A rerun passed"), false);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -151,38 +223,40 @@ for (const { mode, label } of completionLabels) {
         test(`Completion label appears once (${mode}, model label: ${modelLabel})`, async () => {
             const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
             try {
-                await seedPlan(cwd, "cache", "# Search cache", {
-                    planId: "plan-cache",
-                    classification: mode === "done_enough" ? "PROJECT" : "PLANNED_CHANGE",
-                    status: mode === "done_enough" ? "verified" : mode,
-                    ...(mode === "done_enough" ? { epicCompletionMode: "done_enough" } : {}),
-                    userVerificationNote: "│ Checked   in staging. │",
-                    closedWithoutVerificationReason: "User accepted the scope.",
+                await withRetainedPlanFixture(cwd, async () => {
+                    await seedPlan(cwd, "cache", "# Search cache", {
+                        planId: "plan-cache",
+                        classification: mode === "done_enough" ? "PROJECT" : "PLANNED_CHANGE",
+                        status: mode === "done_enough" ? "verified" : mode,
+                        ...(mode === "done_enough" ? { epicCompletionMode: "done_enough" } : {}),
+                        userVerificationNote: "│ Checked   in staging. │",
+                        closedWithoutVerificationReason: "User accepted the scope.",
+                    });
+                    const note = mode === "user_verified" ? " User verification note: Checked in staging." : "";
+                    const reason =
+                        mode === "closed_without_verification" ? " Closure reason: User accepted the scope." : "";
+                    const result = await runWorkRecordBackfill(cwd, {
+                        runRecorderStep: () =>
+                            Promise.resolve({
+                                title: "Search cache",
+                                summary: `${modelLabel ? label + note + reason + " " : ""}Search uses a local cache.`,
+                            }),
+                        mnemotecaPort: createWorkRecordMnemotecaFixture(),
+                    });
+                    assertEquals(result.outcomes[0].status, "generated");
+                    assertExists(result.outcomes[0].recordId);
+                    const record = await findWorkRecordById(cwd, result.outcomes[0].recordId);
+                    assertExists(record);
+                    assertEquals(record.attrs.completionMode, mode);
+                    assertEquals(record.summary.split(label).length - 1, 1);
+                    if (mode === "user_verified") {
+                        assertEquals(record.summary.split("Checked in staging.").length - 1, 1);
+                        assertEquals(record.summary.includes("│"), false);
+                    }
+                    if (mode === "closed_without_verification") {
+                        assertEquals(record.summary.split("User accepted the scope.").length - 1, 1);
+                    }
                 });
-                const note = mode === "user_verified" ? " User verification note: Checked in staging." : "";
-                const reason =
-                    mode === "closed_without_verification" ? " Closure reason: User accepted the scope." : "";
-                const result = await runWorkRecordBackfill(cwd, {
-                    runRecorderStep: () =>
-                        Promise.resolve({
-                            title: "Search cache",
-                            summary: `${modelLabel ? label + note + reason + " " : ""}Search uses a local cache.`,
-                        }),
-                    mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                });
-                assertEquals(result.outcomes[0].status, "generated");
-                assertExists(result.outcomes[0].recordId);
-                const record = await findWorkRecordById(cwd, result.outcomes[0].recordId);
-                assertExists(record);
-                assertEquals(record.attrs.completionMode, mode);
-                assertEquals(record.summary.split(label).length - 1, 1);
-                if (mode === "user_verified") {
-                    assertEquals(record.summary.split("Checked in staging.").length - 1, 1);
-                    assertEquals(record.summary.includes("│"), false);
-                }
-                if (mode === "closed_without_verification") {
-                    assertEquals(record.summary.split("User accepted the scope.").length - 1, 1);
-                }
             } finally {
                 await fsRm(cwd, { recursive: true });
             }

@@ -1,12 +1,17 @@
 import { captureForegroundProcess } from "@runwield/resources/process";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
+import { renamePlan } from "../../plan-store/index.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { projects } from "@runwield/projects";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import process from "node:process";
-import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
+import { mkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
@@ -14,6 +19,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { workRecords, type WorkRecordFrontMatter } from "@runwield/plans/work-records";
 import { findWorkRecordById, listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { createWorkRecordMnemotecaFixture } from "../../shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { tree } from "../../shared/testing/plan-package-fixture.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runWorkRecordsCommand, type WorkRecordCommandOptions } from "./index.ts";
 
@@ -164,17 +170,52 @@ test("wld wr list --all includes archived project records with warnings", async 
     });
 });
 
+test("wld wr backfill --dry-run leaves a fresh project unregistered", async () => {
+    await withRuntimeCommandFixture("wr-backfill-unregistered-", async ({ projectRoot, homeDir }) => {
+        process.chdir(projectRoot);
+        const checkoutBefore = await tree(projectRoot);
+        const homeBefore = await tree(homeDir);
+        const output = await captureCommand(["backfill", "--dry-run"], {
+            mnemotecaPort: {
+                run: () => {
+                    throw new Error("A preview cannot initialize the Work Record index.");
+                },
+            },
+        });
+
+        assertStringIncludes(output, "eligible: 0");
+        assertStringIncludes(output, "Dry run only");
+        assertEquals(await tree(projectRoot), checkoutBefore);
+        assertEquals(await tree(homeDir), homeBefore);
+    });
+});
+
 test("wld wr backfill --dry-run previews a real completed Plan without writing", async () => {
-    await withRuntimeCommandFixture("wr-backfill-preview-", async ({ projectRoot }) => {
+    await withRuntimeCommandFixture("wr-backfill-preview-", async ({ projectRoot, homeDir }) => {
         process.chdir(projectRoot);
         await saveVerifiedPlan(projectRoot);
-
+        await restoreWorkRecordDocument(
+            projectRoot,
+            recordAttrs(CURRENT_RECORD_ID, "plan-standalone"),
+            "# Current Record\n\n## Summary\n\nLinked by provenance.",
+            { fileName: "2026-07-14-existing.md" },
+        );
+        const checkoutBefore = await tree(projectRoot);
+        const homeBefore = await tree(homeDir);
         const output = await captureCommand(["backfill", "--dry-run"]);
 
         assertStringIncludes(output, "Work Record backfill preview");
-        assertStringIncludes(output, "standalone");
+        assertStringIncludes(output, "eligible: 1");
+        assertStringIncludes(output, "link existing: 1");
+        assertStringIncludes(output, "generate new: 0");
+        assertStringIncludes(
+            output,
+            "standalone (active, verified, planned_change) -> link work-records/2026-07-14-existing.md",
+        );
+        assertStringIncludes(output, "path: docs/plans/standalone.md");
         assertStringIncludes(output, "Dry run only");
-        assertEquals(await listWorkRecords(projectRoot), []);
+        assertEquals(await tree(projectRoot), checkoutBefore);
+        assertEquals(await tree(homeDir), homeBefore);
         assertEquals((await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.workRecord, undefined);
     });
 });
@@ -211,33 +252,121 @@ test("wld wr backfill names an invalid existing record without crashing or writi
     });
 });
 
-test("wld wr backfill --yes writes a Work Record and its Plan backlink", async () => {
-    await withRuntimeCommandFixture("wr-backfill-write-", async ({ projectRoot, setModelMessages }) => {
-        process.chdir(projectRoot);
-        await saveVerifiedPlan(projectRoot);
-        setModelMessages([
-            fauxAssistantMessage(
-                fauxToolCall("work_record_completed", {
-                    title: "Standalone Outcome",
-                    summary: "Completed the fixture feature through real Work Record machinery.",
-                    futurePlanningNotes: "Reuse the verified fixture path.",
-                }),
-            ),
-        ]);
-
-        const output = await captureCommand(["backfill", "--yes"], {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
+for (const selected of [false, true]) {
+    test(`wld wr backfill requires retained publication proof (selected scope: ${selected})`, async () => {
+        await withRuntimeCommandFixture("wr-backfill-proof-", async ({ projectRoot }) => {
+            process.chdir(projectRoot);
+            await saveVerifiedPlan(projectRoot);
+            const { eligible } = await checkoutWorkRecords.previewBackfill(projectRoot);
+            assertEquals(eligible[0].route, "retry");
+            const invoke = () => captureCommand(["backfill", "--yes"]);
+            const output = selected
+                ? await checkoutPlanAccess.withAccess(
+                      projectRoot,
+                      (await checkoutPlanAccess.select(projectRoot, "standalone"))!,
+                      invoke,
+                  )
+                : await invoke();
+            assertStringIncludes(output, "Failed standalone");
+            assertStringIncludes(output, "retained publication source");
+            assertEquals(await listWorkRecords(projectRoot), []);
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.workRecord,
+                undefined,
+            );
         });
+    });
+}
 
-        assertStringIncludes(output, "Generated standalone");
-        const records = await listWorkRecords(projectRoot);
-        assertEquals(records.length, 1);
-        assertEquals(records[0].attrs.provenance?.sourcePlans, ["plan-standalone"]);
-        const backlink = (await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.workRecord;
-        assertEquals(backlink?.recordId, records[0].attrs.recordId);
-        assertEquals(await findWorkRecordById(projectRoot, records[0].attrs.recordId), records[0]);
+async function confirmBackfillAfter(
+    projectRoot: string,
+    args: string[],
+    replaceSource: () => Promise<void>,
+): Promise<string> {
+    const child = spawn(process.execPath, args, {
+        cwd: projectRoot,
+        stdio: ["pipe", "pipe", "pipe"],
+        signal: AbortSignal.timeout(20_000),
+    });
+    let output = "";
+    let errors = "";
+    const prompt = Promise.withResolvers<void>();
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        output += chunk;
+        if (output.includes("Type BACKFILL to continue")) prompt.resolve();
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        errors += chunk;
+    });
+    const completed = new Promise<number | null>((resolve, reject) => {
+        child.on("error", reject);
+        child.on("close", resolve);
+    });
+    try {
+        await Promise.race([
+            prompt.promise,
+            completed.then(() => {
+                throw new Error(`Backfill exited before confirmation: ${output}${errors}`);
+            }),
+        ]);
+        await replaceSource();
+        child.stdin.end("BACKFILL\n");
+        assertEquals(await completed, 0, errors);
+        return output;
+    } finally {
+        if (child.exitCode === null) child.kill();
+    }
+}
+
+test("wld wr backfill confirms only the Plans displayed before the typed answer", async () => {
+    await withRuntimeCommandFixture("wr-backfill-confirmation-", async ({ projectRoot }) => {
+        await saveVerifiedPlan(projectRoot);
+        const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
+        const output = await confirmBackfillAfter(projectRoot, [cli, "wr", "backfill"], async () => {
+            const original = (await checkoutPlanDocuments.open(projectRoot).load("standalone"))!;
+            await renamePlan(projectRoot, "standalone", "renamed", original.revision);
+            await seedPlan(projectRoot, "standalone", "# Replacement", {
+                planId: "plan-replacement",
+                classification: "PLANNED_CHANGE",
+                status: "verified",
+            });
+        });
+        assertStringIncludes(output, "The reviewed backfill Plan changed.");
+        assertEquals(output.includes("Failed renamed"), false, output);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.workRecord, undefined);
+        assertEquals(await listWorkRecords(projectRoot), []);
     });
 });
+
+for (const sourceKind of ["active", "archived"] as const) {
+    test(`wld wr backfill leaves an anonymous ${sourceKind} replacement untouched after the typed answer`, async () => {
+        await withRuntimeCommandFixture("wr-backfill-anonymous-", async ({ projectRoot }) => {
+            const plans = join(projectRoot, "docs", "plans");
+            const catalog = sourceKind === "archived" ? join(plans, "archived") : plans;
+            const path = join(catalog, "unnamed.md");
+            const original = "---\nclassification: PLANNED_CHANGE\nstatus: verified\n---\n# Original\n";
+            const replacement = original.replace("# Original", "# Replacement");
+            await mkdir(catalog, { recursive: true });
+            await fsWriteFile(path, original);
+            const fixture = new URL("../../shared/testing/retained-plan-fixture.ts", import.meta.url).href;
+            const entry = new URL("./index.ts", import.meta.url).href;
+            const recorderPort = new URL("../../shared/work-records/test-fixtures/mnemoteca-port.ts", import.meta.url)
+                .href;
+            const child = `
+                import { withRetainedPlanFixture } from ${JSON.stringify(fixture)};
+                import { runWorkRecordsCommand } from ${JSON.stringify(entry)};
+                import { createWorkRecordMnemotecaFixture } from ${JSON.stringify(recorderPort)};
+                await withRetainedPlanFixture(${JSON.stringify(projectRoot)}, () =>
+                    runWorkRecordsCommand(["backfill"], { mnemotecaPort: createWorkRecordMnemotecaFixture() }));
+            `;
+            const output = await confirmBackfillAfter(projectRoot, ["-e", child], () => fsWriteFile(path, replacement));
+            assertStringIncludes(output, `unnamed (${sourceKind}, verified, planned_change)`);
+            assertStringIncludes(output, "The reviewed backfill Plan changed.");
+            assertEquals(await fsReadFile(path, "utf8"), replacement);
+            assertEquals(await listWorkRecords(projectRoot), []);
+        });
+    });
+}
 
 test("wld wr index rebuild and search hydrate canonical project records", async () => {
     await withRuntimeCommandFixture("wr-search-", async ({ projectRoot }) => {
@@ -391,6 +520,7 @@ test("wld wr rejects invalid command arguments before touching project state", a
     await withRuntimeCommandFixture("wr-invalid-", async ({ projectRoot }) => {
         process.chdir(projectRoot);
 
+        const before = await tree(projectRoot);
         await assertRejects(
             () =>
                 runWorkRecordsCommand(["backfill", "--yes", "--dry-run"], {
@@ -399,6 +529,9 @@ test("wld wr rejects invalid command arguments before touching project state", a
             Error,
             "Cannot combine --yes with --dry-run",
         );
+        assertEquals(await tree(projectRoot), before);
+
+        await enterProjectRuntime(projectRoot);
         await assertRejects(
             () =>
                 runWorkRecordsCommand(["read", CURRENT_RECORD_ID, "--all"], {

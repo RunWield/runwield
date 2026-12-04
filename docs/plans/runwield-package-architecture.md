@@ -619,13 +619,17 @@ and replays interrupted managed creation with the original identity and result. 
 
 #### Recorder generation and explicit retry
 
+[Proposed Work Record generation and retry contract](runwield-package-architecture/work-record-recording.md)
+
 Plans already resolves active and archived recording families, checks retained delivery evidence, restores a missing
 historical Plan through its checked writer, and settles prepared and in-place records. Reuse those operations. In-place
 settlement repairs a saved outcome. Explicit retry can start a Recorder for a missing or failed outcome.
+Plans owns [backfill discovery, eligibility, and link estimates](runwield-package-architecture/work-record-recording.md#backfill-preview).
+The CLI displays the review and refreshes it after confirmation.
 [Published delivery sources](runwield-package-architecture/published-delivery-sources.md) ·
 [Checkout recording](../../packages/plans/checkout-work-records.ts) · [Prepared settlement](../../packages/plans/prepared-work-record.ts)
 
-1. Move deterministic eligibility, provenance, Markdown preparation, reservations, backlinks, failure writes and legacy
+1. Move provenance, Markdown preparation, reservations, backlinks, failure writes and legacy
    archive identity into Plans. Send accepted sections through the existing managed commands. Keep authentication and
    execution proof at the host boundary, with persistent writes, approval and indexing on the authenticated personal owner.
 2. Move targeted selection and timing into Workflow. Fresh automatic recording uses effective settings. A sealed candidate
@@ -633,9 +637,10 @@ settlement repairs a saved outcome. Explicit retry can start a Recorder for a mi
    proof. Explicit retry bypasses disabled automation and uses delivered prose, the delivered child's checkpoint and original
    terminal Epic where applicable, its reserved record ID, and the current checked backlink revision. Reject missing proof,
    conflicting identity or backlink, and same-path replacement. [Workflow](../../packages/workflow/index.ts)
-3. Move the native Recorder turn into Session Runtime with the Tools schema, one correction for missing accepted output, and
-   the existing busy, capability, progress, cancellation and cleanup behavior. Connect retains its Recorder callback and
-   checkpoint identity. Host wait and rejection remain resumable. [Session Runtime](../../packages/session-runtime/index.ts)
+3. Session Runtime runs the native Recorder in an isolated in-memory Session. It waits for the accepted Tools submission,
+   reuses the same Session for one corrective turn, and stops the Agent before returning accepted sections. The native host
+   supplies its existing Agent backend and provider execution. Connect still uses its authenticated Recorder callback and
+   retains its checkpoint identity across host waits and rejections. [Native Recorder](../../packages/session-runtime/work-record-recorder.ts)
 
 Qualify TUI completion, Workspace completion and Session continuation, ACP validation and slash commands, CLI retry and
 backfill, Plan hold and Epic completion, publication and recovery, and managed Git, non-Git and composed-owner flows.

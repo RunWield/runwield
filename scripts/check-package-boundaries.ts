@@ -593,6 +593,9 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     );
     const mcpHostFile = session && join(session.directory, "mcp", "host.ts");
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
+    const nativeRecorderFiles = new Set(
+        session && ["agent-workflow-step.ts", "work-record-recorder.ts"].map((file) => join(session.directory, file)),
+    );
     const pi = byName.get("@runwield/pi-ai");
     const nativePlanReviewFiles = new Set(
         session && ["plan-review.ts", "plan-review-conversation.ts"].map((file) => join(session.directory, file)),
@@ -860,6 +863,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Session transcript rollover is available only to native hosts.",
                     });
                 }
+                if (destinations.some((destination) => nativeRecorderFiles.has(destination))) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message:
+                            "Native Recorder turns and isolated Workflow tool reports are available only to native hosts.",
+                    });
+                }
                 if (
                     destinations.some(
                         (destination) => isNativeCommandFile(destination) || nativeSettingsFiles.has(destination),
@@ -1084,6 +1095,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         files.filter((file) => file === sessionRolloverFile),
                         fileDependencies,
                         (target) => target !== join(boundary.directory, "hosted-session.ts"),
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => nativeRecorderFiles.has(file)),
+                        fileDependencies,
+                        (target) => !nativeHostDependencies.has(target),
                     ),
                     // Follow test-only imports until they reach code used by an existing production entry point.
                     ...checkRootSourceDependencies(

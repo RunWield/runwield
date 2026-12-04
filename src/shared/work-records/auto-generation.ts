@@ -25,7 +25,8 @@ import { findWorkRecordById } from "@runwield/plans/work-record-store";
 import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
 
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-import { evaluateWorkRecordSource, generateWorkRecordForSource } from "./generation.ts";
+import { workRecordRecordingHost } from "@runwield/plans/work-record-recording-host";
+import { generateWorkRecordForSource } from "./generation.ts";
 
 type WorkRecordSupersessionCandidate = import("@runwield/plans/work-records").WorkRecordSupersessionCandidate;
 
@@ -197,7 +198,7 @@ async function generateTargetedWorkRecord(
         const sourceRoot = planRecordingSourceRoot(resolved.source.path);
         // Store discovery belongs inside generation's failure-persistence boundary.
         // Eligibility alone does not need existing records; generation reconciles them.
-        const evaluated = evaluateWorkRecordSource({
+        const evaluated = workRecordRecordingHost.evaluate({
             ...resolved.source,
             deliveryCheckpoint,
             ...(preparation ? { attrs: { ...resolved.source.attrs, workRecord: undefined } } : {}),

@@ -1,21 +1,51 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { IsolatedAgentSessionOptions, SemanticReviewPort } from "../workflow/validation-session-adapter.ts";
+import type { SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { LoadSubAgentDefinitionOptions, SubAgentDefinitionId } from "@runwield/agents";
 import {
     workflowEvents,
     WorkflowStepCompleted,
     type WorkflowToolEvent,
     type WorkflowToolEventKind,
 } from "@runwield/workflow/events";
+import type { HostedSession } from "./hosted-session.ts";
+import type { RequestDispatchKind } from "./request-attempts.ts";
 
-/** Tool acceptance, not a returned transcript, completes an isolated workflow step. */
+/** Input for an Agent turn whose terminal tool is observed by the Session. */
+export interface IsolatedAgentSessionOptions {
+    signal?: AbortSignal;
+    hostedSession: HostedSession;
+    agentName: string;
+    userRequest: string;
+    images?: Array<{ base64: string; mimeType: string }>;
+    cwd: string;
+    resumePreviousRequest?: boolean;
+    subAgentDefinition?: {
+        id: SubAgentDefinitionId;
+        options?: LoadSubAgentDefinitionOptions;
+    };
+    toolNames?: string[];
+    customTools?: ToolDefinition[];
+    includeEditFallback?: boolean;
+    sessionManager?: SessionManager;
+    dispatchKind?: RequestDispatchKind;
+    /** Request identity owned by a controller that runs several attempts as one unfinished unit of work. */
+    controllerRequestId?: string;
+}
+
+/** Executes the external Agent, including backend selection and provider calls. */
+export interface IsolatedAgentSessionPort {
+    runIsolatedAgentSession: (options: IsolatedAgentSessionOptions) => Promise<AgentMessage[]>;
+}
+
 type AgentWorkflowStepResult = {
     event: WorkflowToolEvent | null;
     diffEvent: WorkflowToolEvent | null;
     messages: AgentMessage[];
 };
 
-export async function runValidationAgentUntilEvent(
-    port: SemanticReviewPort,
+/** Complete the step when its terminal tool is accepted. */
+export async function runAgentUntilWorkflowEvent(
+    port: IsolatedAgentSessionPort,
     options: IsolatedAgentSessionOptions,
     terminalKind: WorkflowToolEventKind,
 ): Promise<AgentWorkflowStepResult> {
@@ -48,8 +78,7 @@ export async function runValidationAgentUntilEvent(
             turn.then((messages) => ({ kind: "ended" as const, messages })),
         ]);
         if (first.kind === "event") {
-            // Stop further edits/tool calls before starting CI. This is cleanup of
-            // an already accepted decision, never a request to infer one from output.
+            // Stop the Agent before the caller acts on the accepted tool report.
             turnController.abort(new WorkflowStepCompleted());
             await turn.catch(() => undefined);
             const diffEvent = workflowEvents(hostedSession).claim({
