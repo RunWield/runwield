@@ -16,7 +16,7 @@ import {
 } from "@runwield/session-runtime/persistence/host";
 
 import { manifestPath } from "@runwield/session-files";
-import { findPlanAssociatedSessions } from "./plan-session-lookup.ts";
+import { findPlanAssociatedSessions } from "@runwield/session-runtime/transcript";
 
 const host: RemoteHostIdentity = {
     hostname: "remote.example",

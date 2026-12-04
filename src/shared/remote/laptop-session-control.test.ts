@@ -1,7 +1,7 @@
 import { projects } from "@runwield/projects";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { SessionHost } from "@runwield/session-runtime/host";
-import { RemoteSessionControl } from "./session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { renderSessionExportHtml } from "../../ui/session-export/session-export-html.ts";
 import { strict as assert } from "node:assert";
 import { writeFileSync, statSync, existsSync } from "node:fs";
@@ -14,12 +14,17 @@ import { dirname, join } from "node:path";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { listManifests, sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
+import { parseRemoteSessionTranscript, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import { listProjectsFromDisk } from "@runwield/session-runtime/persistence/host";
 import { lockPath, manifestPath } from "@runwield/session-files";
 import { startRemoteControlService } from "./control.ts";
 import { LaptopSessionControl, listSavedRemoteSessions } from "./laptop-session-control.ts";
 import type { ResolvedRemoteTarget } from "./target.ts";
-import type { RemoteRolloverReceipt, RemoteSessionControlRequest } from "./session-protocol.ts";
+import type {
+    RemoteRolloverReceipt,
+    RemoteSessionControlRequest,
+    RemoteSessionResponse,
+} from "@runwield/session-runtime/remote";
 import { customEntry } from "./session-save-test-fixture.ts";
 
 const repositories = defineCommittedGitFixture();
@@ -133,6 +138,142 @@ test("first message ownership stays on the laptop and publication releases the n
             await f.request({ kind: "checkpoint", operation: resumed.operation });
         } finally {
             file.close();
+        }
+    });
+});
+
+test("Plan Session payload guards run after ordering and replay checks", async () => {
+    await fixture(async (f) => {
+        const created = await f.request({
+            kind: "create",
+            sessionId: crypto.randomUUID(),
+            name: "",
+            admissionId: crypto.randomUUID(),
+        });
+        const operation: string = created.operation;
+        await f.save(operation, 0, "hydrate");
+        const query = JSON.stringify({ planId: "saved-plan" });
+        const queryWithLocator = JSON.stringify({ planId: "saved-plan", transcriptPath: "/private/session.jsonl" });
+        await assertRejects(() => f.save(operation, 2, "plan-sessions", queryWithLocator), Error, "409");
+
+        const records = await f.save(operation, 1, "plan-sessions", query);
+        assertEquals(JSON.parse(records.contents).planSessions, []);
+        assertEquals(await f.save(operation, 1, "plan-sessions", query), records);
+
+        await assertRejects(() => f.save(operation, 2, "plan-sessions", queryWithLocator), Error, "409");
+        await assertRejects(() => f.save(operation, 2, "plan-sessions", query), Error, "409");
+        await f.request({ kind: "markUncertain", operation });
+    });
+});
+
+test("admitted artifact writes preserve legacy source segment provenance", async () => {
+    await fixture(async (f) => {
+        const sessionId = crypto.randomUUID();
+        const created = await f.request({ kind: "create", sessionId, name: "", admissionId: crypto.randomUUID() });
+        await f.save(created.operation, 0, "hydrate");
+        const segment = f.store.getCurrentSessionSegment(sessionId)!;
+        const project = listProjectsFromDisk(f.baseDir)[0];
+        const path = manifestPath(sessionDirForProject(f.store.path, project), sessionId);
+        const suppliedIds = [73, false, 0, "", "another-segment", ["legacy-segment"], { id: "legacy-segment" }];
+        const inputs = [{}, { sourceSegmentId: null }, ...suppliedIds.map((sourceSegmentId) => ({ sourceSegmentId }))];
+        const expected = [segment.segmentId, segment.segmentId, ...suppliedIds];
+
+        for (const [index, options] of inputs.entries()) {
+            const saved = await f.save(
+                created.operation,
+                index + 1,
+                "artifact",
+                JSON.stringify({
+                    kind: "report",
+                    path: `source-${index}.md`,
+                    title: "Artifact provenance",
+                    registeredBy: "test",
+                    ...options,
+                }),
+            );
+            assertEquals(JSON.parse(saved.contents).sourceSegmentId, expected[index]);
+        }
+        await f.request({ kind: "checkpoint", operation: created.operation });
+
+        const saved = JSON.parse(readFileSync(path, "utf8"));
+        assertEquals(saved.artifacts.length, expected.length);
+        for (const [index, sourceSegmentId] of expected.entries())
+            assertEquals(saved.artifacts[index].sourceSegmentId, sourceSegmentId);
+    });
+});
+
+test("an empty append leaves the transcript intact across checkpoint and reopen", async () => {
+    await fixture(async (f) => {
+        const sessionId = crypto.randomUUID();
+        const created = await f.request({ kind: "create", sessionId, name: "", admissionId: crypto.randomUUID() });
+        const operation: string = created.operation;
+        const hydrated: RemoteSessionResponse = await f.save(operation, 0, "hydrate");
+        const { transcriptPath } = f.store.getCurrentSessionSegment(sessionId)!;
+        const original = readFileSync(transcriptPath, "utf8");
+        const terminal = parseRemoteSessionTranscript(original).at(-1);
+        assert(terminal?.type === "custom");
+        assertEquals(terminal.customType, "runwield.remote_identity");
+        const evidence = {
+            byteLength: new TextEncoder().encode(original).length,
+            digestHex: sessionDigest(original),
+            terminalEntryId: terminal.id,
+        };
+        assertEquals(hydrated, { operation, sequence: 0, contents: original, evidence });
+
+        const appended: RemoteSessionResponse = await f.save(operation, 1, "append", "");
+        assertEquals(appended, { operation, sequence: 1, contents: "", evidence: hydrated.evidence });
+        assertEquals(await f.save(operation, 1, "append", ""), appended);
+        assertEquals(readFileSync(transcriptPath, "utf8"), hydrated.contents);
+
+        await assertRejects(() => f.save(operation, 2, "append", "\n"), Error, "409");
+        const inspected: RemoteSessionResponse = await f.save(operation, 2, "inspect");
+        assertEquals(inspected.contents, hydrated.contents);
+        assertEquals(inspected.evidence, hydrated.evidence);
+        await f.request({ kind: "checkpoint", operation });
+
+        const resumed = await f.request({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
+        assert.notEqual(resumed.operation, operation);
+        const reopened: RemoteSessionResponse = await f.save(resumed.operation, 0, "hydrate");
+        assertEquals(reopened, { operation: resumed.operation, sequence: 0, contents: original, evidence });
+        assertEquals(readFileSync(transcriptPath, "utf8"), original);
+        await f.request({ kind: "checkpoint", operation: resumed.operation });
+    });
+});
+
+test("Plan review shape errors precede native submission checks", async () => {
+    await fixture(async (f) => {
+        const cases = [
+            {
+                kind: "plan-review-attachment-read",
+                payload: { segmentId: "segment", ref: 17, extra: true },
+                error: "Invalid Plan review attachment read",
+            },
+            {
+                kind: "plan-review-attachment-read",
+                payload: { segmentId: "segment", ref: 17 },
+                error: "Plan review attachment does not belong to this Session submission",
+            },
+            {
+                kind: "plan-review",
+                payload: { planId: "plan", planName: "Plan", planningAgentName: "Planner", workspaceSubmission: "yes" },
+                error: "Workspace review ownership requires a Session submission",
+            },
+        ] as const;
+        for (const { kind, payload, error } of cases) {
+            const { operation } = await f.control.handle({
+                kind: "create",
+                sessionId: crypto.randomUUID(),
+                name: "",
+                admissionId: crypto.randomUUID(),
+            });
+            assert(operation);
+            f.control.handleSave({ operation, sequence: 0, kind: "hydrate", contents: "" });
+            assertThrows(
+                () => f.control.handleSave({ operation, sequence: 1, kind, contents: JSON.stringify(payload) }),
+                Error,
+                error,
+            );
+            await f.control.handle({ kind: "markUncertain", operation });
         }
     });
 });
@@ -541,7 +682,8 @@ async function createExportSession(f: Awaited<ReturnType<typeof setup>>) {
         admissionId: crypto.randomUUID(),
     });
     await f.save(created.operation, 0, "hydrate");
-    await f.save(created.operation, 1, "append", exportMessage("predecessor-export-sentinel"));
+    const predecessorEntryId = "predecessor-export-sentinel";
+    await f.save(created.operation, 1, "append", exportMessage(predecessorEntryId));
     await f.save(
         created.operation,
         2,
@@ -564,15 +706,57 @@ async function createExportSession(f: Awaited<ReturnType<typeof setup>>) {
     );
     await f.request({ kind: "checkpoint", operation: created.operation });
     const begun = await f.request({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
-    await f.save(begun.operation, 0, "hydrate");
-    const rolled = await f.save(
+    const predecessor: RemoteSessionResponse = await f.save(begun.operation, 0, "hydrate");
+    const predecessorEvidence = {
+        byteLength: new TextEncoder().encode(predecessor.contents).length,
+        digestHex: sessionDigest(predecessor.contents),
+        terminalEntryId: predecessorEntryId,
+    };
+    assertEquals(predecessor.evidence, predecessorEvidence);
+    const continuation = { next: "engineer" };
+    const rolled: RemoteSessionResponse = await f.save(
         begun.operation,
         1,
         "rollover",
-        JSON.stringify({ kind: "execution", continuation: { next: "engineer" } }),
+        JSON.stringify({ kind: "execution", continuation }),
     );
-    const successor = JSON.parse(rolled.contents).operation;
-    await f.save(successor, 0, "hydrate");
+    // Inspect the laptop's authenticated HTTP receipt before the runtime adds its local representation.
+    assertEquals(Object.keys(rolled).sort(), ["contents", "evidence", "operation", "sequence"]);
+    assertEquals(rolled.operation, begun.operation);
+    assertEquals(rolled.sequence, 1);
+    assertEquals(rolled.evidence, predecessorEvidence);
+    const receipt: RemoteRolloverReceipt = JSON.parse(rolled.contents);
+    assertEquals(Object.keys(receipt).sort(), ["operation", "result"]);
+    const successorSegment = f.store.getCurrentSessionSegment(sessionId)!;
+    const successorGeneration = f.store.inspectSessionActivation(sessionId).generation!;
+    assertEquals(receipt.result, {
+        continuation,
+        generation: successorGeneration.generation,
+        piSessionId: successorSegment.piSessionId,
+        predecessorSegmentId: segment.segmentId,
+        projectId: successorSegment.projectId,
+        runwieldSessionId: sessionId,
+        successorSegmentId: successorSegment.segmentId,
+    });
+    const successor = receipt.operation;
+    assert.notEqual(successor, begun.operation);
+    const hydrated: RemoteSessionResponse = await f.save(successor, 0, "hydrate");
+    const terminal = parseRemoteSessionTranscript(hydrated.contents).at(-1);
+    assert(terminal?.type === "custom");
+    assertEquals(terminal.customType, "runwield.execution_workflow");
+    assertEquals(terminal.data, { version: 1, workflow: null });
+    assertEquals(terminal.id, successorGeneration.terminalEntryId);
+    assertEquals(hydrated, {
+        operation: successor,
+        sequence: 0,
+        contents: readFileSync(successorSegment.transcriptPath, "utf8"),
+        evidence: {
+            byteLength: new TextEncoder().encode(hydrated.contents).length,
+            digestHex: sessionDigest(hydrated.contents),
+            terminalEntryId: terminal.id,
+        },
+    });
+    assert.notEqual(hydrated.evidence.digestHex, predecessorEvidence.digestHex);
     await f.save(successor, 1, "append", exportMessage("successor-export-sentinel"));
     await f.request({ kind: "checkpoint", operation: successor });
     const control = new RemoteSessionControl({ port: f.service.port, credential: f.service.credential });

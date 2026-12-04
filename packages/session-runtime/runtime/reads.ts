@@ -1,3 +1,9 @@
+import {
+    findPlanAssociatedSessions,
+    verifyPlanAssociatedSession,
+    type PlanAssociatedSession,
+} from "../plan-session-lookup.ts";
+import type { RemotePlanSessionQuery } from "../remote/protocol.ts";
 import { agentRegistry } from "@runwield/agents";
 import { hasPausedReviewer } from "../../../src/shared/workflow/validation-session-adapter.ts";
 import {
@@ -36,7 +42,7 @@ import {
     readCommittedSessionExport,
     type SessionExport,
     type SessionExportTimelineEvent,
-} from "../../../src/shared/session/session-export.ts";
+} from "../session-export.ts";
 import { listRecentResumableSessions } from "../../../src/shared/session/session-resume-list.ts";
 import { buildSessionContextReport } from "../session-context-report.ts";
 import { deriveWorkflowContextFromExecutionWorkflow } from "../workflow-context-session.ts";
@@ -586,10 +592,7 @@ export class RuntimeReads {
         });
     }
 
-    async listPlanAssociatedSessions(
-        cwd: string,
-        planId: string,
-    ): Promise<import("../../../src/shared/session/plan-session-lookup.ts").PlanAssociatedSession[]> {
+    async listPlanAssociatedSessions(cwd: string, planId: string): Promise<PlanAssociatedSession[]> {
         if (this.services.remotePersistence) {
             const records = await this.remoteProjectRecords({ planId }, cwd);
             return (
@@ -599,13 +602,10 @@ export class RuntimeReads {
             );
         }
         if (!this.services.sessionStore) return [];
-        const { findPlanAssociatedSessions } = await import("../../../src/shared/session/plan-session-lookup.ts");
         return await findPlanAssociatedSessions(this.services.sessionStore, { cwd, planId });
     }
 
-    async verifyPlanAssociatedSession(
-        candidate: import("../../../src/shared/session/plan-session-lookup.ts").PlanAssociatedSession,
-    ) {
+    async verifyPlanAssociatedSession(candidate: PlanAssociatedSession) {
         if (this.services.remotePersistence) {
             const records = await this.remoteProjectRecords({
                 planId: candidate.associations.at(-1)?.planId || "",
@@ -622,14 +622,10 @@ export class RuntimeReads {
             return current?.verified ? { ok: true } : { ok: false, reason: "degraded" };
         }
         if (!this.services.sessionStore) return { ok: false, reason: "degraded" };
-        const { verifyPlanAssociatedSession } = await import("../../../src/shared/session/plan-session-lookup.ts");
         return await verifyPlanAssociatedSession(this.services.sessionStore, candidate);
     }
 
-    private async remoteProjectRecords(
-        query: import("../../../src/shared/remote/session-protocol.ts").RemotePlanSessionQuery,
-        cwd?: string,
-    ) {
+    private async remoteProjectRecords(query: RemotePlanSessionQuery, cwd?: string) {
         const persistence = this.services.remotePersistence!;
         const listed = this.services.sessionHost.listSessions().find((entry) => !cwd || entry.cwd === cwd);
         const session = listed ? this.services.sessionHost.getSession(listed.id) : null;

@@ -8,7 +8,7 @@ import {
 } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runExportCommand } from "./index.ts";
-import type { SessionExportDocument } from "../../shared/session/session-export.ts";
+import type { SessionExportDocument } from "@runwield/session-runtime/transcript";
 
 function makeContext(sessionRuntime: SessionRuntime, sessionId: string) {
     const messages: string[] = [];

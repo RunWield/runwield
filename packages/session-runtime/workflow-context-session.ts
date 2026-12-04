@@ -21,7 +21,7 @@ import { toolRegistry } from "@runwield/tools";
 
 import type { SessionEntry, SessionHeader, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { SegmentHandoffPayload } from "../../src/shared/workflow/execution-segment-handoff.ts";
+import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
 
 export interface LineageSessionManager {

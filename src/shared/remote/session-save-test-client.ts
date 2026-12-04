@@ -5,7 +5,7 @@ import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import process from "node:process";
 /** Real remote subprocess used by the focused Session transport tests. */
-import type { RemoteSessionSaveBridge } from "./session-save-bridge.ts";
+import type { RemoteSessionSaveBridge, SessionWorkerRequest } from "./session-save-bridge.ts";
 import { createRemoteRootSessionManager, getRemoteSessionSaveBridge } from "../session/remote-root-session.ts";
 import { createRootSessionManager, getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { openFileSessionStore } from "../session/file-session-store.ts";
@@ -14,11 +14,7 @@ import { recordManualModelSelection } from "@runwield/session-runtime/transcript
 import { configureRemotePersonalResources } from "./personal-resources.ts";
 import { workflowEvents } from "@runwield/workflow/events";
 import { MAX_SESSION_BYTES, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
-import {
-    type RemotePlanReviewAttachmentQuery,
-    type RemoteSessionConnection,
-    type SessionWorkerRequest,
-} from "./session-protocol.ts";
+import { type RemotePlanReviewAttachmentQuery, type RemoteSessionConnection } from "@runwield/session-runtime/remote";
 import type { RemoteModelConnection } from "@runwield/pi-ai/remote-models";
 import { makeSaveAgent } from "./session-save-agent-fixture.ts";
 import { persistImageAttachment } from "../session/image-attachments.ts";

@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, openSync, writeSync, fsyncSync, closeSync, statSync, fstatSync, readSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
-import type { ImageAttachment } from "../image-attachment.ts";
+import type { ImageAttachment, SessionAttachmentData } from "../image-attachment.ts";
 import { MAX_SESSION_BYTES } from "./session-jsonl.ts";
 import type {
     PlanReviewImageReference,
@@ -23,7 +23,10 @@ export interface ResolvedImageReference {
 }
 
 /** Save Session-owned bytes before any transcript can refer to them. */
-export function saveImageAttachment(image: ImageAttachment, directory: string): ImageAttachment {
+export function saveImageAttachment(
+    image: ImageAttachment,
+    directory: string,
+): SessionAttachmentData & { path: string } {
     const ext = extensionForMimeType(image.mimeType);
     const uuid = crypto.randomUUID();
     const bytes = Uint8Array.from(atob(image.base64), (char) => char.charCodeAt(0));
@@ -63,7 +66,7 @@ export function savePlanReviewImages(
     const directory = reviewImageDirectory(segment);
     const attachments = images.map((image) => {
         const saved = saveImageAttachment(image, directory);
-        return { ref: saved.ref!, name: image.name, mimeType: image.mimeType, digest: reviewImageDigest(image.base64) };
+        return { ref: saved.ref, name: image.name, mimeType: image.mimeType, digest: reviewImageDigest(image.base64) };
     });
     return { segmentId: segment.segmentId, attachments };
 }
@@ -92,7 +95,7 @@ export function readSessionImageAttachment(
     imageRef: string,
     directory: string,
     maxBytes = MAX_SESSION_BYTES,
-): ImageAttachment {
+): SessionAttachmentData {
     const ref = String(imageRef || "").trim();
     const uuid = parseAttachmentRef(ref);
     if (!uuid) throw new Error(`Invalid image attachment reference: ${ref}`);
@@ -115,7 +118,11 @@ export function resolveAttachmentPath(ref: string, uuid: string, directory: stri
 }
 
 /** Bound file reads even if a file grows after it is opened. The wire carries base64, not paths. */
-function readImageFile(path: string, mimeType: string, maxBytes = MAX_SESSION_BYTES): ImageAttachment {
+function readImageFile(
+    path: string,
+    mimeType: string,
+    maxBytes = MAX_SESSION_BYTES,
+): Pick<SessionAttachmentData, "base64" | "mimeType"> {
     const file = openSync(path, "r");
     try {
         const size = fstatSync(file).size;

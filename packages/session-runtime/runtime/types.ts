@@ -34,7 +34,7 @@ export interface RuntimeSteeringResult {
 export interface SessionRuntimeComposition {
     sessionHost: SessionHost;
     sessionStore: FileSessionStore | null;
-    remoteSessionControl?: import("../../../src/shared/remote/session-control-client.ts").RemoteSessionControl;
+    remoteSessionControl?: import("../remote/control-client.ts").RemoteSessionControl;
     ownsSessionStore?: boolean;
     ownerProcessKind: OwnerProcessKind;
     ownerInstanceId: string;
@@ -42,7 +42,7 @@ export interface SessionRuntimeComposition {
 
 export interface CreateSessionRuntimeOptions extends SessionRuntimeOptions {
     sessionStore?: FileSessionStore | null;
-    remoteSessionControl?: import("../../../src/shared/remote/session-control-client.ts").RemoteSessionControl;
+    remoteSessionControl?: import("../remote/control-client.ts").RemoteSessionControl;
 }
 
 export interface RuntimeContextModel {

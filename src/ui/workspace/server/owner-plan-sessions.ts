@@ -2,7 +2,7 @@
 
 import type { OwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
-import { findPlanAssociatedSessions } from "../../../shared/session/plan-session-lookup.ts";
+import { findPlanAssociatedSessions } from "@runwield/session-runtime/transcript";
 import { ownerErrorJson, ownerJson } from "../routes/owner-api.ts";
 import { requireOwnerProjectRoot } from "./owner-projects.ts";
 

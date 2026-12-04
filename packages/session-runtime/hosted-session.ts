@@ -24,7 +24,7 @@ import type {
     RuntimeInteractionRequest,
     RuntimeInteractionResponse,
 } from "./interactions.ts";
-import type { RemoteSessionRecords } from "../../src/shared/remote/session-protocol.ts";
+import type { RemoteSessionRecords } from "./remote/protocol.ts";
 import type { WorkflowContextInput, WorkflowTriageContextDetails } from "./workflow-context-session.ts";
 import type { TutorialContext, TutorialContextUpdate } from "./tutorial-context-session.ts";
 import type { ManagedOperationCapability } from "./managed-operation.ts";

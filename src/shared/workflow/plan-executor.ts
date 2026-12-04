@@ -1,4 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import type { PlanActionEvidence } from "@runwield/workflow/segment-handoff";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { parseProjectId } from "@runwield/projects";
 import { executionRoles, type PostExecutionReport } from "@runwield/workflow/decisions";
@@ -27,12 +28,7 @@ import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { runPlanningAgent } from "./planning-agent.ts";
 import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
-import {
-    loadPlanActionEvidence,
-    readApprovedExecutionEvidence,
-    SAVED_APPROVAL_CHANGED,
-    type PlanActionEvidence,
-} from "./plan-actions.ts";
+import { loadPlanActionEvidence, readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { runEngineerWithPlan, runEngineerWithSegmentHandoff } from "./engineer-runner.ts";
 import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
@@ -66,7 +62,7 @@ export interface PlanExecutionResult extends PostExecutionReport {
     pauseReason?: "stop" | "canceled";
     completionReport?: string;
     executionContext?: ActiveExecutionWorkflow;
-    executionSegmentHandoff?: import("./execution-segment-handoff.ts").ExecutionSegmentContinuation;
+    executionSegmentHandoff?: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
 }
 
 export interface ExecutePlanOptions {
@@ -858,7 +854,7 @@ export async function executePreparedPlanSegmentHandoff({
     sessionManager,
     hostedSession,
 }: {
-    continuation: import("./execution-segment-handoff.ts").ExecutionSegmentContinuation;
+    continuation: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
     sessionManager?: SessionManager;
     hostedSession: HostedSession;
 }): Promise<PlanExecutionResult> {

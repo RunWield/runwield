@@ -20,10 +20,8 @@ import {
     SEGMENT_LINEAGE_CUSTOM_TYPE,
     type SessionSegmentLineageEvidence,
 } from "@runwield/session-runtime/transcript";
-import {
-    buildExecutionSegmentContinuation,
-    type SegmentHandoffPayload,
-} from "../workflow/execution-segment-handoff.ts";
+import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
+import { buildExecutionSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
 import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
 
 interface TranscriptEntry {

@@ -3,7 +3,7 @@ import {
     parseRemoteSessionTranscript,
     serializeSessionManagerTranscript,
 } from "@runwield/session-runtime/persistence/jsonl";
-import type { RemoteSessionConnection } from "../remote/session-protocol.ts";
+import type { RemoteSessionConnection } from "@runwield/session-runtime/remote";
 import type { RemoteSessionSaveBridge } from "../remote/session-save-bridge.ts";
 
 const remoteSessionBridges = new WeakMap<SessionManager, RemoteSessionSaveBridge>();

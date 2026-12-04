@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { startRemoteControlService } from "./control.ts";
 import { sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
-import { type RemoteSessionRequest } from "./session-protocol.ts";
+import { type RemoteSessionRequest } from "@runwield/session-runtime/remote";
 
 export const timestamp = "2026-01-01T00:00:00.000Z";
 

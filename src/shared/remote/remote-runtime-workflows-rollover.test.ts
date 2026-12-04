@@ -6,9 +6,84 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { openNativeFileLock } from "../native-file-lock.ts";
 import { lockPath } from "@runwield/session-files";
 import { listSavedRemoteSessions } from "./laptop-session-control.ts";
-import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
-import { REMOTE_SESSION_IDENTITY_ENTRY } from "./session-protocol.ts";
+import {
+    parseRemoteSessionTranscript,
+    serializeSessionTranscript,
+    sessionDigest,
+} from "@runwield/session-runtime/persistence/jsonl";
+import { createRemoteRootTranscript, ensureRemoteProject } from "@runwield/session-runtime/persistence/host";
+import { REMOTE_SESSION_IDENTITY_ENTRY } from "@runwield/session-runtime/remote";
 import { assertRemoteStorageAbsent, latch, within, withRemoteRuntimeFixture } from "./remote-runtime-test-fixture.ts";
+
+test("runtime hydrates a committed transcript with the historical remote identity marker", async () => {
+    await withRemoteRuntimeFixture(async (f) => {
+        const sessionId = crypto.randomUUID();
+        const project = ensureRemoteProject(
+            f.store.path,
+            f.target.host,
+            f.target,
+            undefined,
+            `fixture:${f.remoteProject}`,
+        );
+        const { transcriptPath, timestamp } = createRemoteRootTranscript(f.store.path, {
+            project,
+            piSessionId: sessionId,
+            headerVersion: 3,
+            cwd: f.target.cwd,
+        });
+        const { proof, segment } = await f.store.ensureSessionCatalogRecordAndAcquire({
+            locator: {
+                projectId: project.projectId,
+                piSessionId: sessionId,
+                transcriptPath,
+                transcriptCwd: f.target.cwd,
+                source: "created",
+                idFactory: () => sessionId,
+            },
+            activation: { ownerInstanceId: "historical-import", ownerProcessKind: "test", phase: "preparing" },
+        });
+        const initial = f.store.readActiveSessionTranscript(proof);
+        const evidence = f.store.writeActiveSessionTranscript(
+            proof,
+            initial +
+                serializeSessionTranscript([
+                    {
+                        type: "custom",
+                        id: "historical-identity",
+                        parentId: null,
+                        timestamp,
+                        customType: "runwield.remote_identity",
+                        data: { projectId: project.projectId, currentSegmentId: segment.segmentId },
+                    },
+                    {
+                        type: "message",
+                        id: "historical-message",
+                        parentId: "historical-identity",
+                        timestamp,
+                        message: {
+                            role: "user",
+                            content: [{ type: "text", text: "Saved before migration." }],
+                            timestamp: Date.parse(timestamp),
+                        },
+                    },
+                ]),
+            sessionDigest(initial),
+        );
+        const hydrated = f.store.changeSessionActivationPhase(proof, "hydrated");
+        const checkpointing = f.store.changeSessionActivationPhase(hydrated, "checkpointing");
+        f.store.publishGenerationAndRelease(checkpointing, { ...evidence, generation: 0 });
+
+        const client = await f.start();
+        await client.read();
+        await client.send({ kind: "load", sessionId });
+        const loaded = await client.read();
+        assertEquals(loaded.ok, true, loaded.error);
+        assertEquals(loaded.savedId, sessionId);
+        assert(f.saves.some(({ kind }) => kind === "hydrate"));
+        await client.close();
+        await assertRemoteStorageAbsent(f);
+    });
+});
 
 for (const kind of ["execution", "semantic_repair"] as const) {
     test(`remote ${kind} rollover retains the native writer through successor hydration and resumes its lineage`, async () => {

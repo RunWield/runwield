@@ -1,10 +1,11 @@
 import {
     type RemoteSessionAdmissionRequest,
+    type RemoteSessionConnection,
     type RemoteSessionControlRequest,
     type RemoteSessionControlResponse,
     type RemoteSessionSummary,
     validateSessionControlRequest,
-} from "./session-protocol.ts";
+} from "./protocol.ts";
 
 export interface RemoteSessionControlConnection {
     port: number;
@@ -76,7 +77,7 @@ export class RemoteSessionControl {
         }
         return result.exported;
     }
-    sessionConnection(operation: string) {
+    sessionConnection(operation: string): RemoteSessionConnection {
         return {
             baseUrl: this.#baseUrl,
             credential: this.connection.credential,

@@ -1,3 +1,4 @@
+import type { PlanActionEvidence } from "@runwield/workflow/segment-handoff";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
@@ -41,16 +42,6 @@ export type PlanActionRequest = {
     acceptResumeWarnings?: boolean;
     userVerificationNote?: string;
     closedWithoutVerificationReason?: string;
-};
-
-export type PlanActionEvidence = {
-    planId: string;
-    planName: string;
-    revision: string;
-    status: string;
-    worktree: PlanWorktreeExpectation;
-    reviewOperationId?: string;
-    controllerEvidence?: string;
 };
 
 export type PlanActionResult =

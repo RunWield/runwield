@@ -660,7 +660,7 @@ export class RuntimeTurns {
         options: {
             kind: "execution" | "semantic_repair";
             transcriptCwd?: string;
-            continuation: import("../../../src/shared/session/segment-rollover.ts").SegmentRolloverResult["continuation"];
+            continuation: import("@runwield/workflow/segment-handoff").SegmentHandoffPayload;
             expectedGeneration?: number | null;
             lineageGroupKey?: string | null;
         },

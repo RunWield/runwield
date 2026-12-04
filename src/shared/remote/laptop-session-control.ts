@@ -1,6 +1,5 @@
 import { CURRENT_SESSION_VERSION } from "@earendil-works/pi-coding-agent";
 import { type ProjectIdentity } from "@runwield/projects";
-import { readCommittedSessionExport } from "../session/session-export.ts";
 import {
     readCommittedRemoteLineage,
     getRunWieldSessionsBaseDir,
@@ -19,15 +18,20 @@ import type {
 import type { FileSessionStore } from "../session/file-session-store.ts";
 import { openFileSessionStore, type RemoteSessionOwner } from "../session/file-session-store.ts";
 
-import { buildProjectedSessionInfo, summarizeResumableTranscript } from "@runwield/session-runtime/transcript";
+import {
+    buildProjectedSessionInfo,
+    readCommittedSessionExport,
+    summarizeResumableTranscript,
+} from "@runwield/session-runtime/transcript";
 import { serializeSessionTranscript, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import {
     REMOTE_SESSION_IDENTITY_ENTRY,
     type RemoteSessionControlRequest,
     type RemoteSessionControlResponse,
+    type RemoteSessionRequest,
     type RemoteSessionSummary,
     validateSessionControlRequest,
-} from "./session-protocol.ts";
+} from "@runwield/session-runtime/remote";
 import type { ResolvedRemoteTarget } from "./target.ts";
 
 export interface LaptopSessionTarget {
@@ -169,14 +173,14 @@ export class LaptopSessionControl {
             : project;
     }
 
-    handleSave(input: import("./session-protocol.ts").RemoteSessionRequest) {
+    handleSave(input: RemoteSessionRequest) {
         const owner = this.#owners.get(input.operation);
         if (!owner || this.#closed) throw new Error("Stale Session operation");
         if (input.kind === "rollover") return this.#rollover(input, owner);
         return owner.handle(input);
     }
 
-    async #rollover(input: import("./session-protocol.ts").RemoteSessionRequest, owner: RemoteSessionOwner) {
+    async #rollover(input: RemoteSessionRequest, owner: RemoteSessionOwner) {
         const admissionId = this.#operationAdmissions.get(input.operation);
         const { successor, response } = await owner.handleRollover(input);
         this.#owners.delete(input.operation);

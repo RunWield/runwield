@@ -84,7 +84,7 @@ export interface TerminalPairPort {
     getScreenText?(): string;
 }
 export interface StartInteractiveSessionOptions {
-    remoteSessionControl?: import("../../shared/remote/session-control-client.ts").RemoteSessionControl;
+    remoteSessionControl?: import("@runwield/session-runtime/remote").RemoteSessionControl;
     sessionStartMode?: "new" | "continue";
     resumeSessionId?: string;
     initialAgentName?: string;

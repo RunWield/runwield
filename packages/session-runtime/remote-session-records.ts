@@ -1,18 +1,14 @@
 /** Laptop-only, read-only project projection. No native path or activation proof crosses the bridge. */
 import { isProjectId } from "@runwield/projects";
-import {
-    readCommittedRemoteLineage,
-    findRelatedRemoteSessionProject,
-    readSessionProjectManifests,
-} from "@runwield/session-runtime/persistence/host";
-
-import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
-import { reasonForCandidate } from "../session/plan-session-lookup.ts";
-import { summarizeResumableTranscript, buildProjectedSessionInfo } from "@runwield/session-runtime/transcript";
-import { type RemotePlanSessionQuery, type RemoteSessionRecords } from "./session-protocol.ts";
+import { readCommittedRemoteLineage } from "./persistence/committed-remote-lineage.ts";
+import { findRelatedRemoteSessionProject, readSessionProjectManifests } from "./persistence/laptop-session-files.ts";
+import type { LocalFileSessionStore } from "./persistence/file-session-store-types.ts";
+import { reasonForCandidate } from "./plan-session-lookup.ts";
+import { summarizeResumableTranscript, buildProjectedSessionInfo } from "./session-transcript-projection.ts";
+import type { RemotePlanSessionQuery, RemoteSessionRecords } from "./remote/protocol.ts";
 
 export function projectRemoteSessionRecords(
-    store: FileSessionStore,
+    store: LocalFileSessionStore,
     sessionId: string,
     projectId: string,
     query?: RemotePlanSessionQuery,

@@ -11,7 +11,7 @@ import { processLines } from "./remote-runtime-lines.ts";
 import { configureRemotePersonalResources } from "./personal-resources.ts";
 import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
-import { RemoteSessionControl, type RemoteSessionControlConnection } from "./session-control-client.ts";
+import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { SessionHost } from "@runwield/session-runtime/host";
 import { runValidationPhase, createEngineValidationArgs } from "../workflow/validation.ts";

@@ -318,7 +318,7 @@ export class RuntimeWorkflows {
                               submission.operationId,
                               admission.reviewAttemptId,
                           ));
-                let evidence: import("../../../src/shared/workflow/plan-actions.ts").PlanActionEvidence | undefined;
+                let evidence: import("@runwield/workflow/segment-handoff").PlanActionEvidence | undefined;
                 if (
                     result.approvalAction === "run" &&
                     admittedHere &&

@@ -1,4 +1,5 @@
-import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED, type PlanActionEvidence } from "./plan-actions.ts";
+import type { PlanActionEvidence } from "@runwield/workflow/segment-handoff";
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";
 import { projects } from "@runwield/projects";
 import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
 import { epicChildOrderProblem } from "./epic-child-order.ts";

@@ -4,10 +4,7 @@ import { configureRemotePersonalResources } from "../../../shared/remote/persona
 import { configureRemoteSettingsConnection } from "../../../shared/remote/settings-bridge.ts";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
 import { configureRemoteClipboardConnection } from "../clipboard.ts";
-import {
-    RemoteSessionControl,
-    type RemoteSessionControlConnection,
-} from "../../../shared/remote/session-control-client.ts";
+import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { recordInitOffered } from "../../../cmd/init/init-state.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../../shared/browser-port.ts";
 import { type InteractiveLifecycleHandle, startInteractiveSession } from "../chat-session.ts";

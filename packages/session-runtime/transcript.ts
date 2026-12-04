@@ -63,3 +63,10 @@ export {
     recordRootAgentSelection,
     recordManualModelSelection,
 } from "./session-agent-selection.ts";
+export {
+    findPlanAssociatedSessions,
+    verifyPlanAssociatedSession,
+    type PlanAssociatedSession,
+} from "./plan-session-lookup.ts";
+export { readCommittedSessionExport } from "./session-export.ts";
+export type { SessionExport, SessionExportDocument, SessionExportTimelineEvent } from "./session-export.ts";

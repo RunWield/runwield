@@ -127,6 +127,140 @@ Recovery can drop an interrupted final JSONL fragment after checking the complet
 truncated final UTF-8 code point. If recovery encounters malformed UTF-8 or a leading byte-order mark, it leaves the
 saved bytes and any published generation intact. [JSONL contract](../../../packages/session-runtime/persistence/session-jsonl.ts)
 
+## Managed SSH Session contract
+
+**Artifact provenance compatibility.** A well-formed `artifact` request may supply a string or null
+as `sourceSegmentId`. Omission and explicit null both select the current segment. The laptop's legacy
+writer also preserves non-null values as sent, including values outside the declared input type. An
+authenticated probe confirmed a number, boolean, array, and record in both the receipt and manifest.
+The HTTP regression also covers false, zero, and the empty string. First-party production callers
+omit this field.
+
+The shared validator checks the allowed keys, artifact kind, and required strings. It returns no parsed
+artifact and makes no claim about `sourceSegmentId`. The private laptop command retains the existing
+parse and write behavior, preserving its accepted values and saved bytes.
+
+`@runwield/session-runtime/remote` is the host integration for an authenticated laptop Session channel.
+The SSH host creates and revokes the credential, forwards the port, admits the connection, and authenticates
+HTTP requests. The laptop service resolves the Project binding, acquires and releases native writers, and
+owns Session admission, replay, and settlement. The remote Pi adapter launches the host save worker and
+hydrates a guarded in-memory Session manager from the laptop. Ordinary APIs use
+`@runwield/session-runtime` and `@runwield/session-runtime/transcript` for Session operations, Plan association
+lookup, and committed transcript and export reads. The laptop's Plan-associated record projection uses
+`@runwield/session-runtime/remote/host`. The wire and control client entry loads no application source.
+
+### Control requests and client
+
+`new RemoteSessionControl(connection: { port: number; credential: string })` uses a host-supplied loopback
+port from 1 through 65535 and a 64-character lowercase hexadecimal bearer credential. Requests are JSON
+POSTs to `/session/control` with a 10-second client timeout and a 4096-byte HTTP body cap. The control
+guard checks the exact keys. Session, admission, and operation IDs must match `[a-f0-9-]{36}`, and
+`name` is a string of at most 1024 characters. A question mark in the tables denotes an optional property.
+
+| Client method | Request fields in addition to `kind` | Laptop response |
+| --- | --- | --- |
+| `create(sessionId: string, name = ""): Promise<string>` | `create` carries `sessionId`, `name`, `admissionId` | `{ operation }` with a newly admitted writer |
+| `begin(sessionId: string): Promise<string>` | `begin` carries `sessionId`, `admissionId` | `{ operation }` for an existing saved Session |
+| `checkpoint(operation: string): Promise<void>` | `checkpoint` carries `operation` | `{}` after publication and release |
+| `markUncertain(operation: string): Promise<void>` | `markUncertain` carries `operation` | `{}` after marking uncertainty and releasing ownership |
+| Admission failure handler | `markUncertain` carries `admissionId` | `{}` after cancelling or recording cancellation of that admission |
+| `list(sessionId?: string): Promise<RemoteSessionSummary[]>` | `list` carries optional `sessionId` | `{ sessions }` scoped to the admitted target. The client requires an array. |
+| `export(sessionId: string): Promise<SessionExport>` | `export` carries `sessionId` | `{ exported }` from committed evidence. The client checks the exported Session ID. |
+| `sessionConnection(operation: string): RemoteSessionConnection` | Builds the local save connection without an HTTP request | `{ baseUrl, credential, operation }`. The save bridge also accepts optional `timeoutMs`. |
+
+Create and begin generate one admission ID and send one request. If the request fails or the reply
+lacks a valid operation ID, the client attempts cancellation by admission ID and propagates the original
+failure. The laptop handles cancellation even if it arrives before writer acquisition. For an operation
+ID, control uncertainty follows a transferred writer from the predecessor to its current successor.
+History summaries
+contain `id`, `name`, `firstMessage`, `messageCount`, `modified`, optional `generation`, and optional
+`contents`. An explicit Session ID requests committed JSONL in `contents`.
+
+### Save requests and acknowledgements
+
+`POST /session/request` uses an envelope with exactly `operation`, `sequence`, `kind`, and `contents`.
+The operation is a 1–128 character string of alphanumerics and hyphens. The sequence is a nonnegative
+safe integer and `contents` is a UTF-8 string of at most 16 MiB. The HTTP request body cap is
+`6 * 16 MiB + 4096` bytes to allow JSON escaping. The acknowledgement has exactly `operation`,
+`sequence`, `contents`, and `evidence`. Evidence carries `byteLength`, `terminalEntryId` (string or null),
+and the SHA-256 `digestHex`. Its Session persistence type also admits `generation?`, `evidenceVersion?`,
+`digestAlgorithm?`, and `currentSegmentId?`. The save bridge checks correlation and available
+transcript evidence before resuming the guarded Pi manager. The save bridge latches its first failure
+and aborts the active agent. Later requests through that bridge fail, and a late acknowledgement
+cannot clear the fault. Recovery starts with a fresh bridge and manager hydrated from laptop evidence.
+
+The envelope guard checks keys, operation and sequence formats, supported kinds, size, and empty-body
+requirements. The laptop validates payload fields in the admitted operation, after the applicable
+owner, replay, sequence, hydration, and staged-image checks. Session Runtime owns those pure payload
+guards and canonical JSONL parsing. The laptop checks actual ownership, reference membership, file bytes,
+image digests, staged offsets, and generation against its current evidence. The Plan review guard
+checks allowed keys and required strings. The native store still checks optional submission, ownership,
+and image evidence. Review attachment reads check allowed keys before the laptop observes the current
+submission and checks reference fields. The Plan review append guard checks the entry wrapper and
+content array. Individual image placeholders are checked where each reference is resolved.
+
+Identical retries can return the same receipt for the active operation. Conflicting repeats, stale
+operations, and out-of-order saves fail. A successful rollover transfers the held writer to a new
+operation. The remote runtime hydrates the successor under that operation before its first save and
+retires the predecessor bridge.
+
+| Save kind | Request `contents` | Acknowledgement `contents` |
+| --- | --- | --- |
+| `hydrate` | Empty | Current Pi version 3 JSONL. Hydrate opens the save phase. Historical `runwield.remote_identity` entries identify `projectId`, `currentSegmentId`, and optionally `piSessionId`. |
+| `inspect` | Empty | Current Pi version 3 JSONL. |
+| `append` | One JSONL entry, or the empty string for a no-op. A blank JSONL line is rejected. | The empty string. The receipt carries transcript evidence and omits the appended bytes. An empty append advances the sequence and leaves transcript bytes and evidence unchanged. |
+| `rewrite` | Exact current JSONL | Empty. Replacement belongs to a laptop lifecycle operation. |
+| `attachment` | JSON `{ base64, mimeType }` | JSON `{ base64, mimeType, ref }` |
+| `attachment-read` | One `attachment:<id>` reference | JSON with required `base64`, `mimeType`, and matching `ref`. The client checks the exact keys, canonical base64, and MIME type. |
+| `plan-review-attachment-read` | JSON `{ segmentId, ref }` | JSON `{ base64, mimeType }` from the recorded submission |
+| `plan-review-image-part` | JSON `{ segmentId, ref, index, offset, data }`. Data is nonempty base64 in four-character groups, up to 4 MiB per part. | Empty. The laptop stages bytes for the corresponding approved image block. |
+| `plan-review-append` | JSON `{ entry, blocks, digest }`. The entry is a Pi user message with empty image placeholders. Each block is `{ segmentId, ref, index }` and the digest is the SHA-256 of the complete entry bytes. Each image index and attachment ref must occur once, and every placeholder or staged index must be bound. | The empty string. The laptop fills the placeholders using the checked approval bytes or staged image parts and sends updated evidence only. |
+| `checkpoint` | Empty | Empty. The laptop publishes the generation and releases the writer. |
+| `uncertain` | Empty | Empty. The laptop records uncertainty and releases the writer. |
+| `artifact` | JSON `{ kind, path, title, registeredBy, sourceSegmentId? }`. The laptop retains legacy source provenance as described above. | JSON artifact reference with `artifactId`, `kind`, `path`, `title`, `registeredAt`, `registeredBy`, and `sourceSegmentId` |
+| `plan-association` | Canonical JSON `{ planId, planName, purpose, segmentId, segmentKind, recordedAt, reviewOperationId?, reviewAttemptId? }` | JSON association with `committedGeneration` added |
+| `plan-review` | JSON `{ planId, planName, planningAgentName, submission?, handledOperationId?, workspaceSubmission?, approvalImages? }` | JSON saved Plan review reference, including `requestedAt` |
+| `segment` | Empty | JSON string for the current segment kind |
+| `records` | Empty | JSON `{ projectId?, planSessions, lastPlanReview, planAssociations }`; the list of Plan Session candidates is empty without a query |
+| `plan-sessions` | JSON `{ planId, sessionId? }` | Same records shape, with committed candidates for the requested Plan and optional Session |
+| `rollover` | JSON `{ kind, transcriptCwd?, continuation, expectedGeneration?, lineageGroupKey? }`. The inner kind is `execution` or `semantic_repair`. | JSON `{ operation, result }` where `result` contains `runwieldSessionId`, `projectId`, `predecessorSegmentId`, `successorSegmentId`, `piSessionId`, `generation`, and `continuation`. The outer operation and evidence identify the predecessor. The inner operation identifies the successor. |
+
+`planSessions` candidates contain `runwieldSessionId`, `displayName`, `archivedAt`, `piSessionId`,
+`transcriptPath` (always the empty string), `associations`, `latestPurpose`, `currentSegmentKind`,
+`activationState`, `activeSurface`, `safePlanningResume`, `reason`, and `verified`.
+`lastPlanReview` is a saved review reference or null. A review submission identifies `planId`,
+`operationId`, `documentRevision`, and `decisionDigest`. Its optional approved images carry
+`segmentId` and `attachments` containing `ref`, `name`, `mimeType`, and `digest`. Review image reads
+accept up to 20 MiB before base64 expansion, and normal reads accept up to 16 MiB. The laptop record
+projection and ordinary Session lookup share classification, and damage to saved evidence leaves
+a candidate visible with `verified: false`.
+
+Exports use `{ document, timeline }`. The document is `runwield.session-export` version 1 and
+contains `exportedAt`, `session`, `artifacts`, `planAssociations`, and `segments`. Session identity
+carries `runwieldSessionId`, `name`, `cwd`, `createdAt`, and `updatedAt`. Each segment has
+`ordinal`, `kind`, `label`, `piSessionId`, `sealed`, `current`, and raw Pi `entries`.
+Timeline events also carry `segmentOrdinal` and `segmentKind`. The Session contract exposes
+artifact paths and execution working directories as recorded data. Native transcript locators
+and writer proofs stay with the laptop owner.
+
+Workflow owns the rollover `continuation`. The Session envelope carries it as JSON. The version 1
+structured forms share `version`, `kind`, `session`, `plan`, `preparedEvidence`, `activeWorkflow`,
+and `executionOwner`. The Session identity contains `runwieldSessionId` and optional `stableSessionId`.
+The Plan carries `planId`, `planName`, `approvedRevision`, `approvedStatus`, and approved `markdown`.
+Prepared Plan evidence contains `planId`, `planName`, `revision`, `status`, and `worktree`, with optional
+`reviewOperationId` and `controllerEvidence`. `activeWorkflow` is the Workflow execution state snapshot.
+
+- `execution` adds `approval` (optional `feedback`, `images` with `base64` and `mimeType`, and optional
+  `imageSegmentId`), optional `reviewOperationId`, and `collaboration` with `style` and `recommendation`.
+- `semantic_repair` adds `repair` with `semanticRound`, `repairGeneration`, `reviewLedger`,
+  optional `repairBaselineTree` and `lastRepairReport`, `executionState`, `ciState`,
+  `priorRepairClaims`, `diffText`, and `findingsSection`.
+
+[Control client and wire types](../../../packages/session-runtime/remote.ts) · [Payload guards](../../../packages/session-runtime/remote/payloads.ts)
+· [Laptop record projection](../../../packages/session-runtime/remote-session-records.ts) · [Session transcript reads](../../../packages/session-runtime/transcript.ts) · [Workflow continuation](../../../packages/workflow/segment-handoff.ts)
+· [Laptop owner](../../../src/shared/remote/laptop-session-control.ts) · [Save worker launch](../../../src/shared/remote/session-save-bridge.ts)
+· [Pi adapter](../../../src/shared/session/remote-root-session.ts)
+
 ## Caller status and remaining work
 
 | Surface | Current use and remaining work |
@@ -134,5 +268,5 @@ saved bytes and any published generation intact. [JSONL contract](../../../packa
 | Session Runtime and TUI | Local create, resume and replay use the package's catalog, locator and manager. Explicit resume accepts RunWield or Pi IDs through `resolveSessionContinuation`. Forks and rollover keep Project and segment admission and the same publication boundary. Runtime still wires host settings, model and tool execution, and Workflow continuation through app code. |
 | ACP | The CLI opens the package file store and passes it to Session Runtime. ACP retains its connection and Session ID behavior. |
 | Workspace | Owner coordination delegates live Session storage to the package and supplies SQLite registration, access state, receipts, and search projections. The older SQLite Session catalog remains a legacy adapter. Workspace owns request admission and live handoff to TUI or ACP. |
-| Managed SSH | Laptop control owns authentication, operation admission and cancellation, transport sequence and receipts, and rollover handoff. Its `FileSessionStore` adds `createRemoteSessionOwner(proof)` and `recoverRemoteSession(sessionId, ownerInstanceId, ownerProcessKind?)` to the same store. The remote bridge hydrates a guarded in-memory Pi manager. The remaining owner protocol and Workflow rollover orchestration can move after their app dependencies are separated. |
+| Managed SSH | Laptop control owns authentication, operation admission and cancellation, transport sequence and receipts, and rollover handoff. Its `FileSessionStore` adds `createRemoteSessionOwner(proof)` and `recoverRemoteSession(sessionId, ownerInstanceId, ownerProcessKind?)` to the same store. The remote bridge hydrates a guarded in-memory Pi manager. Workflow rollover orchestration and the authenticated laptop owner remain in the application host. |
 | Factory | The Factory worker and durable-provider recovery remain separate work. The current persistence contract is the local file store. |

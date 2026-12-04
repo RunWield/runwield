@@ -17,6 +17,7 @@
         "./publication-runtime": "./publication-runtime.ts",
         "./review": "./review.ts",
         "./routing": "./routing.ts",
+        "./segment-handoff": "./segment-handoff.ts",
         "./state": "./state.ts"
     },
     "dependencies": {

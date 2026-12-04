@@ -1,5 +1,5 @@
 import { SYSTEM_BROWSER_PORT, type BrowserPort } from "../browser-port.ts";
-import type { RemoteSessionControlConnection } from "./session-control-client.ts";
+import type { RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 
 import dns from "node:dns/promises";
 import { BlockList, isIP } from "node:net";

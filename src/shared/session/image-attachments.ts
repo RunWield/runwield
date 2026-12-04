@@ -1,4 +1,5 @@
-import { extensionForMimeType, mimeTypeForImagePath } from "@runwield/resources/image-formats";
+import { parseRemoteSessionAttachmentReadAcknowledgement } from "@runwield/session-runtime/remote";
+import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 /**
@@ -14,7 +15,6 @@ import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/mode
 import { getResolvedVisionFallbackModelSetting } from "../settings.ts";
 import { getRemoteSessionSaveBridge } from "./remote-root-session.ts";
 import { Buffer } from "node:buffer";
-import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";
 import {
     checkedPlanReviewImage,
     getRunWieldSessionDir,
@@ -143,22 +143,7 @@ export async function readImageRef(imageRef: string, opts: ImageReferenceOptions
         if (!parseAttachmentRef(ref)) throw new Error(`Invalid image attachment reference: ${ref}`);
         const response = bridge.request("attachment-read", ref);
         try {
-            const image: ImageAttachment = JSON.parse(response.contents);
-            if (
-                !image ||
-                Object.keys(image).sort().join(",") !== "base64,mimeType,ref" ||
-                typeof image.base64 !== "string" ||
-                typeof image.mimeType !== "string" ||
-                image.ref !== ref ||
-                image.base64.length > Math.ceil(MAX_SESSION_BYTES / 3) * 4
-            )
-                throw new Error("Invalid Session attachment read acknowledgement");
-            const bytes = Buffer.from(image.base64, "base64");
-            if (bytes.length > MAX_SESSION_BYTES || bytes.toString("base64") !== image.base64) {
-                throw new Error("Invalid Session attachment bytes");
-            }
-            extensionForMimeType(image.mimeType);
-            return image;
+            return parseRemoteSessionAttachmentReadAcknowledgement(response.contents, ref);
         } catch (error) {
             return bridge.fail(error instanceof Error ? error : new Error(String(error)));
         }

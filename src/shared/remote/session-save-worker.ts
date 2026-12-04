@@ -1,4 +1,6 @@
-import type { RemoteSessionResponse, SessionWorkerRequest } from "./session-protocol.ts";
+import type { RemoteSessionResponse } from "@runwield/session-runtime/remote";
+
+import type { SessionWorkerRequest } from "./session-save-bridge.ts";
 
 let active: SessionWorkerRequest | undefined;
 const encoder = new TextEncoder();

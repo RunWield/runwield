@@ -5,3 +5,10 @@ export type ImageAttachment = {
     ref?: string;
     path?: string;
 };
+
+/** Session image bytes associated with an attachment reference. */
+export interface SessionAttachmentData {
+    base64: string;
+    mimeType: string;
+    ref: string;
+}
