@@ -5,6 +5,7 @@
     "exports": {
         "./execution-recovery-evidence": "./execution-recovery-evidence.ts",
         "./testing/work-record-index": "./testing/work-record-index.ts",
+        "./testing/retained-review": "./testing/retained-review.ts",
         "./testing/retained-executions": "./testing/retained-executions.ts",
         ".": "./index.ts",
         "./format": "./format.ts",
@@ -44,6 +45,7 @@
         "./managed-retained-execution-files": "./managed-retained-execution-files.ts",
         "./checkout-plan-document-files": "./checkout-plan-document-files.ts",
         "./checkout-workflow-reference": "./checkout-workflow-reference.ts",
+        "./checkout-plan-identity": "./checkout-plan-identity.ts",
         "./checkout-plan-documents": "./checkout-plan-documents.ts",
         "./checkout-plan-locations": "./checkout-plan-locations.ts",
         "./checkout-publication": "./checkout-publication.ts",

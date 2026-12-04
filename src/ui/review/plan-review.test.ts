@@ -24,7 +24,7 @@ import {
     findById as findRegistryEntryById,
 } from "@runwield/project-runtime/test-fixtures";
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
-import { prepareSequenceReviewPresentation } from "../../plan-store/index.ts";
+import { prepareSequenceReviewPresentation } from "@runwield/plans/retained-plan-review";
 
 interface PlanReviewFixture {
     dir: string;

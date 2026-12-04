@@ -13,7 +13,7 @@ import { ensurePlanIdentity } from "./plan-store/index.ts";
 import { defineCommittedGitFixture, git } from "./shared/git-test-fixture.ts";
 import { addEntry, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "README.md": "# Identity\n" });
 const planId = "4355a6d9-e0dc-4e52-b03f-7c22a1afa9bb";

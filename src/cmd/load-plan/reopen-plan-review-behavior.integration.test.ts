@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
-import { capturePlanReviewInput } from "../../shared/testing/plan-query-fixture.ts";
+import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";

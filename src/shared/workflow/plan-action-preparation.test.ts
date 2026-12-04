@@ -11,7 +11,7 @@ import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { executePlanAction } from "../../plan-store/index.ts";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 const planId = "83468a46-d34e-4e3d-af27-c4924dc4ab88";
 const body = "# Original Plan\n\nKeep this body. Résumé 世界 🧭\n";

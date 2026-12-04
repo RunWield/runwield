@@ -582,8 +582,8 @@ try {
                             });
                         }
                         if (request.command === "sequence" || request.command === "sequence-race") {
-                            const { prepareSequenceReview, applySequenceReviewDecision } =
-                                await import("./plan-query-fixture.ts");
+                            const { prepareSequenceReview } = await import("@runwield/plans/testing/retained-review");
+                            const { applySequenceReviewDecision } = await import("./plan-query-fixture.ts");
                             const documents = await prepareSequenceReview(
                                 request.identity.checkoutRoot,
                                 current.metadata.name,

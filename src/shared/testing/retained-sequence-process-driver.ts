@@ -58,7 +58,8 @@ async function main() {
     const { projects } = await import("@runwield/projects");
     const { getHomeDir } = await import("../../constants.ts");
     const { withRetainedPlanFixture } = await import("./retained-plan-fixture.ts");
-    const { applySequenceReviewDecision, prepareSequenceReview } = await import("../../plan-store/sequence-review.ts");
+    const { applySequenceReviewDecision } = await import("../../plan-store/sequence-review.ts");
+    const { prepareSequenceReview } = await import("@runwield/plans/testing/retained-review");
 
     async function execute() {
         return await withRetainedPlanFixture(cwd, async () => {

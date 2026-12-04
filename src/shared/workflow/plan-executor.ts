@@ -6,7 +6,7 @@ import {
     type PendingTaskCompletionClaim,
 } from "@runwield/workflow/completion-outbox";
 import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
-import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
+import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseProjectId } from "@runwield/projects";
 import { executionRoles, type PostExecutionReport } from "@runwield/workflow/decisions";
@@ -35,8 +35,8 @@ import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { runPlanningAgent } from "./planning-agent.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import {
-    loadPlanActionEvidence,
     planActionEvidenceMismatch,
     readApprovedExecutionEvidence,
     SAVED_APPROVAL_CHANGED,

@@ -8,13 +8,15 @@ import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import {
     acceptPlanReview,
     acceptedSequenceApprovalIsCurrent,
+    recoverAcceptedPlanReview,
+} from "../../plan-store/index.ts";
+import {
     createPlanReviewSubmission,
     planReviewDocumentRevision,
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
-    recoverAcceptedPlanReview,
-} from "../../plan-store/index.ts";
+} from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import {
     AcceptedPlanReviewSupersededError,

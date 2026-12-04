@@ -1,4 +1,4 @@
-import { planReviewDocumentRevision } from "../../plan-store/index.ts";
+import { planReviewDocumentRevision } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { applyAttachedCodeReviewDecision } from "./code-review-decision.ts";

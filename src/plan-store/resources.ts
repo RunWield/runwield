@@ -9,7 +9,7 @@ import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/ma
 import { readManagedPlan } from "@runwield/plans/managed-plan-client";
 import { readManagedDocument } from "@runwield/plans/managed-plan-documents";
 import { readManagedReviewPresentation } from "./managed.ts";
-import { hashPlanBody, normalizePlanId, planDocumentMarkdown, injectFrontMatter } from "@runwield/plans/format";
+import { hashPlanBody, normalizePlanId } from "@runwield/plans/format";
 import { isSharedPlanLocked } from "@runwield/plans/collaboration-lock";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import type { readPlanDocuments } from "./documents.ts";
@@ -139,16 +139,6 @@ export function isCurrentPlan(planId: string | undefined): boolean {
 export function planControllerRoot(fallback: string): string {
     const owner = currentPackageProject();
     return owner ? projects.home.storeLocation(owner) : fallback;
-}
-
-/** Render metadata only for retained legacy review documents; canonical prose stays metadata-free. */
-export function renderPlanReviewMarkdown(
-    body: string,
-    attrs: Partial<import("@runwield/plans").PlanFrontMatter>,
-): string {
-    return currentPackageSelection() || currentManagedPlanSelection()
-        ? body
-        : planDocumentMarkdown(injectFrontMatter(body, attrs));
 }
 
 interface PlanEditorDocument extends Awaited<ReturnType<typeof readPlanDocuments>> {

@@ -28,7 +28,7 @@ import { inspectPlanFixtureView } from "../testing/plan-state-fixture.ts";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 import { runExecutionPreparationTransition } from "../../plan-store/index.ts";

@@ -1,18 +1,20 @@
-import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { currentManagedPlanSelection } from "@runwield/plans/managed-plan-scope";
-import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
-import { projectPlanFiles } from "@runwield/plans/project-plan-files";
-import { StalePlanWriteError } from "@runwield/plans/store";
+import type { PlanFrontMatter } from "./document.ts";
+import { planDocumentMarkdown, injectFrontMatter } from "./format.ts";
+import { checkoutPlanDocumentFiles } from "./checkout-plan-document-files.ts";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { currentManagedPlanSelection } from "./managed-plan-scope.ts";
+import { currentPackageSelection } from "./project-workflow-scope.ts";
+import { projectPlanFiles } from "./project-plan-files.ts";
+import { StalePlanWriteError } from "./store-errors.ts";
 import {
     managedPlanStoreActive,
     managedExecutionRoot,
     withManagedProjectConnection,
-} from "@runwield/plans/managed-project-connection";
-import { captureManagedReviewInput, readManagedPlan } from "@runwield/plans/managed-plan-client";
-import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
+} from "./managed-project-connection.ts";
+import { captureManagedReviewInput, readManagedPlan } from "./managed-plan-client.ts";
+import { selectManagedPlan } from "./managed-plan-review.ts";
 
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutPlanAccess } from "./checkout-access.ts";
 
 async function captureManagedReview(cwd: string, reference: string, expectedRevision: string) {
     return await withManagedProjectConnection(async () => {
@@ -25,15 +27,15 @@ async function captureManagedReview(cwd: string, reference: string, expectedRevi
 export async function preparePlanReviewDocument(path: string, expectedRevision?: string) {
     if (managedPlanStoreActive()) {
         const selected = currentManagedPlanSelection();
-        const cwd = managedExecutionRoot();
-        const document = await readManagedPlan(cwd, selected?.planId || path);
+        const managedRoot = managedExecutionRoot();
+        const document = await readManagedPlan(managedRoot, selected?.planId || path);
         if (!document) throw new Error("Review Plan is unavailable.");
         const packageInput = await captureManagedReview(
-            cwd,
+            managedRoot,
             document.attrs.planId!,
             expectedRevision || document.revision,
         );
-        return { document, packageInput, access: checkoutPlanAccess.capture() };
+        return { document, packageInput };
     }
     const selection = currentPackageSelection();
     if (!selection) {
@@ -44,12 +46,9 @@ export async function preparePlanReviewDocument(path: string, expectedRevision?:
         }
         if (expectedRevision && document.revision !== expectedRevision)
             throw new StalePlanWriteError(expectedRevision, document.revision);
-        return { document, packageInput: undefined, access: undefined };
+        return { document, packageInput: undefined };
     }
-    const captured = await projectPlanFiles
-        .forOwner(selection.identity)
-        .captureReviewDocument(selection, expectedRevision);
-    return { ...captured, access: checkoutPlanAccess.capture() };
+    return await projectPlanFiles.forOwner(selection.identity).captureReviewDocument(selection, expectedRevision);
 }
 
 /** Capture against an already displayed revision; retained legacy review needs no package input. */
@@ -61,4 +60,11 @@ export async function capturePlanReviewInput(cwd: string, planName: string, expe
         if (!plan) throw new Error("The selected Plan is unavailable.");
         return (await preparePlanReviewDocument(plan.path, expectedRevision)).packageInput;
     });
+}
+
+/** Render metadata only for retained legacy review documents; canonical prose stays metadata-free. */
+export function renderPlanReviewMarkdown(body: string, attrs: Partial<PlanFrontMatter>): string {
+    return currentPackageSelection() || currentManagedPlanSelection()
+        ? body
+        : planDocumentMarkdown(injectFrontMatter(body, attrs));
 }

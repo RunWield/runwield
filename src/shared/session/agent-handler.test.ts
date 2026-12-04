@@ -1,7 +1,8 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan as savePlan, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { createPlanWrittenTool } from "../../tools/plan-written.ts";
-import { applySharedPlanReviewDecision, capturePlanReviewInput } from "../testing/plan-query-fixture.ts";
+import { applySharedPlanReviewDecision } from "../testing/plan-query-fixture.ts";
+import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { test } from "node:test";
 import { join } from "node:path";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";

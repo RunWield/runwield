@@ -1,4 +1,4 @@
-import { prepareSequenceReviewPresentation } from "../../plan-store/index.ts";
+import { prepareSequenceReviewPresentation } from "@runwield/plans/retained-plan-review";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";

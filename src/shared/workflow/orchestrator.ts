@@ -61,11 +61,8 @@ import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-m
 import { acknowledgeTaskCompletion, openTaskCompletionTurn } from "@runwield/workflow/completion-outbox";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import type { DeferredPlanExecution } from "@runwield/session-runtime/services";
-import {
-    loadPlanActionEvidence,
-    readApprovedExecutionEvidence,
-    SAVED_APPROVAL_CHANGED,
-} from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 
 export { runLocalCI, runMechanicalValidation } from "./validation.ts";
 

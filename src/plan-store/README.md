@@ -74,6 +74,11 @@ Use `store.artifacts` to read and save Epic documents, check a child's Manual QA
 | Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `checkoutPlanPublication.settle`                | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
 | Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `retainedPublicationCopiesForCheckout(root).preserve`                    | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
 
+Applications open or refresh the selected Plan or complete Sequence review through
+`@runwield/plans/retained-plan-review`. The Plans owner retains the source, checks the displayed revision,
+and binds that revision to a submitted decision. Lifecycle owns acceptance and recovery of that decision.
+[Native Plan review and transport](../../docs/plans/runwield-package-architecture/session-live-transport.md#review-evidence-and-compatibility)
+
 `openRegisteredPlanDocuments` binds Workspace document, progress, search, and review operations to a Project registration.
 The checkout query signatures used to arrange and inspect historical fixtures live in `src/shared/testing/plan-query-fixture.ts`.
 

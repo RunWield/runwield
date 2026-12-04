@@ -13,13 +13,12 @@ import {
     assertNotReservedEpicArtifactPlanName,
     canonicalizeStoredPlanName,
 } from "@runwield/plans/format";
+import { applyObservedPlanEventCommit, observeCheckoutPlan } from "../plan-store/index.ts";
 import {
-    applyObservedPlanEventCommit,
-    observeCheckoutPlan,
     prepareSequenceReviewPresentation,
     snapshotSequenceReviewPresentation,
     prepareSequenceReviewVersion,
-} from "../plan-store/index.ts";
+} from "@runwield/plans/retained-plan-review";
 import { applySequencePlanReviewForWorkflow } from "../plan-store/project-lifecycle.ts";
 import { recoverAcceptedPlanReview } from "../plan-store/index.ts";
 import {
@@ -47,11 +46,8 @@ import { type AgentToolResult, defineTool } from "@earendil-works/pi-coding-agen
 import { toolRegistry, type PlanWrittenExecutionPolicy } from "@runwield/tools";
 import { CLI_BIN } from "../constants.ts";
 import { ensurePlanIdentity } from "../plan-store/index.ts";
-import {
-    loadPlanActionEvidence,
-    readApprovedExecutionEvidence,
-    SAVED_APPROVAL_CHANGED,
-} from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "../shared/workflow/plan-approval.ts";
 import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
 import {

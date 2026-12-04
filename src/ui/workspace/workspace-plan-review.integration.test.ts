@@ -11,15 +11,16 @@ import { openOwnerCoordinationDatabase } from "@runwield/resources/owner-databas
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import type { PlanReviewDecisionInput } from "@runwield/plans/lifecycle";
+import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
 import {
-    openPlanLifecycleForCheckout,
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
     PlanReviewRecoveryRequiredError,
     refreshPlanReviewVersion,
-} from "../../plan-store/index.ts";
-import { getPlanReviewOperationReference, recoverPlanReviewResult } from "../../plan-store/lifecycle-review.ts";
+} from "@runwield/plans/retained-plan-review";
+import { getPlanReviewOperationReference } from "@runwield/plans/retained-plan-review";
+import { recoverPlanReviewResult } from "../../plan-store/lifecycle-review.ts";
 
 import { configureFixtureIdentity, git } from "../../shared/git-test-fixture.ts";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";

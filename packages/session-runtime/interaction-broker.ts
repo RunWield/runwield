@@ -137,7 +137,7 @@ async function requestHostedSessionInteractionInScope(
     const reviewCwd = reviewRequest?.cwd || hostedSession.cwd;
     const runwieldSessionId = hostedSession.getManagedMetadata?.()?.runwieldSessionId;
     if (reviewRequest?.sequenceDocuments && !reviewRequest.displayedVersion) {
-        const { prepareSequenceReviewVersion } = await import("../../src/plan-store/index.ts");
+        const { prepareSequenceReviewVersion } = await import("@runwield/plans/retained-plan-review");
         const [parent] = reviewRequest.sequenceDocuments;
         if (!parent) throw new Error("Review the Sequence and every child together.");
         const documentRoot =
@@ -150,19 +150,22 @@ async function requestHostedSessionInteractionInScope(
         );
         interaction._meta = { ...reviewRequest, displayedVersion };
     } else if (reviewRequest && !reviewRequest.displayedVersion) {
-        const { preparePlanReviewVersion } = await import("../../src/plan-store/index.ts");
+        const { preparePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
         const meta = reviewRequest;
         const planId = meta.reviewContainerPlanId || meta.planId || meta.triageMeta?.planId;
         const planName = meta.reviewContainerPlanName || meta.planName || planId;
         if (!planId || !planName) {
             throw new Error("The Plan identity changed before review. Reload the Plan and review again.");
         }
-        const planPath = meta.planPath ?? (await checkoutPlanLocations.inspect(reviewCwd, planName)).plan?.path;
-        if (!planPath) throw new Error("The Plan could not be opened for review. Your files have not been changed.");
-        const { displayedVersion, document, markdown } = await preparePlanReviewVersion(reviewCwd, planName, planPath, {
-            triage: meta.triageMeta,
-            runwieldSessionId,
-        });
+        const { displayedVersion, document, markdown, planPath } = await preparePlanReviewVersion(
+            reviewCwd,
+            planName,
+            meta.planPath,
+            {
+                triage: meta.triageMeta,
+                runwieldSessionId,
+            },
+        );
         if (document.attrs.planId !== planId) {
             throw new Error("The Plan identity changed before review. Reload the Plan and review again.");
         }
@@ -204,7 +207,7 @@ async function requestHostedSessionInteractionInScope(
             // Verify the writer proof after the reviewed source and revision checks.
             lastPlanReview = capability.recordLastPlanReview({ planId, planName, planningAgentName });
             if (meta.displayedVersion) {
-                const { getPlanReviewSubmissionSource } = await import("../../src/plan-store/index.ts");
+                const { getPlanReviewSubmissionSource } = await import("@runwield/plans/retained-plan-review");
                 planReviewSubmissionSource = getPlanReviewSubmissionSource(meta.displayedVersion);
             }
         }

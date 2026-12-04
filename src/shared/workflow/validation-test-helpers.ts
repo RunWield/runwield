@@ -199,7 +199,7 @@ export async function makeValidationProjectRoot(
     existingRoot?: string,
 ) {
     const root = existingRoot || (await fsMkdtemp(join(tmpdir(), "runwield-validation-root-")));
-    const { ensurePlanIdentity } = await import("../../plan-store.ts");
+    const { ensurePlanIdentity } = await import("@runwield/plans/checkout-plan-identity");
     const { seedPlanState } = await import("../testing/plan-state-fixture.ts");
     const { pickControllerState } = await import("@runwield/plans/controller-state");
     await savePlan(root, planName, markdown, {

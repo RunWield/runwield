@@ -846,8 +846,9 @@ try {
             ),
         );
     } else if (command === "managed-compact-sequence-review" || command === "managed-compact-sequence-save-later") {
-        const { openPlanLifecycleForCheckout, prepareSequenceReviewPresentation, prepareSequenceReviewVersion } =
-            await import("../../plan-store/index.ts");
+        const { openPlanLifecycleForCheckout } = await import("../../plan-store/index.ts");
+        const { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } =
+            await import("@runwield/plans/retained-plan-review");
         const lifecycle = openPlanLifecycleForCheckout(input.cwd);
         const image = input.attemptId;
         ok(lifecycle && image);
@@ -881,7 +882,8 @@ try {
         await rejects(submit, /refused \(503\)/);
         console.log(JSON.stringify(await submit()));
     } else if (command === "managed-live-review" || command === "managed-live-review-retry") {
-        const { openPlanLifecycleForCheckout, preparePlanReviewVersion } = await import("../../plan-store/index.ts");
+        const { openPlanLifecycleForCheckout } = await import("../../plan-store/index.ts");
+        const { preparePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
         const plan = await checkoutPlanDocuments.open(input.cwd).load("repeatable");
         const lifecycle = openPlanLifecycleForCheckout(input.cwd);
         ok(plan && lifecycle);

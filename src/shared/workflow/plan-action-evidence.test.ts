@@ -23,7 +23,7 @@ import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { executePlanAction } from "../../plan-store/index.ts";
-import { loadPlanActionEvidence, readPlanActionCandidate } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence, readPlanActionCandidate } from "@runwield/plans/workflow-observations";
 import { PlanFrontMatterParseError } from "@runwield/plans/format";
 import {
     PlanNotFoundError,

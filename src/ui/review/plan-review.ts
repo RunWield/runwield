@@ -2,13 +2,15 @@ import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import {
     applyPlanReviewConversation,
     openPlanLifecycleForCheckout,
+    preparePlanWorkflow,
+} from "../../plan-store/index.ts";
+import {
     planReviewDocumentRevision,
     preparePlanReviewVersion,
-    preparePlanWorkflow,
     prepareSequenceReviewVersion,
     refreshPlanReviewVersion,
     validatePlanReviewSequence,
-} from "../../plan-store/index.ts";
+} from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import type { PlanReviewApproval, PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { type LoadedReviewImage, loadReviewFeedbackImages } from "@runwield/plans/review-images";

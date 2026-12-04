@@ -19,12 +19,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
     openPlanLifecycleForCheckout,
     openPlanStoreForCheckout,
-    preparePlanReviewVersion,
     readPlanDocuments,
     savePlanProse,
     withPlanSubmission,
     type PlanSubmissionDocument,
 } from "./index.ts";
+import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { deepEqual, equal, match, notEqual, ok, rejects, throws } from "node:assert/strict";
 import { test } from "node:test";

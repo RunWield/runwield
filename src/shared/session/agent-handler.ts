@@ -50,11 +50,8 @@ import {
 } from "@runwield/workflow/completion-outbox";
 import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
 
-import {
-    loadPlanActionEvidence,
-    readApprovedExecutionEvidence,
-    SAVED_APPROVAL_CHANGED,
-} from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
 import { isPlanExecutionWorkflow, validationCheckpointCanResume } from "@runwield/workflow/state";
 import { hasPausedReviewer } from "../workflow/validation-session-adapter.ts";

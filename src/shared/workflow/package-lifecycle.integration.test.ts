@@ -4,11 +4,8 @@ import { recordPlanEvent, seedPlanController, inspectPlanFixtureController } fro
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
-import {
-    loadPlanActionEvidence,
-    readApprovedExecutionEvidence,
-    readPlanActionCandidate,
-} from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence, readPlanActionCandidate } from "@runwield/plans/workflow-observations";
+import { readApprovedExecutionEvidence } from "@runwield/workflow/plan-actions";
 import { savePlanBodyById } from "../../plan-store/index.ts";
 import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import {
@@ -19,15 +16,14 @@ import {
 } from "@runwield/plans/package-storage";
 
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
+import { applyPlanReviewConversation, openProjectPlanLifecycle } from "../../plan-store/index.ts";
 import {
-    applyPlanReviewConversation,
-    openProjectPlanLifecycle,
     planReviewDocumentRevision,
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
     refreshPlanReviewVersion,
-} from "../../plan-store/index.ts";
+} from "@runwield/plans/retained-plan-review";
 import { PLAN_APPROVAL_ACTIONS } from "./plan-approval.ts";
 import { test } from "node:test";
 import { equal, deepEqual, ok, rejects } from "node:assert/strict";

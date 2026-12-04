@@ -601,7 +601,7 @@ test("Approve and Run after a reply-only tool turn starts execution through the 
                 (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
                 "ready_for_work",
             );
-            const { loadPlanActionEvidence } = await import("@runwield/workflow/plan-actions");
+            const { loadPlanActionEvidence } = await import("@runwield/plans/workflow-observations");
             const approved = await checkoutPlanDocuments.open(projectRoot).load("target");
             assert(approved?.attrs.planId);
             const evidence = await loadPlanActionEvidence(projectRoot, approved.attrs.planId);

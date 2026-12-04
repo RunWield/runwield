@@ -1,6 +1,6 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
+import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";

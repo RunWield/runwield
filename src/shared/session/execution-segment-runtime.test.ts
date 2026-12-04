@@ -4,7 +4,8 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "../workflow/execution-start.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
-import { acceptPlanReview, createPlanReviewSubmission, preparePlanReviewVersion } from "../../plan-store/index.ts";
+import { acceptPlanReview } from "../../plan-store/index.ts";
+import { createPlanReviewSubmission, preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
@@ -23,7 +24,7 @@ import {
 } from "@runwield/session-runtime/transcript";
 import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 interface TranscriptEntry {
     type?: string;

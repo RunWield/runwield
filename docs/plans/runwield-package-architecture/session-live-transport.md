@@ -7,7 +7,7 @@
 | [`@runwield/session-runtime/live/host`](../../../packages/session-runtime/live/host.ts) | Native Runtime and Workspace servers open an operation's live connection, read its snapshot, forward commands, subscribe to attention, and wait for the writer to settle. Runtime uses the same group to list resumable Sessions for the CLI. |
 | [`@runwield/session-runtime/live/projection`](../../../packages/session-runtime/live/projection.ts) | Browser-safe snapshot fields and bounded event projection. Workspace islands import the snapshot type only. Runtime and Workspace accumulate events through the same helper. |
 | [`@runwield/session-runtime/live/messages`](../../../packages/session-runtime/live/messages.ts) | Shared TUI and CLI messages about active and restored conversations. Runtime uses these messages for input rejected while another surface owns the Session. |
-| [`@runwield/plans/retained-plan-review`](../../../packages/plans/retained-plan-review.ts) | Private Plans lifecycle and same-account transport operations. One in-process registry backs preparation, refresh, decision matching, serialization, and restoration. |
+| [`@runwield/plans/retained-plan-review`](../../../packages/plans/retained-plan-review.ts) | Plans review preparation, refresh, displayed revisions, and exact answer references. Private same-account transport uses the same retained source for serialization and restoration. |
 
 The adapter opening the connection already owns a managed Runtime operation. Native Session persistence owns the
 activation lock, generation, and saved history. The transport uses that operation's live capability to observe or
@@ -45,8 +45,15 @@ The socket is a private same-account protocol. A snapshot transports the exact r
 pending interaction. A current payload binds that source to the receiving Session, the displayed Plan and revision,
 the operation, and any retained checkout. The receiver gets an opaque in-process reference. Applying a decision
 still checks the retained source against the admitted Project, personal owner, execution account home, and repository.
-A browser receives the projected review and its displayed revision. Refresh derives the decision identity from the
-verified displayed revision, and an admitted retry recovers the recorded outcome when the previous reply was lost.
+Plans captures the selected saved document and required action evidence in order. It retains the exact reviewed
+text and policy from the canonical package, retained checkout, or connected owner. Sequence review captures the
+parent and every child in execution order. Prepare and refresh return the display and its opaque version. Refresh
+rechecks the same admitted Project and Plan. Workflow bookkeeping alone leaves the displayed revision unchanged.
+
+The browser receives the projected review and echoes the displayed revision. Plans derives a complete submission
+reference from the displayed revision and decision. The Session broker carries that reference across reconnects.
+Plan lifecycle applies the decision and recovers outcomes already accepted by the owner. Workflow handles any
+resulting execution handoff. [Plan action evidence](workflow-plan-actions.md)
 Approval images remain owned by the Session persistence and review submission paths.
 
 For rolling upgrades, older hosts may send their original reviewed source or Sequence documents in interaction

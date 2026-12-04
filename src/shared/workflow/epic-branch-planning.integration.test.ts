@@ -40,7 +40,7 @@ import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-cata
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 import { executePlan } from "./plan-executor.ts";
 import { executePlanAction } from "../../plan-store/index.ts";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 type PlanFixtureAttribute = string | number | boolean | string[];
 type PlanFixtureAttributes = Record<string, PlanFixtureAttribute>;

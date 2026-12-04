@@ -7,13 +7,13 @@ import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import type { RuntimeInteractionLifecycleEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { getHomeDir } from "../../../constants.ts";
+import { openPlanLifecycleForCheckout } from "../../../plan-store/index.ts";
 import {
-    openPlanLifecycleForCheckout,
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
-} from "../../../plan-store/index.ts";
-import { getPlanReviewOperationReference } from "../../../plan-store/lifecycle-review.ts";
+} from "@runwield/plans/retained-plan-review";
+import { getPlanReviewOperationReference } from "@runwield/plans/retained-plan-review";
 import { serializePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { openOwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import type { RemoteInteractiveConfig } from "../../../shared/remote/entry.ts";

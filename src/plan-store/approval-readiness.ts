@@ -29,11 +29,8 @@ import {
     samePlanWorktreeExpectation,
     type PlanWorktreeExpectation,
 } from "@runwield/plans/lifecycle";
-import {
-    loadPlanActionEvidence,
-    planActionEvidenceMismatch,
-    SAVED_APPROVAL_CHANGED,
-} from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { planActionEvidenceMismatch, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import type { PlanFrontMatter } from "@runwield/plans";
 
 /** Match the accepted child generation and operational evidence retained by the Sequence receipt. */

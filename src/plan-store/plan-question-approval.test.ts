@@ -2,7 +2,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { capturePlanReviewInput } from "../shared/testing/plan-query-fixture.ts";
+import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { test } from "node:test";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";

@@ -8,7 +8,7 @@ import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../testing/assertions.ts";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { createValidationProgress, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 

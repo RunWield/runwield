@@ -1,3 +1,4 @@
+import { ensurePlanIdentity as ensureSavedPlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
@@ -36,10 +37,9 @@ export async function deleteArchivedPlanUnit(
 export async function ensurePlanIdentity(
     cwd: string,
     name: string,
-    options: Parameters<typeof import("../plan-store.ts").ensurePlanIdentity>[2] = {},
+    options: Parameters<typeof ensureSavedPlanIdentity>[2] = {},
 ) {
-    if (!managedPlanStoreActive())
-        return await (await import("../plan-store.ts")).ensurePlanIdentity(cwd, name, options);
+    if (!managedPlanStoreActive()) return await ensureSavedPlanIdentity(cwd, name, options);
     const selected = await selectManagedPlan(cwd, name);
     return await checkoutPlanDocuments.open(cwd).evidenceById(selected.planId);
 }
