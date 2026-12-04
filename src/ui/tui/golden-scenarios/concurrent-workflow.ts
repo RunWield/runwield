@@ -2,8 +2,12 @@
  * Golden concurrent Plan workflow coverage.
  */
 
-import { ok as assert } from "node:assert/strict";
+import type { PlanFrontMatter } from "@runwield/plans";
+import { deepStrictEqual as assertEqual, ok as assert, rejects } from "node:assert/strict";
+import { stat } from "node:fs/promises";
 import { assertEventIncludes } from "../testing/scenario-runner.ts";
+import type { GoldenScriptTurn } from "../testing/scenario-actor.ts";
+import type { captureGoldenDeliveryEvidence } from "../testing/published-plan-fixture.ts";
 import { assertsGoldenCoverage } from "../testing/portfolio-assertions.ts";
 
 interface CapturedPlan {
@@ -16,6 +20,7 @@ interface RegistryEntry {
     planName?: string;
     planId?: string;
     createdAt?: string;
+    path?: string;
 }
 
 interface CapturedProjectState {
@@ -29,6 +34,18 @@ interface GitState {
     status?: string;
 }
 
+interface PublishedPlan {
+    remoteTree?: string;
+    remotePlanStatus?: string;
+    remotePlanAttrs?: PlanFrontMatter;
+    controllerState?: Pick<PlanFrontMatter, "deliveryEvidence" | "publicationReceipt"> | null;
+    deliveredText?: string;
+    validatedCommitPublished?: boolean;
+    deliveryEvidence?: Awaited<ReturnType<typeof captureGoldenDeliveryEvidence>>;
+    registeredWorktrees?: string[];
+    worktreeBranchExists?: boolean;
+}
+
 interface GoldenScenarioResult {
     name: string;
     state: Record<string, unknown> & {
@@ -36,7 +53,8 @@ interface GoldenScenarioResult {
         concurrentActiveProjectState?: CapturedProjectState;
         concurrentScreens?: Record<string, unknown>;
         gitState?: GitState;
-        publication?: { remoteTree?: string };
+        publishedA?: PublishedPlan;
+        publishedB?: PublishedPlan;
     };
     screenText: string;
     events: string[];
@@ -46,6 +64,43 @@ interface GoldenScenarioResult {
 
 function plans(result: GoldenScenarioResult): CapturedPlan[] {
     return result.state.projectState?.plans || [];
+}
+
+function reviewTurns(planName: string, artifact: string, firstTurn: number): GoldenScriptTurn[] {
+    const revalidating = firstTurn > 1;
+    const label = revalidating ? "revalidates" : "approves";
+    return [
+        {
+            id: `reviewer-${label}-${planName}-inspects-diff`,
+            agent: "reviewer",
+            phase: "semantic_review",
+            planName,
+            ordinal: firstTurn,
+            optional: revalidating,
+            requiredTools: ["review_diff"],
+            toolCalls: [
+                { name: "review_diff", arguments: { command: "list", scope: "full" } },
+                ...(!revalidating
+                    ? [{ name: "review_diff", arguments: { command: "show", scope: "full", path: ".gitignore" } }]
+                    : []),
+                { name: "review_diff", arguments: { command: "show", scope: "full", path: artifact } },
+                {
+                    name: "review_diff",
+                    arguments: { command: "show", scope: "full", path: `docs/plans/${planName}.md` },
+                },
+            ],
+        },
+        {
+            id: `reviewer-${label}-${planName}`,
+            agent: "reviewer",
+            phase: "semantic_review",
+            planName,
+            ordinal: firstTurn + 1,
+            optional: revalidating,
+            requiredTools: ["review_complete"],
+            toolCalls: [{ name: "review_complete", arguments: { approved: true, feedback: `Reviewed ${planName}.` } }],
+        },
+    ];
 }
 
 export const concurrentPlansIdentityScenario = {
@@ -123,73 +178,27 @@ export const concurrentPlansIdentityScenario = {
             ordinal: 2,
             text: "Plan A awaits validation.",
         },
-        {
-            id: "recorder-documents-concurrent-b",
+        ...[1, 2].map((ordinal): GoldenScriptTurn => ({
+            id: `recorder-documents-concurrent-delivery-${ordinal}`,
             agent: "recorder",
             phase: "work_record",
-            ordinal: 1,
+            ordinal,
             toolCalls: [
                 {
                     name: "work_record_completed",
                     arguments: {
-                        title: "Concurrent B Work Record",
-                        summary: "Recorded the completed concurrent Plan B fixture.",
+                        title: `Concurrent Plan Work Record ${ordinal}`,
+                        summary: "Recorded the supplied delivery evidence for the completed Plan.",
                     },
                 },
             ],
-        },
-        {
-            id: "reviewer-approves-concurrent-b-inspects-diff",
-            agent: "reviewer",
-            phase: "semantic_review",
-            planName: "concurrent-b",
-            ordinal: 1,
-            requiredTools: ["review_diff"],
-            toolCalls: [
-                { name: "review_diff", arguments: { command: "list", scope: "full" } },
-                { name: "review_diff", arguments: { command: "show", scope: "full", path: ".gitignore" } },
-                { name: "review_diff", arguments: { command: "show", scope: "full", path: "golden-concurrent-b.txt" } },
-                {
-                    name: "review_diff",
-                    arguments: { command: "show", scope: "full", path: "docs/plans/concurrent-b.md" },
-                },
-            ],
-        },
-        {
-            id: "reviewer-approves-concurrent-b",
-            agent: "reviewer",
-            phase: "semantic_review",
-            planName: "concurrent-b",
-            ordinal: 2,
-            requiredTools: ["review_complete"],
-            toolCalls: [{ name: "review_complete", arguments: { approved: true, feedback: "Concurrent B approved." } }],
-        },
-        {
-            id: "reviewer-approves-concurrent-a-inspects-diff",
-            agent: "reviewer",
-            phase: "semantic_review",
-            planName: "concurrent-a",
-            ordinal: 1,
-            requiredTools: ["review_diff"],
-            toolCalls: [
-                { name: "review_diff", arguments: { command: "list", scope: "full" } },
-                { name: "review_diff", arguments: { command: "show", scope: "full", path: ".gitignore" } },
-                { name: "review_diff", arguments: { command: "show", scope: "full", path: "golden-concurrent-a.txt" } },
-                {
-                    name: "review_diff",
-                    arguments: { command: "show", scope: "full", path: "docs/plans/concurrent-a.md" },
-                },
-            ],
-        },
-        {
-            id: "reviewer-approves-concurrent-a",
-            agent: "reviewer",
-            phase: "semantic_review",
-            planName: "concurrent-a",
-            ordinal: 2,
-            requiredTools: ["review_complete"],
-            toolCalls: [{ name: "review_complete", arguments: { approved: true, feedback: "Concurrent A approved." } }],
-        },
+        })),
+        ...reviewTurns("concurrent-a", "golden-concurrent-a.txt", 1),
+        ...reviewTurns("concurrent-b", "golden-concurrent-b.txt", 1),
+        // Permit the real recovery path if a candidate changes. The deterministic
+        // source-drift cases in publication-revalidation.test.ts cover that policy.
+        ...reviewTurns("concurrent-a", "golden-concurrent-a.txt", 3),
+        ...reviewTurns("concurrent-b", "golden-concurrent-b.txt", 3),
     ],
     actions: [
         { type: "type", text: "/load-plan concurrent-a" },
@@ -217,11 +226,24 @@ export const concurrentPlansIdentityScenario = {
         { type: "waitForIdle", timeoutMs: 120000 },
         { type: "captureConcurrentScreens" },
         { type: "captureGitState", paths: ["golden-concurrent-a.txt", "golden-concurrent-b.txt"] },
-        { type: "capturePublicationState", planName: "concurrent-a", deliveredPath: "golden-concurrent-a.txt" },
+        {
+            type: "capturePublicationState",
+            planName: "concurrent-a",
+            deliveredPath: "golden-concurrent-a.txt",
+            key: "publishedA",
+            includeDeliveryEvidence: true,
+        },
+        {
+            type: "capturePublicationState",
+            planName: "concurrent-b",
+            deliveredPath: "golden-concurrent-b.txt",
+            key: "publishedB",
+            includeDeliveryEvidence: true,
+        },
         { type: "captureProjectState", planNames: ["concurrent-a", "concurrent-b"] },
     ],
     assertions: [
-        assertsGoldenCoverage("workflow:concurrent-plans", (result: GoldenScenarioResult) => {
+        assertsGoldenCoverage("workflow:concurrent-plans", async (result: GoldenScenarioResult) => {
             assertEventIncludes(result, "terminal:type:/load-plan concurrent-a");
             assertEventIncludes(result, "concurrent:plan-b:terminal:type:/load-plan concurrent-b");
             assertEventIncludes(result, "runtime:tool:start:bash");
@@ -244,6 +266,11 @@ export const concurrentPlansIdentityScenario = {
                     assert(entry.planId === "concurrent-plan-b", `Plan B registry identity drifted: ${entry.planId}`);
                 }
             }
+            const executionPaths = registryEntries.map((entry) => entry.path);
+            assert(
+                executionPaths.length === 2 && executionPaths.every(Boolean) && new Set(executionPaths).size === 2,
+                "Expected separate execution worktree paths for the two Plans",
+            );
             const orderedNames = [...registryEntries]
                 .sort((left, right) => String(left.createdAt || "").localeCompare(String(right.createdAt || "")))
                 .map((entry) => entry.planName);
@@ -260,11 +287,65 @@ export const concurrentPlansIdentityScenario = {
             assert(second?.status === "verified", `Expected concurrent-b delivery to verify; got ${second?.status}`);
             assert(first?.planId === "concurrent-plan-a", `Unexpected concurrent-a planId ${first?.planId}`);
             assert(second?.planId === "concurrent-plan-b", `Unexpected concurrent-b planId ${second?.planId}`);
-            const remoteTree = String(result.state.publication?.remoteTree || "");
+            const remoteTree = String(result.state.publishedB?.remoteTree || "");
             assert(
                 remoteTree.includes("golden-concurrent-a.txt") && remoteTree.includes("golden-concurrent-b.txt"),
                 `Expected both delivery artifacts upstream; got ${remoteTree}`,
             );
+            const validatedCommits = new Set<string>();
+            const workRecordPaths = new Set<string>();
+            const workRecordIds = new Set<string>();
+            for (const [published, planId, contents] of [
+                [result.state.publishedA, "concurrent-plan-a", "alpha"],
+                [result.state.publishedB, "concurrent-plan-b", "beta"],
+            ] as const) {
+                assert(published?.remotePlanStatus === "verified", `Expected ${planId} verified upstream`);
+                assert(published.remotePlanAttrs?.planId === planId, `Expected the published Plan ID to be ${planId}`);
+                assert(published.deliveredText === contents, `Expected ${planId} to deliver ${contents}`);
+                assert(published.validatedCommitPublished, `Expected ${planId}'s validated commit upstream`);
+                const validatedCommit = published.remotePlanAttrs.validatedCommit;
+                const stamp = published.controllerState?.deliveryEvidence;
+                const receipt = published.controllerState?.publicationReceipt;
+                assert(
+                    validatedCommit && stamp?.mode === "worktree_merge",
+                    `Expected a Git delivery attestation for ${planId}`,
+                );
+                assert(
+                    stamp.executionCommit === validatedCommit && stamp.targetBranch === "main",
+                    `Expected ${planId}'s attestation to name its validated commit and target`,
+                );
+                assert(
+                    receipt?.validatedCommit === validatedCommit && receipt.targetBranch === "main",
+                    `Expected ${planId}'s saved receipt for its validated commit and target`,
+                );
+                const evidence = published.deliveryEvidence;
+                assert(
+                    evidence?.validatedArtifact === contents,
+                    `Expected ${contents} in ${planId}'s validated commit`,
+                );
+                const { path, attrs } = evidence.workRecord;
+                assert(/^docs\/work-records\/[^/]+\.md$/.test(path), `Unexpected Work Record path: ${path}`);
+                assert(
+                    attrs.recordId === published.remotePlanAttrs.workRecord?.recordId,
+                    `Expected ${planId}'s Work Record backlink to identify the published document`,
+                );
+                assertEqual(attrs.provenance?.sourcePlans, [planId]);
+                assert(attrs.completionMode === "verified", `Expected a verified Work Record for ${planId}`);
+                validatedCommits.add(validatedCommit);
+                workRecordPaths.add(path);
+                workRecordIds.add(attrs.recordId);
+            }
+            assert(validatedCommits.size === 2, "Expected a separate validated commit for each Plan");
+            assert(workRecordPaths.size === 2 && workRecordIds.size === 2, "Expected separate published Work Records");
+            assert(
+                result.state.publishedB?.registeredWorktrees?.length === 1,
+                "Expected only the primary worktree in Git",
+            );
+            for (const path of executionPaths) {
+                assert(path);
+                await rejects(stat(path), { code: "ENOENT" }, `Expected execution worktree removed: ${path}`);
+            }
+            assert(result.state.publishedB.worktreeBranchExists === false, "Expected both execution branches removed");
             assert(
                 !String(result.state.gitState?.trackedFiles || "").trim(),
                 "Expected publication to leave the primary checkout untouched.",
