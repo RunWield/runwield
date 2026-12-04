@@ -4,9 +4,11 @@ import { stat as fsStat } from "node:fs/promises";
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, join } from "node:path";
 import { type RunWieldModel, RunWieldModelRegistry } from "@runwield/pi-ai/models";
-import { assembleFinalSystemPrompt, resolveModel } from "../session/session.ts";
+import { assembleFinalSystemPrompt } from "../session/session.ts";
+import type { InvocationAgentModel } from "@runwield/pi-ai/invocation-models";
+import { selectInvocationModel } from "../session/invocation-model-selection.ts";
 import { getPromptTemplatePaths } from "@runwield/session-runtime/native-commands";
-import { agentRegistry } from "@runwield/agents";
+import { agentRegistry, type AgentDefinition } from "@runwield/agents";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { modelSupportsImageInput, resolveVisionFallbackModel } from "../session/image-attachments.ts";
@@ -42,7 +44,7 @@ interface BoundedModelSelection {
     /** Invocation choices take priority over settings and the agent definition. */
     modelOverride?: string;
     agentName?: string;
-    agentDef?: Parameters<typeof resolveModel>[1];
+    agentDef?: InvocationAgentModel;
 }
 
 /** Verify a bounded remote choice against the laptop catalog using the normal selection rules. */
@@ -67,7 +69,13 @@ export async function resolveBoundedRemoteModelSelection(
         systemPrompt: "",
     };
     const override = selection.provider ? `${selection.provider}/${selection.modelId}` : selection.modelOverride;
-    const model: RunWieldModel = await resolveModel(override, agentDef, agentName, registry, undefined, selection.cwd);
+    const { model } = await selectInvocationModel({
+        projectRoot: selection.cwd,
+        agent: agentDef,
+        agentName,
+        modelOverride: override,
+        registry,
+    });
     assertModelExecutionBackendSupported(model, true);
     // Never replace a saved selection with another catalog entry.
     if (selection.provider && (model.provider !== selection.provider || model.id !== selection.modelId)) {
@@ -90,7 +98,7 @@ export async function createBoundedRemoteModelSession(options: {
     modelId?: string;
     modelOverride?: string;
     agentName?: string;
-    agentDef?: Parameters<typeof resolveModel>[1];
+    agentDef?: AgentDefinition;
     /** Synthetic project tools for bounded integration checks; this does not enable remote user turns. */
     customTools?: Parameters<CodingAgent["create"]>[0]["customTools"];
 }): Promise<{ session: AgentSession; registry: RunWieldModelRegistry }> {

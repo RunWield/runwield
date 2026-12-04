@@ -1,9 +1,8 @@
 import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
 import { agentRegistry } from "@runwield/agents";
-import { getCwd } from "../../constants.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { resolveExecutionThinkingLevel, resolveModel } from "../session/session.ts";
+import { getReviewerConfiguration, type ReviewerConfigurationOptions } from "./reviewer-configuration.ts";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
@@ -16,12 +15,6 @@ import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
-
-/** Model selection is resolved against the caller's project, not the review project. */
-export interface ReviewerConfigurationOptions {
-    model?: string;
-    configurationRoot?: string;
-}
 
 export interface StandaloneReviewerRequest extends ReviewerConfigurationOptions {
     cwd: string;
@@ -36,31 +29,6 @@ export interface StandaloneReviewerResult {
     outcome?: ValidationReviewOutcome;
     reason?: string;
     nudgeAttempts: number;
-}
-
-/** Resolve the production model and credentials without spending a model turn. */
-export async function getReviewerConfiguration(options: ReviewerConfigurationOptions = {}) {
-    const configurationRoot = options.configurationRoot ?? getCwd();
-    // Production selection performs model and authentication checks without dispatching a model turn.
-    // Resolve against the source project, not the intentionally neutral fixture project.
-    const definition = await agentRegistry.isolated.load(agentRegistry.ids.isolated.REVIEWER, {
-        reviewerMode: "discovery",
-    });
-    const selected = await resolveModel(
-        options.model,
-        definition,
-        primaryAgentIds.REVIEWER,
-        undefined,
-        undefined,
-        configurationRoot,
-    );
-    const { resolvedThinkingLevel: thinkingLevel } = resolveExecutionThinkingLevel({
-        agentName: primaryAgentIds.REVIEWER,
-        cwd: configurationRoot,
-        agentDef: definition,
-    });
-    const temperature = modelPreferences.forAgent(configurationRoot, primaryAgentIds.REVIEWER).temperature;
-    return { model: selected.id, provider: selected.provider, thinkingLevel, temperature };
 }
 
 /** Own the Session lifecycle for one standalone production discovery round. */

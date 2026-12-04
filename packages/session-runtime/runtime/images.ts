@@ -3,7 +3,7 @@ import { agentTurnControl, type AgentTurnTarget } from "../agent-turn-control.ts
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
 import { agentRegistry } from "@runwield/agents";
 import { readPersistedManualModelState, resolveResumeAgentName } from "../session-agent-selection.ts";
-import { resolveModel } from "../../../src/shared/session/session.ts";
+import { selectInvocationModel } from "../../../src/shared/session/invocation-model-selection.ts";
 import { resolvePromptTemplateSettings } from "../../../src/shared/session/prompt-template-settings.ts";
 import { resolveNamedInvocation } from "../native-commands.ts";
 import { isPathInside, openPersistedRootSession, sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
@@ -23,7 +23,7 @@ import type { ManagedOperationFailure, PromptSessionOptions } from "./types.ts";
 import type { RuntimeServices } from "./base.ts";
 import type { RuntimeManagedOperations } from "./managed-operations.ts";
 
-type ResolvedModel = Awaited<ReturnType<typeof resolveModel>>;
+type ResolvedModel = Awaited<ReturnType<typeof selectInvocationModel>>["model"];
 interface RuntimeImageModel extends Partial<Pick<ResolvedModel, "provider" | "id" | "input" | "executionBackend">> {
     model?: string;
 }
@@ -289,14 +289,16 @@ export class RuntimeImages {
                         : persistedManualModel.model
                     : persistedModel;
             }
-            const activeModel = await resolveModel(
-                effectiveModelOverride,
-                agentDef,
-                templateProfile?.agentName || agentName,
-                modelRegistry,
+            const { model: activeModel } = await selectInvocationModel(
+                {
+                    projectRoot: cwd,
+                    agent: agentDef,
+                    agentName: templateProfile?.agentName || agentName,
+                    modelOverride: effectiveModelOverride,
+                    registry: modelRegistry,
+                },
                 session,
-                cwd,
-                { ignoreManualModelOverride },
+                ignoreManualModelOverride,
             );
             const result = await this.preflightImagesForModel(session, images, activeModel, modelRegistry);
             return result.ok ? { ...result, preparedModelOverride: this.modelReference(activeModel) } : result;
