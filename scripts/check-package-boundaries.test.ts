@@ -652,30 +652,199 @@ test("production callers cannot use raw worktree test drivers", async (context) 
     assert.deepEqual(lint(source, "src/worker.test.ts"), []);
 });
 
-test("Session live transport stays in the package and off the Workspace islands", async (context) => {
+test("Session live transport stays in the package and off Workspace browser code", async (context) => {
     const runtime = "packages/session-runtime";
     const host = `${runtime}/live/host.ts`;
-    const island = "src/ui/workspace/islands/Session.tsx";
+    const island = "src/ui/workspace/islands/SessionSurface.tsx";
+    const browser = "src/ui/workspace/browser/session-commands.ts";
+    const react = "src/ui/workspace/react/Session.tsx";
+    const server = "src/ui/workspace/server/session-continuation.ts";
+    const hostImport = 'import "@runwield/session-runtime/live/host";';
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
             name: "@runwield/session-runtime",
-            exports: { "./live/host": "./live/host.ts", "./live/projection": "./live/projection.ts" },
+            exports: {
+                "./live/host": "./live/host.ts",
+                "./live/messages": "./live/messages.ts",
+                "./live/projection": "./live/projection.ts",
+            },
         }),
         [host]: 'import "../../../src/transport.ts";',
-        [`${runtime}/live/projection.ts`]: "export type Snapshot = string;",
+        [`${runtime}/live/messages.ts`]: "export const buildActiveConversationStatusMessage = () => '';",
+        [`${runtime}/live/projection.ts`]: "export type LiveSessionInfo = string;",
         "src/transport.ts": "export {};",
         [island]: [
-            'import "@runwield/session-runtime/live/host";',
-            'import type { Snapshot } from "@runwield/session-runtime/live/projection";',
+            hostImport,
+            'import type { LiveSessionInfo } from "@runwield/session-runtime/live/projection";',
+            'import "../browser/session-commands.ts";',
         ].join("\n"),
+        [browser]: [
+            'import "@runwield/session-runtime/live/host?raw";',
+            'import { buildActiveConversationStatusMessage } from "@runwield/session-runtime/live/messages";',
+        ].join("\n"),
+        [react]: 'import "../../../../packages/session-runtime/live/host.ts";',
+        [server]: hostImport,
     });
 
     assert.deepEqual(lintRepository(), [
         { file: host, line: 1, message: "Session live transport and availability cannot import root src/." },
-        {
-            file: island,
+        ...[island, browser, react].map((file) => ({
+            file,
             line: 1,
-            message: "Workspace islands use the browser-safe Session live projection and messages entries.",
+            message: "Workspace browser code uses the browser-safe Session live projection and messages entries.",
+        })),
+    ]);
+});
+
+test("managed SSH save isolates the worker and exposes only the native host entry", async (context) => {
+    const remote = "packages/session-runtime/remote";
+    const worker = `${remote}/session-save-worker.ts`;
+    const browser = "src/ui/workspace/browser/session-commands.ts";
+    const island = "src/ui/workspace/islands/SessionSurface.tsx";
+    const react = "src/ui/workspace/react/Session.tsx";
+    const native = "src/cmd/package-smoke/remote-session-save.ts";
+    const save = 'import { RemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";';
+    const { lint, lintRepository } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./remote/save": "./remote/save.ts" },
+        }),
+        [`${remote}/save.ts`]: 'export { RemoteSessionSaveBridge } from "./session-save-bridge.ts";',
+        [`${remote}/session-save-bridge.ts`]: [
+            'import type { Format } from "../shared-types.ts";',
+            "export class RemoteSessionSaveBridge {}",
+        ].join("\n"),
+        [worker]: 'import "../private-helper.ts";',
+        "packages/session-runtime/private-helper.ts": 'import "../../src/host-shim.ts";',
+        "packages/session-runtime/shared-types.ts": 'import "../../src/format-reader.ts"; export type Format = string;',
+        "src/format-reader.ts": "export {};",
+        "src/host-shim.ts": "export {};",
+        [native]: save,
+        [browser]: 'import "../../../../packages/session-runtime/remote/save.ts?raw";',
+        [island]: save,
+        [react]: save,
+    });
+    assert.deepEqual(lint(save, native), []);
+    assert.match(
+        lint('import "@runwield/session-runtime/remote/session-save-worker.ts";', native)[0].message,
+        /Private import/,
+    );
+    assert.deepEqual(lintRepository(), [
+        {
+            file: "packages/session-runtime/private-helper.ts",
+            line: 1,
+            message:
+                "@runwield/session-runtime depends on root src/: " +
+                `${worker} -> packages/session-runtime/private-helper.ts -> src/host-shim.ts.`,
         },
+        ...[browser, island, react].map((file) => ({
+            file,
+            line: 1,
+            message: "Managed SSH Session saves are available only to native hosts.",
+        })),
+    ]);
+});
+
+test("the Workspace browser graph follows Astro scripts, hydration and Session island helpers", async (context) => {
+    const workspace = "src/ui/workspace";
+    const runtime = "packages/session-runtime";
+    const layout = `${workspace}/layouts/WorkspaceLayout.astro`;
+    const availability = `${workspace}/project-availability.ts`;
+    const layoutHelper = `${workspace}/components/layout-script.ts`;
+    const widget = `${workspace}/components/Widget.tsx`;
+    const rendererHelper = "src/shared/react-browser-helper.ts";
+    const save = "@runwield/session-runtime/remote/save";
+    const host = "@runwield/session-runtime/live/host";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./remote/save": "./remote/save.ts", "./live/host": "./live/host.ts" },
+        }),
+        [`${runtime}/remote/save.ts`]: "export type SaveOptions = string;",
+        [`${runtime}/live/host.ts`]: "export type LiveHost = string;",
+        [layout]: [
+            "---",
+            `import "${save}";`,
+            `import "${host}";`,
+            'import "../server/ssr-only.ts";',
+            'import * as Widgets from "../components/Widget.tsx";',
+            'import SsrWidget from "../components/SsrWidget.tsx";',
+            "---",
+            "<Widgets.Widget client:load />",
+            "<SsrWidget />",
+            '<script src="../components/layout-script.ts"></script>',
+            "<script>",
+            '  import "../project-availability.ts";',
+            `  void import("${save}");`,
+            "</script>",
+            '<script is:inline type="module">',
+            `  import "${host}";`,
+            "</script>",
+            `<script type="application/json">{"sample": "import('${save}')"} </script>`,
+        ].join("\n"),
+        [`${workspace}/islands/SessionSurface.tsx`]: [
+            'import "../project-availability.ts";',
+            'import type { SsrContract } from "../server/ssr-only.ts";',
+            'export { type SsrContract } from "../server/ssr-only.ts";',
+            `import { type SaveOptions } from "${save}";`,
+            `type Live = import("${host}").LiveHost;`,
+        ].join("\n"),
+        [availability]: 'import "../../shared/availability-relay.ts";',
+        "src/shared/availability-relay.ts": [
+            `void import(\`${host}\`);`,
+            'import "../../packages/session-runtime/remote/save.ts";',
+        ].join("\n"),
+        [layoutHelper]: `import "${host}";`,
+        [widget]: `import "${save}"; export const Widget = () => null;`,
+        [`${workspace}/components/SsrWidget.tsx`]: `import "${save}"; export default () => null;`,
+        [`${workspace}/server/ssr-only.ts`]: `import "${host}"; export type SsrContract = string;`,
+        [`${workspace}/integrations/react-client.ts`]: 'import "../../../shared/react-browser-helper.ts";',
+        [rendererHelper]: `import "${save}";`,
+    });
+    const saveMessage = "Managed SSH Session saves are available only to native hosts.";
+    const hostMessage = "Workspace browser code uses the browser-safe Session live projection and messages entries.";
+    assert.deepEqual(lintRepository(), [
+        { file: layout, line: 13, message: saveMessage },
+        { file: layout, line: 16, message: hostMessage },
+        { file: widget, line: 1, message: saveMessage },
+        { file: layoutHelper, line: 1, message: hostMessage },
+        { file: rendererHelper, line: 1, message: saveMessage },
+        { file: "src/shared/availability-relay.ts", line: 1, message: hostMessage },
+        { file: "src/shared/availability-relay.ts", line: 2, message: saveMessage },
+    ]);
+});
+
+test("the Workspace browser graph follows a named Astro component's runtime imports", async (context) => {
+    const workspace = "src/ui/workspace";
+    const save = "@runwield/session-runtime/remote/save";
+    const helper = "src/shared/session-question-helper.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./remote/save": "./remote/save.ts" },
+        }),
+        "packages/session-runtime/remote/save.ts": "export {};",
+        [`${workspace}/pages/session-question.astro`]: [
+            "---",
+            'import { SessionQuestionForm } from "../components/SessionQuestionForm.tsx";',
+            'import { SsrQuestionDetails } from "../components/SsrQuestionDetails.tsx";',
+            "---",
+            "<SessionQuestionForm client:load />",
+            "<SsrQuestionDetails />",
+        ].join("\n"),
+        [`${workspace}/components/SessionQuestionForm.tsx`]: [
+            'import "../../../shared/session-question-helper.ts";',
+            'import type { QuestionDetails } from "./SsrQuestionDetails.tsx";',
+            "export const SessionQuestionForm = (_props: QuestionDetails) => null;",
+        ].join("\n"),
+        [`${workspace}/components/SsrQuestionDetails.tsx`]: [
+            `import "${save}";`,
+            "export type QuestionDetails = { title: string };",
+            "export const SsrQuestionDetails = () => null;",
+        ].join("\n"),
+        [helper]: `import "${save}";`,
+    });
+    assert.deepEqual(lintRepository(), [
+        { file: helper, line: 1, message: "Managed SSH Session saves are available only to native hosts." },
     ]);
 });

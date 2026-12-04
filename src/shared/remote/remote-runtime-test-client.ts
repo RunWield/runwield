@@ -27,7 +27,7 @@ import { RuntimeEventTypes, type TutorialContext, type TutorialContextUpdate } f
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { buildAgentSession, runRootTurn } from "../session/session.ts";
 import { getSettingsManager } from "../settings.ts";
-import { createRemoteRootSessionManager, getRemoteSessionSaveBridge } from "../session/remote-root-session.ts";
+import { createRemoteRootSessionManager, getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import { readImageRef, readPlanReviewImages } from "../session/image-attachments.ts";
 import type { PlanReviewImages } from "@runwield/session-runtime/persistence";
 import { sessionDigest } from "@runwield/session-runtime/persistence/jsonl";

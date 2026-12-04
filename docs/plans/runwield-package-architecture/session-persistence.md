@@ -159,11 +159,30 @@ parse and write behavior, preserving its accepted values and saved bytes.
 `@runwield/session-runtime/remote` is the host integration for an authenticated laptop Session channel.
 The SSH host creates and revokes the credential, forwards the port, admits the connection, and authenticates
 HTTP requests. The laptop service resolves the Project binding, acquires and releases native writers, and
-owns Session admission, replay, and settlement. The remote Pi adapter launches the host save worker and
-hydrates a guarded in-memory Session manager from the laptop. Ordinary APIs use
+owns Session admission, replay, and settlement. Session Runtime owns the save bridge, worker, and guarded
+Pi adapter on the remote side. Ordinary APIs use
 `@runwield/session-runtime` and `@runwield/session-runtime/transcript` for Session operations, Plan association
 lookup, and committed transcript and export reads. The laptop's Plan-associated record projection uses
-`@runwield/session-runtime/remote/host`. The wire and control client entry loads no application source.
+`@runwield/session-runtime/remote/host`. The wire, control client, and save entries load their transport dependencies from packages.
+
+### Native save entry
+
+[`@runwield/session-runtime/remote/save`](../../../packages/session-runtime/remote/save.ts) groups
+`createRemoteRootSessionManager(cwd, connection)`, `getRemoteSessionSaveBridge(manager)`, and
+`RemoteSessionSaveBridge`. Remote Runtime hydrates Pi through the admitted operation. Pi session
+construction and attachments use the bridge tied to that manager. Native record reads and the
+package smoke can open a bridge for an already admitted operation. The SSH host passes its scoped
+loopback connection to these native callers.
+
+A dedicated worker handles authenticated HTTP and bounds the response to the request's shared buffer.
+The native caller waits with Atomics and verifies the receipt's operation, sequence, and evidence before
+advancing. At the deadline or on a worker error, the bridge aborts the bound agent and retains the failure.
+Runtime recovers through laptop evidence and a new admitted operation.
+
+Source launches resolve the worker next to the bridge module. The [Bun compiler](../../../scripts/compile-bun.ts)
+embeds the worker as a separate entry at its repository-relative path. The standalone executable resolves that
+path from its embedded root. Both paths are independent of the current directory. The [compiled CLI smoke](../../../scripts/compile-entrypoint.test.ts)
+exercises a save and checkpoint from a separate project with the worker inside the executable.
 
 ### Control requests and client
 
@@ -274,8 +293,8 @@ Prepared Plan evidence contains `planId`, `planName`, `revision`, `status`, and 
 
 [Control client and wire types](../../../packages/session-runtime/remote.ts) · [Payload guards](../../../packages/session-runtime/remote/payloads.ts)
 · [Laptop record projection](../../../packages/session-runtime/remote-session-records.ts) · [Session transcript reads](../../../packages/session-runtime/transcript.ts) · [Workflow continuation](../../../packages/workflow/segment-handoff.ts)
-· [Laptop owner](../../../src/shared/remote/laptop-session-control.ts) · [Save worker launch](../../../src/shared/remote/session-save-bridge.ts)
-· [Pi adapter](../../../src/shared/session/remote-root-session.ts)
+· [Laptop owner](../../../src/shared/remote/laptop-session-control.ts) · [Save worker launch](../../../packages/session-runtime/remote/session-save-bridge.ts)
+· [Save worker](../../../packages/session-runtime/remote/session-save-worker.ts) · [Pi adapter](../../../packages/session-runtime/remote/root-session.ts)
 
 ## Caller status and remaining work
 

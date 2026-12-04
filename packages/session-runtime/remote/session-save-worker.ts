@@ -1,4 +1,4 @@
-import type { RemoteSessionResponse } from "@runwield/session-runtime/remote";
+import type { RemoteSessionResponse } from "./protocol.ts";
 
 import type { SessionWorkerRequest } from "./session-save-bridge.ts";
 
@@ -35,7 +35,7 @@ self.addEventListener("unhandledrejection", (event) => {
     event.preventDefault();
 });
 
-export async function saveSessionRequest(request: SessionWorkerRequest): Promise<void> {
+async function saveSessionRequest(request: SessionWorkerRequest): Promise<void> {
     active = request;
     try {
         const response = await fetch(`${request.connection.baseUrl}/session/request`, {

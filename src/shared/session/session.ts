@@ -80,7 +80,7 @@ import {
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { codingAgent, withModelExecutionCompatibility } from "@runwield/pi-ai/coding-agent";
 import { normalizeToolResult, formatProviderError, formatProviderRetryExhaustion } from "@runwield/pi-ai/turn";
-import { getRemoteSessionSaveBridge } from "./remote-root-session.ts";
+import { getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import { createRunWieldCodemodeExtension } from "./codemode.ts";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import { createSingleEditToolDefinition } from "../../tools/edit.ts";

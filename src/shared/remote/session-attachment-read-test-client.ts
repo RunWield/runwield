@@ -2,10 +2,13 @@
 import { rmSync } from "node:fs";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import { assertEquals } from "../../testing/assertions.ts";
-import type { RemoteSessionSaveBridge } from "./session-save-bridge.ts";
 import type { RemoteSessionConnection } from "@runwield/session-runtime/remote";
 import { configureRemotePersonalResources } from "./personal-resources.ts";
-import { createRemoteRootSessionManager, getRemoteSessionSaveBridge } from "../session/remote-root-session.ts";
+import {
+    createRemoteRootSessionManager,
+    getRemoteSessionSaveBridge,
+    type RemoteSessionSaveBridge,
+} from "@runwield/session-runtime/remote/save";
 import { persistImageAttachment, readImageRef, resolveImageRef } from "../session/image-attachments.ts";
 import { createSeeImageTool } from "../../tools/see-image.ts";
 
