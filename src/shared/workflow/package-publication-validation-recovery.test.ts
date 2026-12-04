@@ -135,22 +135,7 @@ for (const scenario of ["untracked", "staged", "prior-copy"] as const) {
                 scenario === "prior-copy" ? "# A Plan\n\nProse — 世界\n" : null,
             );
             equal(await git(f.workflow.executionCwd!, ["diff", "--cached", "--name-only"]), "");
-            await f.scope(async () => {
-                await recordPlanEvent({
-                    cwd: f.root,
-                    planName: "one",
-                    event: "mechanical_validation_passed",
-                    currentStatus: "implemented",
-                });
-                await recordPlanEvent({
-                    cwd: f.root,
-                    planName: "one",
-                    event: "semantic_review_passed",
-                    currentStatus: "implemented",
-                });
-            });
-            const delivered = await f.drive();
-            equal(delivered.code, 0, delivered.text);
+            await f.reviewAndPublish("changed implementation\n");
             equal(await git(f.remote, ["show", "main:code.txt"]), "changed implementation");
             equal(
                 (await git(f.remote, ["log", "--format=%B", "main"])).split("RunWield-Publication-Attempt:").length - 1,
