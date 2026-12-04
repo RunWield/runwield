@@ -3,14 +3,14 @@ import type {
     PairCheckpointResolutionDecision,
     PreparedPairCheckpointReport,
 } from "@runwield/tools";
-import type { HostedSession, MinimalSessionManagerLike } from "./hosted-session.ts";
-import type { TranscriptRecord } from "./session-transcript-projection.ts";
+import type { HostedSession } from "./hosted-session.ts";
+import type { SessionTranscriptReader, TranscriptRecord } from "./transcript-records.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { readRequestAttemptEntries, type RequestAttemptEntry } from "./request-attempts.ts";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { compareWorkflowAttempts, workflowAttemptKey } from "@runwield/workflow/events";
 import { isAcceptedRootTaskCompletionEntry } from "@runwield/workflow/completion-outbox";
-import { readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
+import { readExecutionWorkflowSnapshot } from "./execution-workflow-snapshot.ts";
 import { readPersistedActiveAgentName } from "./session-agent-selection.ts";
 
 const PAIR_CHECKPOINT_CUSTOM_TYPE = "runwield.pair_checkpoint";
@@ -78,8 +78,6 @@ export type CurrentPairCheckpoint = {
     resolution: PairResolvedEvent | null;
 };
 
-type PairCheckpointTranscript = Pick<MinimalSessionManagerLike, "getBranch" | "getEntries">;
-
 type RecordPairCheckpointReportArgs = {
     hostedSession: HostedSession;
     toolCallId: string;
@@ -109,11 +107,11 @@ export type ResolvePairCheckpointResult =
               | "checkpoint_already_resolved";
       };
 
-function getSessionManager(hostedSession: HostedSession): MinimalSessionManagerLike | null {
+function getSessionManager(hostedSession: HostedSession) {
     return hostedSession.getRootSessionManager?.() || null;
 }
 
-function getEntries(sessionManager: PairCheckpointTranscript | null): PairCheckpointSessionEntry[] {
+function getEntries(sessionManager: SessionTranscriptReader | null): PairCheckpointSessionEntry[] {
     if (!sessionManager) return [];
     const entries = sessionManager.getBranch?.() || sessionManager.getEntries?.() || [];
     return Array.isArray(entries) ? (entries as PairCheckpointSessionEntry[]) : [];
@@ -175,7 +173,7 @@ function currentRequestProvenance(
 
 /** Read the latest report and its resolution from the selected branch or legacy flat transcript. */
 export function readCurrentPairCheckpoint(
-    sessionManagerOrHostedSession: PairCheckpointTranscript | HostedSession | null,
+    sessionManagerOrHostedSession: SessionTranscriptReader | HostedSession | null,
 ): CurrentPairCheckpoint | null {
     const sessionManager =
         sessionManagerOrHostedSession && "getRootSessionManager" in sessionManagerOrHostedSession

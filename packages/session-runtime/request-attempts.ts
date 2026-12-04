@@ -1,9 +1,9 @@
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import type { MinimalSessionManagerLike } from "./hosted-session.ts";
+import type { SessionTranscriptReader } from "./transcript-records.ts";
 
 export const REQUEST_ATTEMPT_CUSTOM_TYPE = "runwield.request_attempt";
 
-type RequestAttemptBranch = Pick<MinimalSessionManagerLike, "getBranch">;
+type RequestAttemptBranch = Pick<SessionTranscriptReader, "getBranch">;
 type RequestAttemptWriter = Pick<SessionManager, "appendCustomEntry">;
 type RequestDispatchTranscript = Pick<SessionManager, "getBranch" | "appendCustomEntry">;
 

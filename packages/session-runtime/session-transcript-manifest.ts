@@ -18,8 +18,8 @@ import {
     type ProjectedRuntimeEvent,
     type ProjectionFailure,
     type ResumableTranscriptSummary,
-    type TranscriptEntry,
 } from "./session-transcript-projection.ts";
+import type { TranscriptEntry } from "./transcript-records.ts";
 
 type TranscriptSegment = {
     segmentId: string;

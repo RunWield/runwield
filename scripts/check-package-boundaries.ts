@@ -685,7 +685,6 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 // so a new helper cannot route request attempts or Pair journals back through root src/.
                 const nativeHostDependencies = new Set([
                     join(boundary.directory, "hosted-session.ts"),
-                    join(boundary.directory, "session-transcript-projection.ts"),
                     join(root, "packages", "workflow", "state.ts"),
                 ]);
                 const productionFiles = new Set(files.filter((file) => isPublicFile(boundary, file)));

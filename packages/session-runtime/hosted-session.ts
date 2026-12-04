@@ -33,7 +33,7 @@ import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { ManifestPlanAssociation, PlanAssociation } from "./plan-association.ts";
 import type { AgentHandler } from "../../src/shared/session/agent-handler.ts";
 import type { ProjectedSessionSnapshot } from "./session-transcript-manifest.ts";
-import type { TranscriptRecord } from "./session-transcript-projection.ts";
+import type { SessionTranscriptReader, SessionTranscriptWriter } from "./transcript-records.ts";
 
 import { setCurrentValidationProgress } from "../../src/shared/workflow/validation-progress.ts";
 import { isAbsolute } from "node:path";
@@ -115,11 +115,8 @@ export interface SessionManagerExtensions {
 }
 
 /** Session manager operations available to the host for transcript reuse and recording. */
-export interface MinimalSessionManagerShape extends SessionManagerExtensions {
-    /** Read the transcript entries leading to the selected leaf. */
-    getBranch?: () => TranscriptRecord[];
-    /** Read all transcript entries, including those on other branches. */
-    getEntries?: () => TranscriptRecord[];
+export interface MinimalSessionManagerShape
+    extends SessionManagerExtensions, SessionTranscriptReader, SessionTranscriptWriter {
     /** Read the manager’s native Session ID. */
     getSessionId?: () => string;
     /** Read the selected terminal entry ID, or null for an empty transcript. */
@@ -138,8 +135,6 @@ export interface MinimalSessionManagerShape extends SessionManagerExtensions {
     appendModelChange?: (provider: string, modelId: string) => void;
     /** Append a message to the current transcript branch. */
     appendMessage?: SessionManager["appendMessage"];
-    /** Append a typed custom record to the current transcript branch. */
-    appendCustomEntry?: (...args: Parameters<SessionManager["appendCustomEntry"]>) => void;
 }
 
 /** A Pi session manager or a compatible transcript adapter. */
