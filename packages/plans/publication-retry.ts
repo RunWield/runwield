@@ -1,8 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
-import { projects } from "@runwield/projects";
+import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import type { PublicationAttempt } from "@runwield/workflow-publication-format";
-import { readPlanPackage, readPlanPackagePublication, type PackageDeliveryReceipt } from "./package-storage.ts";
+import {
+    readPlanPackage,
+    readPlanPackagePublication,
+    type PackageDeliveryReceipt,
+    type PackagePublicationManifest,
+} from "./package-storage.ts";
 import { samePackagePublicationReference, type PackagePublicationReference } from "./publication-copies.ts";
 import { currentPackageProject } from "./project-workflow-scope.ts";
 
@@ -22,14 +27,22 @@ export async function packageRecordingReceipt(
         : projects.checkout.inspect(root);
     if (inspected.kind !== "existing") throw new Error("Recording owner is unavailable.");
     const manifest = await readPlanPackagePublication(inspected.identity, reference);
-    const current = await readPlanPackage(inspected.identity, { planId: reference.planId });
+    return await packageRecordingReceiptForOwner(inspected.identity, reference, manifest);
+}
+
+export async function packageRecordingReceiptForOwner(
+    owner: ProjectStoreIdentity,
+    reference: PackagePublicationReference,
+    manifest: PackagePublicationManifest,
+): Promise<PackageDeliveryReceipt | undefined> {
+    const current = await readPlanPackage(owner, { planId: reference.planId });
     if (current.kind !== "loaded") throw new Error(current.message);
     let receipt = current.metadata.workflow?.delivery;
     const visited = new Set<string>();
     while (receipt && !samePackagePublicationReference(receipt.source, reference)) {
         if (visited.has(receipt.source.inputId)) throw new Error("Publication receipt history contains a cycle.");
         visited.add(receipt.source.inputId);
-        const prior = await readPlanPackagePublication(inspected.identity, receipt.source);
+        const prior = await readPlanPackagePublication(owner, receipt.source);
         if (receipt.validatedCommit !== prior.validatedCommit || receipt.targetBranch !== prior.targetBranch)
             throw new Error("Publication receipt history does not match its retained input.");
         receipt = prior.members.find((member) => member.metadata.planId === reference.planId)?.metadata.workflow

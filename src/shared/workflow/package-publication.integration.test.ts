@@ -18,7 +18,7 @@ import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures
 import { coverage } from "./testing/validation-host-fixture.ts";
 import type { ValidationHostResume } from "@runwield/workflow/host-contract";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { loadPublishedWorkRecordSource } from "../../plan-store/index.ts";
+import { preparePublishedWorkRecordSource } from "../../plan-store/index.ts";
 
 for (const remote of [false, true])
     for (const plans of [false, true]) {
@@ -149,7 +149,7 @@ for (const remote of [false, true])
                             .readFile(join(f.root, "docs/plans/one.md"), "utf8")
                             .catch(() => null);
                         equal(legacyBefore, null, `Unexpected checkout Plan before Recorder: ${legacyBefore}`);
-                        const source = await loadPublishedWorkRecordSource(f.root, "one");
+                        const source = await preparePublishedWorkRecordSource(f.root, "one");
                         equal(source?.attrs.status, "verified");
                         equal(source?.body, "# A Plan\n\nProse — 世界\n");
                         await rejects(fs.access(join(f.root, "docs/plans/one.md")));
@@ -247,7 +247,7 @@ for (const child of [false, true]) {
                     const parent = await readPlanPackage(identity, { planId: "parent" });
                     ok(parent.kind === "loaded");
                     equal(parent.metadata.definition.status, "verified");
-                    equal((await loadPublishedWorkRecordSource(root, "one"))?.planId, "parent");
+                    equal((await preparePublishedWorkRecordSource(root, "one"))?.planId, "parent");
                 }
                 await rejects(fs.access(join(root, "docs/plans/one.md")));
             });

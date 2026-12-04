@@ -6,6 +6,8 @@ import type { PackagePublicationReference } from "./publication-copies.ts";
 import type { RecordingPreparation } from "./work-records/retained-files.ts";
 import { documents } from "./work-records/documents.ts";
 
+export { attachEpicChildren, buildActiveWorkRecordSource, isTerminalWorkRecordParent } from "./work-records/sources.ts";
+
 export type {
     GeneratedWorkRecordSections,
     ProjectWorkRecord,

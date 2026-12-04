@@ -7,7 +7,7 @@ import { publicationFixture } from "./testing/package-publication-fixture.ts";
 import { read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { loadPublishedWorkRecordSource } from "../../plan-store/index.ts";
+import { preparePublishedWorkRecordSource } from "../../plan-store/index.ts";
 
 test("corrupt retained input refuses publication, then exact restoration resumes without losing editor bytes", async () => {
     const f = await publicationFixture(true);
@@ -308,7 +308,7 @@ test("stale receipt cannot complete or promote an active attempt; fresh proof se
                 }),
                 /historical/,
             );
-            await rejects(loadPublishedWorkRecordSource(f.root, "one"), /no matching delivery receipt/);
+            await rejects(preparePublishedWorkRecordSource(f.root, "one"), /no matching delivery receipt/);
         });
         const delivered = await f.drive();
         equal(delivered.code, 0, delivered.text);

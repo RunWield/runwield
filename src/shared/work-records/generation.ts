@@ -1,3 +1,4 @@
+import { attachEpicChildren, buildActiveWorkRecordSource } from "@runwield/plans/work-records";
 import type { WorkRecordSource } from "@runwield/plans/work-records";
 import { workRecordFiles, currentWorkRecordOwner } from "@runwield/plans/work-record-files";
 import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
@@ -22,7 +23,6 @@ import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/h
 import {
     isPlannedChangeClassification,
     type PlanFrontMatter,
-    type PlanTextLoaded,
     compareChildPlansByOrder,
     isChildFeaturePlan,
     isProjectPlan,
@@ -89,7 +89,6 @@ export interface BackfillResult extends WorkRecordBackfillPreview {
     outcomes: WorkRecordGenerationOutcome[];
 }
 
-type ActiveWorkRecordPlan = Pick<PlanTextLoaded, "path" | "markdown" | "attrs" | "body">;
 type WorkRecordsBySourcePlanId = Map<string, WorkRecordResource[]>;
 type RecorderInputFields = Record<string, unknown>;
 type RecorderProposalFields = Partial<Record<keyof WorkRecordSupersessionCandidate, unknown>>;
@@ -324,34 +323,6 @@ export async function discoverWorkRecordSources(cwd: string): Promise<WorkRecord
         });
     }
     return sources;
-}
-
-export function buildActiveWorkRecordSource(name: string, loaded: ActiveWorkRecordPlan): WorkRecordSource {
-    return {
-        sourceKind: "active",
-        name,
-        relativePath: `docs/plans/${name}.md`,
-        path: loaded.path,
-        planId: loaded.attrs.planId || "",
-        attrs: loaded.attrs,
-        planDeviations: readPlanDeviations(loaded.attrs.planDeviations),
-        body: loaded.body,
-        markdown: loaded.markdown,
-    };
-}
-
-export function attachEpicChildren(sources: WorkRecordSource[]): WorkRecordSource[] {
-    return sources.map((source) => {
-        if (!isProjectPlan(source.attrs)) return source;
-        const children = sources
-            .filter(
-                (candidate) =>
-                    isPlannedChangeClassification(candidate.attrs.classification) &&
-                    candidate.attrs.parentPlan === source.name,
-            )
-            .sort(compareChildPlansByOrder);
-        return { ...source, children };
-    });
 }
 
 export async function previewWorkRecordBackfill(cwd: string): Promise<WorkRecordBackfillPreview> {

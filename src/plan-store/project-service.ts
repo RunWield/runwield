@@ -1,3 +1,5 @@
+import { readOwnerDeliverySources } from "@runwield/plans/published-sources";
+import { retainPublishedWorkRecordSource } from "@runwield/plans/published-recording-source";
 import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
 import {
     listLocalArchivedPlans,
@@ -60,7 +62,7 @@ import {
     withPackageExecutionHost,
     type PlanExecutionHost,
 } from "./workflows.ts";
-import { readPublishedDeliverySources, retainPublishedWorkRecordSource } from "./published-source.ts";
+
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import {
     generatePreparedPackageRecord,
@@ -1388,12 +1390,7 @@ export class PreparedProjectStore {
                 if (command.kind === "read-delivery-sources") {
                     if (command.reference.planId !== command.planId) throw new Error("Recording source Plan changed.");
                     return {
-                        sources: await readPublishedDeliverySources(this.cwd, {
-                            planName: plan.metadata.name,
-                            planId: command.planId,
-                            packageInput: command.reference,
-                            phase: command.confirmed ? "publication_verified" : "candidate_sealed",
-                        }),
+                        sources: await readOwnerDeliverySources(owner, command.reference, command.confirmed),
                     };
                 }
                 if (command.kind === "read-record") {
@@ -1865,14 +1862,11 @@ export class PreparedProjectStore {
                                 )
                                     throw new Error("Recording attempt or Plan revision changed.");
                                 await readPlanPackagePublication(owner, command.reference || reference);
-                                const sources = await readPublishedDeliverySources(this.cwd, {
-                                    planName: delivery.metadata.name,
-                                    planId: delivery.metadata.planId,
-                                    packageInput: reference,
-                                    phase: delivery.metadata.workflow?.delivery
-                                        ? "publication_verified"
-                                        : "candidate_sealed",
-                                });
+                                const sources = await readOwnerDeliverySources(
+                                    owner,
+                                    reference,
+                                    Boolean(delivery.metadata.workflow?.delivery),
+                                );
                                 if (!sources.workRecordOwner || sources.workRecordOwner.planId !== command.planId)
                                     throw new Error("Recording requires its retained parent owner.");
                                 const workRecordOwner = sources.workRecordOwner;
@@ -1945,12 +1939,7 @@ export class PreparedProjectStore {
                                 if (!reference) throw new Error("Work Record requires retained delivery evidence.");
                                 if (recovering && !(await inspectPreparedPackageRecord(reference.attemptId)))
                                     throw new Error("Recording intent is unavailable; operation remains pending.");
-                                const sources = await readPublishedDeliverySources(this.cwd, {
-                                    phase: "publication_verified",
-                                    planName: plan.metadata.name,
-                                    planId: command.planId,
-                                    packageInput: reference,
-                                });
+                                const sources = await readOwnerDeliverySources(owner, reference, true);
                                 if (sources.workRecordOwner?.planId !== command.planId)
                                     throw new Error("Work Record belongs to a different recording owner.");
                                 const saved = await withLocalPlanWorkflow(this.cwd, plan.metadata.name, () =>

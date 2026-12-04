@@ -1,7 +1,16 @@
-import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
+import {
+    inspectPublishedWorkRecordSource,
+    retainPublishedWorkRecordSource,
+} from "@runwield/plans/published-recording-source";
+import { StalePlanWriteError } from "@runwield/plans/store";
+import { holdPlanFixtureLock, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
-import { assertEquals } from "../../testing/assertions.ts";
-import { rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
+import { assertEquals, assertRejects } from "../../testing/assertions.ts";
+import { preparePublishedWorkRecordSource } from "../../plan-store/index.ts";
+import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { captureForegroundProcess } from "@runwield/resources/process";
+import { existsSync } from "node:fs";
+import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
@@ -12,7 +21,6 @@ import { openOwnerCoordinationStore } from "../../shared/owner-coordination/inde
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import { ownerSessionPlanWorkflowApi } from "./routes/owner-session-api.ts";
 import { createPublicationAttempt } from "@runwield/workflow/publication";
-import { retainPublishedWorkRecordSource } from "../../plan-store/index.ts";
 
 const repository = defineCommittedGitFixture({ ".gitignore": ".wld/internal/\n" });
 for (const missing of [false, true]) {
@@ -58,10 +66,17 @@ for (const missing of [false, true]) {
                     const created = await runtime.createSession({ cwd: root });
                     const sessionId = runtime.getSessionSnapshot(created.sessionId)?.managed?.runwieldSessionId || "";
                     await runtime.closeAllSessionsWhenIdle();
-                    if (missing) await fsRm(`${root}/docs/plans/delivered.md`);
-                    else {
+                    const checkoutPath = `${root}/docs/plans/delivered.md`;
+                    if (missing) {
+                        await fsRm(checkoutPath);
+                        assertEquals(
+                            (await inspectPublishedWorkRecordSource(root, "delivered"))?.kind,
+                            "restore-checkout",
+                        );
+                        await assertRejects(() => fsReadFile(checkoutPath), Error, "ENOENT");
+                    } else {
                         await fsWriteFile(
-                            `${root}/docs/plans/delivered.md`,
+                            checkoutPath,
                             "---\nplanId: delivered-id\nclassification: QUICK_FIX\nstatus: ready_for_work\n---\n# Primary edit\n",
                         );
                     }
@@ -91,7 +106,13 @@ for (const missing of [false, true]) {
                     );
                     assertEquals(turns, 0);
                     assertEquals(await git(root, ["rev-parse", "HEAD"]), commit);
-                    if (!missing) assertEquals((await loadPlan(root, "delivered"))?.body.trim(), "# Primary edit");
+                    if (missing) {
+                        assertEquals((await loadPlan(root, "delivered"))?.body.trim(), "# Delivered");
+                        await fsRm(checkoutPath);
+                        await assertCompetingPlanSurvives(root, checkoutPath);
+                    } else {
+                        assertEquals((await loadPlan(root, "delivered"))?.body.trim(), "# Primary edit");
+                    }
                 } finally {
                     await service.runtime.closeAllSessions();
                     service.close();
@@ -102,4 +123,46 @@ for (const missing of [false, true]) {
             });
         });
     });
+}
+
+async function assertCompetingPlanSurvives(root: string, checkoutPath: string) {
+    const locked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const holder = holdPlanFixtureLock(root, "delivered", async () => {
+        locked.resolve();
+        await release.promise;
+    });
+    try {
+        await Promise.race([locked.promise, holder]);
+        const { planCatalogLockPath } = resolveProjectRuntimeLayout(root).selected;
+        const preparation = preparePublishedWorkRecordSource(root, "delivered").catch((error: Error) => error);
+        const competingPlan = "---\nplanId: competing-plan\n---\n# Concurrent edit\n";
+        try {
+            // The preparation asks for the catalog lock only after observing the missing Plan.
+            // It cannot enter the checkout write while the Plan lock stays held.
+            const deadline = Date.now() + 5000;
+            while (!existsSync(planCatalogLockPath) && Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            assertEquals(existsSync(planCatalogLockPath), true, "Recording preparation did not reach the writer");
+            const editor = await captureForegroundProcess(process.execPath, {
+                cwd: root,
+                args: [
+                    "-e",
+                    'import { writeFileSync } from "node:fs"; writeFileSync(process.argv[1], process.argv[2], { flag: "wx" });',
+                    checkoutPath,
+                    competingPlan,
+                ],
+            });
+            assertEquals(editor.code, 0, new TextDecoder().decode(editor.stderr));
+        } finally {
+            release.resolve();
+            await holder;
+        }
+        assertEquals((await preparation) instanceof StalePlanWriteError, true);
+        assertEquals(await fsReadFile(checkoutPath, "utf8"), competingPlan);
+    } finally {
+        release.resolve();
+        await holder;
+    }
 }

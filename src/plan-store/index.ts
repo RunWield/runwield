@@ -54,12 +54,7 @@ export {
     preparePlanPublication,
     preparePlanDependencies,
 } from "./preparation.ts";
-export {
-    retainPublishedWorkRecordSource,
-    loadPublishedWorkRecordSource,
-    readPublishedDeliverySources,
-    readPublishedRecordMarkdown,
-} from "./published-source.ts";
+export { preparePublishedWorkRecordSource } from "./recording-source-repair.ts";
 
 export {
     savePlanDefinition,

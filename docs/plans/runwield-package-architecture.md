@@ -425,6 +425,9 @@ Workflow preparation owns remote refresh and resumption of unfinished imported e
 
 Plans resolves the saved evidence and execution roots used by Workflow progress, Workspace activity, and the SSH owner batch. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)
 
+Plans resolves the frozen delivery evidence used by Workflow, the managed owner, and Work Record retry.
+[Published Plan and Work Record sources](runwield-package-architecture/published-delivery-sources.md)
+
 The Plans filesystem driver owns catalog and Plan locks, revision checks, immutable workflow inputs, controller
 evidence, and recovery of package writes and operation receipts. For explicit import, the host observes and
 revalidates the checkout or SSH source while Plans holds the locks and commits the resulting import evidence.
@@ -982,13 +985,14 @@ first. Track new drivers in follow-up implementation work so each package move c
 | Workflow                           | Existing checkpoints, accepted event history, pending actions, and publication receipts.                                                                                                                                                                 | Keep the personal file-backed driver. SQLite is an option for transactional worker checkpoints. A hosted PostgreSQL driver records event acceptance, next state, and pending effects together. Workflow owns its execution and publication transitions across drivers. |
 | Session Runtime and Pi integration | Existing Session bundles, transcripts, restore behavior, and the factory's current operation receipts.                                                                                                                                                   | Session Runtime owns session identity and history. A later Pi Durable worker can reopen its execution journal on its PVC. Pin the harness version and reconcile external writes using the existing effect receipts.                                       |
 
-**Project identity and storage binding.** Extract Core identity admission and the existing owner registry operations into
-`packages/projects`, preserving registered IDs and checkout history. Plans, Sessions, factory setup, and cross-run
-memory can use the same identity. At project open, the owning app resolves the ID through Projects, selects its
-configured store, and passes the binding to Plans. A signed-in desktop can select a local or hosted project.
-At factory admission, record the resolved ID and store binding so a replacement worker reopens the same project.
-Qualify new driver bindings separately from the registry extraction.
-[Projects contract](../../packages/projects/registry.ts), [registration operations](../../packages/projects/registration.ts), [Plan Store entry point](../../src/plan-store/index.ts), and [external Plan Store Epic](external-plan-store.md).
+**Project identity and storage binding.** Projects owns identity admission, registered IDs, and checkout history.
+Plans, Sessions, factory setup, and cross-run memory use the same identity. An app opens the Plan store with
+`openProjectPlanStore(projectId, options?)` from `@runwield/plans/store`. It can supply a trusted registry or an identity
+already admitted by Projects. Plans resolves and verifies the owner binding.
+Future hosted drivers and factory admission need separate qualification. The target factory design records the Project ID
+and store binding so a replacement worker can reopen the same Project.
+[Projects contract](../../packages/projects/registry.ts) · [Registration operations](../../packages/projects/registration.ts) ·
+[Plan Store entry point](../../packages/plans/store.ts) · [External Plan Store Epic](external-plan-store.md)
 
 **Settings, credentials, and memory** also need explicit owners. Apps resolve project settings and credential
 references at startup, then give each consumer the access it needs. Keep credential refresh with its designated

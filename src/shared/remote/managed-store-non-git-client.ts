@@ -15,7 +15,7 @@ import { activateRemoteProjectOwner } from "./managed-project-owner.ts";
 import type { RemoteInteractiveConfig } from "./entry.ts";
 import {
     withLocalPlanWorkflow,
-    loadPublishedWorkRecordSource,
+    preparePublishedWorkRecordSource,
     openPlanStoreForCheckout,
     readPlanRecordingContext,
     readRecordingPublication,
@@ -195,7 +195,7 @@ try {
             (await planDocumentsForCheckout(input.cwd).load("in-place"))?.attrs.verifiedAt,
             completed?.attrs.verifiedAt,
         );
-        const source = await loadPublishedWorkRecordSource(input.cwd, "in-place");
+        const source = await preparePublishedWorkRecordSource(input.cwd, "in-place");
         equal(source?.body, "# In-place result\n");
         equal(source?.attrs.status, "verified");
         const store = openPlanStoreForCheckout(input.cwd);

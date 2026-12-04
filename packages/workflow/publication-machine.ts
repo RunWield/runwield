@@ -1,3 +1,4 @@
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 /**
@@ -8,7 +9,6 @@ import type { PackagePublicationManifest } from "@runwield/plans/store";
 import { mkdtemp, realpath, rm as fsRm, stat as fsStat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canonicalizeStoredPlanName, isChildFeaturePlan, parsePlanFrontMatter } from "@runwield/plans/format";
 import {
     publicationCopiesForCheckout,
     retainedPublicationCopiesForCheckout,
@@ -17,7 +17,6 @@ import {
 import {
     hasCanonicalPlanAccess,
     hasRetainedPublicationReceipt,
-    readPublishedDeliverySources,
     recordPublicationObservation,
     retainPublicationCompletion,
     type RetainedPublicationCompletion,
@@ -36,7 +35,6 @@ import {
     type WorkRecordMnemotecaPort,
 } from "../../src/shared/work-records/mnemoteca-port.ts";
 import { indexPublishedWorkRecords } from "../../src/shared/publication-lifecycle.ts";
-import { isTerminalWorkRecordParent } from "../../src/shared/work-records/auto-generation.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { resolveProjectRoot } from "@runwield/project-runtime/checkout";
 import {
@@ -999,36 +997,4 @@ export async function cleanupStoredPublication(
     await settleRetainedExecutionCleanup(projectRoot, attempt);
     await prunePublicationRegistryEntry(projectRoot, attempt.attemptId);
     return { complete: true, attempt, worktreeKept: false, branchKept: false, details: [], preservedFiles };
-}
-
-/** Read recording outcome from the sealed delivery, even after its worktree is removed. */
-export async function publishedWorkRecordFailed(projectRoot: string, attempt: PublicationAttempt): Promise<boolean> {
-    if (attempt.packageInput) {
-        await publicationCopiesForCheckout(projectRoot).read(attempt.packageInput);
-        return false;
-    }
-    if (!attempt.artifactCommit) throw new Error("Published Plan artifact commit is missing.");
-    for (const path of attempt.planPaths || []) {
-        const result = await git(projectRoot, ["show", `${attempt.artifactCommit}:${path}`]);
-        if (result.code !== 0) continue;
-        const { attrs } = parsePlanFrontMatter(result.stdout);
-        if (attrs.planId !== attempt.planId) continue;
-        if (!isChildFeaturePlan({ attrs })) return attrs.workRecord?.status === "failed";
-        // Child completion records the terminal parent, which need not be listed
-        // among the child's lifecycle paths. Read it from the same sealed tree.
-        const parentName = canonicalizeStoredPlanName(attrs.parentPlan || "").name;
-        const parent = await git(projectRoot, ["show", `${attempt.artifactCommit}:docs/plans/${parentName}.md`]);
-        if (parent.code !== 0) return false;
-        const parentAttrs = parsePlanFrontMatter(parent.stdout).attrs;
-        const preparedParentDelivered =
-            ["publication_verified", "cleanup_complete"].includes(attempt.phase) &&
-            ["reviewed", "validated"].includes(parentAttrs.status) &&
-            parentAttrs.epicCompletionMode === "done_enough" &&
-            Boolean(attempt.planPaths?.includes(`docs/plans/${parentName}.md`));
-        return (
-            (isTerminalWorkRecordParent(parentAttrs) || preparedParentDelivered) &&
-            parentAttrs.workRecord?.status === "failed"
-        );
-    }
-    throw new Error(`Published Plan ${attempt.planName} was not found in its artifact commit.`);
 }

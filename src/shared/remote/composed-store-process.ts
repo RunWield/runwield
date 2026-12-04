@@ -692,9 +692,9 @@ try {
         stageValidationPassedInExecutionWorktree,
         settlePackagePublication,
         workRecordsForCheckout,
-        readPublishedDeliverySources,
-        readPublishedRecordMarkdown,
     } = await import("../../plan-store/index.ts");
+    const { readPublishedDeliverySources, readPublishedRecordMarkdown } =
+        await import("@runwield/plans/published-sources");
     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
     const { listPlans, loadPlan } = await import("../testing/plan-query-fixture.ts");
     if (command === "managed-share") {

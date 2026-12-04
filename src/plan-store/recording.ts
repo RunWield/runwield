@@ -1,3 +1,4 @@
+import { readManagedRecordingContext, settleManagedPublication } from "@runwield/plans/managed-publication";
 import { readLocalArchivedPlan } from "@runwield/plans/project-plan-catalog";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type { PlanRecordingContext } from "@runwield/plans/work-records";
@@ -6,12 +7,7 @@ import { currentPackageSelection } from "@runwield/plans/project-workflow-scope"
 import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
 import { managedPersonalStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
-import {
-    readManagedRecordingContext,
-    generateManagedPreparedRecord,
-    settleManagedPublication,
-    verifyManagedRecording,
-} from "./managed.ts";
+import { generateManagedPreparedRecord, verifyManagedRecording } from "./managed.ts";
 import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
 import {
     generatePreparedPackageRecord as generateLocalPreparedRecord,
@@ -22,7 +18,7 @@ import {
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
-import { loadPublishedWorkRecordSource } from "./published-source.ts";
+import { preparePublishedWorkRecordSource } from "./recording-source-repair.ts";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 
@@ -55,7 +51,7 @@ export async function readRecordingPublication(cwd: string, planName: string, re
     const selection = currentPackageSelection();
     if (!selection) throw new Error("Recording requires admitted Plan authority.");
     await planPublicationRecovery.verifyRecordingDelivery(cwd, reference);
-    await loadPublishedWorkRecordSource(cwd, planName);
+    await preparePublishedWorkRecordSource(cwd, planName);
     return await readPlanPackagePublication(selection.identity, reference);
 }
 
