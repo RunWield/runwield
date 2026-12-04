@@ -692,7 +692,7 @@ exec "$RW_INVENTORY_GIT" "$@"
                         .split("\0\0")
                         .find((record) => record.startsWith(`worktree ${gone}\0`));
                     if (effect === "prunable_after_inventory") {
-                        ok(registration?.includes("\0prunable "), registration);
+                        ok(registration?.includes("\0prunable "), registration ?? "Expected a prunable registration.");
                         await rejects(() => lstat(gone), { code: "ENOENT" });
                     } else {
                         equal(registration, undefined);
