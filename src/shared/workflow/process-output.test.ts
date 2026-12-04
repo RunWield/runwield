@@ -2,14 +2,40 @@ import { test } from "node:test";
 import { assertEquals } from "../../testing/assertions.ts";
 import { captureProcessOutput, trimProcessOutputLines } from "./process-output.ts";
 
-function outputStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+function outputStream(...chunks: Uint8Array[]): ReadableStream<Uint8Array> {
     return new ReadableStream({
         start(controller) {
-            controller.enqueue(bytes);
+            for (const chunk of chunks) controller.enqueue(chunk);
             controller.close();
         },
     });
 }
+
+test("combined capture saves both streams in the order their chunks are observed", async () => {
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const stderrController = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+    const stderr = new ReadableStream<Uint8Array>({
+        start: stderrController.resolve,
+    });
+    const controller = await stderrController.promise;
+    const saved: string[] = [];
+    const capture = await captureProcessOutput(outputStream(encoder.encode("out-1"), encoder.encode("out-2")), stderr, {
+        tailBytes: 1024,
+        sink(chunk) {
+            const text = decoder.decode(chunk);
+            saved.push(text);
+            // Resolve the pending stderr read before capture requests the next stdout chunk.
+            if (text === "out-1") {
+                controller.enqueue(encoder.encode("err-1"));
+                controller.close();
+            }
+            return Promise.resolve();
+        },
+    });
+    assertEquals(saved, ["out-1", "err-1", "out-2"]);
+    assertEquals(capture.text, saved.join(""));
+});
 
 test("combined capture bounds UTF-8 text while the sink receives every original byte", async () => {
     const bytes = new TextEncoder().encode("é".repeat(50));

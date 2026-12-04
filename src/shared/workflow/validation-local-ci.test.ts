@@ -315,8 +315,9 @@ function assertBoundedTail(output: string): string {
 }
 
 test("runLocalCI saves the first error and all output while delivering only a short tail", async () => {
+    // Keep the truncation fixture on one pipe since the two pipes are read independently.
     const command =
-        "printf 'FIRST-ERROR\\n' >&2; sleep 0.05; i=1; while [ $i -le 2000 ]; do echo line-$i; i=$((i+1)); done; echo LAST-LINE; exit 7";
+        "{ printf 'FIRST-ERROR\\n'; i=1; while [ $i -le 2000 ]; do echo line-$i; i=$((i+1)); done; echo LAST-LINE; } >&2; exit 7";
     const { cwd, hostedSession } = await makeCiProject(command);
     let toolOutput = "";
     hostedSession.setEventSink((draft: Parameters<typeof createSessionRuntimeEvent>[1]) => {
@@ -350,15 +351,18 @@ test("runLocalCI saves the first error and all output while delivering only a sh
     }
 });
 
-test("runLocalCI preserves observed stdout and stderr order in the full log", async () => {
-    const command =
-        "printf 'out-1\\n'; sleep 0.05; printf 'err-1\\n' >&2; sleep 0.05; printf 'out-2\\n'; sleep 0.05; printf 'err-2\\n' >&2";
+test("runLocalCI captures every byte from both pipes in the full log and tail", async () => {
+    const command = "printf A; printf 1 >&2; printf B; printf 2 >&2";
     const { cwd, hostedSession } = await makeCiProject(command);
     try {
         const result = await runLocalCI({ hostedSession, cwd });
         if (result.kind !== "completed") throw new Error("CI should complete.");
-        assertEquals(await fsReadFile(validationLogPath(result.output), "utf8"), "out-1\nerr-1\nout-2\nerr-2\n");
-        assertEquals(result.output.startsWith("out-1\nerr-1\nout-2\nerr-2\n"), true);
+        assertEquals(result.exitCode, 0);
+        const full = await fsReadFile(validationLogPath(result.output), "utf8");
+        assertEquals(full.length, 4);
+        assertEquals(full.replace(/[0-9]/g, ""), "AB");
+        assertEquals(full.replace(/[A-Z]/g, ""), "12");
+        assertEquals(result.output.startsWith(`${full}\n`), true);
     } finally {
         hostedSession.dispose();
         await fsRm(cwd, { recursive: true });
