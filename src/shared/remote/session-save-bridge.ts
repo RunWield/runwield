@@ -5,6 +5,10 @@ import type { ImageAttachment } from "@runwield/session-runtime/events";
 import { RUNWIELD_SOURCE_ROOT } from "../../../runtime-root.ts";
 import {
     MAX_SESSION_BYTES,
+    serializeSessionTranscript,
+    sessionDigest,
+} from "@runwield/session-runtime/persistence/jsonl";
+import {
     MAX_SESSION_SNAPSHOT_BYTES,
     MAX_PLAN_REVIEW_IMAGE_BASE64,
     MAX_PLAN_REVIEW_IMAGE_PART,
@@ -15,7 +19,6 @@ import {
     type RemoteSessionConnection,
     type RemoteSessionRequest,
     type RemoteSessionResponse,
-    sessionDigest,
     validateSessionRequest,
 } from "./session-protocol.ts";
 
@@ -135,7 +138,7 @@ export class RemoteSessionSaveBridge {
 
     /** Keep oversized approved image bytes out of ordinary Session append requests. */
     append(entry: FileEntry) {
-        const contents = `${JSON.stringify(entry)}\n`;
+        const contents = serializeSessionTranscript([entry]);
         if (
             Buffer.byteLength(contents) <= MAX_SESSION_BYTES ||
             entry.type !== "message" ||

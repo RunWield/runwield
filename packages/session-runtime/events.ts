@@ -20,13 +20,8 @@ export type { MeasurementAvailability, UsageAvailability } from "./runtime-usage
 export { describeRuntimeTool } from "./tool-event-title.ts";
 export type { RuntimeToolDescriptor, RuntimeToolTitleArgs } from "./tool-event-title.ts";
 
-/** An image carried by a user message or queued input, with optional persisted reference. */
-export type ImageAttachment = {
-    base64: string;
-    mimeType: string;
-    ref?: string;
-    path?: string;
-};
+import type { ImageAttachment } from "./image-attachment.ts";
+export type { ImageAttachment } from "./image-attachment.ts";
 
 /** Image data or a persisted reference displayed with a user message. */
 export interface RuntimeMessageImage {

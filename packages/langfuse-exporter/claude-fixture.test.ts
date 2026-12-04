@@ -22,7 +22,7 @@ import {
     type MetricsJournalRow,
 } from "../../src/shared/workflow/metrics-export-record.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createRootSessionManager } from "../../src/shared/session/root-session.ts";
+import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import { ClaudeCliExecutionSession } from "../../src/shared/session/backends/claude-cli/execution-session.ts";
 import { deliver } from "./exporter.ts";
 import { attributes, metadata, native, span, withServer } from "../../src/testing/langfuse-exporter-fixture.ts";

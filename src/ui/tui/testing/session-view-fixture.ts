@@ -1,8 +1,8 @@
 import { withRuntimeCommandFixture } from "../../../cmd/testing/runtime-command-fixture.ts";
 import { SessionHost, type HostedSession } from "@runwield/session-runtime/host";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import { openFileSessionStore } from "../../../shared/session/file-session-store.ts";
-import type { FileSessionStore } from "../../../shared/session/file-session-store-types.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
 
 export interface SessionViewFixture {
     runtime: SessionRuntime;
@@ -17,7 +17,7 @@ export interface SessionViewFixture {
 export async function withSessionViewFixture(run: (fixture: SessionViewFixture) => void | Promise<void>) {
     await withRuntimeCommandFixture("session-view-", async ({ projectRoot }) => {
         const host = new SessionHost();
-        const store = openFileSessionStore();
+        const store = openLocalFileSessionStore();
         const runtime = new SessionRuntime({
             sessionHost: host,
             sessionStore: store,

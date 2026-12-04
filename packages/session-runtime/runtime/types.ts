@@ -1,6 +1,6 @@
 import type { AgentSession, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { McpServerDefinition } from "../../../src/shared/mcp/config.ts";
-import type { FileSessionStore } from "../../../src/shared/session/file-session-store-types.ts";
+import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
 import type { MinimalSessionManagerLike } from "../host.ts";
 import type { ImageAttachment, RuntimeQueuedMessage } from "../events.ts";
 import type {

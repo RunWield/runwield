@@ -1,4 +1,9 @@
-import { syncTranscriptFileAndParent } from "../../../src/shared/session/file-session-storage.ts";
+import { sessionDirForCheckout } from "../persistence/file-session-storage.ts";
+import {
+    syncTranscriptFileAndParent,
+    isPathInside,
+    openPersistedRootSession,
+} from "@runwield/session-runtime/persistence/host";
 import { resolvePersistedExecutionRootConfiguration } from "../../../src/shared/session/execution-workflow-recovery.ts";
 import { projects } from "@runwield/projects";
 import { stat as fsStat } from "node:fs/promises";
@@ -9,13 +14,13 @@ import {
     recordManualModelSelection,
     resolveResumeAgentName,
 } from "../../../src/shared/session/active-agent-session.ts";
-import { isPathInside, openPersistedRootSession } from "../../../src/shared/session/root-session.ts";
+
 import { RuntimeEventTypes } from "../events.ts";
 import { captureTranscriptEvidence } from "../session-transcript-projection.ts";
 import { openLiveSessionConnection } from "../../../src/shared/session/live-session-connection.ts";
 import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { parseProviderModel } from "@runwield/pi-ai";
-import { sessionDirForCheckout } from "../../../src/shared/session/file-session-storage.ts";
+
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import {
@@ -100,10 +105,7 @@ export class RuntimeManagedOperations {
         string,
         import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof
     >();
-    private currentManagedOperations = new Map<
-        string,
-        import("../managed-operation.ts").ManagedOperationCapability
-    >();
+    private currentManagedOperations = new Map<string, import("../managed-operation.ts").ManagedOperationCapability>();
     private currentManagedOperationSettlements = new Map<string, Promise<void>>();
 
     getSessionSnapshot(sessionId: string) {
@@ -139,10 +141,7 @@ export class RuntimeManagedOperations {
         return this.currentManagedOperations.get(sessionId) || null;
     }
 
-    isCurrentContext(
-        sessionId: string,
-        capability: import("../managed-operation.ts").ManagedOperationCapability,
-    ) {
+    isCurrentContext(sessionId: string, capability: import("../managed-operation.ts").ManagedOperationCapability) {
         const context = this.activeManagedOperation.getStore();
         return context?.runtime === this && context.sessionId === sessionId && context.capability === capability;
     }
@@ -246,9 +245,7 @@ export class RuntimeManagedOperations {
     async runPendingCreation<T>(
         hostedSession: import("../host.ts").HostedSession,
         pendingCreation: import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof,
-        body: (
-            capability: import("../managed-operation.ts").ManagedOperationCapability,
-        ) => Promise<T>,
+        body: (capability: import("../managed-operation.ts").ManagedOperationCapability) => Promise<T>,
     ): Promise<T> {
         if (!this.services.sessionStore) throw new Error("Session coordination is unavailable");
         const managed = hostedSession.getManagedMetadata?.();
@@ -434,8 +431,7 @@ export class RuntimeManagedOperations {
         const busy = options.emitBusyEvents !== false;
         if (busy) this.events.beginBusyOperation(sessionId);
         let hydration: Awaited<ReturnType<typeof persistence.open>> | null = null;
-        let capability: import("../managed-operation.ts").ManagedOperationCapability | null =
-            null;
+        let capability: import("../managed-operation.ts").ManagedOperationCapability | null = null;
         let cleanupTurnStart: (() => void) | undefined;
         const abort = new AbortController();
         let capabilitySettled = false;

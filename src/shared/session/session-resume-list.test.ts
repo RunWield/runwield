@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { getHomeDir } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { openFileSessionStore } from "./file-session-store.ts";
-import { getRunWieldSessionDir } from "./root-session.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { listRecentResumableSessions, RECENT_SESSION_LIMIT } from "./session-resume-list.ts";
 

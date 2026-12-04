@@ -1,5 +1,5 @@
 /**
- * @module shared/session/root-session
+ * @module session-runtime/persistence/local-root-session
  * Root interactive session lifecycle helpers (persisted in ~/.wld/sessions).
  */
 
@@ -7,22 +7,23 @@ import { projects } from "@runwield/projects";
 import { sessionStoragePath, sessionTranscriptStoragePath } from "@runwield/session-files";
 import type { SessionEntry, SessionHeader, SessionInfo, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { RemoteSessionConnection } from "../remote/session-protocol.ts";
-import type { RemoteSessionSaveBridge } from "../remote/session-save-bridge.ts";
 import type {
     CatalogDiagnostic,
     CatalogedSession,
     FileSessionProject,
-    FileSessionStore,
-} from "./file-session-store.ts";
+    LocalFileSessionStore,
+} from "./file-session-store-types.ts";
 import type { FileSessionManifest } from "./file-session-store-types.ts";
-import type { MinimalSessionManagerLike } from "@runwield/session-runtime/host";
 import { mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { open, readdir, realpath, stat as fsStat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep as SEPARATOR } from "node:path";
 import { listManifests, sessionDirForCheckout, sessionProjectMatches } from "./file-session-storage.ts";
-import { requireLocalSessionWriter } from "../remote/personal-resources.ts";
-import { parseRemoteSessionTranscript } from "../remote/session-protocol.ts";
+import { requireLocalSessionWriter } from "./local-writer.ts";
+import {
+    serializeSessionManagerTranscript,
+    serializeSessionTranscript,
+    type SessionTranscriptSource,
+} from "./session-jsonl.ts";
 
 export type RootSessionStartMode = "new" | "continue";
 
@@ -48,12 +49,12 @@ export interface ResolvedPersistedRootSession {
     info: PersistedRootSessionInfo | null;
 }
 
-interface OpenedPersistedRootSession {
+export interface OpenedPersistedRootSession {
     sessionManager: SessionManager;
     resolved: ResolvedPersistedRootSession;
 }
 
-interface ClassifyRootSessionLocatorOptions {
+export interface ClassifyRootSessionLocatorOptions {
     cwd: string;
     sessionId?: string;
     sessionPath?: string;
@@ -61,12 +62,22 @@ interface ClassifyRootSessionLocatorOptions {
     allowCatalog?: boolean;
 }
 
-interface RootSessionCatalogStore extends FileSessionStore {
+export interface RootSessionCatalogStore extends Pick<
+    LocalFileSessionStore,
+    | "path"
+    | "listSessionProjects"
+    | "listProjectRootEvidence"
+    | "requireSessionProjectRoot"
+    | "findSessionByLocator"
+    | "inspectSessionActivation"
+    | "listSessionTranscriptSegments"
+    | "ensureSessionCatalogRecord"
+> {
     /** Workspace also exposes its separate owner database path. */
     sessionStorageDirectory?: string;
 }
 
-interface RootSessionProjectLocator {
+export interface RootSessionProjectLocator {
     projectId: string;
     cwd: string;
 }
@@ -93,35 +104,38 @@ export interface CatalogSafeRootSessionLocator {
 export type CatalogSafeLocatorDiagnostic = CatalogDiagnostic;
 export type CatalogSafeRootSessionCandidate = Pick<CatalogSafeRootSessionLocator, "sessionPath" | "modified">;
 
-interface CatalogSafeLocatorOptions {
+export interface CatalogSafeLocatorOptions {
     sessionDir?: string;
     maxHeaderBytes?: number;
 }
 
-interface ReadCatalogSafeLocatorOptions extends CatalogSafeLocatorOptions {
+export interface ReadCatalogSafeLocatorOptions extends CatalogSafeLocatorOptions {
     cwd: string;
     sessionPath: string;
 }
 
-interface ListCatalogSafeLocatorsOptions extends CatalogSafeLocatorOptions {
+export interface ListCatalogSafeLocatorsOptions extends CatalogSafeLocatorOptions {
     recentLimit?: number;
 }
 
-interface CatalogSafeLocatorList {
+export interface CatalogSafeLocatorList {
     locators: CatalogSafeRootSessionLocator[];
     diagnostics: CatalogSafeLocatorDiagnostic[];
 }
 
-interface RootSessionBranchReader<Entry> {
+export interface RootSessionBranchReader<Entry> {
     getBranch?: () => Entry[];
     getEntries?: () => Entry[];
 }
 
 type RootSessionHeaderFields = Pick<SessionHeader, "type" | "id" | "cwd" | "timestamp" | "version">;
 type RawRootSessionHeader = Partial<Record<keyof RootSessionHeaderFields, JsonValue>>;
-type CreatedSessionTranscriptSource = Pick<MinimalSessionManagerLike, "getEntries"> &
-    Partial<Pick<SessionManager, "getHeader">>;
-type DisposableSessionManager = SessionManager & Pick<MinimalSessionManagerLike, "dispose">;
+export interface CreatedSessionTranscriptSource extends SessionTranscriptSource {
+    getSessionId?: () => string;
+    getSessionFile?: () => string | undefined;
+}
+
+type DisposableSessionManager = SessionManager & { dispose?(): void };
 
 /**
  * Resolve the root RunWield sessions base directory.
@@ -192,133 +206,34 @@ export async function createRootSessionManager(
     return installSessionPersistence(manager);
 }
 
-const remoteSessionBridges = new WeakMap<SessionManager, RemoteSessionSaveBridge>();
-
-export function getRemoteSessionSaveBridge(manager: SessionManager | undefined) {
-    return manager ? remoteSessionBridges.get(manager) : undefined;
-}
-
-/**
- * Hydrate only from the laptop owner. No Session file or remote transcript directory is created.
- * The caller owns the remote project identity and must discard this manager after any bridge fault.
- */
-export async function createRemoteRootSessionManager(
-    cwd: string,
-    connection: RemoteSessionConnection,
-): Promise<SessionManager> {
-    const { RemoteSessionSaveBridge } = await import("../remote/session-save-bridge.ts");
-    const bridge = new RemoteSessionSaveBridge(connection);
-    try {
-        const { CURRENT_SESSION_VERSION, SessionManager } = await import("@earendil-works/pi-coding-agent");
-        if (CURRENT_SESSION_VERSION !== 3) bridge.fail(new Error("Incompatible Pi remote Session format"));
-        const snapshot = bridge.request("hydrate");
-        const entries = parseRemoteSessionTranscript(snapshot.contents);
-        const manager = SessionManager.inMemory(cwd, undefined, entries);
-        if (
-            manager.getSessionFile() !== undefined ||
-            manager.isPersisted() ||
-            JSON.stringify([manager.getHeader(), ...manager.getEntries()]) !== JSON.stringify(entries) ||
-            typeof Reflect.get(manager, "_persist") !== "function" ||
-            typeof Reflect.get(manager, "_rewriteFile") !== "function"
-        )
-            bridge.fail(new Error("Incompatible Pi remote Session persistence contract"));
-        const guarded = installSessionPersistence(manager, bridge);
-        remoteSessionBridges.set(guarded, bridge);
-        return guarded;
-    } catch (error) {
-        bridge.close();
-        throw error;
-    }
-}
-
-function getSessionManagerFileContents(sessionManager: SessionManager) {
-    const header = sessionManager.getHeader?.();
-    const entries = sessionManager.getEntries?.();
-    if (!header || !Array.isArray(entries)) return null;
-    return [header, ...entries].map((entry) => `${JSON.stringify(entry)}\n`).join("");
-}
-
-function installSessionPersistence(sessionManager: SessionManager, bridge?: RemoteSessionSaveBridge): SessionManager {
+function installSessionPersistence(sessionManager: SessionManager): SessionManager {
     function rewriteFile() {
-        if (bridge) {
-            bridge.assertHealthy();
-            const contents = getSessionManagerFileContents(sessionManager);
-            if (contents === null) return bridge.fail(new Error("Remote Session contents unavailable"));
-            bridge.request("rewrite", contents);
-            return;
-        }
         const transcriptPath = sessionManager.getSessionFile?.();
-        const contents = getSessionManagerFileContents(sessionManager);
+        const contents = serializeSessionManagerTranscript(sessionManager);
         if (!transcriptPath || contents === null) return;
         writeFileSync(transcriptPath, contents);
     }
 
     function persist(entry: SessionEntry) {
-        if (bridge) {
-            bridge.assertHealthy();
-            bridge.append(entry);
-            return;
-        }
         const transcriptPath = sessionManager.getSessionFile?.();
         if (!transcriptPath) return;
         try {
             statSync(transcriptPath);
-            writeFileSync(transcriptPath, `${JSON.stringify(entry)}\n`, { flag: "a" });
+            writeFileSync(transcriptPath, serializeSessionTranscript([entry]), { flag: "a" });
         } catch (error) {
             if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-            const contents = getSessionManagerFileContents(sessionManager);
+            const contents = serializeSessionManagerTranscript(sessionManager);
             if (contents === null) return;
             writeFileSync(transcriptPath, contents, { flag: "wx" });
         }
         Reflect.set(sessionManager, "flushed", true);
     }
 
-    const sessionId = sessionManager.getSessionId();
-    const uncaptured = new Set([
-        "newSession",
-        "setSessionFile",
-        "_setSessionFile",
-        "_loadEntries",
-        "createBranchedSession",
-        "constructor",
-        "forkFrom",
-    ]);
     return new Proxy(sessionManager, {
         get(target, property, receiver) {
-            // Pi disposal needs immutable identity, not access to the failed tree.
-            if (bridge && property === "getSessionId") return () => sessionId;
-            bridge?.assertHealthy();
-            if (bridge && uncaptured.has(String(property))) {
-                return () =>
-                    bridge.fail(new Error(`Remote Session lifecycle path is not captured: ${String(property)}`));
-            }
-            const value: unknown =
-                property === "_rewriteFile"
-                    ? rewriteFile
-                    : property === "_persist"
-                      ? persist
-                      : Reflect.get(target, property, receiver);
-            if (!bridge || typeof value !== "function") return value;
-            // Pi methods come through a reflective boundary with arbitrary arguments and return values.
-            // Retained method references must also fail after a swallowed persistence error.
-            const guarded = (...args: unknown[]): unknown => {
-                bridge.assertHealthy();
-                try {
-                    return Reflect.apply(value, receiver, args);
-                } catch (error) {
-                    return bridge.fail(error instanceof Error ? error : new Error(String(error)));
-                }
-            };
-            return guarded;
-        },
-        set(target, property, value, receiver) {
-            bridge?.assertHealthy();
-            return Reflect.set(target, property, value, receiver);
-        },
-        getPrototypeOf(target) {
-            bridge?.assertHealthy();
-            // Do not expose SessionManager's static file/fork constructors through the remote manager.
-            return bridge ? null : Reflect.getPrototypeOf(target);
+            if (property === "_rewriteFile") return rewriteFile;
+            if (property === "_persist") return persist;
+            return Reflect.get(target, property, receiver);
         },
     });
 }
@@ -333,12 +248,8 @@ async function ensureCreatedSessionTranscriptFile(
     } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-    const header = sessionManager.getHeader?.();
-    const entries = sessionManager.getEntries?.();
-    if (!header || !Array.isArray(entries)) {
-        throw new Error(`Created Session transcript was not persisted: ${transcriptPath}`);
-    }
-    const contents = [header, ...entries].map((entry) => `${JSON.stringify(entry)}\n`).join("");
+    const contents = serializeSessionManagerTranscript(sessionManager);
+    if (contents === null) throw new Error(`Created Session transcript was not persisted: ${transcriptPath}`);
     await writeFile(transcriptPath, contents, { flag: "wx" });
     if ("flushed" in sessionManager) sessionManager.flushed = true;
     const stat = await fsStat(transcriptPath);
@@ -347,7 +258,7 @@ async function ensureCreatedSessionTranscriptFile(
 
 export async function resolveCreatedRootSessionPath(
     cwd: string,
-    sessionManager: MinimalSessionManagerLike,
+    sessionManager: CreatedSessionTranscriptSource,
     directory?: string,
 ) {
     requireLocalSessionWriter();

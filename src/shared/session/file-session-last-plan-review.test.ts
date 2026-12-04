@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import process from "node:process";
 import { assertEquals, assertThrows } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { openFileSessionStore } from "./file-session-store.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 
 test("the latest Plan review is readable from another store before the writer settles", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
@@ -37,8 +37,8 @@ test("the latest Plan review is readable from another store before the writer se
             cwd: projectRoot,
         })}\n`,
     );
-    const writer = openFileSessionStore({ baseDir, now: () => "2026-01-02T00:00:00.000Z" });
-    const reader = openFileSessionStore({ baseDir });
+    const writer = openLocalFileSessionStore({ baseDir, now: () => "2026-01-02T00:00:00.000Z" });
+    const reader = openLocalFileSessionStore({ baseDir });
     try {
         const project = writer.ensureRuntimeProject({ root: projectRoot });
         const session = await writer.ensureSessionCatalogRecord({
@@ -102,7 +102,7 @@ test("the latest Plan review is readable from another store before the writer se
         assertEquals(reader.getLastPlanReview(session.runwieldSessionId, project.projectId), second);
         writer.releaseUnchangedActivation(proof);
         reader.close();
-        const reopened = openFileSessionStore({ baseDir });
+        const reopened = openLocalFileSessionStore({ baseDir });
         try {
             assertEquals(reopened.getLastPlanReview(session.runwieldSessionId, project.projectId), second);
         } finally {
@@ -135,8 +135,8 @@ test("a Plan review reference survives a writer process crash before settlement"
         })}\n`,
     );
     const script = `
-        import { openFileSessionStore } from ${JSON.stringify(import.meta.resolve("./file-session-store.ts"))};
-        const store = openFileSessionStore({ baseDir: ${JSON.stringify(baseDir)} });
+        import { openLocalFileSessionStore } from ${JSON.stringify(import.meta.resolve("@runwield/session-runtime/persistence"))};
+        const store = openLocalFileSessionStore({ baseDir: ${JSON.stringify(baseDir)} });
         const project = store.ensureRuntimeProject({ root: ${JSON.stringify(projectRoot)} });
         const session = await store.ensureSessionCatalogRecord({
             projectId: project.projectId, piSessionId: "pi-session",
@@ -189,7 +189,7 @@ test("a Plan review reference survives a writer process crash before settlement"
         const { sessionId, projectId } = JSON.parse(await fsReadFile(readyPath, "utf8"));
         worker.kill("SIGKILL");
         await worker.status;
-        const reopened = openFileSessionStore({ baseDir });
+        const reopened = openLocalFileSessionStore({ baseDir });
         try {
             assertEquals(reopened.getLastPlanReview(sessionId, projectId)?.planId, "crash-plan-id");
         } finally {

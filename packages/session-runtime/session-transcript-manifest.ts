@@ -6,7 +6,7 @@ import { stat as fsStat } from "node:fs/promises";
  */
 
 import { dirname, resolve } from "node:path";
-import { readCatalogSafeRootSessionLocator } from "../../src/shared/session/root-session.ts";
+import { readCatalogSafeRootSessionLocator } from "@runwield/session-runtime/persistence/host";
 import {
     buildProjectedSessionInfo,
     captureTranscriptEvidence,

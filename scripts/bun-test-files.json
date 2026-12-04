@@ -513,7 +513,7 @@
     "src/shared/session/fenced-shell-and-image.test.ts",
     "src/shared/session/file-session-last-plan-review.test.ts",
     "src/shared/session/file-session-plan-review-rollover.test.ts",
-    "src/shared/session/file-session-storage.test.ts",
+    "packages/session-runtime/persistence/file-session-storage.test.ts",
     "src/shared/session/file-session-store-owner.test.ts",
     "src/shared/session/file-session-store.test.ts",
     "src/shared/session/hosted-session.test.ts",

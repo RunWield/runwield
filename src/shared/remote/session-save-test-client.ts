@@ -6,20 +6,15 @@ import { stdinStream } from "../../testing/stdin-stream.ts";
 import process from "node:process";
 /** Real remote subprocess used by the focused Session transport tests. */
 import type { RemoteSessionSaveBridge } from "./session-save-bridge.ts";
-import {
-    createRemoteRootSessionManager,
-    createRootSessionManager,
-    getRemoteSessionSaveBridge,
-    getRunWieldSessionsBaseDir,
-} from "../session/root-session.ts";
+import { createRemoteRootSessionManager, getRemoteSessionSaveBridge } from "../session/remote-root-session.ts";
+import { createRootSessionManager, getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { recordManualModelSelection } from "../session/active-agent-session.ts";
 import { configureRemotePersonalResources } from "./personal-resources.ts";
 import { workflowEvents } from "@runwield/workflow/events";
+import { MAX_SESSION_BYTES, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import {
-    MAX_SESSION_BYTES,
-    sessionDigest,
     type RemotePlanReviewAttachmentQuery,
     type RemoteSessionConnection,
     type SessionWorkerRequest,

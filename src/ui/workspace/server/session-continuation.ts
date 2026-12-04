@@ -1,7 +1,7 @@
 import type { SequenceReviewDecision, SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
-import type { PlanReviewImages } from "../../../shared/session/file-session-store-types.ts";
-import { savePlanReviewImages } from "../../../shared/session/image-attachments.ts";
+import type { PlanReviewImages } from "@runwield/session-runtime/persistence";
+import { savePlanReviewImages } from "@runwield/session-runtime/persistence";
 import { readPlanApprovalAction } from "../../../shared/workflow/plan-approval.ts";
 import type {
     RuntimeInteractionAdapter,
@@ -94,7 +94,7 @@ import {
     listPromptTemplates,
     listSkills,
 } from "@runwield/session-runtime/services";
-import { getRunWieldSessionDir } from "../../../shared/session/root-session.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import {
     captureTranscriptEvidence,

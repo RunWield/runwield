@@ -1,10 +1,12 @@
 /** Laptop-only, read-only project projection. No native path or activation proof crosses the bridge. */
 import { isProjectId } from "@runwield/projects";
-import { readCommittedRemoteLineage } from "./committed-session.ts";
-import { listManifests, relatedSessionProjects } from "../session/file-session-storage.ts";
-import { sessionStoragePath } from "@runwield/session-files";
-import { dirname } from "node:path";
-import type { FileSessionStore } from "../session/file-session-store-types.ts";
+import {
+    readCommittedRemoteLineage,
+    findRelatedRemoteSessionProject,
+    readSessionProjectManifests,
+} from "@runwield/session-runtime/persistence/host";
+
+import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
 import { reasonForCandidate } from "../session/plan-session-lookup.ts";
 import { summarizeResumableTranscript, buildProjectedSessionInfo } from "@runwield/session-runtime/transcript";
 import { type RemotePlanSessionQuery, type RemoteSessionRecords } from "./session-protocol.ts";
@@ -16,14 +18,11 @@ export function projectRemoteSessionRecords(
     query?: RemotePlanSessionQuery,
 ): RemoteSessionRecords {
     const segment = store.getCurrentSessionSegment(sessionId);
-    const directory = segment && dirname(sessionStoragePath(segment.transcriptPath, store.path));
-    const project = relatedSessionProjects(store.path, projectId).find(
-        (item) => item.remote && item.sessionDirectory === directory,
-    );
+    const project = segment && findRelatedRemoteSessionProject(store.path, projectId, segment.transcriptPath);
     if (!project?.remote) throw new Error("Remote Session project is unavailable");
     const boundProjectId = project.remote.binding?.projectId;
     const planSessions: RemoteSessionRecords["planSessions"] = [];
-    for (const { manifest } of query ? listManifests(project.sessionDirectory, true, project) : []) {
+    for (const manifest of query ? readSessionProjectManifests(project) : []) {
         if (query?.sessionId && manifest.runwieldSessionId !== query.sessionId) continue;
         const associations = store
             .listSessionPlanAssociations(manifest.runwieldSessionId, projectId)

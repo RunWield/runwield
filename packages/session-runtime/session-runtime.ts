@@ -1,6 +1,6 @@
 import { AGENTS } from "../../src/shared/session/agent-registry.ts";
 import { SessionHost } from "./host.ts";
-import { openFileSessionStore } from "../../src/shared/session/file-session-store.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { RuntimeServices } from "./runtime/base.ts";
 import { RuntimeEvents } from "./runtime/events.ts";
 import { RuntimeQueues } from "./runtime/queues.ts";
@@ -502,7 +502,7 @@ export function createSessionRuntime(options: CreateSessionRuntimeOptions = {}):
     let sessionStore = options.sessionStore ?? null;
     let ownsSessionStore = false;
     if (!options.remoteSessionControl && !Object.hasOwn(options, "sessionStore")) {
-        sessionStore = openFileSessionStore();
+        sessionStore = openLocalFileSessionStore();
         ownsSessionStore = true;
     }
     return new SessionRuntime({

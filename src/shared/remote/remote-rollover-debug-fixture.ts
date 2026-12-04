@@ -6,7 +6,7 @@ import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import type { RuntimeFixture } from "./remote-runtime-test-fixture.ts";
 import { within } from "./remote-runtime-test-fixture.ts";
-import { lockPath } from "../session/file-session-storage.ts";
+import { lockPath } from "@runwield/session-files";
 
 interface InspectorLocation {
     scriptId: string;
@@ -158,7 +158,8 @@ export async function withPausedRollover(
         if (lineNumber === undefined || lineNumber < 0)
             throw new Error("Rollover transfer barrier location is unavailable");
         await command("Debugger.setBreakpointByUrl", {
-            url: new URL("../session/file-session-control.ts", import.meta.url).pathname,
+            url: new URL("./file-session-control.ts", import.meta.resolve("@runwield/session-runtime/persistence/host"))
+                .pathname,
             lineNumber,
         });
         const lockSource = await command("Debugger.getScriptSource", { scriptId: lockScriptId });

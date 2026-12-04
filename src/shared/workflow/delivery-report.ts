@@ -1,6 +1,6 @@
 /** Saved delivery evidence shared by the terminal and Workspace session surfaces. */
 import type { PublicationAttempt } from "@runwield/workflow/publication";
-import type { SessionArtifactKind } from "../session/file-session-store-types.ts";
+import type { SessionArtifactKind } from "@runwield/session-runtime/persistence";
 type PlanAttributes = import("@runwield/plans").PlanFrontMatter;
 export interface DeliveryReportArtifact {
     title: string;

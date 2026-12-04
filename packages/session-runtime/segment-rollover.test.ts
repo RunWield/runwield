@@ -1,4 +1,9 @@
-import { syncTranscriptFileAndParent } from "../../src/shared/session/file-session-storage.ts";
+import {
+    syncTranscriptFileAndParent,
+    createRootSessionManager,
+    openPersistedRootSession,
+    resolveCreatedRootSessionPath,
+} from "@runwield/session-runtime/persistence/host";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
@@ -8,11 +13,7 @@ import { join } from "node:path";
 import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
 import { openOwnerCoordinationStore } from "../../src/shared/owner-coordination/index.ts";
 import { type SessionManagerExtensions, HostedSession } from "./host.ts";
-import {
-    createRootSessionManager,
-    openPersistedRootSession,
-    resolveCreatedRootSessionPath,
-} from "../../src/shared/session/root-session.ts";
+
 import { rollSessionTranscriptSegment } from "../../src/shared/session/segment-rollover.ts";
 import { projectAggregateTranscript } from "./transcript.ts";
 import { captureTranscriptEvidence } from "./transcript.ts";

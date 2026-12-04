@@ -1,6 +1,6 @@
 /** Content-free observations of actual workflow operations, never delivery authority. */
 import { createHash } from "node:crypto";
-import { openFileSessionStore } from "../session/file-session-store.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { planAssociationAtTime } from "@runwield/session-runtime/transcript";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { recordWorkflowMetric } from "./metrics.ts";
@@ -54,7 +54,7 @@ export async function recordWorkflowOutcome(cwd: string, observation: WorkflowOu
     let planId: string | undefined = observation.planId;
     try {
         if (!planId && session?.currentSegmentId) {
-            const store = openFileSessionStore();
+            const store = openLocalFileSessionStore();
             try {
                 planId = planAssociationAtTime(
                     store.listSessionPlanAssociations(session.runwieldSessionId),

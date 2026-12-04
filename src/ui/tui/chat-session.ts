@@ -36,7 +36,7 @@ import {
     EMPTY_PROJECT_DIRECTORY_WELCOME_BODY,
     isEmptyProjectDirectory,
 } from "../../shared/project-state.ts";
-import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import {
     getCustomSetting,
     getSettingsManager,
@@ -190,7 +190,8 @@ export async function startInteractiveSession(
     if ((initialUserRequest || sessionStartMode === "continue") && !(await admitProjectWithIdentityChoice(getCwd()))) {
         throw new DirectoryStartupCanceled("Project startup canceled");
     }
-    const sessionStore = options.remoteSessionControl || shouldDeferManagedActivation ? null : openFileSessionStore();
+    const sessionStore =
+        options.remoteSessionControl || shouldDeferManagedActivation ? null : openLocalFileSessionStore();
     const sessionRuntime = createSessionRuntime({
         sessionStore,
         remoteSessionControl: options.remoteSessionControl,

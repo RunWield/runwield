@@ -24,7 +24,7 @@ import {
     assertThrows,
 } from "../../testing/assertions.ts";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
-import { createRootSessionManager, resolveCreatedRootSessionPath } from "../../shared/session/root-session.ts";
+import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
 import { createOwnerWorkspaceApp, startWorkspaceServer } from "./server.ts";
 
 type OwnerStore = ReturnType<typeof openOwnerCoordinationStore>;

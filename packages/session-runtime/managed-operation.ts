@@ -4,7 +4,7 @@ import type {
     PlanReviewImages,
     RegisterSessionArtifactOptions,
     SessionArtifactReference,
-} from "../../src/shared/session/file-session-store-types.ts";
+} from "@runwield/session-runtime/persistence";
 import type { ImageAttachment } from "./events.ts";
 import type { ManifestPlanAssociation, PlanAssociation } from "./plan-association.ts";
 import type { TutorialContext } from "./tutorial-context-session.ts";

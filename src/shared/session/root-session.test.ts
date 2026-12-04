@@ -30,8 +30,8 @@ import {
     openPersistedRootSession,
     readCatalogSafeRootSessionLocator,
     resolveCreatedRootSessionPath,
-} from "./root-session.ts";
-import { openFileSessionStore } from "./file-session-store.ts";
+} from "@runwield/session-runtime/persistence/host";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 
 test("root-session resolves a project symlink before considering registered ancestor projects", async () => {
     const root = await fsRealpath(await fsMkdtemp(join(tmpdir(), "root-session-symlink-")));
@@ -39,7 +39,7 @@ test("root-session resolves a project symlink before considering registered ance
     const alias = join(root, "legacy-web");
     await fsMkdir(cwd, { recursive: true });
     await fsSymlink(join(root, "web"), alias, process.platform === "win32" ? "junction" : "dir");
-    const store = openFileSessionStore({ baseDir: join(root, "sessions") });
+    const store = openLocalFileSessionStore({ baseDir: join(root, "sessions") });
     try {
         const project = store.ensureRuntimeProject({ root: cwd });
         store.ensureRuntimeProject({ root: join(root, "web") });

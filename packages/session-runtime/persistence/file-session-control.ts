@@ -1,17 +1,21 @@
-import type { ManifestPlanAssociation } from "@runwield/session-runtime/transcript";
+import type { ManifestPlanAssociation } from "../plan-association.ts";
 /**
- * @module shared/session/file-session-control
+ * @module session-runtime/persistence/file-session-control
  * Operation-scoped writer locks, generation publication, and explicit recovery.
  */
 
 import { sessionStoragePath, sessionTranscriptStoragePath } from "@runwield/session-files";
-import { readPlanReviewSegmentImages } from "./image-attachments.ts";
+import { readPlanReviewSegmentImages } from "./session-attachments.ts";
 import { readFileSync, openSync, closeSync, writeSync, fsyncSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { dirname } from "node:path";
-import { openNativeFileLock } from "../native-file-lock.ts";
-import { requireLocalSessionWriter } from "../remote/personal-resources.ts";
-import { inspectRecoverableSessionTranscript } from "../remote/session-protocol.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
+import { requireLocalSessionWriter } from "./local-writer.ts";
+import {
+    decodeSessionTranscript,
+    inspectRecoverableSessionTranscript,
+    inspectSessionTranscript,
+    sessionDigest,
+} from "./session-jsonl.ts";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
 import {
     activationView,
@@ -41,9 +45,12 @@ import {
 import type {
     FileActivationProof,
     FileSessionManifest,
-    FileSessionStore,
+    NativeSessionFileStore,
     HeldFileLock,
     SessionArtifactReference,
+    SessionControlSnapshot,
+    SessionRecoveryOptions,
+    TranscriptEvidence,
 } from "./file-session-store-types.ts";
 
 interface FileSessionControlOptions {
@@ -66,8 +73,10 @@ function dropPendingPlanAssociations(manifest: FileSessionManifest): void {
 }
 
 type FileSessionControl = Pick<
-    FileSessionStore,
+    NativeSessionFileStore,
     | "readActiveSessionTranscript"
+    | "inspectActiveSessionTranscript"
+    | "inspectSettledSessionTranscript"
     | "writeActiveSessionTranscript"
     | "migrateActiveSessionTranscript"
     | "archiveSession"
@@ -81,6 +90,7 @@ type FileSessionControl = Pick<
     | "publishGenerationAndRelease"
     | "releaseUnchangedActivation"
     | "recoverSessionControl"
+    | "recoverNativeSession"
     | "markSessionReconcileRequired"
     | "markSessionUncertain"
     | "markSessionReconcileRequiredWithProof"
@@ -149,14 +159,178 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
         return sessionTranscriptStoragePath(segment.transcriptPath, options.baseDir);
     }
 
+    function inspectSessionActivation(runwieldSessionId: string, projectId?: string): SessionControlSnapshot {
+        const found = manifests.resolve(runwieldSessionId, projectId);
+        if (!found) return { activation: null, generation: null };
+        let manifest = found.manifest;
+        if (manifest.activation.state === "active" || manifest.activation.pendingMigration) {
+            const sessionDir = sessionDirForManifestPath(found.path);
+            const file = openNativeFileLock(lockPath(sessionDir, manifest.runwieldSessionId));
+            try {
+                if (file.tryLockSync(true)) {
+                    try {
+                        manifest = manifests.requirePath(found.path);
+                        if (
+                            manifest.runwieldSessionId !== runwieldSessionId ||
+                            manifest.projectId !== found.manifest.projectId
+                        ) {
+                            throw new Error("Session identity is unavailable");
+                        }
+                        markRecoveryAfterAbandonedWriter(manifest, isoNow(options.now), options.baseDir);
+                        manifests.write(manifest, found.path);
+                    } finally {
+                        file.unlockSync();
+                    }
+                }
+            } finally {
+                file.close();
+            }
+        }
+        return { activation: activationView(manifest), generation: generationView(manifest) };
+    }
+
+    function recoverSession(
+        recoveryOptions: Omit<SessionRecoveryOptions, "transcriptEvidence">,
+        suppliedEvidence?: TranscriptEvidence,
+    ): SessionControlSnapshot {
+        const found = manifests.resolve(recoveryOptions.runwieldSessionId, recoveryOptions.projectId);
+        if (!found) throw new Error("Session identity is unavailable");
+        const sessionDir = sessionDirForManifestPath(found.path);
+        const file = openNativeFileLock(lockPath(sessionDir, found.manifest.runwieldSessionId));
+        if (!file.tryLockSync(true)) {
+            file.close();
+            throw new Error("Session is still open in another RunWield surface");
+        }
+        try {
+            const manifest = manifests.requirePath(found.path);
+            if (manifest.fence !== recoveryOptions.expectedFence) {
+                throw new Error("Session recovery information changed; refresh and retry");
+            }
+            if ((manifest.generation?.generation ?? null) !== recoveryOptions.expectedGeneration) {
+                throw new Error("Session recovery generation changed; refresh and retry");
+            }
+            const expectedSegment = recoveryOptions.expectedCurrentSegmentId ?? manifest.currentSegmentId;
+            if (expectedSegment !== manifest.currentSegmentId) {
+                throw new Error("Session recovery segment changed; refresh and retry");
+            }
+            if (
+                manifest.runwieldSessionId !== recoveryOptions.runwieldSessionId ||
+                manifest.projectId !== found.manifest.projectId
+            ) {
+                throw new Error("Session identity is unavailable");
+            }
+            if (!suppliedEvidence && !["uncertain", "reconcile_required"].includes(manifest.activation.state)) {
+                throw new Error("Session is not awaiting recovery");
+            }
+            const current = manifest.segments.find((segment) => segment.segmentId === manifest.currentSegmentId);
+            if (!current) throw new Error("Session recovery transcript is unavailable");
+            const transcriptPath = sessionTranscriptStoragePath(current.transcriptPath, options.baseDir);
+            const bytes = readFileSync(transcriptPath);
+            const digestHex = sessionDigest(bytes);
+            const recovered = suppliedEvidence ? null : inspectRecoverableSessionTranscript(bytes);
+            let evidence = suppliedEvidence ?? {
+                byteLength: bytes.byteLength,
+                digestHex,
+                terminalEntryId: recovered?.terminalEntryId ?? null,
+            };
+            if (recoveryOptions.expectedGeneration === null) {
+                const baselineByteLength = manifest.activation.baselineByteLength;
+                const baselineDigestHex = manifest.activation.baselineDigestHex;
+                if (baselineByteLength === null || baselineByteLength === undefined || !baselineDigestHex) {
+                    throw new Error("Initial Session recovery baseline is unavailable");
+                }
+                const baselineBytes = bytes.subarray(0, baselineByteLength);
+                if (
+                    baselineBytes.byteLength !== baselineByteLength ||
+                    sessionDigest(baselineBytes) !== baselineDigestHex
+                ) {
+                    throw new Error("Initial Session recovery baseline changed; recovery is blocked");
+                }
+            } else {
+                const committed = manifest.generation;
+                if (!committed || bytes.byteLength < committed.byteLength) {
+                    throw new Error("Committed Session recovery baseline is unavailable");
+                }
+                const committedBytes = bytes.subarray(0, committed.byteLength);
+                if (sessionDigest(committedBytes) !== committed.digestHex) {
+                    throw new Error("Committed Session recovery baseline changed; recovery is blocked");
+                }
+            }
+            if (bytes.byteLength !== evidence.byteLength || digestHex !== evidence.digestHex) {
+                throw new Error("Session recovery transcript changed; refresh and retry");
+            }
+            if (suppliedEvidence && bytes.at(-1) === 10) decodeSessionTranscript(bytes);
+            if (bytes.at(-1) !== 10) {
+                const retainedTranscript = recovered ?? inspectRecoverableSessionTranscript(bytes);
+                const retained = new TextEncoder().encode(retainedTranscript.contents);
+                const baselineLength = manifest.generation?.byteLength ?? manifest.activation.baselineByteLength ?? 0;
+                if (retained.length < baselineLength) {
+                    throw new Error("Recovery cannot discard saved baseline bytes");
+                }
+                writeTextAtomically(transcriptPath, retainedTranscript.contents);
+                evidence = {
+                    byteLength: retained.length,
+                    digestHex: sessionDigest(retained),
+                    terminalEntryId: retainedTranscript.terminalEntryId,
+                };
+            }
+            const now = isoNow(recoveryOptions.now || options.now);
+            const generation = recoveryOptions.expectedGeneration === null ? 0 : recoveryOptions.expectedGeneration + 1;
+            manifest.fence += 1;
+            manifest.generation = {
+                runwieldSessionId: manifest.runwieldSessionId,
+                projectId: manifest.projectId,
+                generation,
+                evidenceVersion: evidence.evidenceVersion || 1,
+                digestAlgorithm: evidence.digestAlgorithm || "sha256",
+                byteLength: evidence.byteLength,
+                terminalEntryId: evidence.terminalEntryId ?? null,
+                digestHex: evidence.digestHex,
+                operationId: recoveryOptions.operationId || crypto.randomUUID(),
+                fence: manifest.fence,
+                currentSegmentId: manifest.currentSegmentId,
+                committedAt: now,
+            };
+            manifest.activation = idleActivation(manifest);
+            stampPendingPlanAssociations(manifest, generation);
+            manifests.write(manifest, found.path);
+            return { activation: activationView(manifest), generation: generationView(manifest) };
+        } finally {
+            file.unlockSync();
+            file.close();
+        }
+    }
+
     return {
         readActiveSessionTranscript(proof) {
-            return readFileSync(activeTranscript(proof), "utf8");
+            return decodeSessionTranscript(readFileSync(activeTranscript(proof)));
+        },
+        inspectActiveSessionTranscript(proof) {
+            return inspectSessionTranscript(readFileSync(activeTranscript(proof)));
+        },
+        inspectSettledSessionTranscript(proof) {
+            const manifest = manifests.resolve(proof.runwieldSessionId, proof.projectId, true)?.manifest;
+            if (
+                !manifest ||
+                manifest.fence < proof.fence ||
+                (manifest.fence === proof.fence && manifest.activation.state === "active")
+            ) {
+                throw new Error("Session writer has not settled");
+            }
+            const segment = manifest.segments.find(
+                (candidate) =>
+                    candidate.segmentId === proof.expectedCurrentSegmentId &&
+                    candidate.runwieldSessionId === proof.runwieldSessionId &&
+                    candidate.projectId === manifest.projectId,
+            );
+            if (!segment) throw new Error("Session transcript is unavailable");
+            const path = sessionTranscriptStoragePath(segment.transcriptPath, options.baseDir);
+            return inspectSessionTranscript(readFileSync(path));
         },
         writeActiveSessionTranscript(proof, contents, expectedDigestHex) {
             const path = activeTranscript(proof);
             const old = readFileSync(path);
-            if (createHash("sha256").update(old).digest("hex") !== expectedDigestHex) {
+            if (sessionDigest(old) !== expectedDigestHex) {
                 throw new Error("Session transcript evidence changed");
             }
             const bytes = new TextEncoder().encode(contents);
@@ -180,7 +354,7 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
             }
             return {
                 byteLength: bytes.length,
-                digestHex: createHash("sha256").update(bytes).digest("hex"),
+                digestHex: sessionDigest(bytes),
                 terminalEntryId: terminal?.type === "session" ? null : (terminal?.id ?? null),
             };
         },
@@ -188,7 +362,7 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
             if (proof.phase !== "preparing") throw new Error("Session migration requires preparing phase");
             const path = activeTranscript(proof);
             const before = readFileSync(path);
-            if (createHash("sha256").update(before).digest("hex") !== expectedDigestHex) {
+            if (sessionDigest(before) !== expectedDigestHex) {
                 throw new Error("Session migration evidence changed");
             }
             const terminal = JSON.parse(contents.trimEnd().split("\n").at(-1) || "null");
@@ -200,7 +374,7 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
                 beforeDigestHex: expectedDigestHex,
                 after: {
                     byteLength: new TextEncoder().encode(contents).length,
-                    digestHex: createHash("sha256").update(contents).digest("hex"),
+                    digestHex: sessionDigest(contents),
                     terminalEntryId: terminal?.type === "session" ? null : (terminal?.id ?? null),
                 },
                 headerVersion: JSON.parse(contents.split("\n", 1)[0]).version,
@@ -219,29 +393,7 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
             return setArchiveState(runwieldSessionId, projectId, false);
         },
 
-        inspectSessionActivation(runwieldSessionId) {
-            const found = manifests.resolve(runwieldSessionId);
-            if (!found) return { activation: null, generation: null };
-            let manifest = found.manifest;
-            if (manifest.activation.state === "active" || manifest.activation.pendingMigration) {
-                const sessionDir = sessionDirForManifestPath(found.path);
-                const file = openNativeFileLock(lockPath(sessionDir, manifest.runwieldSessionId));
-                try {
-                    if (file.tryLockSync(true)) {
-                        try {
-                            manifest = manifests.requirePath(found.path);
-                            markRecoveryAfterAbandonedWriter(manifest, isoNow(options.now), options.baseDir);
-                            manifests.write(manifest, found.path);
-                        } finally {
-                            file.unlockSync();
-                        }
-                    }
-                } finally {
-                    file.close();
-                }
-            }
-            return { activation: activationView(manifest), generation: generationView(manifest) };
-        },
+        inspectSessionActivation,
 
         acquireSessionActivation(activationOptions) {
             const found = manifests.resolve(activationOptions.runwieldSessionId, activationOptions.projectId);
@@ -311,7 +463,7 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
                     acquiredAt: now,
                     blockedReason: null,
                     baselineByteLength: baselineBytes.byteLength,
-                    baselineDigestHex: createHash("sha256").update(baselineBytes).digest("hex"),
+                    baselineDigestHex: sessionDigest(baselineBytes),
                 };
                 manifests.write(manifest, found.path);
                 const proof: FileActivationProof = {
@@ -519,101 +671,22 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
         },
 
         recoverSessionControl(recoveryOptions) {
-            const found = manifests.resolve(recoveryOptions.runwieldSessionId, recoveryOptions.projectId);
-            if (!found) throw new Error("Session identity is unavailable");
-            const sessionDir = sessionDirForManifestPath(found.path);
-            const file = openNativeFileLock(lockPath(sessionDir, found.manifest.runwieldSessionId));
-            if (!file.tryLockSync(true)) {
-                file.close();
-                throw new Error("Session is still open in another RunWield surface");
+            return recoverSession(recoveryOptions, recoveryOptions.transcriptEvidence);
+        },
+
+        recoverNativeSession(recoveryOptions) {
+            const inspected = inspectSessionActivation(recoveryOptions.runwieldSessionId, recoveryOptions.projectId);
+            const activation = inspected.activation;
+            if (!activation || !["uncertain", "reconcile_required"].includes(activation.state)) {
+                throw new Error("Session is not awaiting recovery");
             }
-            try {
-                const manifest = manifests.requirePath(found.path);
-                if (manifest.fence !== recoveryOptions.expectedFence) {
-                    throw new Error("Session recovery information changed; refresh and retry");
-                }
-                if ((manifest.generation?.generation ?? null) !== recoveryOptions.expectedGeneration) {
-                    throw new Error("Session recovery generation changed; refresh and retry");
-                }
-                const expectedSegment = recoveryOptions.expectedCurrentSegmentId ?? manifest.currentSegmentId;
-                if (expectedSegment !== manifest.currentSegmentId) {
-                    throw new Error("Session recovery segment changed; refresh and retry");
-                }
-                let evidence = recoveryOptions.transcriptEvidence;
-                const current = manifest.segments.find((segment) => segment.segmentId === manifest.currentSegmentId);
-                if (!current) throw new Error("Session recovery transcript is unavailable");
-                const transcriptPath = sessionTranscriptStoragePath(current.transcriptPath, options.baseDir);
-                const bytes = readFileSync(transcriptPath);
-                if (recoveryOptions.expectedGeneration === null) {
-                    const baselineByteLength = manifest.activation.baselineByteLength;
-                    const baselineDigestHex = manifest.activation.baselineDigestHex;
-                    if (baselineByteLength === null || baselineByteLength === undefined || !baselineDigestHex) {
-                        throw new Error("Initial Session recovery baseline is unavailable");
-                    }
-                    const baselineBytes = bytes.subarray(0, baselineByteLength);
-                    if (
-                        baselineBytes.byteLength !== baselineByteLength ||
-                        createHash("sha256").update(baselineBytes).digest("hex") !== baselineDigestHex
-                    ) {
-                        throw new Error("Initial Session recovery baseline changed; recovery is blocked");
-                    }
-                } else {
-                    const committed = manifest.generation;
-                    if (!committed || bytes.byteLength < committed.byteLength) {
-                        throw new Error("Committed Session recovery baseline is unavailable");
-                    }
-                    const committedBytes = bytes.subarray(0, committed.byteLength);
-                    if (createHash("sha256").update(committedBytes).digest("hex") !== committed.digestHex) {
-                        throw new Error("Committed Session recovery baseline changed; recovery is blocked");
-                    }
-                }
-                if (
-                    bytes.byteLength !== evidence.byteLength ||
-                    createHash("sha256").update(bytes).digest("hex") !== evidence.digestHex
-                ) {
-                    throw new Error("Session recovery transcript changed; refresh and retry");
-                }
-                if (bytes.at(-1) !== 10) {
-                    const recovered = inspectRecoverableSessionTranscript(bytes);
-                    const retained = new TextEncoder().encode(recovered.contents);
-                    const baselineLength =
-                        manifest.generation?.byteLength ?? manifest.activation.baselineByteLength ?? 0;
-                    if (retained.length < baselineLength) {
-                        throw new Error("Recovery cannot discard saved baseline bytes");
-                    }
-                    writeTextAtomically(transcriptPath, recovered.contents);
-                    evidence = {
-                        byteLength: retained.length,
-                        digestHex: createHash("sha256").update(retained).digest("hex"),
-                        terminalEntryId: recovered.terminalEntryId,
-                    };
-                }
-                const now = isoNow(recoveryOptions.now || options.now);
-                const generation =
-                    recoveryOptions.expectedGeneration === null ? 0 : recoveryOptions.expectedGeneration + 1;
-                manifest.fence += 1;
-                manifest.generation = {
-                    runwieldSessionId: manifest.runwieldSessionId,
-                    projectId: manifest.projectId,
-                    generation,
-                    evidenceVersion: evidence.evidenceVersion || 1,
-                    digestAlgorithm: evidence.digestAlgorithm || "sha256",
-                    byteLength: evidence.byteLength,
-                    terminalEntryId: evidence.terminalEntryId ?? null,
-                    digestHex: evidence.digestHex,
-                    operationId: recoveryOptions.operationId || crypto.randomUUID(),
-                    fence: manifest.fence,
-                    currentSegmentId: manifest.currentSegmentId,
-                    committedAt: now,
-                };
-                manifest.activation = idleActivation(manifest);
-                stampPendingPlanAssociations(manifest, generation);
-                manifests.write(manifest, found.path);
-                return { activation: activationView(manifest), generation: generationView(manifest) };
-            } finally {
-                file.unlockSync();
-                file.close();
-            }
+            return recoverSession({
+                ...recoveryOptions,
+                projectId: recoveryOptions.projectId ?? activation.projectId,
+                expectedFence: activation.fence,
+                expectedGeneration: inspected.generation?.generation ?? null,
+                expectedCurrentSegmentId: activation.currentSegmentId,
+            });
         },
 
         markSessionReconcileRequired(session, reconciliationOptions = {}) {
@@ -702,10 +775,7 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
                 }
                 const supplied = rolloverOptions.predecessorEvidence;
                 const bytes = readFileSync(sessionTranscriptStoragePath(predecessor.transcriptPath, options.baseDir));
-                if (
-                    bytes.byteLength !== supplied.byteLength ||
-                    createHash("sha256").update(bytes).digest("hex") !== supplied.digestHex
-                ) {
+                if (bytes.byteLength !== supplied.byteLength || sessionDigest(bytes) !== supplied.digestHex) {
                     throw new Error("Rollover predecessor evidence changed");
                 }
                 const now = isoNow(rolloverOptions.now || options.now);

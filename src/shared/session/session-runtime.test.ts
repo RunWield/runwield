@@ -26,7 +26,7 @@ interface MutableTestSessionManager {
 import type { FauxResponseFactory, Context } from "@earendil-works/pi-ai";
 import type { AgentMessageHandler, AgentHandler } from "./agent-handler.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import type { LastPlanReviewReference } from "./file-session-store-types.ts";
+import type { LastPlanReviewReference } from "@runwield/session-runtime/persistence";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { serializePlanReviewVersion } from "../../plan-store/lifecycle-review.ts";
 import { delimiter } from "node:path";
@@ -77,9 +77,14 @@ import {
     SessionTurnInProgressError,
 } from "@runwield/session-runtime";
 import { getRootSessionRebuildOptions } from "./session.ts";
-import { createRootSessionManager, getRunWieldSessionDir, resolveCreatedRootSessionPath } from "./root-session.ts";
+import {
+    createRootSessionManager,
+    getRunWieldSessionDir,
+    resolveCreatedRootSessionPath,
+    sessionDirForRoot,
+} from "@runwield/session-runtime/persistence/host";
 import { openFileSessionStore } from "./file-session-store.ts";
-import { sessionDirForRoot } from "./file-session-storage.ts";
+
 import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { getPlanRevisionForText } from "@runwield/plans/format";
@@ -4846,7 +4851,7 @@ for (const activationFails of [false, true]) {
                     const { acceptPlanReview, createPlanReviewSubmission } = await import("../../plan-store/index.ts");
                     const { loadPlan } = await import("../testing/plan-query-fixture.ts");
                     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
-                    const { savePlanReviewImages } = await import("./image-attachments.ts");
+                    const { savePlanReviewImages } = await import("@runwield/session-runtime/persistence");
                     const { hasRecordedRequestDispatch } = await import("./request-dispatch.ts");
                     const planId = crypto.randomUUID();
                     const planName = "epic-a";

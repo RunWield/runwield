@@ -7,7 +7,7 @@ import { AGENTS } from "../shared/session/agent-registry.ts";
 import { type WorkflowContext } from "@runwield/session-runtime/events";
 import { ACTIVE_AGENT_CUSTOM_TYPE } from "../shared/session/active-agent-session.ts";
 import { openOwnerCoordinationStore } from "../shared/owner-coordination/index.ts";
-import { sessionDirForProject } from "../shared/session/file-session-storage.ts";
+import { sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 
 export type ManagedSessionFixture = Awaited<ReturnType<typeof makeManagedSessionFixture>>;

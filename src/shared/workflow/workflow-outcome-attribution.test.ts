@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
-import { getRunWieldSessionsBaseDir } from "../session/root-session.ts";
+import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 
 test("outcomes use only the committed Plan association in their observation time scope", async () => {

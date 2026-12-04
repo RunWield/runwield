@@ -1,5 +1,5 @@
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
-import type { SessionArtifactReference } from "./file-session-store-types.ts";
+import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
 import {
     buildWorkflowPresentation,
     type LiveValidationProgress,

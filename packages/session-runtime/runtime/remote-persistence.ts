@@ -17,13 +17,11 @@ import type { HostedSession, ManagedSessionMetadata } from "../host.ts";
 import {
     createRemoteRootSessionManager,
     getRemoteSessionSaveBridge,
-} from "../../../src/shared/session/root-session.ts";
+} from "../../../src/shared/session/remote-root-session.ts";
 import { summarizeProjectedEntries } from "../session-transcript-projection.ts";
 import { RuntimeEventTypes } from "../events.ts";
-import {
-    parseRemoteSessionTranscript,
-    REMOTE_SESSION_IDENTITY_ENTRY,
-} from "../../../src/shared/remote/session-protocol.ts";
+import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
+import { REMOTE_SESSION_IDENTITY_ENTRY } from "../../../src/shared/remote/session-protocol.ts";
 import { RemoteSessionControl } from "../../../src/shared/remote/session-control-client.ts";
 import type { RemoteSessionSaveBridge } from "../../../src/shared/remote/session-save-bridge.ts";
 

@@ -1,8 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-    committedTranscriptMatches,
-    markRecoveryAfterAbandonedWriter,
-} from "../session/file-session-activation-state.ts";
+import { committedTranscriptMatches, markRecoveryAfterAbandonedWriter } from "./file-session-activation-state.ts";
 import { deepEqual, equal, notEqual, ok, throws } from "node:assert/strict";
 import {
     mkdirSync,
@@ -25,16 +22,15 @@ import {
     FileSessionManifestCache,
     listManifests,
     listProjectsFromDisk,
-    manifestPath,
     pathExists,
     readJson,
-    recoveryDescriptorPath,
     sessionDirForRoot,
     sessionProjectView,
     writeManifest,
-} from "../session/file-session-storage.ts";
-import type { FileSessionManifest } from "../session/file-session-store-types.ts";
-import { encodeCwdForSessionDir } from "../session/session-directory-name.ts";
+} from "./file-session-storage.ts";
+import { manifestPath, recoveryDescriptorPath } from "@runwield/session-files";
+import type { FileSessionManifest } from "./file-session-store-types.ts";
+import { projects } from "@runwield/projects";
 
 interface PortableStorageCase {
     name: string;
@@ -114,10 +110,10 @@ registerCase("portable project identity preserves canonical roots and directory 
     try {
         equal(ensureProject(f.baseDir, f.projectRoot).projectId, f.project.projectId);
         deepEqual(listProjectsFromDisk(f.baseDir).map(sessionProjectView), [f.project]);
-        equal(encodeCwdForSessionDir("/short/project"), "--short-project--");
+        equal(projects.directory.sessionKey("/short/project"), "--short-project--");
         const long = "/" + "long/".repeat(40) + "project";
-        equal(encodeCwdForSessionDir(long), "--project-65c718e1fabf34b83185841223db6f3a--");
-        notEqual(encodeCwdForSessionDir(long), encodeCwdForSessionDir("/different" + long));
+        equal(projects.directory.sessionKey(long), "--project-65c718e1fabf34b83185841223db6f3a--");
+        notEqual(projects.directory.sessionKey(long), projects.directory.sessionKey("/different" + long));
         throws(() => ensureProject(f.baseDir, "relative"), /must be absolute/);
         throws(() => ensureProject(f.baseDir, f.transcriptPath), /must be a directory/);
         if (platform !== "win32") {

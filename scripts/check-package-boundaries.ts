@@ -567,6 +567,19 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     message: "Worktree test fixtures are available only to qualification and test code.",
                 });
             }
+            if (
+                (specifier.split(/[?#]/)[0] === "@runwield/session-runtime/persistence/testing" ||
+                    (target?.name === "@runwield/session-runtime" &&
+                        actual === join(target.directory, "persistence", "testing.ts"))) &&
+                file !== "scripts/check-portable-json.ts" &&
+                !mayUseWorktreeFixtures(file)
+            ) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Session persistence test helpers are available only to qualification and test code.",
+                });
+            }
             const reported = new Set<PackageBoundary>();
             const checkImport = (boundary: PackageBoundary, isPublic: boolean) => {
                 if (boundary === owner || reported.has(boundary)) return;
@@ -647,18 +660,26 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         const graph = new Map(
             packages.map((boundary) => [boundary, packageDependencies(boundary, filesByOwner.get(boundary) ?? [])]),
         );
-        return packages
-            .filter(({ name }) => INDEPENDENT_PACKAGES.has(name))
-            .flatMap((boundary) => [
-                ...checkRootSourceDependencies(
+        return packages.flatMap((boundary) => {
+            const files = filesByOwner.get(boundary) ?? [];
+            if (boundary.name === "@runwield/session-runtime") {
+                const persistence = join(boundary.directory, "persistence");
+                return checkRootSourceDependencies(
                     root,
                     rootSource,
                     boundary,
-                    filesByOwner.get(boundary) ?? [],
+                    files.filter(
+                        (file) => file === join(boundary.directory, "persistence.ts") || contains(persistence, file),
+                    ),
                     fileDependencies,
-                ),
+                );
+            }
+            if (!INDEPENDENT_PACKAGES.has(boundary.name)) return [];
+            return [
+                ...checkRootSourceDependencies(root, rootSource, boundary, files, fileDependencies),
                 ...checkPackageCycles(root, boundary, graph),
-            ]);
+            ];
+        });
     }
 
     return { lint, checkIndependence };

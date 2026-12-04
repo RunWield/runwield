@@ -16,7 +16,7 @@ import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
-import { getRunWieldSessionDir } from "./root-session.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 
 interface FixtureTranscriptMessage {
     role: "user" | "assistant";

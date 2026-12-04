@@ -15,7 +15,7 @@ import {
     getRootSessionBranchEntries,
     getRunWieldSessionMemoryBackupDir,
     listCatalogSafeRootSessionLocators,
-} from "../../../src/shared/session/root-session.ts";
+} from "@runwield/session-runtime/persistence/host";
 import {
     buildProjectedSessionContextProjection,
     buildProjectedSessionInfo,

@@ -7,8 +7,8 @@ import {
 import { resolveModel } from "../../../src/shared/session/session.ts";
 import { resolvePromptTemplateSettings } from "../../../src/shared/session/prompt-template-settings.ts";
 import { resolveNamedInvocation } from "../../../src/shared/session/named-invocation.ts";
-import { isPathInside, openPersistedRootSession } from "../../../src/shared/session/root-session.ts";
-import { sessionDirForRoot } from "../../../src/shared/session/file-session-storage.ts";
+import { isPathInside, openPersistedRootSession, sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
+
 import {
     modelSupportsImageInput,
     persistImageAttachment,

@@ -14,7 +14,7 @@ import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { getRunWieldSessionDir } from "../../shared/session/root-session.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { getSettingsManager } from "../../shared/settings.ts";
 import { readReviewPagePayload } from "../review/review-test-fixture.ts";

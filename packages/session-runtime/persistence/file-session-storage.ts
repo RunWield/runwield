@@ -1,6 +1,6 @@
 import { open as fsOpen } from "node:fs/promises";
 /**
- * @module shared/session/file-session-storage
+ * @module session-runtime/persistence/file-session-storage
  * Durable paths, Project identity, and atomic manifest persistence.
  */
 
@@ -19,14 +19,14 @@ import {
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { constants, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
-import { ensurePrivateDir, writeJsonAtomically } from "../private-json-file.ts";
-export { ensurePrivateDir, writeJsonAtomically, writeTextAtomically } from "../private-json-file.ts";
+import { ensurePrivateDir, writeJsonAtomically } from "@runwield/resources/fs";
+export { ensurePrivateDir, writeJsonAtomically, writeTextAtomically } from "@runwield/resources/fs";
 import type {
     FileSessionManifest,
     FileSessionProject,
     RemoteSessionProjectBinding,
 } from "./file-session-store-types.ts";
-import type { RemoteHostIdentity, RemoteTarget } from "../remote/target.ts";
+import type { SessionRemoteHost, RemoteSessionProjectTarget } from "./file-session-store-types.ts";
 
 export {
     bundleDir,
@@ -192,7 +192,7 @@ export function ensureProject(baseDir: string, root: string, now?: () => string)
     return project;
 }
 
-export function remoteProjectRoot(target: RemoteTarget): string {
+export function remoteProjectRoot(target: RemoteSessionProjectTarget): string {
     const root = target.primaryRoot || target.gitRoot || target.cwd;
     if (!root.startsWith("/") || root.includes("\0")) throw new Error("Remote project root must be absolute");
     return root;
@@ -201,8 +201,8 @@ export function remoteProjectRoot(target: RemoteTarget): string {
 /** Register remote identity without resolving or inspecting its root on the laptop. */
 export function ensureRemoteProject(
     baseDir: string,
-    host: RemoteHostIdentity,
-    target: RemoteTarget,
+    host: SessionRemoteHost,
+    target: RemoteSessionProjectTarget,
     now?: () => string,
     targetLabel?: string,
     binding?: RemoteSessionProjectBinding,
@@ -235,7 +235,7 @@ export function ensureRemoteProject(
     return readStoredProject(baseDir, directory, [])!;
 }
 
-export function sameRemoteHost(left: RemoteHostIdentity, right: RemoteHostIdentity): boolean {
+export function sameRemoteHost(left: SessionRemoteHost, right: SessionRemoteHost): boolean {
     return (
         left.hostname === right.hostname &&
         left.user === right.user &&
@@ -247,7 +247,7 @@ export function sameRemoteHost(left: RemoteHostIdentity, right: RemoteHostIdenti
 /** A missing historical binding never authorizes a different pathname. */
 export function remoteSessionProjectMatches(
     project: FileSessionProject,
-    target: RemoteTarget & { host: RemoteHostIdentity },
+    target: RemoteSessionProjectTarget & { host: SessionRemoteHost },
     binding?: RemoteSessionProjectBinding,
 ): boolean {
     const remote = project.remote;
@@ -267,7 +267,7 @@ export function remoteSessionProjectMatches(
 export function bindRemoteSessionProject(
     baseDir: string,
     project: FileSessionProject,
-    target: RemoteTarget & { host: RemoteHostIdentity },
+    target: RemoteSessionProjectTarget & { host: SessionRemoteHost },
     binding: RemoteSessionProjectBinding,
     targetLabel: string,
 ): FileSessionProject {
@@ -295,7 +295,7 @@ export function bindRemoteSessionProject(
 export function recordRemoteHostAnswer(
     baseDir: string,
     project: FileSessionProject,
-    host: RemoteHostIdentity,
+    host: SessionRemoteHost,
     answer: "acceptedHosts" | "refusedHosts",
 ): void {
     const path = projectPath(sessionDirForProject(baseDir, project));

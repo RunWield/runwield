@@ -156,7 +156,7 @@ export class RuntimeWorkflows {
 
     private recordHandledPlanReview(
         session: import("../host.ts").HostedSession,
-        reference: import("../../../src/shared/session/file-session-store-types.ts").LastPlanReviewReference,
+        reference: import("@runwield/session-runtime/persistence").LastPlanReviewReference,
         operationId: string,
     ) {
         const { planId, planName, planningAgentName, submission } = reference;

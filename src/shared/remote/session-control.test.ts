@@ -2,7 +2,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { openNativeFileLock } from "../native-file-lock.ts";
 import { assertEquals, assertThrows } from "../../testing/assertions.ts";
-import { lockPath, manifestPath, sessionDirForProject } from "../session/file-session-storage.ts";
+import { lockPath, manifestPath } from "@runwield/session-files";
+import { sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import { customEntry, makeControlFixture } from "./session-save-test-fixture.ts";
 
 test("Session HTTP rejects bad credentials without hydrating laptop authority", async () => {

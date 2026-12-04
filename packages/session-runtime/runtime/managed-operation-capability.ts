@@ -1,7 +1,7 @@
 import type { PlanAssociation } from "../plan-association.ts";
 
 type ActivationProof = import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof;
-type FileSessionStore = import("../../../src/shared/session/file-session-store-types.ts").FileSessionStore;
+type FileSessionStore = import("@runwield/session-runtime/persistence").LocalFileSessionStore;
 interface ManagedOperationCapabilityOptions {
     runtimeSessionId: string;
     runwieldSessionId: string;
@@ -45,16 +45,14 @@ export class ManagedOperationCapability {
         this.#abortController.abort();
     }
 
-    registerArtifact(
-        options: import("../../../src/shared/session/file-session-store-types.ts").RegisterSessionArtifactOptions,
-    ) {
+    registerArtifact(options: import("@runwield/session-runtime/persistence").RegisterSessionArtifactOptions) {
         this.assertLive();
         return this.#sessionStore.registerSessionArtifact(this.#proof, options);
     }
 
     recordLastPlanReview(
         review: Pick<
-            import("../../../src/shared/session/file-session-store-types.ts").LastPlanReviewReference,
+            import("@runwield/session-runtime/persistence").LastPlanReviewReference,
             | "planId"
             | "planName"
             | "planningAgentName"
@@ -73,9 +71,7 @@ export class ManagedOperationCapability {
         return this.#sessionStore.getLastPlanReview(this.runwieldSessionId, this.#proof.projectId);
     }
 
-    async readPlanReviewImages(
-        source: import("../../../src/shared/session/file-session-store-types.ts").PlanReviewImages,
-    ) {
+    async readPlanReviewImages(source: import("@runwield/session-runtime/persistence").PlanReviewImages) {
         this.assertLive();
         const { readPlanReviewImages } = await import("../../../src/shared/session/image-attachments.ts");
         return readPlanReviewImages(source, {

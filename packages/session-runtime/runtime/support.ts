@@ -15,7 +15,7 @@ import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktr
 /** A delivered execution keeps its transcript origin, but resumes in the registered project. */
 export async function restorePublishedSessionProjectRoot(
     session: import("../host.ts").HostedSession,
-    store: import("../../../src/shared/session/file-session-store-types.ts").FileSessionStore,
+    store: import("@runwield/session-runtime/persistence").LocalFileSessionStore,
 ): Promise<void> {
     const managed = session.getManagedMetadata();
     if (!managed) return;

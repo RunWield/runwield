@@ -6,18 +6,17 @@ import { assertEquals, assertThrows } from "../../testing/assertions.ts";
 import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
 import { listOwnerProjects } from "../../ui/workspace/server/owner-projects.ts";
 import { type RemoteHostIdentity, type RemoteTarget } from "../remote/target.ts";
-import { type FileSessionManifest } from "./file-session-store-types.ts";
-import { openFileSessionStore } from "./file-session-store.ts";
+import { type FileSessionManifest, openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+
+import { readJson, writeManifest, sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import {
     ensureRemoteProject,
     listProjectsFromDisk,
-    manifestPath,
-    readJson,
-    sessionDirForProject,
-    writeManifest,
-} from "./file-session-storage.ts";
+    classifyRootSessionLocator,
+} from "@runwield/session-runtime/persistence/host";
+
+import { manifestPath } from "@runwield/session-files";
 import { findPlanAssociatedSessions } from "./plan-session-lookup.ts";
-import { classifyRootSessionLocator } from "./root-session.ts";
 
 const host: RemoteHostIdentity = {
     hostname: "remote.example",
@@ -43,7 +42,7 @@ function target(root: string): RemoteTarget {
 async function makeFixture() {
     const root = await fsRealpath(await fsMkdtemp(join(tmpdir(), "local-project-visibility-")));
     const baseDir = join(root, "sessions");
-    const store = openFileSessionStore({ baseDir });
+    const store = openLocalFileSessionStore({ baseDir });
     const local = store.ensureRuntimeProject({ root });
     // The same root string on another host must not change local identity.
     const remote = ensureRemoteProject(baseDir, host, target(root));

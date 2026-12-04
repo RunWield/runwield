@@ -11,7 +11,8 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertThrows } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 import { makeControlFixture, makeSessionFixture, within } from "./session-save-test-fixture.ts";
-import { MAX_SESSION_BYTES, type RemoteSessionResponse } from "./session-protocol.ts";
+import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";
+import { type RemoteSessionResponse } from "./session-protocol.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import process from "node:process";
 

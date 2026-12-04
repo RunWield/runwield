@@ -45,7 +45,7 @@ import {
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { RequestAttemptEntry } from "./request-dispatch.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
-import { getRunWieldSessionDir } from "./root-session.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { RunawayLoopGuardStoppedError } from "./runaway-loop-guard.ts";
 import { estimateContextTextTokens } from "@runwield/session-runtime/transcript";
 import { createMnemotecaTools } from "../../extensions/mnemoteca/tools.ts";

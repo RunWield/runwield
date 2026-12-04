@@ -1,16 +1,12 @@
 import type { FileEntry } from "@earendil-works/pi-coding-agent";
-import { createHash } from "node:crypto";
 import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
 
-export function sessionDigest(contents: string | Uint8Array): string {
-    return createHash("sha256").update(contents).digest("hex");
-}
 /** File-free, operation-scoped messages on the existing authenticated control channel. */
 import type { PlanAssociatedSession } from "../session/plan-session-lookup.ts";
 import type { ManifestPlanAssociation } from "@runwield/session-runtime/transcript";
-import type { TranscriptEvidence } from "../session/file-session-store-types.ts";
+import type { TranscriptEvidence } from "@runwield/session-runtime/persistence";
 
-export const MAX_SESSION_BYTES = 16 * 1024 * 1024;
+import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";
 export const MAX_SESSION_SNAPSHOT_BYTES = MAX_SESSION_BYTES * 6 + 4096;
 export const MAX_PLAN_REVIEW_IMAGE_BASE64 = Math.ceil(MAX_REVIEW_IMAGE_BYTES / 3) * 4;
 export const MAX_PLAN_REVIEW_IMAGE_PART = 4 * 1024 * 1024;
@@ -86,15 +82,15 @@ export interface RemoteSessionRecords {
     /** Present when the laptop has verified the Session's Project binding. */
     projectId?: import("@runwield/projects").ProjectId;
     planSessions: RemotePlanSession[];
-    lastPlanReview: import("../session/file-session-store-types.ts").LastPlanReviewReference | null;
+    lastPlanReview: import("@runwield/session-runtime/persistence").LastPlanReviewReference | null;
     planAssociations: ManifestPlanAssociation[];
 }
 export type RemoteArtifactOptions = Omit<
-    import("../session/file-session-store-types.ts").RegisterSessionArtifactOptions,
+    import("@runwield/session-runtime/persistence").RegisterSessionArtifactOptions,
     "idFactory" | "now"
 >;
 export type RemotePlanReview = Pick<
-    import("../session/file-session-store-types.ts").LastPlanReviewReference,
+    import("@runwield/session-runtime/persistence").LastPlanReviewReference,
     | "planId"
     | "planName"
     | "planningAgentName"
@@ -234,117 +230,4 @@ export function validateSessionRequest(input: RemoteSessionRequest): void {
             input.contents !== "")
     )
         throw new Error("Invalid remote Session request");
-}
-
-/** Validate current Pi JSONL before admitting an in-memory remote manager. No file paths cross the wire. */
-export function parseRemoteSessionTranscript(contents: string): FileEntry[] {
-    if (!contents.endsWith("\n")) throw new Error("Session transcript must end with a newline");
-    const entries: FileEntry[] = contents
-        .slice(0, -1)
-        .split("\n")
-        .map((line) => JSON.parse(line));
-    const header = entries[0];
-    if (
-        !header ||
-        header.type !== "session" ||
-        header.version !== 3 ||
-        typeof header.id !== "string" ||
-        !header.id ||
-        typeof header.cwd !== "string" ||
-        !header.cwd ||
-        typeof header.timestamp !== "string" ||
-        !Number.isFinite(Date.parse(header.timestamp))
-    )
-        throw new Error("Session header requires laptop migration or is invalid");
-    const ids = new Set<string>();
-    for (const entry of entries.slice(1)) {
-        if (
-            !entry ||
-            entry.type === "session" ||
-            ![
-                "message",
-                "thinking_level_change",
-                "model_change",
-                "usage",
-                "compaction",
-                "branch_summary",
-                "custom",
-                "custom_message",
-                "context_edit",
-                "label",
-                "session_info",
-            ].includes(entry.type) ||
-            typeof entry.id !== "string" ||
-            !entry.id ||
-            ids.has(entry.id) ||
-            typeof entry.timestamp !== "string" ||
-            !Number.isFinite(Date.parse(entry.timestamp)) ||
-            (entry.parentId !== null && (typeof entry.parentId !== "string" || !ids.has(entry.parentId)))
-        )
-            throw new Error("Invalid Session entry identity or parent");
-        switch (entry.type) {
-            case "message":
-                if (!entry.message || typeof entry.message.role !== "string") {
-                    throw new Error("Invalid Session message");
-                }
-                break;
-            case "custom":
-            case "custom_message":
-                if (typeof entry.customType !== "string" || !entry.customType) {
-                    throw new Error("Invalid Session custom entry");
-                }
-                break;
-            case "model_change":
-                if (typeof entry.provider !== "string" || typeof entry.modelId !== "string") {
-                    throw new Error("Invalid model entry");
-                }
-                break;
-            case "thinking_level_change":
-                if (typeof entry.thinkingLevel !== "string") throw new Error("Invalid thinking entry");
-                break;
-            case "compaction":
-                if (
-                    typeof entry.summary !== "string" ||
-                    typeof entry.firstKeptEntryId !== "string" ||
-                    !Number.isFinite(entry.tokensBefore)
-                )
-                    throw new Error("Invalid compaction entry");
-                break;
-            case "branch_summary":
-                if (typeof entry.summary !== "string" || typeof entry.fromId !== "string") {
-                    throw new Error("Invalid branch entry");
-                }
-                break;
-            case "context_edit":
-            case "label":
-                if (!ids.has(entry.targetId)) throw new Error("Invalid Session entry target");
-                break;
-        }
-        ids.add(entry.id);
-    }
-    return entries;
-}
-
-export interface RecoverableSessionTranscript {
-    contents: string;
-    terminalEntryId: string | null;
-}
-
-/** Keep complete entries; an interrupted final JSONL write cannot authorize work or trigger effect replay. */
-export function inspectRecoverableSessionTranscript(bytes: Uint8Array): RecoverableSessionTranscript {
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let contents: string;
-    let entries: FileEntry[];
-    try {
-        contents = decoder.decode(bytes);
-        if (!contents.endsWith("\n")) contents += "\n";
-        entries = parseRemoteSessionTranscript(contents);
-    } catch (error) {
-        // A malformed complete line is not an interrupted tail and must not be discarded.
-        if (bytes.at(-1) === 10) throw error;
-        contents = decoder.decode(bytes.subarray(0, bytes.lastIndexOf(10) + 1));
-        entries = parseRemoteSessionTranscript(contents);
-    }
-    const last = entries.at(-1);
-    return { contents, terminalEntryId: last?.type === "session" ? null : (last?.id ?? null) };
 }

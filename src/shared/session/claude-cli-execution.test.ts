@@ -20,7 +20,7 @@ import { readExternalCliConversation } from "./external-cli-conversation.ts";
 import { readNamedInvocationText } from "@runwield/session-runtime/transcript";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { getRunWieldSessionDir, openPersistedRootSession } from "./root-session.ts";
+import { getRunWieldSessionDir, openPersistedRootSession } from "@runwield/session-runtime/persistence/host";
 import { __resetSettingsForTests } from "../settings.ts";
 import {
     abortActiveSession,
