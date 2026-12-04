@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -26,7 +27,6 @@ import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import { findCompletionSiblings, prepareCompletionSiblings } from "../../plan-store/index.ts";
 
@@ -205,7 +205,7 @@ for (const retired of [false, true]) {
                 (await checkoutPlanDocuments.open(root).list()).map((plan) => plan.name),
                 ["demo"],
             );
-            const selected = await resolveWorkflowPlanLocation(root, "demo");
+            const selected = await checkoutPlanLocations.resolve(root, "demo");
             assertEquals(selected.plan?.attrs.planId, "demo");
             assertEquals(selected.documentRoot, tree);
             assertEquals((await resolvePlanWithPrimaryRecovery(root, "demo")).plan.attrs.status, "verified");

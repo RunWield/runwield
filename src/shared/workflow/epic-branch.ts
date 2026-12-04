@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { savePlanDefinition } from "../../plan-store/index.ts";
@@ -22,7 +23,6 @@ import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchRef, resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { listPlanExecutionDocuments } from "@runwield/plans/checkout-execution";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
@@ -326,7 +326,7 @@ export async function ensureEpicBranch(
 ): Promise<EpicBranchState> {
     if (!(await isGitRepository(projectRoot))) return { kind: "none", reason: "not_git" };
     const primaryRoot = projects.checkout.primaryRoot(projectRoot);
-    const location = await resolveWorkflowPlanLocation(primaryRoot, epicPlanName);
+    const location = await checkoutPlanLocations.resolve(primaryRoot, epicPlanName);
     const epic = location.plan;
     if (!epic) return { kind: "none", reason: "missing" };
     if (!isProjectEpic(epic.attrs)) return { kind: "none", reason: "not_epic" };

@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "./shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
@@ -9,7 +10,6 @@ import { ensurePlanIdentity } from "./plan-store/index.ts";
 
 import { addEntry, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { defineCommittedGitFixture, git } from "./shared/git-test-fixture.ts";
-import { resolveWorkflowPlanLocation } from "./plan-store/index.ts";
 
 const fixture = defineCommittedGitFixture({ "README.md": "# Plan catalog isolation\n" });
 
@@ -68,7 +68,7 @@ test("validation identity preparation works when another execution Plan is missi
 
 test("loading the affected Plan still rejects the missing execution document", async () => {
     await withMissingExecutionPlan(async ({ cwd }) => {
-        await assertRejects(() => resolveWorkflowPlanLocation(cwd, "broken"), Error, "execution Plan is missing");
+        await assertRejects(() => checkoutPlanLocations.resolve(cwd, "broken"), Error, "execution Plan is missing");
     });
 });
 

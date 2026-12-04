@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "./shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
@@ -12,7 +13,6 @@ import { ensurePlanIdentity } from "./plan-store/index.ts";
 import { defineCommittedGitFixture, git } from "./shared/git-test-fixture.ts";
 import { addEntry, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
-import { resolveWorkflowPlanLocation } from "./plan-store/index.ts";
 import { loadPlanActionEvidence } from "./shared/workflow/plan-actions.ts";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "README.md": "# Identity\n" });
@@ -116,7 +116,7 @@ for (const status of ["completed", "planning"] as const) {
                         .status,
                     expectedStatus,
                 );
-                const opened = await resolveWorkflowPlanLocation(f.root, planName);
+                const opened = await checkoutPlanLocations.resolve(f.root, planName);
                 assertEquals(opened.plan?.attrs.planId, planId);
                 assertEquals(opened.plan?.body, "# Authoritative child\n\nImplemented body.\n");
                 if (status === "completed") {

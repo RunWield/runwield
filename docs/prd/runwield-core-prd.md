@@ -896,7 +896,7 @@ latest fetched Epic branch. Plan location lookups are pure. Loading, selecting, 
 never creates a child worktree. A session-less write to an unstarted child without a worktree is refused: start planning
 first, with no changes to the Plan or Git state. All Plans use the same session-start preparation, including standalone
 Plans with a recorded delivery branch. Existing planning worktrees are reused and refreshed; no automatic cleanup
-removes worktrees created earlier.
+removes worktrees created earlier. [Checkout Workflow Plan locations](../plans/runwield-package-architecture/checkout-plan-locations.md)
 
 **Requirement: Children are slices, and their boundaries can move.** A child moves the Epic forward; it need not be a
 finished feature by itself. Planner plans each child just before it runs and can reshape any unstarted sibling: move

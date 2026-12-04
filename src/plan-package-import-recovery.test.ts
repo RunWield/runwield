@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { importPlanPackages } from "./plan-store/import-packages.ts";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
@@ -23,7 +24,6 @@ import {
     type PlanImportResult,
 } from "@runwield/plans/package-storage";
 import { git } from "./shared/git-test-fixture.ts";
-import { resolveWorkflowPlanLocation } from "./plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 async function family(root: string) {
@@ -192,10 +192,9 @@ test("workflow location resolves a rebound name when publication changes its sel
         equal(result.code, 0, result.output);
         const { result: plan } = JSON.parse(result.output.trim().split("\n").at(-1)!);
         equal(plan.attrs.planId, "replacement");
-        equal(plan.selectionPlanId, plan.attrs.planId);
         equal(plan.markdown, "# Created\n");
         equal((await read(f.identity)).metadata.name, "renamed");
-        equal(plan.selectionRevision, plan.controllerRevision);
+        equal(plan.admittedMarkdown, plan.markdown);
     } finally {
         await f.cleanup();
     }
@@ -212,10 +211,7 @@ test("workflow location preserves an admitted name when another Plan takes it", 
             async () => {
                 await renamePlanPackage(f.identity, planId, revision, "renamed");
                 await create(f.identity, { name, planId: "replacement" });
-                await rejects(
-                    resolveWorkflowPlanLocation(f.root, name, { readOnly: true }),
-                    /bound Plan identity changed/,
-                );
+                await rejects(checkoutPlanLocations.inspect(f.root, name), /bound Plan identity changed/);
             },
             planId,
         );
@@ -311,7 +307,7 @@ test("workflow location and admission leave an interrupted import pending", asyn
         equal(interrupted.code, 86, JSON.stringify(interrupted));
         const home = projects.home.storeLocation(f.identity);
         const before = await tree(home);
-        await rejects(resolveWorkflowPlanLocation(f.root, "a", { readOnly: true }), /import batch is pending recovery/);
+        await rejects(checkoutPlanLocations.inspect(f.root, "a"), /import batch is pending recovery/);
         await rejects(
             checkoutPlanAccess.withWorkflow(f.root, "a", async () => {}),
             /import batch is pending recovery/,

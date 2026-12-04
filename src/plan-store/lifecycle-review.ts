@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { managedReviewSourceStillMatches } from "@runwield/plans/managed-plan-client";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SequenceChildInput, SequenceReviewDecision, SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
@@ -54,7 +55,6 @@ import { currentPackageSelection } from "@runwield/plans/project-workflow-scope"
 import { assertPackageWorkflowInput } from "./workflows.ts";
 import { loadPlanActionEvidence, type PlanActionResult } from "../shared/workflow/plan-actions.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { resolveWorkflowPlanLocation } from "./location.ts";
 import { bindCheckoutPlanLifecycle, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { renderPlanReviewMarkdown } from "./resources.ts";
 import {
@@ -215,7 +215,7 @@ export async function preparePlanReviewVersion(
         if (evidence.evidence.planName !== planName || evidence.evidence.revision !== document.revision)
             throw new StalePlanWriteError(document.revision, evidence.evidence.revision);
         if (!packageInput) {
-            const location = await resolveWorkflowPlanLocation(cwd, planName, { readOnly: true });
+            const location = await checkoutPlanLocations.inspect(cwd, planName);
             if (!location.plan || resolve(location.plan.path) !== resolve(document.path))
                 throw new Error("The selected review document is no longer the Plan's saved source.");
         }
@@ -392,14 +392,12 @@ export async function refreshPlanReviewVersion(
         }
 
         const { planName } = source.review;
-        const location = await resolveWorkflowPlanLocation(version.cwd, planName, { readOnly: true }).catch(
-            async (error) => {
-                // A registry conflict can prevent selecting the review document in the first place.
-                const evidence = await loadPlanActionEvidence(version.cwd, version.planId);
-                if (evidence.kind === "recovery_required") throw new PlanReviewRecoveryRequiredError(evidence);
-                throw error;
-            },
-        );
+        const location = await checkoutPlanLocations.inspect(version.cwd, planName).catch(async (error) => {
+            // A registry conflict can prevent selecting the review document in the first place.
+            const evidence = await loadPlanActionEvidence(version.cwd, version.planId);
+            if (evidence.kind === "recovery_required") throw new PlanReviewRecoveryRequiredError(evidence);
+            throw error;
+        });
         if (!location.plan) throw new Error(staleReview().feedback);
         const prepared = await preparePlanReviewVersion(location.documentRoot, planName, location.plan.path, {
             ...options,
@@ -555,7 +553,7 @@ export async function recoverAcceptedPlanReview(
         const directory = retainedPlanReviewReceiptDirectory(cwd, owner);
         const intent = pendingReviewAnswerIntent(directory, binding, submission);
         if (intent) {
-            const location = planName && (await resolveWorkflowPlanLocation(cwd, planName, { readOnly: true }));
+            const location = planName && (await checkoutPlanLocations.inspect(cwd, planName));
             const documentRoot = location ? location.documentRoot : cwd;
             await withOrderedTransitionResources(documentRoot, [{ kind: "catalog" }], async () => {
                 await recoverRetainedSequenceReviewReceipt(documentRoot, intent);

@@ -105,3 +105,5 @@ retain their restricted low-level calls where they already hold an explicit pack
 A missing or no-longer-admitted original checkout leaves its retained receipt available for retry. A missing path
 reports source unavailability with the original filesystem cause. RunWield reports an ownership mismatch when
 a reachable checkout proves a different Project, repository, or personal owner.
+
+Use [Checkout Workflow Plan locations](checkout-plan-locations.md) to locate the selected document and its checkout authority.

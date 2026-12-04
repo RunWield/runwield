@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
@@ -120,10 +121,9 @@ export async function savePlanProse(cwd: string, name: string, body: string, exp
 
 /** Preserve the selected draft when planning obtains a retained writable checkout. */
 export async function preparePlanRepairDraft(cwd: string, name: string) {
-    const { resolveWorkflowPlanLocation } = await import("./location.ts");
     const { prepareSessionPlanningWorktree } = await import("../shared/workflow/session-planning-worktree.ts");
     const { writePlanMarkdownWithRevisionLocked } = await import("../plan-store.ts");
-    const source = await resolveWorkflowPlanLocation(cwd, name, { readOnly: true });
+    const source = await checkoutPlanLocations.inspect(cwd, name);
     if (!source.planningNotStarted) return source;
     const writable = await prepareSessionPlanningWorktree(cwd, name);
     if (source.plan && !source.publishedSnapshot && writable.plan) {

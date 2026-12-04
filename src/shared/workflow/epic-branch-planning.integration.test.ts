@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
@@ -34,7 +35,6 @@ import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { resolveEpicContinuation, runEpicChildContinuation } from "./epic-continuation.ts";
 
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
@@ -305,7 +305,7 @@ test("Epic child selection excludes a saved planning name removed from the Epic 
 
         const children = await findTargetBranchPlansByParent(repo, "epic-target", "epic");
         assertEquals(children.map((child) => child.name).sort(), ["epic/01-done", "epic/03-next"]);
-        const snapshot = await resolveWorkflowPlanLocation(repo, "epic/03-next", { readOnly: true });
+        const snapshot = await checkoutPlanLocations.inspect(repo, "epic/03-next");
         assertEquals(snapshot.plan?.attrs.planId, "plan-child-02");
         assertEquals((await listEntries(repo))[0].planName, "epic/02-next");
         const renamed = await prepareSessionPlanningWorktree(repo, "epic/03-next");
@@ -402,7 +402,7 @@ test("Epic branch collaboration uses the session-started child document", async 
             { collaborationRevision: 7 },
             COLLABORATION_LOCK_BYPASS.pull,
         );
-        const loaded = await resolveWorkflowPlanLocation(repo, "epic/02-next");
+        const loaded = await checkoutPlanLocations.resolve(repo, "epic/02-next");
         const primary = await checkoutPlanDocuments.open(repo).load("epic/02-next");
 
         assertEquals(primary, null);
@@ -432,7 +432,7 @@ test("Epic branch target lookup preserves non-Git child Plan loading", async () 
             "# Plain child\n",
         );
 
-        const loaded = await resolveWorkflowPlanLocation(repo, "epic/02-next");
+        const loaded = await checkoutPlanLocations.resolve(repo, "epic/02-next");
 
         assertEquals(loaded.documentRoot, repo);
         assertEquals(loaded.plan?.attrs.planId, "plain-child");
@@ -453,7 +453,7 @@ test("Epic branch manual load and cancel creates no child worktree", async () =>
                     uiAPI: ui.uiAPI,
                     editor: ui.editor,
                 });
-                const loaded = await resolveWorkflowPlanLocation(repo, "epic/02-next", { readOnly: true });
+                const loaded = await checkoutPlanLocations.inspect(repo, "epic/02-next");
                 const snapshot = runtime.getSessionSnapshot(sessionId);
 
                 assertStringIncludes(ui.messages.join("\n"), "Plan loaded: epic/02-next");
@@ -483,7 +483,7 @@ test("Epic branch manual load uses target child documents and saved planning edi
             (await fsReadFile(planPath, "utf8")).replace("TARGET NEXT BODY", "SAVED PLANNER BODY"),
         );
 
-        const loaded = await resolveWorkflowPlanLocation(repo, "epic/02-next");
+        const loaded = await checkoutPlanLocations.resolve(repo, "epic/02-next");
         const catalog = await checkoutPlanDocuments.open(repo).list();
         const listed = catalog.find((plan) => plan.name === "epic/02-next");
 
@@ -777,7 +777,7 @@ test("Epic child lookups and session-less writes leave all Git documents and wor
         for (const name of ["02-next", "03-later", "04-last"]) {
             const planName = `epic/${name}`;
             const bytes = await git(repo, ["show", `epic-target:docs/plans/${planName}.md`]);
-            const location = await resolveWorkflowPlanLocation(repo, planName, { readOnly: true });
+            const location = await checkoutPlanLocations.inspect(repo, planName);
             assertEquals(location.planningNotStarted, true);
             assert(location.plan);
             await assertRejects(
@@ -971,7 +971,7 @@ test("published target-only child lookup selects the delivered snapshot without 
         await git(repo, ["commit", "-m", "deliver child"]);
         await git(repo, ["switch", "main"]);
         const before = await git(repo, ["show-ref"]);
-        const location = await resolveWorkflowPlanLocation(repo, "epic/02-next");
+        const location = await checkoutPlanLocations.resolve(repo, "epic/02-next");
         assertEquals(location.plan?.attrs.status, "verified");
         assertEquals(location.publishedSnapshot, true);
         assertEquals(await listEntries(repo), []);
@@ -985,8 +985,8 @@ test("Plan location reads do not fetch an advanced remote into project refs", as
         const published = await advanceRemoteEpic(repo, "ready_for_work");
         const refs = await git(repo, ["show-ref"]);
         const worktrees = await git(repo, ["worktree", "list", "--porcelain"]);
-        await resolveWorkflowPlanLocation(repo, "epic/02-next", { readOnly: true });
-        await assertRejects(() => resolveWorkflowPlanLocation(repo, "epic/02-next"), PlanningNotStartedError);
+        await checkoutPlanLocations.inspect(repo, "epic/02-next");
+        await assertRejects(() => checkoutPlanLocations.resolve(repo, "epic/02-next"), PlanningNotStartedError);
         assertEquals(await git(repo, ["show-ref"]), refs);
         assertEquals(await git(repo, ["worktree", "list", "--porcelain"]), worktrees);
         assertEquals(await listEntries(repo), []);
@@ -1035,7 +1035,7 @@ for (const parentDocument of [false, true]) {
                     targetBranch: "epic-target",
                 });
             }
-            const location = await resolveWorkflowPlanLocation(repo, "epic/02-next", { readOnly: true });
+            const location = await checkoutPlanLocations.inspect(repo, "epic/02-next");
             assert(location.plan);
             const before = location.plan.markdown;
             const entries = await listEntries(repo);
@@ -1074,10 +1074,7 @@ for (const parentDocument of [false, true]) {
             assertEquals(result.kind, "invalid_action");
             assertStringIncludes(result.message, "Start planning epic/02-next first");
             assertStringIncludes(result.message, "Nothing was changed.");
-            assertEquals(
-                (await resolveWorkflowPlanLocation(repo, "epic/02-next", { readOnly: true })).plan?.markdown,
-                before,
-            );
+            assertEquals((await checkoutPlanLocations.inspect(repo, "epic/02-next")).plan?.markdown, before);
             assertEquals(await listEntries(repo), entries);
             assertEquals(await git(repo, ["show-ref"]), refs);
         });
@@ -1088,7 +1085,7 @@ test("execution sends Engineer the fetched child scope instead of the primary sn
     await withRuntimeCommandFixture("epic-engineer-scope-", async ({ setModelResponseFactory }) => {
         const repo = await journeyFixture.checkout();
         return await withRetainedPlanFixture(repo, async () => {
-            const target = await resolveWorkflowPlanLocation(repo, "epic/02-next", { readOnly: true });
+            const target = await checkoutPlanLocations.inspect(repo, "epic/02-next");
             assert(target.plan);
             await fsMkdir(join(repo, "docs/plans/epic"), { recursive: true });
             await fsWriteFile(

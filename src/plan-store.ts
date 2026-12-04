@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments, type PlanBodyResource } from "@runwield/plans/checkout-plan-documents";
 import {
     loadPlan,
@@ -219,8 +220,6 @@ import { dirname, join, resolve } from "node:path";
 
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
 import { toolRegistry } from "@runwield/tools";
-
-import { resolveWorkflowPlanLocation } from "./plan-store/location.ts";
 
 import { prepareWorktreeRegistry } from "./plan-store/index.ts";
 
@@ -1064,7 +1063,7 @@ export async function updatePlanCollaborationMetadata(
             // Remote metadata never replaces the local lifecycle, controller, or execution binding.
             return await updatePackageWorkflowMetadata({ planId: plan.metadata.planId }, next);
         });
-    cwd = (await resolveWorkflowPlanLocation(cwd, planName)).documentRoot;
+    cwd = (await checkoutPlanLocations.resolve(cwd, planName)).documentRoot;
     return await withPlanLock(cwd, planName, async () => {
         const plan = await prepareStoredPlan(cwd, planName);
         if (!plan) throw new Error(`Plan not found: ${planName}`);
@@ -1159,7 +1158,7 @@ export async function clearPlanCollaborationMetadata(
             );
             return await updatePackageWorkflowMetadata({ planId: plan.metadata.planId }, updates);
         });
-    cwd = (await resolveWorkflowPlanLocation(cwd, planName)).documentRoot;
+    cwd = (await checkoutPlanLocations.resolve(cwd, planName)).documentRoot;
     return await withPlanLock(cwd, planName, async () => {
         const plan = await prepareStoredPlan(cwd, planName);
         if (!plan) throw new Error(`Plan not found: ${planName}`);
@@ -1210,7 +1209,7 @@ async function resolveActivePlanNameOrId(cwd: string, planNameOrId: string): Pro
     const { preparePlanWorkflow } = await import("./plan-store/preparation.ts");
     await preparePlanWorkflow(cwd, planNameOrId);
     // Archive and restore move documents; resolving a name must not start a planning attempt.
-    const location = await resolveWorkflowPlanLocation(cwd, planNameOrId, { readOnly: true });
+    const location = await checkoutPlanLocations.inspect(cwd, planNameOrId);
     const byName = location.plan;
     if (byName) {
         if ("publishedSnapshot" in location && location.publishedSnapshot) {

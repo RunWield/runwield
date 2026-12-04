@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments, type SelectableCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { projects } from "@runwield/projects";
@@ -83,7 +84,6 @@ import {
     resolvePlanWithPrimaryRecovery,
     resumePlanPublicationCleanup,
 } from "../../plan-store/index.ts";
-import { needsSessionPlanningWorktree, resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import type { CommandContext } from "../registry.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import { buildPlanRecoveryUserMessage, buildValidationRecoveryNotice } from "@runwield/workflow/decisions";
@@ -226,7 +226,7 @@ export async function runLoadPlanCommand(
         if (!discovered.missingExecutionCheckout && !(await confirmProjectDirectory(discovered.path))) return;
         let startupPlan = startupResolved.plan;
         if (!startupPlan.attrs.planId) {
-            const location = await resolveWorkflowPlanLocation(startupProjectRoot, startupPlan.planName, {});
+            const location = await checkoutPlanLocations.resolve(startupProjectRoot, startupPlan.planName);
             if (!(await confirmProjectDirectory(location.documentRoot))) return;
             const identified = await ensurePlanIdentity(location.documentRoot, startupPlan.planName);
             startupPlan = { ...startupPlan, attrs: identified.attrs };
@@ -522,7 +522,7 @@ export async function runLoadPlanCommand(
         // Plan with a durable identity, so the rest of this flow has something to
         // record lifecycle state on.
         if (plan.hasFrontMatter === false) {
-            const location = await resolveWorkflowPlanLocation(projectRoot, plan.planName);
+            const location = await checkoutPlanLocations.resolve(projectRoot, plan.planName);
             const adopted = await onboardExternalPlan(location.documentRoot, plan.planName);
             if (adopted.onboarded) {
                 plan.attrs = adopted.resource.attrs;
@@ -537,8 +537,8 @@ export async function runLoadPlanCommand(
                 );
             }
         }
-        if (!plan.attrs.planId && !needsSessionPlanningWorktree(plan.attrs)) {
-            const location = await resolveWorkflowPlanLocation(projectRoot, plan.planName);
+        if (!plan.attrs.planId && !checkoutPlanLocations.needsSessionPlanningWorktree(plan.attrs)) {
+            const location = await checkoutPlanLocations.resolve(projectRoot, plan.planName);
             const identified = await ensurePlanIdentity(location.documentRoot, plan.planName);
             plan.attrs = identified.attrs;
             plan.markdown = identified.markdown;

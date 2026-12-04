@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
 /**
@@ -9,7 +10,6 @@ import { CLI_BIN, getCwd } from "../../constants.ts";
 
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "../../shared/browser-port.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { startArtifactReadSurface } from "../../ui/review/review-launcher.ts";
 
 interface ResolvedPlanReadArtifact {
@@ -70,7 +70,7 @@ export async function runPlansReadCommand(argv: string[]): Promise<void> {
 
     const active = target.replaceAll("\\", "/").startsWith("archived/")
         ? null
-        : (await resolveWorkflowPlanLocation(getCwd(), target, { readOnly: true })).plan;
+        : (await checkoutPlanLocations.inspect(getCwd(), target)).plan;
     if (active && !target.replaceAll("\\", "/").startsWith("archived/")) {
         await openPlanReadSurface(
             {

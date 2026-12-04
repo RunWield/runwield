@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -13,7 +14,6 @@ import { isPublicationCleanupPending } from "@runwield/workflow/publication";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { ensureExecutionPlanFile } from "../../plan-store/index.ts";
 import { ensureEpicBranch } from "./epic-branch.ts";
-import { needsSessionPlanningWorktree, resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 
 /** Prepare the authoritative Plan document immediately before a workflow session starts. */
@@ -29,13 +29,13 @@ export async function prepareSessionPlanningWorktree(projectRoot: string, planNa
     ) {
         await recoverMissingExecutionWorktree(registryRoot, attempt);
     }
-    const location = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+    const location = await checkoutPlanLocations.inspect(projectRoot, planName);
     const staleApproval = () =>
         new Error("Plan revision changed after approval. Open the saved Plan before starting execution.");
     if (expectedRevision && location.plan?.revision !== expectedRevision) throw staleApproval();
     if (
         !location.plan ||
-        (!location.planningNotStarted && !needsSessionPlanningWorktree(location.plan.attrs)) ||
+        (!location.planningNotStarted && !checkoutPlanLocations.needsSessionPlanningWorktree(location.plan.attrs)) ||
         !(await isGitRepository(location.registryRoot))
     )
         return location;

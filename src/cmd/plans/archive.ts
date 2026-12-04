@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { ArchivedPlanEntry, PlanListEntry as PlanEntry } from "@runwield/plans/project-plan-catalog";
@@ -23,7 +24,6 @@ import {
 import { isChildFeaturePlan } from "@runwield/plans/format";
 
 import { formatArchiveRetentionNudge } from "../../shared/plan-archive-retention.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import {
     confirmMissingManagedProjectDirectory,
     confirmProjectDirectory,
@@ -133,9 +133,9 @@ async function resolveActiveArchiveTarget(cwd: string, target: string): Promise<
     if (!named && identified.length > 1)
         throw new Error(`Duplicate planId values found for ${target}; use a Plan name instead.`);
     const normalizedName = named?.name || identified[0]?.name || normalized;
-    const observed = (await resolveWorkflowPlanLocation(cwd, normalizedName, { readOnly: true })).plan;
+    const observed = (await checkoutPlanLocations.inspect(cwd, normalizedName)).plan;
     await confirmArchivePlanRoot(cwd, normalizedName);
-    const byName = (await resolveWorkflowPlanLocation(cwd, normalizedName, { readOnly: true })).plan;
+    const byName = (await checkoutPlanLocations.inspect(cwd, normalizedName)).plan;
     if (byName)
         return await observeCheckoutPlan(cwd, {
             ...(observed?.attrs.planId ? observed : byName),
@@ -173,7 +173,7 @@ async function archivePlansByStatusTransactionally(
     const observedPlans = new Map<string, ObservedCheckoutPlan | Error>();
     for (const plan of matchingPlans) {
         try {
-            const { plan: loaded } = await resolveWorkflowPlanLocation(cwd, plan.name, { readOnly: true });
+            const { plan: loaded } = await checkoutPlanLocations.inspect(cwd, plan.name);
             if (!loaded) throw new Error(`Active Plan not found: ${plan.name}`);
             if (
                 loaded.attrs.status !== plan.attrs.status ||

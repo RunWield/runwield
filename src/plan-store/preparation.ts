@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
@@ -29,8 +30,6 @@ import {
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
 import { findTargetBranchPlan } from "@runwield/plans/project-plan-catalog";
-
-import { needsSessionPlanningWorktree, resolveWorkflowPlanLocation } from "./location.ts";
 
 /** Prepare legacy controller state from the document, never from its read projection. */
 async function prepareDocument(cwd: string, planName: string, prepareIdentity = false) {
@@ -74,7 +73,7 @@ export async function preparePlanController(projectRoot: string, planName: strin
 export async function preparePlanWorkflow(projectRoot: string, planName: string, packageSelection?: PlanAccess) {
     if (managedPlanStoreActive()) {
         await preparePlanController(projectRoot, planName);
-        return await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+        return await checkoutPlanLocations.inspect(projectRoot, planName);
     }
     if (!packageSelection && !currentPackageSelection())
         packageSelection = await selectLocalPlanAccess(projectRoot, planName);
@@ -105,20 +104,24 @@ async function preparePlanWorkflowInScope(projectRoot: string, planName: string)
         const pending = recovery.remaining[0];
         if (pending) throw new Error(`Package transition needs current evidence: ${pending.reason}`);
         await releaseSettledPackageAttempt(planName);
-        return await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+        return await checkoutPlanLocations.inspect(projectRoot, planName);
     }
     await preparePlanController(projectRoot, planName);
-    let location = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+    let location = await checkoutPlanLocations.inspect(projectRoot, planName);
     if (
         location.plan &&
         !location.publishedSnapshot &&
         !location.missingExecutionCheckout &&
         !location.planningNotStarted
     ) {
-        await prepareDocument(location.documentRoot, planName, !needsSessionPlanningWorktree(location.plan.attrs));
+        await prepareDocument(
+            location.documentRoot,
+            planName,
+            !checkoutPlanLocations.needsSessionPlanningWorktree(location.plan.attrs),
+        );
         // Identity preparation can rewrite the document. Publication proof must
         // update that identity, not the obsolete name-only controller record.
-        location = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+        location = await checkoutPlanLocations.inspect(projectRoot, planName);
     }
     if (location.plan) {
         await preparePlanPublication(projectRoot, planName, location.plan);
@@ -129,7 +132,7 @@ async function preparePlanWorkflowInScope(projectRoot: string, planName: string)
                 : null;
         if (target) await preparePlanPublication(projectRoot, planName, target);
     }
-    return await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+    return await checkoutPlanLocations.inspect(projectRoot, planName);
 }
 
 /** Fresh publication proof belongs to actions, including target-only documents. */

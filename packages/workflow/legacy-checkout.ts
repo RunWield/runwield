@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { plans } from "@runwield/plans";
 import type { HostWorkflow } from "./project-host.ts";
 import type { WorkflowLocation } from "./workflow-source.ts";
@@ -15,23 +16,14 @@ export function openWorkflow({ cwd, planName, planId: requestedPlanId }: Checkou
 
     return {
         async reconcilePreparation() {
-            const { resolveWorkflowPlanLocation } = await import("../../src/plan-store/index.ts");
-            const source = await resolveWorkflowPlanLocation(cwd, planName, { readOnly: true });
+            const source = await checkoutPlanLocations.inspect(cwd, planName);
             const attrs = source.plan?.attrs;
             if (planId && attrs && attrs.planId !== planId) throw new Error("Workflow belongs to a different Plan.");
             if (!attrs) return { admission: "unavailable" };
             const status = attrs.status;
             if (status === "approved" || status === "ready_for_work") return { status, admission: "ready" };
             if (status !== "in_progress") return { status, admission: "unavailable" };
-            const { readCheckoutWorktrees } = await import("@runwield/project-runtime/retained-worktrees");
-            const canonical = "packageSelection" in source && source.packageSelection;
-            const active = (await readCheckoutWorktrees(cwd)).some(
-                (entry) =>
-                    entry.planId === attrs.planId &&
-                    entry.status === "active" &&
-                    (canonical ? entry.id === attrs.worktreeId : entry.path === source.documentRoot),
-            );
-            if (active) return { status, admission: "resume" };
+            if (await checkoutPlanLocations.hasActiveExecutionCheckout(source)) return { status, admission: "resume" };
             const { hasNonGitExecutionConsent } = await import("../../src/shared/non-git-execution-consent.ts");
             const inPlace = attrs.executionMode === "non_git_in_place" && hasNonGitExecutionConsent("featurePlan", cwd);
             return { status, admission: inPlace ? "resume" : "unavailable" };

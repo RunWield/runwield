@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { executionWorktreePathExists } from "@runwield/project-runtime/retained-worktrees";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { basename, dirname, join, normalize } from "node:path";
@@ -8,7 +9,6 @@ import { realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
  */
 
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { readMissingExecutionPlan } from "@runwield/plans/retained-plan-location";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
@@ -166,9 +166,7 @@ export async function handlePlanRecovery(
         // A lost checkout still needs the recovery menu. Do not recreate it or read the stale primary document.
         const { plan: refreshed } = missingCheckout
             ? { plan: null }
-            : await resolveWorkflowPlanLocation(projectRoot, plan.planName, {
-                  readOnly: true,
-              });
+            : await checkoutPlanLocations.inspect(projectRoot, plan.planName);
         if (refreshed) {
             plan.path = refreshed.path;
             plan.markdown = refreshed.markdown;

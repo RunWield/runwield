@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { buildPlanConversationRequest } from "../../shared/workflow/plan-review-conversation.ts";
@@ -26,7 +27,6 @@ import { plans, type PlanFrontMatter } from "@runwield/plans";
 
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
 import { isPlanReviewableWithoutReopen } from "@runwield/plans/lifecycle";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import {
     loadPlanActionEvidence,
     readApprovedExecutionEvidence,
@@ -123,7 +123,7 @@ export async function reviewLoadedPlanDirectly({
     assertRecoveryWorktreeIsManaged(plan.planName, await resolveRecoveryWorktree(projectRoot, plan));
 
     const rearm = async (): Promise<DirectPlanReviewResult> => {
-        const { plan: saved } = await resolveWorkflowPlanLocation(projectRoot, plan.planName, { readOnly: true });
+        const { plan: saved } = await checkoutPlanLocations.inspect(projectRoot, plan.planName);
         if (!saved) throw new Error(`Plan ${plan.planName} is unavailable for review.`);
         const eligibility = getDirectPlanReviewEligibility(saved);
         if (!eligibility.eligible)
@@ -147,7 +147,7 @@ export async function reviewLoadedPlanDirectly({
     ): Promise<DirectPlanReviewResult | null> => {
         if (!deferExecution || decision.kind !== "execute_plan" || !decision.payload.planName) return null;
         const planName = decision.payload.planName;
-        const location = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+        const location = await checkoutPlanLocations.inspect(projectRoot, planName);
         if (!location.plan) throw new Error(`Plan ${planName} is unavailable for execution.`);
         const confirmed = await confirmAffectedPathChangesBeforeExecution({
             projectRoot,
@@ -190,7 +190,7 @@ export async function reviewLoadedPlanDirectly({
 
     if (isSequencePlan(plan.attrs)) {
         // Freeze the complete saved set before presentation. No Planner turn is needed to open it.
-        const { documentRoot } = await resolveWorkflowPlanLocation(projectRoot, plan.planName);
+        const { documentRoot } = await checkoutPlanLocations.resolve(projectRoot, plan.planName);
         const documents = await prepareSequenceReviewPresentation(documentRoot, plan.planName);
         const displayedVersion = await prepareSequenceReviewVersion(
             documentRoot,
@@ -426,7 +426,8 @@ export async function reviewLoadedPlanDirectly({
         const startingWork = approvalAction !== PLAN_APPROVAL_ACTIONS.LATER;
         if (startingWork || !reviewResult.planAttrs?.status) {
             // Starting work uses the edited body and approved affected paths from this generation.
-            const saved = await resolveWorkflowPlanLocation(projectRoot, plan.planName, { readOnly: true })
+            const saved = await checkoutPlanLocations
+                .inspect(projectRoot, plan.planName)
                 .then(({ plan }) => plan)
                 .catch(() => null);
             if (

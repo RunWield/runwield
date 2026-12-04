@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { PlanFrontMatter, PlanStatus } from "@runwield/plans";
 import {
     isValidationCheckpoint,
@@ -7,7 +8,6 @@ import {
     type ValidationCheckpoint,
     type ValidationHostIdentity,
 } from "@runwield/plans/controller-state";
-import { resolveWorkflowPlanLocation } from "../../src/plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import {
     readLegacyActiveCheckoutWorktree,
@@ -106,7 +106,7 @@ export async function readWorkflowProgress(
     { cwd, planName, planId }: WorkflowLocation,
     options?: ReadWorkflowProgressOptions,
 ): Promise<WorkflowProgress | undefined> {
-    const source = await resolveWorkflowPlanLocation(cwd, planName, { readOnly: true });
+    const source = await checkoutPlanLocations.inspect(cwd, planName);
     const attrs = source.plan?.attrs;
     if (!attrs) {
         assertProgressAttempt(options, undefined);

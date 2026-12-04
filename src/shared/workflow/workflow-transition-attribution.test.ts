@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -20,7 +21,6 @@ import {
 } from "../../plan-store/transitions.ts";
 import { runExecutionPreparationTransition, runImplementationCheckpointTransition } from "../../plan-store/index.ts";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { applySharedPlanReviewDecision } from "../../plan-store/review.ts";
 
 const options = { planName: "demo", worktreeId: "attempt-demo" };
@@ -33,7 +33,7 @@ const transitions = [
     {
         name: "Plan review decision",
         run: async (projectRoot: string) => {
-            const { plan } = await resolveWorkflowPlanLocation(projectRoot, options.planName, { readOnly: true });
+            const { plan } = await checkoutPlanLocations.inspect(projectRoot, options.planName);
             assert(plan);
             const result = await applySharedPlanReviewDecision({
                 cwd: projectRoot,

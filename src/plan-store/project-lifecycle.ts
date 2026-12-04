@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
@@ -14,7 +15,6 @@ import type {
 } from "@runwield/plans/lifecycle";
 import type { ProjectPlanStoreOptions } from "@runwield/plans/store";
 import { projects, type ProjectId } from "@runwield/projects";
-import { resolveWorkflowPlanLocation } from "./location.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
@@ -94,7 +94,7 @@ export async function observeCheckoutPlan(cwd: string, plan: LoadedCheckoutPlan)
     let revision = plan.revision;
     let planId = plan.attrs.planId;
     if (!revision) {
-        const { plan: current } = await resolveWorkflowPlanLocation(cwd, plan.planName, { readOnly: true });
+        const { plan: current } = await checkoutPlanLocations.inspect(cwd, plan.planName);
         if (!current || current.attrs.status !== plan.attrs.status || (planId && current.attrs.planId !== planId))
             throw new Error("The selected Plan changed. Reload it before applying this action.");
         revision = current.revision;

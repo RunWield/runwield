@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
@@ -5,7 +6,7 @@ import { applyIndividualReview, type IndividualReviewDecisionOptions } from "@ru
 import { applyManagedReview } from "@runwield/plans/managed-plan-review";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { checkoutPlanAccess, type PlanAccess } from "@runwield/plans/checkout-access";
-import { preparePlanWorkflow, resolveWorkflowPlanLocation } from "./index.ts";
+import { preparePlanWorkflow } from "./index.ts";
 
 import { recordPlanEvent } from "./events.ts";
 import { recordReviewTransitionOutcome } from "./transitions.ts";
@@ -20,11 +21,11 @@ export interface SharedPlanReviewActionOptions extends IndividualReviewDecisionO
 const checkoutReviewObservation = {
     async admitCheckout(cwd: string, planName: string) {
         await preparePlanWorkflow(cwd, planName);
-        const location = await resolveWorkflowPlanLocation(cwd, planName);
+        const location = await checkoutPlanLocations.resolve(cwd, planName);
         return { documentRoot: location.documentRoot, planPath: location.plan?.path };
     },
     async readCheckoutLocation(cwd: string, planName: string) {
-        const location = await resolveWorkflowPlanLocation(cwd, planName, { readOnly: true });
+        const location = await checkoutPlanLocations.inspect(cwd, planName);
         return { documentRoot: location.documentRoot, planPath: location.plan?.path };
     },
     observeActionEvidence: loadPlanActionEvidence,

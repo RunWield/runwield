@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
 import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
@@ -54,7 +55,6 @@ import {
     readApprovedExecutionEvidence,
     SAVED_APPROVAL_CHANGED,
 } from "../workflow/plan-actions.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
 import { isPlanExecutionWorkflow, validationCheckpointCanResume } from "@runwield/workflow/state";
 import { hasPausedReviewer } from "../workflow/validation-session-adapter.ts";
@@ -343,7 +343,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
         if (!taskCompletion && (resumeCommand || pausedReviewer)) {
             const workflow = hostedSession.getActiveExecutionWorkflow();
             if (workflow?.planName && workflow.triageMeta.classification !== "QUICK_FIX") {
-                const location = await resolveWorkflowPlanLocation(projectRoot, workflow.planName);
+                const location = await checkoutPlanLocations.resolve(projectRoot, workflow.planName);
                 const plan = location.plan;
                 const checkpoint = plan?.attrs.validationCheckpoint;
                 const resumeReviewer =

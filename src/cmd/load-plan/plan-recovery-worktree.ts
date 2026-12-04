@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { resolveRecoveryWorktree } from "../../plan-store/index.ts";
 export { resolveRecoveryWorktree } from "../../plan-store/index.ts";
@@ -25,7 +26,6 @@ import { getWorktreeStatus } from "@runwield/project-runtime/retained-worktree-g
 
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
 
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 
 import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
@@ -167,7 +167,7 @@ export async function reopenPlanForReview({
         return;
     }
     const priorWorktreeId = priorWorktree.id;
-    const { documentRoot } = await resolveWorkflowPlanLocation(projectRoot, plan.planName);
+    const { documentRoot } = await checkoutPlanLocations.resolve(projectRoot, plan.planName);
     await reopenPlanReview(documentRoot, plan.planName, priorWorktreeId, currentStatus, observed.revision);
     session.clearActiveExecutionWorkflow();
     const refreshed = await checkoutPlanDocuments.open(documentRoot).load(plan.planName);

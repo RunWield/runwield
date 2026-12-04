@@ -89,6 +89,9 @@ Plans rechecks Project, personal owner, repository, Plan, and attempt on use. Wr
 observed revision. `captureReadContext` lets a long-lived surface observe a fresh revision for the same
 admitted identity. [Checkout Plan access](../../docs/plans/runwield-package-architecture/checkout-plan-access.md)
 
+Use `checkoutPlanLocations` from `@runwield/plans/checkout-plan-locations` to inspect Workflow Plan documents and
+resolve their checkout authority for actions. [Checkout Workflow Plan locations](../../docs/plans/runwield-package-architecture/checkout-plan-locations.md)
+
 Project Runtime migrations and retained Plan transfers share `recoverLegacyPlanControllers`.
 Callers supply bounded locations that they have checked for symlinks under their migration or transfer authority.
 The operation takes controller inode locks, archives original bytes and recovers missing completion reports without

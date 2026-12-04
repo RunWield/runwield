@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, holdPlanFixtureCatalogLock, holdPlanFixtureLock } from "../testing/plan-state-fixture.ts";
 import {
@@ -37,11 +38,7 @@ import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import {
-    openPlanLifecycleForCheckout,
-    preparePlanReviewVersion,
-    resolveWorkflowPlanLocation,
-} from "../../plan-store/index.ts";
+import { openPlanLifecycleForCheckout, preparePlanReviewVersion } from "../../plan-store/index.ts";
 import { executePlanAction, loadPlanActionEvidence } from "./plan-actions.ts";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "app.ts": "// application\n" });
@@ -224,13 +221,13 @@ test("session start rebuilds a missing execution worktree from one rescued branc
                 updatedAt: new Date().toISOString(),
             });
 
-            await assertRejects(() => resolveWorkflowPlanLocation(root, "demo"), Error, "execution Plan is missing");
+            await assertRejects(() => checkoutPlanLocations.resolve(root, "demo"), Error, "execution Plan is missing");
             const prepared = await prepareSessionPlanningWorktree(root, "demo");
             assertEquals(prepared.documentRoot, executionPath);
             const listed = await checkoutPlanDocuments.open(root).list();
 
             assertEquals(listed.find((item) => item.name === "demo")?.attrs.status, "implemented");
-            assertEquals((await resolveWorkflowPlanLocation(root, "demo")).documentRoot, executionPath);
+            assertEquals((await checkoutPlanLocations.resolve(root, "demo")).documentRoot, executionPath);
             assertEquals(await git(root, ["rev-parse", "worktree/demo-missing"]), rescuedCommit);
             assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.attrs.status, "ready_for_work");
         } finally {
@@ -292,7 +289,7 @@ for (const surface of ["primary", "execution"]) {
                 });
                 assertEquals(review.approved, true, review.feedback);
                 assertEquals((await findById(root, started.worktreeId))?.status, "active");
-                const reopened = await resolveWorkflowPlanLocation(root, "demo");
+                const reopened = await checkoutPlanLocations.resolve(root, "demo");
                 assert(reopened.plan);
                 assertEquals(reopened.plan.attrs.status, "approved");
                 assertEquals(reopened.plan.attrs.worktreeId, started.worktreeId);
@@ -314,7 +311,10 @@ for (const surface of ["primary", "execution"]) {
                         expectedWorktree: fresh.evidence.worktree,
                     });
                     assertEquals(changed.kind, "success", changed.message);
-                    assertEquals((await resolveWorkflowPlanLocation(root, "demo")).documentRoot, started.executionCwd);
+                    assertEquals(
+                        (await checkoutPlanLocations.resolve(root, "demo")).documentRoot,
+                        started.executionCwd,
+                    );
                 }
                 await recordPlanEvent({
                     cwd: root,
@@ -322,7 +322,7 @@ for (const surface of ["primary", "execution"]) {
                     event: "readiness_passed",
                     currentStatus: "approved",
                 });
-                const next = await resolveWorkflowPlanLocation(root, "demo");
+                const next = await checkoutPlanLocations.resolve(root, "demo");
                 assert(next.plan);
                 first.dispose();
                 const reader = await captureForegroundProcess(process.execPath, {
@@ -368,7 +368,7 @@ for (const surface of ["primary", "execution"]) {
                     true,
                 );
                 await pruneEntry(root, result.worktreeId);
-                assertEquals((await resolveWorkflowPlanLocation(root, "demo")).documentRoot, root);
+                assertEquals((await checkoutPlanLocations.resolve(root, "demo")).documentRoot, root);
             } finally {
                 first.dispose();
                 second.dispose();

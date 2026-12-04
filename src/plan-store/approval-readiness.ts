@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import {
@@ -23,7 +24,6 @@ import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { retainedPlanReviewReceiptDirectory } from "@runwield/plans/sequence-review";
 import { applyManagedProjectLifecycleEvent, recordProjectPlanEvent } from "./events.ts";
 import type { InternalProjectPlanReviewEventResult } from "./lifecycle-review.ts";
-import { resolveWorkflowPlanLocation } from "./location.ts";
 import { updateRetainedPlanFrontMatter } from "../plan-store.ts";
 import { buildPlanEventUpdates, type PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { loadPlanActionEvidence, SAVED_APPROVAL_CHANGED } from "../shared/workflow/plan-actions.ts";
@@ -111,11 +111,11 @@ export async function finishAcceptedRetainedExecutionStart({
         if (prior.status === "completed") return prior.revision;
         const staged = hasRetainedReviewCommit(directory, operationId);
         if (!staged && !expectedRevision) return;
-        const { documentRoot } = await resolveWorkflowPlanLocation(cwd, planName, { readOnly: true });
+        const { documentRoot } = await checkoutPlanLocations.inspect(cwd, planName);
         const receipt = await withOrderedTransitionResources(documentRoot, [{ kind: "plan", id: planName }], () =>
             runReceiptedOperation(directory, operationId, digest, planId, async () => {
                 if (staged) return { revision: await settleRetainedReviewExecutionWrite(documentRoot, planName) };
-                const { plan } = await resolveWorkflowPlanLocation(documentRoot, planName, { readOnly: true });
+                const { plan } = await checkoutPlanLocations.inspect(documentRoot, planName);
                 if (
                     !plan ||
                     plan.attrs.planId !== planId ||
@@ -229,7 +229,7 @@ export async function finishAcceptedIndividualPlanReadiness(
         observed.evidence.status !== (epic ? "ready_for_decomposition" : "ready_for_work")
     )
         throw new AcceptedPlanReviewSupersededError();
-    const { plan } = await resolveWorkflowPlanLocation(cwd, planName, { readOnly: true });
+    const { plan } = await checkoutPlanLocations.inspect(cwd, planName);
     if (
         plan?.revision !== ready.revision ||
         (ready.controllerEvidence
@@ -303,7 +303,7 @@ async function commitLocalReadiness(
             )
                 throw new AcceptedPlanReviewSupersededError();
         }
-        const { documentRoot } = await resolveWorkflowPlanLocation(cwd, planName, { readOnly: true });
+        const { documentRoot } = await checkoutPlanLocations.inspect(cwd, planName);
         const receipt = await runReceiptedOperation(directory, operationId, digest, planId, () =>
             commitRetainedApprovalReadiness({ cwd: documentRoot, planName, planId, revision, event, accepted }),
         );

@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
@@ -76,7 +77,6 @@ import { epicChildOrderProblem } from "../workflow/epic-child-order.ts";
 
 import { loadReviewFeedbackImagePaths } from "@runwield/plans/review-images";
 import { type ReviewDecision } from "../../ui/workspace/routes/api/review-handlers.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import type { TriageOutcome } from "@runwield/tools";
 import { routeAttachedTriage } from "@runwield/workflow/routing";
 import {
@@ -310,8 +310,7 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
     if (record.state === "triaging" && pending) return { kind: "triage", ...pending };
     if (record.state === "awaiting_planning" && pending) {
         const location = record.plan
-            ? await resolveWorkflowPlanLocation(currentAttachedProjectRoot(record), record.plan.planName, {
-                  readOnly: true,
+            ? await checkoutPlanLocations.inspect(currentAttachedProjectRoot(record), record.plan.planName, {
                   loadFromTarget: true,
               })
             : null;
@@ -488,9 +487,7 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
                   .catch(() => null),
               archived: false,
           }
-        : await resolveWorkflowPlanLocation(currentAttachedProjectRoot(record), record.plan.planName, {
-              readOnly: true,
-          });
+        : await checkoutPlanLocations.inspect(currentAttachedProjectRoot(record), record.plan.planName);
     const { plan, archived } = location;
     if (!plan && executionRoot) {
         const directory = await fsStat(executionRoot).catch((error) => {
@@ -668,10 +665,9 @@ async function nextAttachedSequenceChild(record: AttachedWorkflowRecord): Promis
         record.closure.completionMode !== "publication"
     )
         return;
-    const { documentRoot, plan, archived } = await resolveWorkflowPlanLocation(
+    const { documentRoot, plan, archived } = await checkoutPlanLocations.inspect(
         currentAttachedProjectRoot(record),
         record.sequence.parent.planName,
-        { readOnly: true },
     );
     if (archived) return;
     if (!plan || plan.readAvailability?.kind === "pending") throw new Error("The Sequence catalog is unavailable.");
@@ -1146,7 +1142,7 @@ export async function startPlanning(envelope: StartPlanningEnvelope): Promise<At
                     plan =
                         current.planningActionId === envelope.payload.actionId && !selected.location.planningNotStarted
                             ? selected.plan
-                            : await prepareAttachedPlanning(location.projectRoot, selection);
+                            : await prepareAttachedPlanning(location.projectRoot, selected);
                 }
                 return await accept("start_planning", envelope, current, {
                     state: current.state,
@@ -1449,11 +1445,7 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                     throw new Error("Execution requires ready_for_work approval/readiness.");
                 }
                 const currentSequencePlan = current.sequence
-                    ? (
-                          await resolveWorkflowPlanLocation(location.projectRoot, current.plan.planName, {
-                              readOnly: true,
-                          })
-                      ).plan
+                    ? (await checkoutPlanLocations.inspect(location.projectRoot, current.plan.planName)).plan
                     : undefined;
                 const sequenceReservation =
                     current.sequence && (await hasSequenceExecutionReservation(current, currentSequencePlan?.attrs));
@@ -1468,9 +1460,7 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                 const expectedRevision =
                     source.admission === "ready" && !sequenceReservation ? runApproval?.approvalRevision : undefined;
                 if (expectedRevision) {
-                    const { plan } = await resolveWorkflowPlanLocation(location.projectRoot, current.plan.planName, {
-                        readOnly: true,
-                    });
+                    const { plan } = await checkoutPlanLocations.inspect(location.projectRoot, current.plan.planName);
                     if (
                         plan?.revision !== expectedRevision ||
                         (runApproval?.approvalControllerEvidence &&
@@ -1681,7 +1671,7 @@ export type AttachedReviewOpenResult =
     { kind: "opened"; basis: AttachedReviewPayloadBasis } | { kind: "not_pending"; workflow: AttachedWorkflowView };
 
 async function prepareAttachedPlanReview(projectRoot: string, planName: string, triage: TriageOutcome | null) {
-    const { plan, documentRoot } = await resolveWorkflowPlanLocation(projectRoot, planName, { readOnly: true });
+    const { plan, documentRoot } = await checkoutPlanLocations.inspect(projectRoot, planName);
     if (!plan) return undefined;
     const prepared = await preparePlanReviewVersion(documentRoot, planName, plan.path, {
         expectedRevision: plan.revision,
@@ -1693,9 +1683,7 @@ async function prepareAttachedPlanReview(projectRoot: string, planName: string, 
 
 async function prepareAttachedSequenceReview(projectRoot: string, parent: AttachedPlanReference) {
     return await checkoutPlanAccess.withWorkflow(projectRoot, parent.planName, async () => {
-        const { plan, documentRoot } = await resolveWorkflowPlanLocation(projectRoot, parent.planName, {
-            readOnly: true,
-        });
+        const { plan, documentRoot } = await checkoutPlanLocations.inspect(projectRoot, parent.planName);
         if (!plan || plan.attrs.planId !== parent.planId || !isSequencePlan(plan.attrs))
             throw new Error("The selected Sequence is no longer available.");
         const sequenceDocuments = await prepareSequenceReviewPresentation(documentRoot, parent.planName);
@@ -1896,9 +1884,7 @@ async function finishAttachedSequenceReview(
         approval.planId === current.plan?.planId
     )
         throw new AttachedSequenceApprovalPendingError();
-    const { plan, archived, registryRoot } = await resolveWorkflowPlanLocation(documentRoot, sequence.planName, {
-        readOnly: true,
-    });
+    const { plan, archived, registryRoot } = await checkoutPlanLocations.inspect(documentRoot, sequence.planName);
     if (archived) return next;
     if (!plan || plan.readAvailability?.kind === "pending") throw new AttachedSequenceApprovalPendingError();
     if (!acceptedSequenceApprovalIsCurrent(sequence, plan)) return next;
@@ -1955,10 +1941,9 @@ async function recoverAttachedReview(current: AttachedWorkflowRecord) {
     )
         return undefined;
     try {
-        const { documentRoot } = await resolveWorkflowPlanLocation(
+        const { documentRoot } = await checkoutPlanLocations.inspect(
             currentAttachedProjectRoot(current),
             current.plan.planName,
-            { readOnly: true },
         );
         const accepted = await recoverAcceptedPlanReview(documentRoot, submission, current.plan.planName);
         return accepted && (await finishAttachedReview(current, documentRoot, submission, accepted));
@@ -2217,11 +2202,7 @@ async function reviewReply(
                     ? await prepareAttachedReview(envelope.projectRoot, current).then(
                           (latest) => latest && planReviewDocumentRevision(latest.displayedVersion),
                       )
-                    : (
-                          await resolveWorkflowPlanLocation(envelope.projectRoot, current.plan.planName, {
-                              readOnly: true,
-                          })
-                      ).plan?.revision;
+                    : (await checkoutPlanLocations.inspect(envelope.projectRoot, current.plan.planName)).plan?.revision;
                 const expected = current.sequence ? current.review?.documentRevision : current.review?.planRevision;
                 if (!revision || revision !== expected)
                     return {
@@ -2839,10 +2820,9 @@ export async function readAttachedAction(envelope: AttachedActionReadEnvelope) {
         if (envelope.content === "prompt") {
             if ("request" in action && action.request.kind !== "decision") text = action.request.prompt;
         } else if (workflow.plan) {
-            const location = await resolveWorkflowPlanLocation(
+            const location = await checkoutPlanLocations.inspect(
                 workflow.execution?.executionCwd || envelope.projectRoot,
                 workflow.plan.planName,
-                { readOnly: true },
             );
             text =
                 envelope.content === "execution_report"

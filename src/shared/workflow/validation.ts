@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -18,7 +19,6 @@ import * as engine from "./validation-engine.ts";
 import { runValidationAttempt, type ValidationTrigger } from "./validation-supervisor.ts";
 
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { emitProgress, emitStatus } from "./validation-emit.ts";
 import { getCurrentValidationProgress } from "./validation-progress.ts";
 import { validationUserMessage } from "@runwield/workflow/decisions";
@@ -151,7 +151,7 @@ function validationProjectRoot(args: ContinueWorkflowValidationArgs): string {
 async function validationPlanCwd(projectRoot: string, planName: string): Promise<string> {
     const attempt = await readLegacyActiveCheckoutWorktree(projectRoot, planName);
     if (attempt) return attempt.path;
-    return (await resolveWorkflowPlanLocation(projectRoot, planName)).documentRoot;
+    return (await checkoutPlanLocations.resolve(projectRoot, planName)).documentRoot;
 }
 
 function presentPausedProgress(args: ContinueWorkflowValidationArgs, result: WorkflowValidationResult): void {

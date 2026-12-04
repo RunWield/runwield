@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
  * @module cmd/load-plan/plan-hold
@@ -29,7 +30,6 @@ import { cleanupConfirmedCheckoutWorktree, settleDiscardedRecoveryAttempt } from
 import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { detachPlanExecution } from "../../plan-store/index.ts";
 
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { completeUserVerification } from "./user-verification-completion.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { UiAPI } from "../../ui/tui/api.ts";
@@ -251,7 +251,7 @@ export async function markPlanUserVerified({
         userVerificationNote: note,
     });
     plan.attrs = { ...plan.attrs, ...updatedAttrs };
-    const { plan: refreshed } = await resolveWorkflowPlanLocation(projectRoot, plan.planName, { readOnly: true });
+    const { plan: refreshed } = await checkoutPlanLocations.inspect(projectRoot, plan.planName);
     if (refreshed) Object.assign(plan, refreshed);
     await completeUserVerification({ projectRoot, plan, uiAPI, session });
     projectRoot = primaryRoot;

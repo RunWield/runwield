@@ -1,3 +1,4 @@
+import { checkoutPlanLocations, type CheckoutPlanLocation } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanDefinitionChanges } from "@runwield/plans/format";
 import { canonicalizeStoredPlanName } from "@runwield/plans/format";
@@ -7,11 +8,10 @@ import type { PlanAuthoringInput } from "@runwield/plans/store";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { savePlanDefinition } from "./definition.ts";
 import { recordPlanEvent, type RecordPlanEventRequest } from "./events.ts";
-import { resolveWorkflowPlanLocation } from "./location.ts";
 import { admitPlanStoreForCheckout, openPlanStoreForCheckout } from "./project-plans.ts";
 import { validatedRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 
-type SubmissionPlan = NonNullable<Awaited<ReturnType<typeof resolveWorkflowPlanLocation>>["plan"]>;
+type SubmissionPlan = NonNullable<CheckoutPlanLocation["plan"]>;
 type DefinitionSnapshot = Pick<SubmissionPlan, "attrs" | "revision">;
 type ReviewSnapshot = Pick<RecordPlanEventRequest, "planName" | "currentStatus"> &
     Required<Pick<RecordPlanEventRequest, "expectedPlanId" | "expectedRevision">>;
@@ -49,7 +49,7 @@ export async function withPlanSubmission<Result>(
     let current: ProjectPlanDocument | undefined;
     if (options.requirePlanningStarted) {
         const checkPlanning = async (root: string) => {
-            const planning = await resolveWorkflowPlanLocation(root, name, { readOnly: true, loadFromTarget: true });
+            const planning = await checkoutPlanLocations.inspect(root, name, { loadFromTarget: true });
             if (planning.planningNotStarted) throw new Error(`Start planning ${name} first. Nothing was changed.`);
         };
         if (store) current = await store.resolveAuthoredPlan(name, expectedPlanId);
@@ -69,7 +69,7 @@ export async function withPlanSubmission<Result>(
     }
 
     const useDocument = async (root: string) => {
-        const { documentRoot, plan } = await resolveWorkflowPlanLocation(root, name);
+        const { documentRoot, plan } = await checkoutPlanLocations.resolve(root, name);
         if (!plan) return undefined;
         const boundPlanId = current?.planId ?? expectedPlanId;
         if (boundPlanId && plan.attrs.planId !== boundPlanId) throw new Error("The bound Plan identity changed.");
